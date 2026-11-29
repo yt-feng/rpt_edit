@@ -1,62 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2026/industrial-ai-commercialization": {
-      "first_seen": "2026-07-30",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2025/the-upside-of-uncertainty-in-dealmaking": {
-      "first_seen": "2026-07-30",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2022/how-to-execute-biopharma-deals-successfully": {
-      "first_seen": "2026-07-30",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2014/dont-miss-the-exit": {
-      "first_seen": "2026-07-30",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2014/mergers-acquisitions-divestitures-maximizing-value": {
-      "first_seen": "2026-07-30",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2020/mergers-acquisitions-report-alternative-deals-gain-traction": {
-      "first_seen": "2026-07-30",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2014/mergers-acquisitions-divestitures-2014-m-a-report": {
-      "first_seen": "2026-07-30",
-      "status": "duplicate_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/reinventing-service-operations-with-ai": {
-      "first_seen": "2026-07-30",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/closing-the-leadership-belief-gap": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/building-business-value-with-ai-investment": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2020/how-to-keep-merger-acquisition-deals-afloat-during-economic-downturn": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2020/asia-pacific-mergers-acquisitions-report-dealmaking-turbulent-times": {
-      "first_seen": "2026-07-31",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2021/five-merger-and-acquisition-trends-in-africa": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2019/infographic-delving-deeper-into-downturn-mergers-and-acquistions": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
     "bcg:https://www.bcg.com/publications/2019/mergers-and-acquisitions-report-shows-downturns-are-a-better-time-for-deal-hunting": {
       "first_seen": "2026-08-01",
       "status": "downloaded"
@@ -1567,6 +1511,10 @@
     },
     "bcg:https://www.bcg.com/publications/2026/africa-from-crisis-to-resilience-sustainable-water-opportunity": {
       "first_seen": "2026-11-27",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/india-techs-next-innings-signals-shifts-and-considerations": {
+      "first_seen": "2026-11-29",
       "status": "downloaded"
     }
   }
