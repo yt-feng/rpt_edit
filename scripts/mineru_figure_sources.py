@@ -871,23 +871,26 @@ def _create(result_dir, assets_dir, found, original_sha, markdown_sha, original,
                     _fail("figure_source_pixels_mismatch")
                 image, other = _render(actual), _render(supplied)
                 if image.size != other.size or image.tobytes() != other.tobytes():
-                    # Repair only a missing catalog configuration after binding
-                    # every existing page drawing object to the admitted source.
-                    # The cache / raw provider file and original crop stay intact.
+                    # Reconstruct only a known missing rendering attribute in
+                    # a temporary provider PDF and verify every selected page.
                     from mineru_pdf_oc import has_missing_optional_content, restore_missing_optional_content
                     from mineru_pdf_output_intents import has_missing_output_intents, restore_missing_output_intents
                     missing_oc = has_missing_optional_content(authentic, rewritten)
                     missing_output_intents = has_missing_output_intents(authentic, rewritten)
-                    if restoration_proof is not None or missing_oc == missing_output_intents:
+                    if restoration_proof is not None or (missing_oc and missing_output_intents):
                         image.close(); other.close()
                         _fail("figure_source_pixels_mismatch")
                     try:
                         if missing_oc:
                             restored, restoration_proof = restore_missing_optional_content(authentic, rewritten,
                                 original_sha256=original_sha, embedded_sha256=_sha(embedded_bytes))
-                        else:
+                        elif missing_output_intents:
                             restored, restoration_proof = restore_missing_output_intents(original_bytes, embedded_bytes,
                                 original_sha256=original_sha, embedded_sha256=_sha(embedded_bytes))
+                        else:
+                            from mineru_pdf_buttons import restore_pushbutton_fields
+                            restored, restoration_proof = restore_pushbutton_fields(
+                                original_bytes, embedded_bytes, page_indices=used_pages)
                         restoration_stack.callback(restored.close)
                         for prior in pages:
                             previous = restored[prior["page_idx"]]
@@ -1045,12 +1048,15 @@ def validate_figure_sources(report_dir: Path, *, expected_original_sha256: str |
 def _validate_render_restoration(value, **bindings):
     from mineru_pdf_oc import POLICY as OC_POLICY, validate_restoration_receipt as validate_oc
     from mineru_pdf_output_intents import POLICY as COLOR_POLICY, validate_restoration_receipt as validate_color
+    from mineru_pdf_buttons import POLICY as BUTTON_POLICY, validate_restoration_receipt as validate_buttons
     if not isinstance(value, dict):
         _fail("figure_proof_invalid")
     if value.get("policy") == OC_POLICY:
         return validate_oc(value, **bindings)
     if value.get("policy") == COLOR_POLICY:
         return validate_color(value, **bindings)
+    if value.get("policy") == BUTTON_POLICY:
+        return validate_buttons(value, **bindings)
     _fail("figure_proof_invalid")
 
 

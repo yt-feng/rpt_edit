@@ -123,6 +123,55 @@ class Fixture:
 
 
 class FigureSourceTests(unittest.TestCase):
+    def fixture_with_lost_pushbutton(self, *, changed=None):
+        fixture = self.fixture()
+        with fitz.open(fixture.original) as document:
+            page_xref = document.page_xref(0)
+            parent, widget, appearance = [document.get_new_xref() for _ in range(3)]
+            document.update_object(parent, f'<</FT /Btn /Ff 65536 /T (Navigation) /Kids [{widget} 0 R]>>')
+            document.update_object(widget, f'<</Type /Annot /Subtype /Widget /Rect [300 440 340 460] '
+                                   f'/AP <</N {appearance} 0 R>> /F 4 /Parent {parent} 0 R /P {page_xref} 0 R>>')
+            document.update_object(appearance, '<</Type /XObject /Subtype /Form /BBox [0 0 40 20]>>')
+            document.update_stream(appearance, b'q 1 0 0 rg 0 0 40 20 re f Q')
+            document.xref_set_key(page_xref, 'Annots', f'[{widget} 0 R]')
+            document.xref_set_key(document.pdf_catalog(), 'AcroForm', f'<</Fields [{parent} 0 R]>>')
+            original = document.tobytes(no_new_id=True)
+            document.xref_set_key(document.pdf_catalog(), 'AcroForm', 'null')
+            document.xref_set_key(parent, 'FT', 'null')
+            document.xref_set_key(parent, 'Ff', 'null')
+            if changed == 'appearance':
+                document.update_stream(appearance, b'q 0 0 1 rg 0 0 40 20 re f Q')
+            if changed == 'page':
+                document[0].draw_rect(fitz.Rect(90, 120, 160, 180), fill=(.9, .2, .4))
+            embedded = document.tobytes(no_new_id=True)
+        fixture.original.write_bytes(original)
+        fixture.original_sha = digest(original)
+        (fixture.raw / 'source.pdf').write_bytes(embedded)
+        return fixture, embedded
+
+    def test_lost_pushbutton_fields_restore_full_page_verification_and_handoff_replay(self):
+        from mineru_pdf_buttons import POLICY as BUTTON_POLICY
+        import shutil
+
+        fixture, embedded = self.fixture_with_lost_pushbutton()
+        fixture.create()
+        fixture.status()
+        proof = fixture.proof()['embedded_pdf_render_restoration']
+        self.assertEqual(proof['policy'], BUTTON_POLICY)
+        self.assertEqual(proof['verified_page_indices'], [0])
+        self.assertEqual(len(proof['restored_widgets']), 1)
+        self.assertEqual((fixture.raw / 'source.pdf').read_bytes(), embedded)
+        shutil.rmtree(fixture.raw)
+        self.assertEqual(len(fixture.validate()), 1)
+
+    def test_lost_pushbutton_fields_do_not_admit_changed_appearance_or_page_content(self):
+        for changed in ('appearance', 'page'):
+            with self.subTest(changed=changed):
+                fixture, _ = self.fixture_with_lost_pushbutton(changed=changed)
+                with self.assertRaisesRegex(figures.FigureSourceError, 'figure_source_pixels_mismatch'):
+                    fixture.create()
+                self.assertFalse((fixture.report / figures.SIDECAR).exists())
+
     def test_banking_distribution_contacts_and_coverage_appendices_are_furniture(self):
         examples = [
             ('<table><tr><td>Rating Distribution</td><td>Investment Banking Relationships</td></tr>'
