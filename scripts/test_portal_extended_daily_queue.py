@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import portal_extended_daily_queue as source_queue
 from portal_extended_daily_queue import (WORKFLOW, admit, batch_admission, followup_needed,
     inventory, prepare_queued, queue_key, read_admission, read_queue, staging_probe)
 from portal_extended_incremental import content_key, write_state
@@ -96,6 +98,35 @@ class SourceQueueTests(unittest.TestCase):
         self.assertEqual(result['per_locale_counts']['fr']['selected'], 1)
         self.assertEqual(len(read_queue(self.store)), 1)
 
+    def test_full_recent_queue_preserves_unfinished_days_across_an_interrupted_write(self):
+        def admit_offset(offset):
+            day = (date.fromisoformat(DAY) + timedelta(days=offset)).isoformat()
+            doc = daily_doc(ORIGIN + f"/blog/{day.replace('-', '')}-note.html", day=day)
+            return admit(self.store, [doc], day, {**PRODUCER, 'run_id': str(321 + offset)})
+
+        for offset in range(source_queue.MAX_DAYS):
+            admit_offset(offset)
+        previous = read_queue(self.store)
+        pointer = queue_key(self.store)
+        write_verified = source_queue.write_verified
+
+        def interrupt_recent_write(store, key, value, *, kind):
+            if key == pointer:
+                raise R2StoreError('simulated interrupted recent queue write')
+            write_verified(store, key, value, kind=kind)
+
+        with patch.object(source_queue, 'write_verified', side_effect=interrupt_recent_write):
+            with self.assertRaisesRegex(R2StoreError, 'simulated interrupted'):
+                admit_offset(source_queue.MAX_DAYS)
+        self.assertEqual(read_queue(self.store), previous)
+        result = admit_offset(source_queue.MAX_DAYS)
+        self.assertEqual(read_queue(self.store)[:-1], previous)
+        self.assertEqual(result['queued_days'], source_queue.MAX_DAYS + 1)
+        recent = json.loads(self.store._get(pointer, maximum=source_queue.MAX_RECORD_BYTES))
+        self.assertEqual(len(recent['entries']), source_queue.MAX_DAYS)
+        self.assertNotIn(previous[0], recent['entries'])
+        self.assertEqual(prepare_queued(self.store, ('fr',))['day'], result['day'])
+
     def test_only_durable_progress_can_self_continue_partial_failures(self):
         saved = admit(self.store, self.docs, DAY, PRODUCER)
         before = {'fr': 26, 'pt': 26}
@@ -139,17 +170,6 @@ class SourceQueueTests(unittest.TestCase):
         too_many = [daily_doc(ORIGIN+f'/blog/20260925-{index:04}.html') for index in range(501)]
         with self.assertRaises(ExpansionError): admit(self.store, too_many, DAY, PRODUCER)
         self.assertFalse(self.client.objects)
-
-    def test_full_queue_never_discards_unfinished_admitted_days(self):
-        for index in range(32):
-            day = (date(2026, 10, 1) + timedelta(days=index)).isoformat()
-            doc = daily_doc(ORIGIN+'/blog/'+day.replace('-','')+'-new.html', day=day)
-            admit(self.store, [doc], day, {**PRODUCER,'run_id':str(1000+index)})
-        before = copy.deepcopy(read_queue(self.store))
-        day = '2026-11-02'
-        with self.assertRaises(ExpansionError):
-            admit(self.store, [daily_doc(ORIGIN+'/blog/20261102-new.html',day=day)],day,PRODUCER)
-        self.assertEqual(read_queue(self.store), before)
 
     def test_staging_probe_restores_real_objects_without_inference_or_ready_candidates(self):
         result = staging_probe(self.store)
