@@ -733,10 +733,6 @@
       "first_seen": "2026-08-07",
       "status": "too_old"
     },
-    "oecd:https://www.oecd.org/en/publications/government-involvement-in-sustainability-initiatives_1e7b2695-en.html": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
     "oecd:https://www.oecd.org/en/publications/global-forum-on-transparency-and-exchange-of-information-for-tax-purposes_2219469x.html": {
       "first_seen": "2026-08-07",
       "status": "no_pdf"
@@ -748,38 +744,6 @@
     "wto:https://www.wto.org/english/news_e/news26_e/acc_27jul26_470_e.htm": {
       "first_seen": "2026-08-07",
       "status": "too_old"
-    },
-    "bruegel:5968": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5963": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5949": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5942": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5924": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5920": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5919": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
-    },
-    "bruegel:5912": {
-      "first_seen": "2026-07-31",
-      "status": "downloaded"
     },
     "imf:c4ddb4ffd360f690a7645f76d59d48efe4b6aca82a97cff1c2bff32982d7": {
       "first_seen": "2026-08-07",
@@ -3815,6 +3779,14 @@
     },
     "wto:https://www.wto.org/english/news_e/news26_e/jssdr_25nov26_566_e.htm": {
       "first_seen": "2026-11-28",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/asean-investment-report-2026": {
+      "first_seen": "2026-11-29",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/vulnerability-profile-comoros": {
+      "first_seen": "2026-11-29",
       "status": "downloaded"
     }
   }
