@@ -8,6 +8,7 @@ on:
       - scripts/probe_mineru_figure_binding.py
       - scripts/test_probe_mineru_figure_binding.py
       - scripts/mineru_pdf_output_intents.py
+      - scripts/mineru_pdf_buttons.py
       - scripts/test_mineru_pdf_output_intents.py
       - scripts/mineru_figure_sources.py
       - scripts/test_mineru_figure_sources.py
