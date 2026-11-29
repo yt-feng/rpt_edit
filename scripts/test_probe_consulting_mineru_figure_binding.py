@@ -88,6 +88,12 @@ class AuthTests(unittest.TestCase):
             'head_sha': 'a' * 40, 'event': 'schedule',
             'repository': {'full_name': p.REPOSITORY}, 'head_repository': {'full_name': p.REPOSITORY}}
         self.job = {'id': 456, 'run_id': 123, 'status': 'completed', 'name': 'fetch-and-build', 'head_sha': 'a' * 40}
+        self.job['steps'] = [
+            {'name': p.FETCH_STEP, 'status': 'completed', 'conclusion': 'success',
+             'started_at': '2026-10-11T00:00:01Z', 'completed_at': '2026-10-11T00:00:02Z'},
+            {'name': p.EXTRACTION_STEP, 'status': 'completed', 'conclusion': 'failure',
+             'started_at': '2026-10-11T00:00:03Z', 'completed_at': '2026-10-11T00:00:04Z'},
+        ]
         self.summary = {'requested': 2, 'completed': 2, 'pending': 0, 'failed': 0,
             'ready_for_generation': True, 'batch_keys': ['batches/' + 'b' * 32]}
         self.log = ('2026-10-11T00:00:00.0Z HEAD is now at aaaaaaa Original checkout\n'
@@ -103,6 +109,16 @@ class AuthTests(unittest.TestCase):
         value = self.authenticate()
         self.assertEqual(value['selected'], ('BCG_a_12345678.pdf', 'https://web-assets.bcg.com/a.pdf'))
         self.assertEqual(value['log_sha256'], digest(self.log))
+
+    def test_fetch_and_extraction_evidence_cannot_come_from_self_test_logs(self):
+        fixture_log = (
+            b'2026-10-11T00:00:00.5Z   saved BCG_test_12345678.pdf (0 KB) <- https://example.invalid/test.pdf\n'
+            b'2026-10-11T00:00:00.6Z MinerU durable task summary: {"requested": 1}\n'
+        )
+        value = self.authenticate(log=fixture_log + self.log)
+        self.assertEqual(value['selected'], ('BCG_a_12345678.pdf', 'https://web-assets.bcg.com/a.pdf'))
+        with self.assertRaisesRegex(p.ProbeError, 'original_step_inventory'):
+            self.authenticate(job=dict(self.job, steps=[]))
 
     def test_foreign_changed_incomplete_producers_rejected(self):
         for key, value in (('head_branch', 'feature'), ('status', 'in_progress'),

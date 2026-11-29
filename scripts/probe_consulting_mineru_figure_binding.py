@@ -27,6 +27,10 @@ PRODUCER = '.github/workflows/consulting-latest-pdf-to-wechat.yml'
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'example/report-repository')
 MAX_LOG_BYTES = 4 * 1024 * 1024
 PRODUCTION_MAX_IMAGES = 8  # Normal Consulting source-only wrapper default.
+FETCH_STEP = 'Fetch latest consulting PDFs'
+EXTRACTION_STEP = 'Extract MinerU source and original images without paid copy'
+UTC_SECOND = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d'
+LOG_LINE = re.compile(rf'({UTC_SECOND})(?:\.\d+)?Z (.*)')
 
 
 def gh_json(endpoint, operation):
@@ -82,6 +86,17 @@ def gh_bytes(endpoint, operation):
     return result.stdout
 
 
+def step_lines(job, rows, name, *, conclusions):
+    steps = [step for step in job.get('steps', []) if step.get('name') == name]
+    require(len(steps) == 1, 'original_step_inventory')
+    step = steps[0]
+    start, end = (str(step.get(key, '')) for key in ('started_at', 'completed_at'))
+    require(step.get('status') == 'completed' and step.get('conclusion') in conclusions
+        and re.fullmatch(UTC_SECOND + 'Z', start) and re.fullmatch(UTC_SECOND + 'Z', end)
+        and start <= end, 'original_step_incomplete')
+    return [line for timestamp, line in rows if start[:-1] <= timestamp <= end[:-1]]
+
+
 def authenticate(run, job, raw_log, run_id, job_id, expected_articles, ordinal):
     require(re.fullmatch(r'[1-9][0-9]{0,19}', run_id) is not None
         and re.fullmatch(r'[1-9][0-9]{0,19}', job_id) is not None, 'producer_id_invalid')
@@ -98,12 +113,11 @@ def authenticate(run, job, raw_log, run_id, job_id, expected_articles, ordinal):
         and job.get('head_sha') == run['head_sha'], 'producer_job_identity')
     require(0 < len(raw_log) <= MAX_LOG_BYTES, 'producer_log_size')
     plain = re.sub(r'\x1b\[[0-9;]*m', '', raw_log.decode('utf-8', 'strict'))
-    lines = [re.sub(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ', '', line)
-             for line in plain.splitlines()]
-    resets = [match.group(1) for line in lines if (match := re.fullmatch(r'HEAD is now at ([a-f0-9]{7,40}) .*', line))]
+    rows = [match.groups() for line in plain.splitlines() if (match := LOG_LINE.fullmatch(line))]
+    resets = [match.group(1) for _, line in rows if (match := re.fullmatch(r'HEAD is now at ([a-f0-9]{7,40}) .*', line))]
     require(len(resets) == 1 and run['head_sha'].startswith(resets[0]), 'producer_checkout_changed')
     saved = []
-    for line in lines:
+    for line in step_lines(job, rows, FETCH_STEP, conclusions={'success'}):
         match = re.fullmatch(r'  saved (BCG_[A-Za-z0-9._-]+\.pdf) \([0-9]+ KB\) <- (https://\S+)', line)
         if not match:
             continue
@@ -115,7 +129,8 @@ def authenticate(run, job, raw_log, run_id, job_id, expected_articles, ordinal):
         saved.append((name, url))
     require(len(saved) == expected_articles and len({name for name, _ in saved}) == expected_articles,
         'original_source_inventory')
-    summaries = [json.loads(line.split(': ', 1)[1]) for line in lines
+    extraction = step_lines(job, rows, EXTRACTION_STEP, conclusions={'success', 'failure'})
+    summaries = [json.loads(line.split(': ', 1)[1]) for line in extraction
                  if line.startswith('MinerU durable task summary: ')]
     require(len(summaries) == 1, 'original_summary_ambiguous')
     summary = summaries[0]
