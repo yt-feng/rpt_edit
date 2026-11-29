@@ -91,6 +91,10 @@ def queue_key(store):
     return store.key('incremental', 'admitted-source-days', 'queue.json')
 
 
+def backlog_key(store):
+    return store.key('incremental', 'admitted-source-days', 'backlog.json')
+
+
 def checked_entry(value):
     if not isinstance(value, dict) or set(value) != {'day', 'admission'} or publication_day(value['day']) != value['day']:
         raise R2IntegrityError('Invalid source-day queue entry')
@@ -98,18 +102,33 @@ def checked_entry(value):
     return value
 
 
-def read_queue(store):
+def _read_entries(store, key, *, limit=None):
     try:
-        value = json.loads(store._get(queue_key(store), maximum=MAX_RECORD_BYTES))
+        value = json.loads(store._get(key, maximum=MAX_RECORD_BYTES))
     except R2NotFound:
         return []
     if (not isinstance(value, dict) or set(value) != {'schema_version', 'policy', 'entries'}
         or value['schema_version'] != 1 or value['policy'] != POLICY
-        or not isinstance(value['entries'], list) or len(value['entries']) > MAX_DAYS):
+        or not isinstance(value['entries'], list)
+        or (limit is not None and len(value['entries']) > limit)):
         raise R2IntegrityError('Invalid source-day queue identity')
     entries = [checked_entry(entry) for entry in value['entries']]
     if len({entry['day'] for entry in entries}) != len(entries):
         raise R2IntegrityError('Duplicate admitted source day')
+    return entries
+
+
+def _read_queues(store):
+    # Read the recent queue first because the writer preserves backlog entries
+    # before advancing it. Recent entries supersede any older copy of their day.
+    recent = _read_entries(store, queue_key(store), limit=MAX_DAYS)
+    backlog = _read_entries(store, backlog_key(store))
+    entries = {entry['day']: entry for entry in (*backlog, *recent)}
+    return sorted(entries.values(), key=lambda entry: entry['day']), backlog
+
+
+def read_queue(store):
+    entries, _ = _read_queues(store)
     return entries
 
 
@@ -240,7 +259,7 @@ def admit(store, docs, day, producer, *, refresh=None):
     corpus = make_corpus(sorted(docs, key=lambda doc: doc['url']))
     if daily_corpus_day(corpus) != day:
         raise ExpansionError('Admission accepts only new pages from its own source day')
-    entries = read_queue(store)
+    entries, previous_backlog = _read_queues(store)
     if refresh is not None and entries and day < max(entry['day'] for entry in entries):
         raise ExpansionError('Newest source day moved backwards; no historical batch was admitted')
     retained = []
@@ -250,8 +269,6 @@ def admit(store, docs, day, producer, *, refresh=None):
         _, previous = inventory(store, entry)
         if any(pending_docs(store, previous['documents'], locale, entry['day']) for locale in ADDITIONAL):
             retained.append(entry)
-    if len(retained) >= MAX_DAYS:
-        raise ExpansionError('Unfinished admitted days exceed queue bound; nothing was discarded')
     store.put_source(corpus)
     receipt = {'schema_version': 1, 'policy': POLICY, 'scope': DAILY_SCOPE, 'day': day,
                'generation': corpus['documents_sha256'], 'pages': len(docs), 'producer': producer}
@@ -261,12 +278,24 @@ def admit(store, docs, day, producer, *, refresh=None):
                        refresh=save_proof(store, refresh, corpus))
     identity = digest(stable_bytes(receipt))
     immutable_record(store, store.key('source-admissions', identity, 'receipt.json'), receipt, kind='source-admission')
-    # Last pointer only after the complete immutable corpus and admission verify.
-    retained.append({'day': day, 'admission': identity})
+    pending = {entry['day']: entry for entry in retained}
+    backlog = {entry['day']: pending.get(entry['day'], entry) for entry in previous_backlog
+               if entry['day'] in pending or entry['day'] == day}
+    retained.sort(key=lambda entry: entry['day'])
+    split = max(0, len(retained) - (MAX_DAYS - 1))
+    backlog.update((entry['day'], entry) for entry in retained[:split])
+    recent = sorted([*retained[split:], {'day': day, 'admission': identity}],
+                    key=lambda entry: entry['day'])
+    next_backlog = sorted(backlog.values(), key=lambda entry: entry['day'])
+    if next_backlog != previous_backlog:
+        write_verified(store, backlog_key(store), {'schema_version': 1, 'policy': POLICY,
+                       'entries': next_backlog}, kind='source-day-backlog')
+    # Existing readers retain their bounded queue. A failed recent-queue write
+    # leaves every unfinished prior day in at least one of the two records.
     write_verified(store, queue_key(store), {'schema_version': 1, 'policy': POLICY,
-                   'entries': sorted(retained, key=lambda entry: entry['day'])}, kind='source-day-queue')
+                   'entries': recent}, kind='source-day-queue')
     return {'admitted': True, 'day': day, 'pages': len(docs), 'admission': identity,
-            'generation': corpus['documents_sha256'], 'queued_days': len(retained), 'paid_provider_requests': 0}
+            'generation': corpus['documents_sha256'], 'queued_days': len(retained) + 1, 'paid_provider_requests': 0}
 
 
 def batch_admission(store, generation):
