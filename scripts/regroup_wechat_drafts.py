@@ -11,6 +11,7 @@ import hashlib
 import html
 import io
 import json
+import os
 import re
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from delete_wechat_drafts import delete_draft
 from private_workflow_handoff import build_r2_client, r2_bucket
 from push_portal_translated_to_wechat_drafts import (
     WeChatError, add_draft, draft_news_items, get_draft, get_stable_access_token,
+    materialize_private_article_payload, visible_wechat_content_text, wechat_content_images,
+    wechat_image_url_identity,
 )
 from repair_wechat_draft_images import (
     MANAGED_IMG_RE, WECHAT_DRAFT_WRITABLE_FIELDS, read_complete_draft_catalog,
@@ -27,7 +30,7 @@ from repair_wechat_draft_images import (
 from verify_existing_wechat_drafts import load_drafts
 from wechat_account_routing import parse_source_date
 from wechat_accounts import ACCOUNT_NAMES, account_credentials, draft_account, draft_tokens
-from wechat_draft_grouping import balanced_draft_groups
+from wechat_draft_grouping import balanced_draft_groups, DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT
 
 FIELDS = (*WECHAT_DRAFT_WRITABLE_FIELDS, "article_type", "show_cover_pic", "pic_crop_235_1", "pic_crop_1_1")
 MAX_STATE_BYTES = 16 * 1024 * 1024
@@ -165,25 +168,93 @@ def source_drafts(root, publication_date):
     return load_drafts(root)
 
 
-def snapshot(drafts, tokens, session, timeout):
+class CohortMismatch(ValueError):
+    def __init__(self, account, reason, evidence):
+        super().__init__(reason)
+        self.account = account
+        self.evidence = evidence
+
+
+def article_identity(article):
+    content = article.get("content", "")
+    return {
+        "prose": visible_wechat_content_text(content),
+        "cover": article.get("thumb_media_id", ""),
+        "images": [wechat_image_url_identity(url) or url for url, _ in wechat_content_images(content)],
+        "source": html.unescape(str(article.get("content_source_url") or "")).strip(),
+    }
+
+
+def matched_current_drafts(account, receipts, catalog, session, token, timeout):
+    expected = {}
+    titles = {}
+    for draft in receipts:
+        articles = materialize_private_article_payload(draft["articles"], os.environ.get("PORTAL_SITE_URL", ""))
+        for article in articles:
+            identity = article_identity(article)
+            require(identity["prose"] and identity["cover"] and all(identity["images"]), "incomplete_source_identity")
+            key = fingerprint(identity)
+            require(key not in expected, "duplicate_archived_article_identity")
+            expected[key] = identity
+            titles.setdefault(article["title"], []).append(identity)
+    found = Counter()
+    originals = []
+    differences = Counter()
+    mixed = False
+    for row in catalog:
+        keys = []
+        for article in draft_news_items(row):
+            identity = article_identity(article)
+            key = fingerprint(identity)
+            keys.append(key)
+            if key not in expected:
+                for candidate in titles.get(article.get("title"), []):
+                    fields = ",".join(field for field in identity if candidate[field] != identity[field])
+                    differences[fields] += 1
+        matches = [key for key in keys if key in expected]
+        found.update(matches)
+        if not matches:
+            continue
+        if len(keys) != len(matches):
+            mixed = True
+            continue
+        articles = writable_articles(get_draft(session, token, row["media_id"], timeout))
+        require([fingerprint(article_identity(article)) for article in articles] == keys,
+                "current_draft_changed_during_snapshot")
+        originals.append({"media_id": row["media_id"], "articles": articles, "status": "present"})
+    if mixed or set(found) != set(expected) or any(count != 1 for count in found.values()):
+        raise CohortMismatch(account, "current_articles_not_uniquely_bound", {
+            "expected": len(expected), "matched": len(found), "duplicate": sum(count > 1 for count in found.values()),
+            "mixed_group": mixed, "same_title_different_fields": dict(differences),
+        })
+    return originals
+
+
+def snapshot(drafts, tokens, session, timeout, *, match_current=False):
     accounts = {}
     for account in dict.fromkeys(draft_account(row) for row in drafts):
         token = tokens[account]
         catalog = read_complete_draft_catalog(session, token, timeout)
         live_ids = {row["media_id"] for row in catalog}
-        originals, missing = [], []
-        for draft in drafts:
-            if draft_account(draft) != account:
-                continue
-            if draft["media_id"] not in live_ids:
-                missing.append({"media_id": draft["media_id"], "article_count": len(draft["articles"])})
-                continue
-            articles = writable_articles(get_draft(session, token, draft["media_id"], timeout))
-            originals.append({"media_id": draft["media_id"], "articles": articles, "status": "present"})
+        originals = []
+        receipts = [row for row in drafts if draft_account(row) == account]
+        missing = [{"media_id": row["media_id"], "article_count": len(row["articles"])}
+                   for row in receipts if row["media_id"] not in live_ids]
+        if match_current:
+            originals = matched_current_drafts(account, receipts, catalog, session, token, timeout)
+        else:
+            for draft in receipts:
+                if draft["media_id"] in live_ids:
+                    articles = writable_articles(get_draft(session, token, draft["media_id"], timeout))
+                    originals.append({"media_id": draft["media_id"], "articles": articles, "status": "present"})
         all_articles = [article for original in originals for article in original["articles"]]
         require(len({fingerprint(article) for article in all_articles}) == len(all_articles), "duplicate_source_articles")
         groups = []
-        for articles in balanced_draft_groups(all_articles):
+        sizes = [len(row["articles"]) for row in originals]
+        compliant = (len(sizes) >= min(len(all_articles), MIN_DRAFTS_PER_ACCOUNT)
+                     and all(size <= DEFAULT_ARTICLES_PER_DRAFT for size in sizes))
+        layout = [row["articles"] for row in originals] if match_current and compliant else balanced_draft_groups(all_articles)
+        for articles in layout:
             existing = [row["media_id"] for row in originals if group_matches(row["articles"], articles)]
             require(len(existing) <= 1, "ambiguous_original_group")
             groups.append({"articles": articles, "status": "accepted" if existing else "not_started",
@@ -253,12 +324,12 @@ def apply_account(state, account, token, session, timeout, checkpoint):
         original["status"] = "deleted"
         checkpoint.save(state)
 
-    current = {row["media_id"]: writable_articles(row)
+    current = {row["media_id"]: row
                for row in read_complete_draft_catalog(session, token, timeout)}
     expected_articles = Counter(fingerprint(article) for row in target["originals"] for article in row["articles"])
     actual_articles = []
     for group in target["groups"]:
-        require(group["media_id"] in current and group_matches(current[group["media_id"]], group["articles"]),
+        require(group["media_id"] in current and group_matches(writable_articles(current[group["media_id"]]), group["articles"]),
                 "final_replacement_readback_failed")
         actual_articles.extend(group["articles"])
     require(Counter(map(fingerprint, actual_articles)) == expected_articles, "final_article_count_mismatch")
@@ -284,6 +355,7 @@ def public_report(state, apply):
             "account": ACCOUNT_NAMES[account], "status": row["status"],
             "remaining_articles": sum(len(group["articles"]) for group in row["groups"]),
             "original_drafts": len(row["originals"]),
+            "original_group_sizes": [len(original["articles"]) for original in row["originals"]],
             "unavailable_original_drafts": len(row["unavailable"]),
             "group_sizes": [len(group["articles"]) for group in row["groups"]],
             "deleted_original_drafts": sum(original["status"] == "deleted" for original in row["originals"]),
@@ -298,6 +370,7 @@ def main(argv=None):
     parser.add_argument("--source-run-id", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--match-current", action="store_true", help="Match the entire receipt across current draft IDs")
     parser.add_argument("--timeout", type=int, default=60)
     args = parser.parse_args(argv)
     report = {"complete": False, "applied": args.apply}
@@ -306,9 +379,10 @@ def main(argv=None):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             drafts = source_drafts(args.artifact_root, args.publication_date)
             source_identity = fingerprint(drafts)
-            key = f"_workflow-state/wechat/regroup/v1/{args.publication_date}/{args.source_run_id}.json"
+            scope = "current-articles-v1" if args.match_current else "v1"
+            key = f"_workflow-state/wechat/regroup/{scope}/{args.publication_date}/{args.source_run_id}.json"
             checkpoint = PrivateCheckpoint(build_r2_client(), r2_bucket(), key)
-            state = checkpoint.load()
+            state = None if args.match_current and not args.apply else checkpoint.load()
             if state is not None:
                 require(state.get("version") == 1 and state.get("source_identity") == source_identity
                         and state.get("publication_date") == args.publication_date.isoformat(), "regroup_source_changed")
@@ -317,7 +391,7 @@ def main(argv=None):
                 if state is None:
                     state = {"version": 1, "publication_date": args.publication_date.isoformat(),
                              "source_identity": source_identity,
-                             "accounts": snapshot(drafts, tokens, session, args.timeout)}
+                             "accounts": snapshot(drafts, tokens, session, args.timeout, match_current=args.match_current)}
                     if args.apply:
                         checkpoint.save(state)
                 for account, target in state["accounts"].items():
@@ -330,6 +404,8 @@ def main(argv=None):
         if state is not None:
             report = public_report(state, args.apply)
         report.update(error_type=type(error).__name__)
+        if isinstance(error, CohortMismatch):
+            report.update(error_code=str(error), account=ACCOUNT_NAMES[error.account], identity_checks=error.evidence)
         if isinstance(error, ContentMismatch):
             report.update(error_code=str(error), field_differences=error.differences)
         if type(error) is ValueError:

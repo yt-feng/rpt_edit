@@ -110,7 +110,14 @@ The readback workflow can regroup a selected publication day's remaining
 receipt-bound drafts. It snapshots current draft content and editor changes
 in private R2, verifies replacement content before deleting superseded groups,
 and resumes accepted writes from its private checkpoint. Drafts absent from
-the live draft inventory are excluded from the regrouping.
+the live draft inventory are excluded from the default regrouping. When a
+day's articles have been merged into new draft IDs, `regroup_match_current`
+searches each account's complete draft inventory for the receipt's prose,
+cover, ordered body images and source link. Every article must occur once
+and each matched draft must contain only articles from the receipt. Preview
+reports current and proposed group sizes. Apply keeps compliant groups,
+backs up the current articles under a dedicated private checkpoint, and
+reads each replacement back before removing a superseded draft.
 
 
 ## Public Blog title contract

@@ -134,6 +134,64 @@ class RegroupTests(unittest.TestCase):
         for account in state["accounts"]:
             regroup.apply_account(state, account, account, None, 1, self.checkpoint)
 
+    def test_current_merged_groups_are_split_and_existing_groups_are_retained(self):
+        receipts = []
+        live = {}
+        for account, sizes in {"kc": [7], "tt": [4, 2], "pankou": [5]}.items():
+            rows = [article(f"{account}-{i}") for i in range(sum(sizes))]
+            for index, group in enumerate(draft_group_sizes(len(rows))):
+                start = sum(draft_group_sizes(len(rows))[:index])
+                receipts.append({"account": account, "media_id": f"receipt-{index}", "articles": rows[start:start+group]})
+            start = 0
+            for index, group in enumerate(sizes):
+                media = f"current-{index}"
+                live[account, media] = [{**row, "author": "Updated editor"} for row in rows[start:start+group]]
+                start += group
+        self.api.drafts.update(copy.deepcopy(live))
+        self.api.drafts["kc", "unrelated"] = [article("yesterday")]
+        tokens = {acct: acct for acct in ("kc", "tt", "pankou")}
+        state = {"accounts": regroup.snapshot(receipts, tokens, None, 1, match_current=True)}
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+        self.assertEqual([[3, 2, 2], [2, 2, 2], [2, 2, 1]],
+                         [[len(group["articles"]) for group in target["groups"]] for target in state["accounts"].values()])
+        self.checkpoint.save(state)
+        self.apply(state)
+        operations = list(self.api.adds), list(self.api.deletes)
+        self.apply(copy.deepcopy(self.checkpoint.saved))
+        self.assertEqual(operations, (self.api.adds, self.api.deletes))
+        self.assertIn(("tt", "current-1"), self.api.drafts)
+        self.assertEqual(self.api.drafts["kc", "unrelated"], [article("yesterday")])
+        for account, target in state["accounts"].items():
+            before = [row for (owner, _), articles in live.items() if owner == account for row in articles]
+            after = [row for group in target["groups"] for row in self.api.drafts[account, group["media_id"]]]
+            self.assertEqual(before, after)
+
+    def test_current_matching_rejects_missing_changed_mixed_and_duplicate_members(self):
+        image = '<img src="https://mmbiz.qpic.cn/asset-A/0">'
+        original = {**article(1), "content": article(1)["content"] + image}
+        receipts = [{"account": "kc", "media_id": "old", "articles": [original]}]
+        for candidate in ([], [original, original], [original, article(9)],
+                          [{**original, "content": "<p>Edited body</p>" + image}],
+                          [{**original, "thumb_media_id": "edited-cover"}],
+                          [{**original, "content": original["content"].replace("asset-A", "asset-B")}]):
+            with self.subTest(candidate=candidate):
+                self.api.drafts = {("kc", "new"): candidate} if candidate else {}
+                with self.assertRaises(regroup.CohortMismatch):
+                    regroup.snapshot(receipts, {"kc": "kc"}, None, 1, match_current=True)
+                self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
+    def test_current_compliant_layout_keeps_existing_ids_and_private_link(self):
+        rows = [article(i) for i in range(5)]
+        rows[0]["content_source_url"] = "https://portal.example.invalid/source"
+        receipts = [{"account": "kc", "media_id": "old", "articles": rows}]
+        with patch.dict(os.environ, {"PORTAL_SITE_URL": "https://private.example.org"}):
+            rendered = regroup.materialize_private_article_payload(rows, os.environ["PORTAL_SITE_URL"])
+            self.api.drafts = {("kc", f"new-{i}"): group for i, group in enumerate([rendered[:1], rendered[1:3], rendered[3:]])}
+            state = {"accounts": regroup.snapshot(receipts, {"kc": "kc"}, None, 1, match_current=True)}
+            self.checkpoint.save(state)
+            self.apply(state)
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
     def test_remaining_three_accounts_are_balanced_and_manual_edits_survive(self):
         state = self.fixture({"kc": 10, "tt": 9, "pankou": 9})
         original = [copy.deepcopy(row) for rows in self.api.drafts.values() for row in rows]
