@@ -96,7 +96,7 @@ class RecentPublicationTests(unittest.TestCase):
                 state = root / "seen.json"
                 archive = root / "archive.jsonl"
                 if prior:
-                    archive.write_text(json.dumps({"institution": "adb", "source_page_url": adb_url}) + "\n")
+                    archive.write_text(json.dumps({"institution": "adb", "source_page_url": adb_url, "published": date}) + "\n")
                 args = ["fetcher", "--institutions", "oecd,adb", "--output-dir", str(root / "pdfs"),
                         "--seen-state-path", str(state), "--archive-path", str(archive)]
                 # An old ADB archive predates the alias. When the OECD file is
@@ -111,7 +111,7 @@ class RecentPublicationTests(unittest.TestCase):
                 self.assertEqual(seen["oecd:" + page]["status"], "duplicate_pdf" if prior else "downloaded")
                 if not prior:
                     self.assertEqual(seen["adb:1193366"]["status"], "duplicate_pdf")
-                    self.assertIn("copublished:" + adb_url, seen)
+                    self.assertIn(f"copublished:{date}:{adb_url}", seen)
 
     def test_recorded_links_are_unique_official_and_exclude_joint_editions(self):
         rows = json.loads(fetcher.OECD_LINKS_PATH.read_text())

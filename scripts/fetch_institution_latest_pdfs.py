@@ -2222,13 +2222,15 @@ def _main(imf_browser=None) -> int:
     skipped: list[dict[str, Any]] = []
     source_checks: list[dict[str, Any]] = []
     used_pdf_urls: set[str] = set()
-    archived_adb_pages = set()
+    accepted_adb_editions = set()
     if "oecd" in enabled and archive_path.is_file():
         for line in archive_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 row = json.loads(line)
                 if row.get("institution") == "adb":
-                    archived_adb_pages.add(row.get("source_page_url"))
+                    published = parse_date(row.get("published", ""))
+                    if published:
+                        accepted_adb_editions.add((row.get("source_page_url"), published.date().isoformat()))
 
     proxy_url: str | None = None
     browser_enabled = bool(imf_browser is not None and imf_browser.enabled)
@@ -2336,8 +2338,11 @@ def _main(imf_browser=None) -> int:
             # Both publishers can advertise the same jointly published work
             # with different PDF URLs. Reuse the first accepted original.
             adb_page = item["source_url"] if key == "adb" else item.get("adb_copublisher_url")
-            if adb_page and not force_reprocess and ((key == "oecd" and adb_page in archived_adb_pages)
-                    or "copublished:" + adb_page in seen_items):
+            published = parse_date(item["date"])
+            adb_edition = (adb_page, published.date().isoformat()) if adb_page and published else None
+            alias = f"copublished:{adb_edition[1]}:{adb_page}" if adb_edition else ""
+            if adb_edition and not force_reprocess and ((key == "oecd" and adb_edition in accepted_adb_editions)
+                    or alias in seen_items):
                 seen_items[dedup_key] = {"first_seen": today, "status": "duplicate_pdf"}
                 skipped.append({"institution": key, "source_url": item["source_url"], "reason": "copublished_pdf"})
                 continue
@@ -2351,7 +2356,6 @@ def _main(imf_browser=None) -> int:
                                 "source_url": item["source_url"]})
                 continue
 
-            published = parse_date(item["date"])
             # Search indexes advertise reports before their PDF is released.
             # These are neither download failures nor completed seen items:
             # reconsider them on the next run, including a changed launch title.
@@ -2609,10 +2613,10 @@ def _main(imf_browser=None) -> int:
             used_pdf_urls.add(used_url)
 
             seen_items[dedup_key] = {"first_seen": today, "status": "downloaded"}
-            if adb_page:
-                archived_adb_pages.add(adb_page)
+            if adb_edition:
+                accepted_adb_editions.add(adb_edition)
                 if item.get("adb_copublisher_url"):
-                    seen_items["copublished:" + adb_page] = {"first_seen": today, "status": "downloaded"}
+                    seen_items[alias] = {"first_seen": today, "status": "downloaded"}
             record = {
                 "archived_at": datetime.now(timezone.utc).isoformat(),
                 "date": args.date,
