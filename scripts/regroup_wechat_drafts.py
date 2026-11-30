@@ -21,8 +21,8 @@ from delete_wechat_drafts import delete_draft
 from private_workflow_handoff import build_r2_client, r2_bucket
 from push_portal_translated_to_wechat_drafts import (
     WeChatError, add_draft, draft_news_items, get_draft, get_stable_access_token,
-    materialize_private_article_payload, visible_wechat_content_text, wechat_content_images,
-    wechat_image_url_identity,
+    COVER_CROP_FIELDS, expected_cover_crops, materialize_private_article_payload,
+    visible_wechat_content_text, wechat_content_images, wechat_image_url_identity,
 )
 from repair_wechat_draft_images import (
     MANAGED_IMG_RE, WECHAT_DRAFT_WRITABLE_FIELDS, read_complete_draft_catalog,
@@ -86,7 +86,17 @@ def writable_articles(data):
         require(article.get("article_type", "news") == "news", "unsupported_article_type")
         require(all(isinstance(article.get(key), str) and article[key].strip()
                     for key in ("title", "content", "thumb_media_id")), "incomplete_live_article")
-        result.append({key: article[key] for key in FIELDS if key in article})
+        writable = {key: article[key] for key in FIELDS if key in article}
+        # GET exposes editable crop rectangles in cover_info, while ADD takes
+        # separate coordinate strings. Preserve the live crop of each article.
+        info = article.get("cover_info") or {}
+        for field, ratio in COVER_CROP_FIELDS:
+            rectangles = [row for row in info.get("crop_percent_list", []) if row.get("ratio") == ratio]
+            require(len(rectangles) <= 1, "ambiguous_live_cover_crop")
+            if rectangles:
+                writable[field] = "_".join(str(rectangles[0].get(key)) for key in ("x1", "y1", "x2", "y2"))
+        expected_cover_crops(writable)
+        result.append(writable)
     return result
 
 

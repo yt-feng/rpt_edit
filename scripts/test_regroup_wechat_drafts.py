@@ -64,6 +64,13 @@ class FakeWeChat:
 
 
 class GroupingTests(unittest.TestCase):
+    def test_current_cover_crops_roundtrip_between_wechat_get_and_add(self):
+        crop = {"ratio": "2.35_1", "x1": 0, "y1": 0.25, "x2": 1, "y2": 0.75}
+        row = {**article(1), "cover_info": {"crop_percent_list": [crop]}}
+        writable = regroup.writable_articles({"news_item": [row]})[0]
+        self.assertEqual(writable["pic_crop_235_1"], "0_0.25_1_0.75")
+        self.assertEqual(writable["thumb_media_id"], row["thumb_media_id"])
+
     def test_wechat_image_tag_serialization_preserves_body_layout_and_exact_images(self):
         expected = article(1)
         expected["content"] = '<p>Editor text</p><img style="width:100%" src="https://mmbiz.qpic.cn/image/0?wx_fmt=jpeg">'
