@@ -200,18 +200,13 @@ INSTITUTIONS: dict[str, dict[str, Any]] = {
         "name_en": "OECD",
         "name_cn": "经合组织",
         "token": "OECD",
-        # oecd.org is behind Akamai and 403s both plain requests and the Chrome
-        # curl_cffi fingerprint, but accepts the Firefox one. The publications
-        # landing page is server-rendered with the newest reports; each report
-        # page links its PDF under /content/dam/.
-        "kind": "html_listing",
+        # Crossref distributes the publisher's DOI, publication date and
+        # canonical English landing URL. Keep the featured list as a fallback.
+        "kind": "oecd_crossref",
         "pdf": "scrape",
-        "impersonate": True,
-        "impersonate_profile": "firefox135",
-        # GitHub runner IPs get 403s from Akamai intermittently; route through
-        # the VPS proxy when PROXY_SUBSCRIPTION_URL is configured.
-        "use_proxy": True,
-        "recency_filter": False,
+        "plain_session": True,
+        "required_for_clean_zero": True,
+        "require_pdf": True,
         "listing_urls": [
             "https://www.oecd.org/en/publications.html",
         ],
@@ -223,13 +218,13 @@ INSTITUTIONS: dict[str, dict[str, Any]] = {
         "name_en": "ADB",
         "name_cn": "亚洲开发银行",
         "token": "ADB",
-        # The feed also carries ADBI (ADB Institute) papers. adb.org's WAF blocks
-        # Chrome-family TLS fingerprints (and GitHub runner IPs on plain requests)
-        # but accepts Firefox/Safari fingerprints.
+        # The publisher serves RSS, report pages and original files to ordinary
+        # HTTP clients. A simulated browser request currently receives 403.
         "kind": "rss",
         "pdf": "scrape",
-        "impersonate": True,
-        "impersonate_profile": "firefox135",
+        "plain_session": True,
+        "required_for_clean_zero": True,
+        "require_pdf": True,
         "feeds": [
             "https://www.adb.org/rss/publications",
         ],
@@ -1015,6 +1010,88 @@ def bis_publication_guid(link: str) -> str:
     return link
 
 
+# Publisher download links confirmed on the corresponding OECD publication
+# pages. Match them only to a live DOI record and its actual publication date.
+# This also allows the pending November titles through while the HTML is down.
+OECD_CONFIRMED_PDFS = {
+    "01f642f9-en": "2026/11/minority-shareholding-and-co-ordinated-effects_07ffd5dd/01f642f9-en.pdf",
+    "3d9e3a4f-en": "2026/11/financing-potential-cures_ceedf674/3d9e3a4f-en.pdf",
+    "41257da5-en": "2026/11/strengthening-moldova-s-student-assessment-system_0f29d96c/41257da5-en.pdf",
+    "e4457919-en": "2026/11/positioning-workforce-health-and-well-being-at-the-core-of-corporate-non-financial-reporting_36e20fa6/e4457919-en.pdf",
+}
+
+
+def oecd_report_pdf(url: str, publication_id: str) -> bool:
+    parsed = urlsplit(url)
+    return (parsed.scheme == "https" and parsed.netloc == "www.oecd.org"
+            and parsed.path.startswith("/content/dam/oecd/en/publications/")
+            and parsed.path.rsplit("/", 1)[-1] == publication_id + ".pdf")
+
+
+def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: int, today: str) -> list[dict[str, Any]]:
+    params = {"filter": f"prefix:10.1787,until-pub-date:{today},type:report,type:book,type:monograph",
+              "rows": 100, "sort": "published", "order": "desc",
+              "select": "DOI,resource,title,published,link"}
+    try:
+        response = http_get(session, "https://api.crossref.org/works", timeout, params=params)
+        response.raise_for_status()
+        rows = response.json()["message"]["items"]
+        if not isinstance(rows, list):
+            raise ValueError("Invalid Crossref works response")
+    except (ValueError, KeyError, TypeError, requests.RequestException) as exc:
+        warn(f"OECD Crossref discovery failed: {exc}")
+        return collect_html_listing_items(cfg, session, timeout)
+    items = []
+    for row in rows:
+        doi = re.fullmatch(r"10\.1787/([a-z0-9-]+-en)", str(row.get("DOI", "")))
+        page = str(row.get("resource", {}).get("primary", {}).get("URL", ""))
+        if not doi or not re.fullmatch(r"https://www\.oecd\.org/en/publications/[a-z0-9-]+_"
+                                      + re.escape(doi[1]) + r"\.html", page):
+            continue
+        title = next(iter(row.get("title") or []), "")
+        dates = row.get("published", {}).get("date-parts", [])
+        if not title or not dates or len(dates[0]) != 3:
+            continue
+        year, month, day = dates[0]
+        published = datetime(year, month, day).date().isoformat()
+        candidates = [link["URL"] for link in row.get("link", [])
+                      if oecd_report_pdf(str(link.get("URL", "")), doi[1])]
+        if doi[1] in OECD_CONFIRMED_PDFS:
+            candidates.append("https://www.oecd.org/content/dam/oecd/en/publications/reports/"
+                              + OECD_CONFIRMED_PDFS[doi[1]])
+        item = dict(title=title, guid=page, source_url=page, date=published,
+                    pdf_candidates=list(dict.fromkeys(candidates)), scrape_url=page)
+        for partner in row["resource"].get("secondary", []):
+            url = str(partner.get("URL", ""))
+            if re.fullmatch(r"https://health\.ec\.europa\.eu/[a-z0-9/-]+_en", url):
+                item["ec_health_landing"] = url
+                break
+        items.append(item)
+    log(f"  OECD Crossref -> {len(items)} dated English publications")
+    return items or collect_html_listing_items(cfg, session, timeout)
+
+
+def ec_health_report_links(session, url, timeout):
+    """Read the English full-report file from a publisher-registered EU page."""
+    response = http_get(session, url, timeout)
+    response.raise_for_status()
+    urls = [urljoin(url, html.unescape(match[1])) for match in PDF_HREF_RE.finditer(response.text)]
+    pattern = r"https://health\.ec\.europa\.eu/document/download/[a-fA-F0-9-]+_en\?filename=[a-zA-Z0-9_-]+_rep_en\.pdf"
+    return list(dict.fromkeys(link for link in urls if re.fullmatch(pattern, link)))
+
+
+def pdf_cites_own_oecd_doi(path: Path, page: str) -> bool:
+    import pymupdf
+
+    publication_id = page.rsplit("_", 1)[-1].removesuffix(".html")
+    try:
+        with pymupdf.open(path) as doc:
+            front_matter = "\n".join(doc[i].get_text() for i in range(min(5, len(doc))))
+    except (RuntimeError, ValueError, OSError):
+        return False
+    return bool(re.search(r"10\.1787/" + re.escape(publication_id) + r"(?![a-z0-9-])", front_matter, re.I))
+
+
 def collect_worldbank_items(cfg: dict[str, Any], session: requests.Session, timeout: int, rows: int) -> list[dict[str, Any]]:
     params = dict(cfg["params"])
     params["rows"] = rows
@@ -1556,9 +1633,17 @@ def _without_bcg_external_pdf_footnotes(html_text: str, base_url: str) -> str:
     )
 
 
-def scrape_pdf_candidates(html_text: str, base_url: str) -> list[str]:
+def scrape_pdf_candidates(html_text: str, base_url: str, *, publication_url: str = "") -> list[str]:
     if urlsplit(base_url).hostname in {"bis.org", "www.bis.org"}:
         return scrape_bis_pdf_candidates(html_text, base_url)
+    if urlsplit(publication_url or base_url).hostname == "www.oecd.org":
+        # Redirects can change a DOI-based slug to a dated family slug. Always
+        # bind the actual download to the original publication ID.
+        publication = re.search(r"_([a-z0-9-]+-en)\.html$", urlsplit(publication_url or base_url).path)
+        if not publication:
+            return []
+        candidates = [urljoin(base_url, html.unescape(match[1])) for match in PDF_HREF_RE.finditer(html_text)]
+        return list(dict.fromkeys(url for url in candidates if oecd_report_pdf(url, publication[1])))
     html_text = _without_bcg_external_pdf_footnotes(html_text, base_url)
     host = urlsplit(base_url).netloc
     candidates: list[str] = []
@@ -2095,8 +2180,9 @@ def _main(imf_browser=None) -> int:
         if unknown:
             raise SystemExit(f"Unknown institution keys: {unknown}. Known: {list(INSTITUTIONS)}")
 
-    session = requests.Session()
-    session.headers.update(source_request_headers(args.user_agent))
+    source_session = requests.Session()
+    source_session.headers.update(source_request_headers(args.user_agent))
+    plain_session = requests.Session()
 
     state = load_seen_state(seen_path)
     seen_items = state["items"]
@@ -2165,11 +2251,14 @@ def _main(imf_browser=None) -> int:
             log(f"Reached --max-total {args.max_total}; skipping remaining institutions.")
             break
         cfg = INSTITUTIONS[key]
+        session = plain_session if cfg.get("plain_session") else source_session
         log(f"== {cfg['name_en']} ({cfg['name_cn']}) ==")
         discovery_error = ""
         try:
             if cfg["kind"] == "worldbank_api":
                 items = collect_worldbank_items(cfg, session, args.request_timeout, args.worldbank_rows)
+            elif cfg["kind"] == "oecd_crossref":
+                items = collect_oecd_items(cfg, session, args.request_timeout, today)
             elif cfg["kind"] == "coveo_api":
                 items = collect_coveo_items(cfg, session, args.request_timeout, args.imf_rows)
             elif cfg["kind"] == "ddg_search":
@@ -2205,6 +2294,7 @@ def _main(imf_browser=None) -> int:
         eligible_count = 0
         resolution_failure_count = 0
         resolution_failure_samples: list[str] = []
+        oecd_landing_denials = 0
         for item in items:
             if args.max_per_institution and new_count >= args.max_per_institution:
                 break
@@ -2324,6 +2414,13 @@ def _main(imf_browser=None) -> int:
                     warn(f"  IMF official browser route: {category}; trying ordinary official PDF routes")
             if recovered is None and live_download is None and official_followup is None:
                 candidates = list(feed_pdf_candidates)
+                partner_links = []
+                if not candidates and item.get("ec_health_landing"):
+                    try:
+                        partner_links = ec_health_report_links(session, item["ec_health_landing"], args.request_timeout)
+                        candidates.extend(partner_links)
+                    except requests.RequestException as exc:
+                        warn(f"  Co-publisher report page unavailable: {exc}")
                 landing_attempted = False
                 preview_attempted = False
                 if not candidates and item.get("coveo_unique_id"):
@@ -2339,14 +2436,24 @@ def _main(imf_browser=None) -> int:
                     except Exception as exc:  # noqa: BLE001 - use origin fallback
                         warn(f"  Coveo preview fetch failed, will try landing page: {item['source_url']}: {exc}")
                 if not candidates and item.get("scrape_url"):
+                    if key == "oecd" and oecd_landing_denials >= 2:
+                        # A pair of distinct publisher pages already refused this
+                        # client. Keep other candidates retryable next run.
+                        resolution_failure_count += 1
+                        skipped.append({"institution": key, "source_url": item["source_url"],
+                                        "reason": "publisher_landing_unavailable"})
+                        continue
                     landing_attempted = True
                     try:
                         page = http_get(session, item["scrape_url"], args.request_timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
                         page.raise_for_status()
-                        candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"])
+                        candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"],
+                                                                publication_url=item["scrape_url"])
                         if not item["title"]:
                             item["title"] = _extract_html_title(page.text)
                     except Exception as exc:  # noqa: BLE001 - network error: retry next run
+                        if key == "oecd" and getattr(getattr(exc, "response", None), "status_code", None) == 403:
+                            oecd_landing_denials += 1
                         warn(f"  landing fetch failed, will retry next run: {item['source_url']}: {exc}")
                         resolution_failure_count += 1
                         if len(resolution_failure_samples) < 3:
@@ -2385,6 +2492,9 @@ def _main(imf_browser=None) -> int:
                     candidates = worldbank_download_candidates(candidates)
                 dest = output_dir / filename
                 used_url, status = download_pdf(session, candidates[:3], dest, args.request_timeout, max_bytes, impersonate=cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
+                if status == "ok" and used_url in partner_links and not pdf_cites_own_oecd_doi(dest, item["source_url"]):
+                    dest.unlink(missing_ok=True)
+                    used_url, status = None, "copublisher_doi_mismatch"
                 # A deterministic/direct candidate may have changed on the source site.
                 # Try Coveo's cached HTML before touching the WAF-protected landing page.
                 if (status != "ok" or used_url is None) and item.get("coveo_unique_id") and not preview_attempted:
@@ -2424,7 +2534,8 @@ def _main(imf_browser=None) -> int:
                     try:
                         page = http_get(session, item["scrape_url"], args.request_timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
                         page.raise_for_status()
-                        scraped_candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"])
+                        scraped_candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"],
+                                                                publication_url=item["scrape_url"])
                         scraped_candidates = filter_institution_pdf_candidates(key, scraped_candidates)
                         if cfg.get("pdf_exclude"):
                             scraped_candidates = [

@@ -54,6 +54,57 @@ class FakeResponse:
         return None
 
 
+class RecentPublicationTests(unittest.TestCase):
+    def test_oecd_registry_uses_existing_page_identity_and_checks_report_pdf(self):
+        key = "41257da5-en"
+        page = f"https://www.oecd.org/en/publications/student-assessment_{key}.html"
+        known_pdf = "https://www.oecd.org/content/dam/oecd/en/publications/reports/" + fetcher.OECD_CONFIRMED_PDFS[key]
+        other_pdf = known_pdf.replace(key + ".pdf", "abcd0000-en.pdf")
+        row = {"DOI": "10.1787/" + key, "resource": {"primary": {"URL": page}},
+               "title": ["Student assessment"], "published": {"date-parts": [[2026, 11, 30]]},
+               "link": [{"URL": other_pdf}, {"URL": known_pdf}]}
+        wrong_page = dict(row, resource={"primary": {"URL": "https://other.example/paper"}})
+        undated = dict(row, published={"date-parts": [[2026, 11]]})
+        response = FakeResponse(json_data={"message": {"items": [row, wrong_page, undated]}})
+        with patch.object(fetcher, "http_get", return_value=response) as request:
+            items = fetcher.collect_oecd_items(fetcher.INSTITUTIONS["oecd"], Mock(), 15, "2026-11-30")
+        self.assertIn("until-pub-date:2026-11-30", request.call_args.kwargs["params"]["filter"])
+        self.assertEqual(items, [dict(title="Student assessment", guid=page, source_url=page,
+                                     date="2026-11-30", pdf_candidates=[known_pdf], scrape_url=page)])
+        body = f'<a href="{other_pdf}">Related</a><a href="{known_pdf}">Download PDF</a>'
+        self.assertEqual(fetcher.scrape_pdf_candidates(body, "https://www.oecd.org/en/publications/dated_family.html",
+                                                       publication_url=page), [known_pdf])
+
+    def test_copublisher_selects_only_english_full_report_matching_registered_doi(self):
+        import pymupdf
+
+        page = "https://health.ec.europa.eu/state-health-eu/health-glance-europe-2026_en"
+        asset = "/document/download/62c458ad-f0d6-4460-80be-c3b023473cab_en?filename=2026_healthatglance_rep_en.pdf"
+        body = "".join(f'<a href="{link}">Download</a>' for link in
+                       (asset.replace("_rep_en.pdf", "_sum_en.pdf"), asset, "https://unrelated.example" + asset))
+        with patch.object(fetcher, "http_get", return_value=FakeResponse(text=body)):
+            self.assertEqual(fetcher.ec_health_report_links(Mock(), page, 10), ["https://health.ec.europa.eu" + asset])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.pdf"
+            with pymupdf.open() as doc:
+                doc.new_page().insert_text((72, 72), "Cite as doi:10.1787/64707ff8-en.")
+                doc.save(path)
+            canonical = "https://www.oecd.org/en/publications/health-at-a-glance-europe-2026_64707ff8-en.html"
+            self.assertTrue(fetcher.pdf_cites_own_oecd_doi(path, canonical))
+            self.assertFalse(fetcher.pdf_cites_own_oecd_doi(path, canonical.replace("64707ff8", "01234567")))
+
+    def test_required_feeds_use_plain_public_clients_and_preserve_adb_guid(self):
+        for key in ("oecd", "adb"):
+            cfg = fetcher.INSTITUTIONS[key]
+            self.assertTrue(cfg["plain_session"])
+            self.assertTrue(cfg["required_for_clean_zero"])
+            self.assertFalse(cfg.get("impersonate"))
+        xml = '<rss><channel><item><guid>1193366</guid><title>Published report</title><pubDate>2026-11-30</pubDate><link>https://www.adb.org/adbi/publications/labor-migration</link></item></channel></rss>'
+        with patch.object(fetcher, "http_get", return_value=FakeResponse(text=xml)):
+            items = fetcher.collect_rss_items(fetcher.INSTITUTIONS["adb"], Mock(), 15)
+        self.assertEqual(items[0]["guid"], "1193366")
+
+
 class WorldBankDownloadTests(unittest.TestCase):
     def test_curated_download_keeps_wds_link_for_archive_and_fallback(self):
         guid = "099944311182698746"
