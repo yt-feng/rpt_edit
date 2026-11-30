@@ -1,0 +1,143 @@
+{
+  "run_id": "46346923380",
+  "artifact_id": "15344273943",
+  "manifest": {
+    "date": "261130",
+    "generated_at": "2026-11-30T03:27:26.381065+00:00",
+    "since_days": 7,
+    "institutions": [
+      "adb"
+    ],
+    "downloaded_count": 4,
+    "dependency_held_count": 0,
+    "skipped_count": 1,
+    "source_checks": [
+      {
+        "institution": "adb",
+        "institution_en": "ADB",
+        "status": "degraded",
+        "item_count": 10,
+        "new_pdf_count": 4,
+        "eligible_item_count": 10,
+        "resolution_failure_count": 6,
+        "deferred_retry_count": 0,
+        "discovery_error": false,
+        "required_for_clean_zero": true,
+        "error": "6/10 unseen recent item(s) could not be resolved or downloaded; download: http_429: Monetary Tightening without Disinflation? Cross-Country Evidence on Heterogeneou | landing: HTTPError: 429 Client Error: Too Many Requests for url: https://www.adb.org/adbi/publications/sailing-towards-sustainability-the-promise-of-blue-bonds | landing: HTTPError: 429 Client Error: Too Many Requests for url: https://www.adb.org/publications/adaptive-social-protection-lessons-bangladesh-report"
+      }
+    ],
+    "force_reprocess": false,
+    "downloaded": [
+      {
+        "archived_at": "2026-11-30T03:26:44.826105+00:00",
+        "date": "261130",
+        "institution": "adb",
+        "institution_en": "ADB",
+        "institution_cn": "亚洲开发银行",
+        "title": "Labor Migration in Asia: Labor Market Integration of Returning Workers",
+        "published": "2026-11-30",
+        "source_page_url": "https://www.adb.org/adbi/publications/labor-migration-in-asia-labor-market-integration-of-returning-workers",
+        "pdf_url": "https://www.adb.org/sites/default/files/publication/1193366/labor-migration-asia-labor-market-integration-returning-workers.pdf",
+        "local_filename": "ADB_Labor-Migration-in-Asia-Labor-Market-Integration-of-Returnin_e7872ff2.pdf",
+        "bytes": 29834929,
+        "sha256": "bac617c3a837a313a641212739f2cf589e0ed0eee88f884e8be0696b89ddaa14",
+        "feed_pdf_candidates": [],
+        "force_reprocess": false
+      },
+      {
+        "archived_at": "2026-11-30T03:26:45.412034+00:00",
+        "date": "261130",
+        "institution": "adb",
+        "institution_en": "ADB",
+        "institution_cn": "亚洲开发银行",
+        "title": "Adaptive Social Protection: Lessons from Climate Resilience Initiatives in Bangladesh",
+        "published": "2026-11-27",
+        "source_page_url": "https://www.adb.org/publications/adaptive-social-protection-lessons-bangladesh",
+        "pdf_url": "https://www.adb.org/sites/default/files/publication/1193286/adb-brief-419-adaptive-social-protection-lessons-bangladesh.pdf",
+        "local_filename": "ADB_Adaptive-Social-Protection-Lessons-from-Climate-Resilience-I_26273505.pdf",
+        "bytes": 81228,
+        "sha256": "48fa43940f06aa144f3b42778c12b30daeb09e658e4fd8409295503ac61fd8c5",
+        "feed_pdf_candidates": [],
+        "force_reprocess": false
+      },
+      {
+        "archived_at": "2026-11-30T03:26:46.405478+00:00",
+        "date": "261130",
+        "institution": "adb",
+        "institution_en": "ADB",
+        "institution_cn": "亚洲开发银行",
+        "title": "Unlocking the Blue Economy: Building Investment Pathways for Sustainable Coastal Enterprises in the Philippines",
+        "published": "2026-11-27",
+        "source_page_url": "https://www.adb.org/publications/unlocking-blue-economy-philippines",
+        "pdf_url": "https://www.adb.org/sites/default/files/publication/1193306/unlocking-blue-economy-philippines.pdf",
+        "local_filename": "ADB_Unlocking-the-Blue-Economy-Building-Investment-Pathways-for-_e78ca379.pdf",
+        "bytes": 5415975,
+        "sha256": "509a45511ac818828e5f2399f68d5def81b2dbc93cdf13840f441ffa847eec31",
+        "feed_pdf_candidates": [],
+        "force_reprocess": false
+      },
+      {
+        "archived_at": "2026-11-30T03:26:49.377553+00:00",
+        "date": "261130",
+        "institution": "adb",
+        "institution_en": "ADB",
+        "institution_cn": "亚洲开发银行",
+        "title": "Water and Youth Action Agenda for Asia and the Pacific",
+        "published": "2026-11-27",
+        "source_page_url": "https://www.adb.org/publications/water-youth-action-asia-pacific",
+        "pdf_url": "https://www.adb.org/sites/default/files/publication/1193251/water-youth-action-agenda-asia-pacific.pdf",
+        "local_filename": "ADB_Water-and-Youth-Action-Agenda-for-Asia-and-the-Pacific_8aabf099.pdf",
+        "bytes": 23959083,
+        "sha256": "7bd365490e327bf3b5e2f5e27cf1fb316b311a713212019b866f49036ca9065d",
+        "feed_pdf_candidates": [],
+        "force_reprocess": false
+      }
+    ],
+    "skipped": [
+      {
+        "institution": "adb",
+        "title": "Monetary Tightening without Disinflation? Cross-Country Evidence on Heterogeneous Transmission",
+        "reason": "http_429",
+        "source_url": "https://www.adb.org/publications/monetary-tightening-without-disinflation"
+      }
+    ]
+  },
+  "refused_rss_items": [
+    {
+      "guid": "1192461",
+      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
+      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
+      "date": "2026-11-24"
+    },
+    {
+      "guid": "1192451",
+      "title": "Asia Bond Monitor – November 2026",
+      "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
+      "date": "2026-11-25"
+    },
+    {
+      "guid": "1175796",
+      "title": "Strengthening Adaptive Social Protection in Bangladesh",
+      "source_url": "https://www.adb.org/publications/adaptive-social-protection-bangladesh",
+      "date": "2026-11-27"
+    },
+    {
+      "guid": "1193111",
+      "title": "Monetary Tightening without Disinflation? Cross-Country Evidence on Heterogeneous Transmission",
+      "source_url": "https://www.adb.org/publications/monetary-tightening-without-disinflation",
+      "date": "2026-11-27"
+    },
+    {
+      "guid": "1193156",
+      "title": "Adaptive Social Protection: Lessons from Climate Resilience Initiatives in Bangladesh",
+      "source_url": "https://www.adb.org/publications/adaptive-social-protection-lessons-bangladesh-report",
+      "date": "2026-11-27"
+    },
+    {
+      "guid": "1193276",
+      "title": "Sailing Towards Sustainability: The Promise of Blue Bonds",
+      "source_url": "https://www.adb.org/adbi/publications/sailing-towards-sustainability-the-promise-of-blue-bonds",
+      "date": "2026-11-27"
+    }
+  ]
+}

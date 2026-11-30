@@ -70,6 +70,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
+from adb_pending_intake import AdbIntake
 from institution_pending_intake import PendingIntake
 from institution_verified_originals import VerifiedOriginalError, VerifiedOriginals
 from institution_admitted_originals import AdmittedOriginalError, AdmittedOriginals
@@ -873,6 +874,8 @@ def _request_with_retry(
             continue
 
         status_code = int(getattr(response, "status_code", 200))
+        if status_code == 429 and urlsplit(url).hostname == "www.adb.org":
+            return response
         if status_code not in HTTP_RETRYABLE_STATUSES or attempt >= attempts:
             return response
         delay = _http_retry_delay(attempt, response)
@@ -2142,6 +2145,8 @@ def _main(imf_browser=None) -> int:
     parser.add_argument("--max-pdf-mb", type=float, default=60.0)
     parser.add_argument("--worldbank-rows", type=int, default=30)
     parser.add_argument("--pending-intake-path", type=Path, help="Durable checkpoint for unresolved IMF intake (separate from seen state)")
+    parser.add_argument("--adb-pending-intake-path", type=Path,
+                        help="Checkpoint for ADB reports deferred by the publisher's rate limit")
     parser.add_argument("--imf-pending-retries", type=int, default=10, help="Maximum previously observed IMF sources to retry per run (1-100)")
     parser.add_argument("--verified-originals-manifest", type=Path,
                         help="Explicit reviewed allowlist for exact pending IMF originals already in private OriginalCache")
@@ -2202,6 +2207,12 @@ def _main(imf_browser=None) -> int:
     observed_at = datetime.now(timezone.utc)
     cutoff = observed_at - timedelta(days=args.since_days)
     today = observed_at.date().isoformat()
+    adb_intake = (AdbIntake(args.adb_pending_intake_path, seen_items, observed_at,
+                            os.environ.get("GITHUB_RUN_ID", ""))
+                  if args.adb_pending_intake_path and "adb" in enabled else None)
+    if adb_intake:
+        plain_session.hooks["response"].append(adb_intake.rate_limit)
+        adb_intake.save()
     pending = (PendingIntake(args.pending_intake_path, seen_items, now=observed_at,
                              retry_limit=args.imf_pending_retries)
                if args.pending_intake_path and "imf" in enabled else None)
@@ -2277,7 +2288,10 @@ def _main(imf_browser=None) -> int:
         log(f"== {cfg['name_en']} ({cfg['name_cn']}) ==")
         discovery_error = ""
         try:
-            if cfg["kind"] == "worldbank_api":
+            if key == "adb" and adb_intake and adb_intake.retry_at:
+                discovery_error = "ADB discovery deferred until " + adb_intake.retry_at.isoformat()
+                items = []
+            elif cfg["kind"] == "worldbank_api":
                 items = collect_worldbank_items(cfg, session, args.request_timeout, args.worldbank_rows)
             elif cfg["kind"] == "oecd_crossref":
                 items = collect_oecd_items(cfg, session, args.request_timeout, today)
@@ -2297,6 +2311,11 @@ def _main(imf_browser=None) -> int:
             discovery_error = f"Source discovery unavailable: {type(exc).__name__}"
             items = []
 
+        if key == "adb" and adb_intake:
+            if not items and not discovery_error:
+                discovery_error = "ADB RSS returned no publications"
+            retry_limit = min(10, args.max_per_institution or 10, args.max_total or 10)
+            items = adb_intake.merge(items, retry_limit)
         if key == "imf" and pending:
             if not items and not discovery_error:
                 discovery_error = "Source discovery returned no publications"
@@ -2331,8 +2350,10 @@ def _main(imf_browser=None) -> int:
                     pending.observe_hold(dedup_key)
                 skipped.append({'institution': key, 'reason': 'dependency_hold', 'source_url': item['source_url']})
                 continue
+            queued_adb = key == "adb" and adb_intake and item["guid"] in adb_intake.items
             if (dedup_key in seen_items and not force_reprocess
-                    and not (key == "imf" and pending and dedup_key in pending.items)):
+                    and not (key == "imf" and pending and dedup_key in pending.items)
+                    and not (queued_adb and seen_items[dedup_key].get("status") not in {"downloaded", "duplicate_pdf"})):
                 continue
 
             # Both publishers can advertise the same jointly published work
@@ -2365,13 +2386,23 @@ def _main(imf_browser=None) -> int:
                                 "source_url": item["source_url"]})
                 continue
             if (cfg.get("recency_filter", True) and published is not None and published < cutoff
-                    and not (key == "imf" and pending and dedup_key in pending.items)):
+                    and not queued_adb and not (key == "imf" and pending and dedup_key in pending.items)):
                 # Old item we have simply never recorded; mark it so we do not keep
                 # re-checking it every day, but do not download it.
                 seen_items[dedup_key] = {"first_seen": today, "status": "too_old"}
                 continue
 
             eligible_count += 1
+            if key == "adb" and adb_intake:
+                if adb_intake.retry_at:
+                    adb_intake.remember(item, args.since_days)
+                    resolution_failure_count += 1
+                    skipped.append({"institution": key, "source_url": item["source_url"],
+                                    "reason": "publisher_rate_limited"})
+                    if not resolution_failure_samples:
+                        resolution_failure_samples.append("publisher rate limit until " + adb_intake.retry_at.isoformat())
+                    continue
+                adb_intake.rotate(item["guid"])
             if key == "imf" and pending:
                 try:
                     pending.admit(item, args.since_days)
@@ -2486,6 +2517,10 @@ def _main(imf_browser=None) -> int:
                         if not item["title"]:
                             item["title"] = _extract_html_title(page.text)
                     except Exception as exc:  # noqa: BLE001 - network error: retry next run
+                        if key == "adb" and adb_intake and adb_intake.retry_at:
+                            adb_intake.remember(item, args.since_days)
+                            skipped.append({"institution": key, "source_url": item["source_url"],
+                                            "reason": "publisher_rate_limited"})
                         if key == "oecd" and getattr(getattr(exc, "response", None), "status_code", None) == 403:
                             oecd_landing_denials += 1
                         warn(f"  landing fetch failed, will retry next run: {item['source_url']}: {exc}")
@@ -2563,7 +2598,8 @@ def _main(imf_browser=None) -> int:
                         if len(resolution_failure_samples) < 3:
                             resolution_failure_samples.append(f"Coveo preview fallback: {type(exc).__name__}: {exc}")
                 # If Coveo cannot resolve the PDF, still try the landing page.
-                if (status != "ok" or used_url is None) and item.get("scrape_url") and not landing_attempted:
+                if (status != "ok" or used_url is None) and item.get("scrape_url") and not landing_attempted and not (
+                        key == "adb" and adb_intake and adb_intake.retry_at):
                     landing_attempted = True
                     try:
                         page = http_get(session, item["scrape_url"], args.request_timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
@@ -2593,6 +2629,8 @@ def _main(imf_browser=None) -> int:
                         if len(resolution_failure_samples) < 3:
                             resolution_failure_samples.append(f"landing fallback: {type(exc).__name__}: {exc}")
                 if status != "ok" or used_url is None:
+                    if key == "adb" and adb_intake and adb_intake.retry_at:
+                        adb_intake.remember(item, args.since_days)
                     # Could not download; do NOT mark seen so a transient failure is retried.
                     warn(f"  download failed ({status}): {title[:80]}")
                     skipped.append({"institution": key, "title": title, "reason": status, "source_url": item["source_url"]})
@@ -2648,6 +2686,8 @@ def _main(imf_browser=None) -> int:
             new_count += 1
             log(f"  saved {filename} ({record['bytes'] // 1024} KB) <- {used_url}")
 
+        if key == "adb" and adb_intake:
+            adb_intake.save()
         health_detail = discovery_error
         if admitted_resume_rejected:
             health_detail += (f"; {len(admitted_resume_rejected)} admitted-original reuse attempt(s) rejected: "
