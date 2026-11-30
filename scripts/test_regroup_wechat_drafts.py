@@ -224,6 +224,24 @@ class RegroupTests(unittest.TestCase):
             regroup.snapshot(receipts, tokens, None, 1, match_current=True)
         self.assertEqual((self.api.adds, self.api.deletes), ([], []))
 
+    def test_cover_id_missing_from_catalog_uses_fresh_direct_readback(self):
+        images = ''.join(f'<img src="https://mmbiz.qpic.cn/{label}/0">' for label in ("first", "second"))
+        source = {**article(1), "content": article(1)["content"] + images}
+        receipts = [{"account": "tt", "media_id": "old", "articles": [source]}]
+        edited = {**source, "thumb_media_id": "live-editor-cover"}
+        self.api.drafts["tt", "current"] = [edited]
+        no_id = {**edited, "thumb_media_id": "", "thumb_url": "https://mmbiz.qpic.cn/current/0"}
+        catalog = [{"media_id": "current", "content": {"news_item": [no_id]}}]
+        with patch.object(regroup, "read_complete_draft_catalog", return_value=catalog):
+            target = regroup.snapshot(receipts, {"tt": "tt"}, None, 1, match_current=True)["tt"]
+            self.assertEqual(target["groups"][0]["articles"], [edited])
+            self.api.drafts["tt", "current"] = [no_id]
+            with self.assertRaises(regroup.CohortMismatch) as caught:
+                regroup.snapshot(receipts, {"tt": "tt"}, None, 1, match_current=True)
+        self.assertEqual(caught.exception.evidence["unresolved_accounts"]["TT与老葛"]["missing_live_covers"], [
+            {"group_size": 1, "position": 1, "catalog_cover_url": True, "get_cover_url": True, "get_cover_crops": False}])
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
     def test_remaining_three_accounts_are_balanced_and_manual_edits_survive(self):
         state = self.fixture({"kc": 10, "tt": 9, "pankou": 9})
         original = [copy.deepcopy(row) for rows in self.api.drafts.values() for row in rows]

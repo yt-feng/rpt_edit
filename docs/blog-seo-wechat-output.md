@@ -117,7 +117,8 @@ cover, ordered body images and source link. It can retain an edited cover when
 the title, full prose, source link and complete ordered images still match
 uniquely, including at least two distinct body images. Every article must occur once
 and each matched draft must contain only articles from the receipt. Preview
-reports current and proposed group sizes. Apply keeps compliant groups,
+reports current and proposed group sizes. `regroup_accounts` can restrict
+both preview and apply to named accounts, with their own checkpoint. Apply keeps compliant groups,
 backs up the current articles under a dedicated private checkpoint, and
 reads each replacement back before removing a superseded draft.
 

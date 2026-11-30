@@ -195,6 +195,10 @@ def article_identity(article):
     }
 
 
+def cover_independent_key(article, identity):
+    return article.get("title"), identity["prose"], tuple(identity["images"]), identity["source"]
+
+
 def matched_current_drafts(account, receipts, catalog, session, token, timeout):
     expected = {}
     titles = {}
@@ -211,25 +215,45 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
             body_images = {wechat_image_url_identity(url) for url, alt in wechat_content_images(article["content"])
                            if alt != "KC桌面"}
             if len(body_images - {""}) >= 2:
-                canonical = (article["title"], identity["prose"], tuple(identity["images"]), identity["source"])
+                canonical = cover_independent_key(article, identity)
                 require(canonical not in cover_edit_keys, "ambiguous_archive_with_edited_cover")
                 cover_edit_keys[canonical] = key
     found = Counter()
     originals = []
     differences = Counter()
     mixed = False
+    missing_covers = []
     for row in catalog:
+        current = draft_news_items(row)
+        coverless = [index for index, article in enumerate(current)
+                     if not article.get("thumb_media_id")
+                     and cover_independent_key(article, article_identity(article)) in cover_edit_keys]
+        detail = None
+        if coverless:
+            detail = get_draft(session, token, row["media_id"], timeout)
+            observed = draft_news_items(detail)
+            require(len(observed) == len(current) and all(
+                cover_independent_key(a, article_identity(a)) == cover_independent_key(b, article_identity(b))
+                and (not a.get("thumb_media_id") or a.get("thumb_media_id") == b.get("thumb_media_id"))
+                for a, b in zip(current, observed)), "current_draft_changed_during_snapshot")
+            for index in coverless:
+                if not observed[index].get("thumb_media_id"):
+                    missing_covers.append({"group_size": len(observed), "position": index + 1,
+                                           "catalog_cover_url": bool(current[index].get("thumb_url")),
+                                           "get_cover_url": bool(observed[index].get("thumb_url")),
+                                           "get_cover_crops": bool(observed[index].get("cover_info"))})
+            current = observed
         keys = []
         matches = []
         cover_edits = 0
-        for article in draft_news_items(row):
+        for article in current:
             identity = article_identity(article)
             key = fingerprint(identity)
             keys.append(key)
             if key in expected:
                 matches.append(key)
             else:
-                canonical = (article.get("title"), identity["prose"], tuple(identity["images"]), identity["source"])
+                canonical = cover_independent_key(article, identity)
                 if identity["cover"] and canonical in cover_edit_keys:
                     matches.append(cover_edit_keys[canonical])
                     cover_edits += 1
@@ -243,9 +267,9 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
         if len(keys) != len(matches):
             mixed = True
             continue
-        articles = writable_articles(get_draft(session, token, row["media_id"], timeout))
+        articles = writable_articles(detail if detail is not None else get_draft(session, token, row["media_id"], timeout))
         require([fingerprint(article_identity(article)) for article in articles] == keys
-                and [a["title"] for a in articles] == [a["title"] for a in draft_news_items(row)],
+                and [a["title"] for a in articles] == [a["title"] for a in current],
                 "current_draft_changed_during_snapshot")
         originals.append({"media_id": row["media_id"], "articles": articles, "status": "present",
                           "edited_receipt_covers": cover_edits})
@@ -253,6 +277,7 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
         raise CohortMismatch(account, "current_articles_not_uniquely_bound", {
             "expected": len(expected), "matched": len(found), "duplicate": sum(count > 1 for count in found.values()),
             "mixed_group": mixed, "same_title_different_fields": dict(differences),
+            "missing_live_covers": missing_covers,
         })
     return originals
 
@@ -411,6 +436,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--match-current", action="store_true", help="Match the entire receipt across current draft IDs")
+    parser.add_argument("--accounts", default="", help="Comma-separated account aliases to regroup")
     parser.add_argument("--timeout", type=int, default=60)
     args = parser.parse_args(argv)
     report = {"complete": False, "applied": args.apply}
@@ -418,8 +444,15 @@ def main(argv=None):
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             drafts = source_drafts(args.artifact_root, args.publication_date)
+            selected = {part.strip() for part in args.accounts.split(",")} if args.accounts else set()
+            if selected:
+                require(args.match_current and selected.issubset({draft_account(row) for row in drafts}),
+                        "invalid_regroup_accounts")
+                drafts = [draft for draft in drafts if draft_account(draft) in selected]
             source_identity = fingerprint(drafts)
             scope = "current-articles-v1" if args.match_current else "v1"
+            if selected:
+                scope += "/" + "-".join(sorted(selected))
             key = f"_workflow-state/wechat/regroup/{scope}/{args.publication_date}/{args.source_run_id}.json"
             checkpoint = PrivateCheckpoint(build_r2_client(), r2_bucket(), key)
             state = None if args.match_current and not args.apply else checkpoint.load()

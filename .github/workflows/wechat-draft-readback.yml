@@ -16,6 +16,10 @@ on:
         description: "Find receipt articles in current merged drafts using their content and media"
         type: boolean
         default: false
+      regroup_accounts:
+        description: "Optional account aliases for current draft matching, e.g. kc,pankou"
+        type: string
+        default: ""
       check_accounts_only:
         description: "Check draft API access for all three accounts without creating drafts"
         type: boolean
@@ -144,11 +148,13 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           REGROUP_APPLY: ${{ inputs.regroup_apply }}
           REGROUP_MATCH_CURRENT: ${{ inputs.regroup_match_current }}
+          REGROUP_ACCOUNTS: ${{ inputs.regroup_accounts }}
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
         run: |
           OPTIONS=()
           if [ "$REGROUP_APPLY" = true ]; then OPTIONS+=(--apply); fi
           if [ "$REGROUP_MATCH_CURRENT" = true ]; then OPTIONS+=(--match-current); fi
+          if [ -n "$REGROUP_ACCOUNTS" ]; then OPTIONS+=(--accounts "$REGROUP_ACCOUNTS"); fi
           python scripts/regroup_wechat_drafts.py \
             --artifact-root _wechat_regroup_source \
             --source-run-id "$SOURCE_RUN_ID" --publication-date "$REGROUP_DATE" \
