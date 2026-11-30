@@ -163,6 +163,7 @@ on:
       - "scripts/*institution_dependency_backlog*"
       - "scripts/test_institution_backlog_pipeline.py"
       - "scripts/*institution_latest*"
+      - "institution_feeds/reviewed_originals/oecd-*-publisher-links.json"
       - "scripts/fixtures/institution_sources/**"
       - "scripts/*publish_static_slot*"
       - ".github/workflows/*wechat*"

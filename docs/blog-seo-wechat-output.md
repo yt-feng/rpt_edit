@@ -110,7 +110,23 @@ The readback workflow can regroup a selected publication day's remaining
 receipt-bound drafts. It snapshots current draft content and editor changes
 in private R2, verifies replacement content before deleting superseded groups,
 and resumes accepted writes from its private checkpoint. Drafts absent from
-the live draft inventory are excluded from the regrouping.
+the live draft inventory are excluded from the default regrouping. When a
+day's articles have been merged into new draft IDs, `regroup_match_current`
+searches each account's complete draft inventory for the receipt's prose,
+cover, ordered body images and source link. It can retain an edited cover when
+the title, full prose, source link and complete ordered images still match
+uniquely, including at least two distinct body images. Every article must occur once
+and each matched draft must contain only articles from the receipt. Preview
+reports current and proposed group sizes. `regroup_accounts` can restrict
+both preview and apply to named accounts, with their own checkpoint. Apply keeps compliant groups,
+backs up the current articles under a dedicated private checkpoint, and
+reads each replacement back before removing a superseded draft.
+For an editor-selected cover with a live WeChat CDN URL and no material ID,
+preview reads the live image and checks existing permanent material for
+identical dimensions, decoded pixels and color profile. Apply can upload the
+exact backed-up live image when needed, then verifies its permanent material
+and the new draft's crop rectangles. An interrupted upload is reconciled by
+its content-derived filename and pixel readback before any further operation.
 
 
 ## Public Blog title contract
