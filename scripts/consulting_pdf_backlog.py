@@ -65,15 +65,12 @@ def restore(root, queue, archive, seen_path, fetch=download_pdf, discovery_exit=
             row = json.loads(line)
             archived.add((row.get("local_filename"), row.get("sha256")))
     seen = read_json(seen_path)
-    remaining = pending_rows(queue)
+    pending = pending_rows(queue)
     failures = []
     with requests.Session() as session:
         session.headers.update(source_request_headers())
-        for key, row in list(remaining.items()):
+        for key, row in pending.items():
             if row["institution"] not in manifest["institutions"] or key in live:
-                continue
-            if key in archived:
-                del remaining[key]
                 continue
             name, expected = key
             dest = root / name
@@ -92,11 +89,11 @@ def restore(root, queue, archive, seen_path, fetch=download_pdf, discovery_exit=
                 failures.append(name)
                 continue
             current.append(row)
-            append_archive(archive, row)
+            if key not in archived:
+                append_archive(archive, row)
             seen["items"][source_key(row)] = {
                 "first_seen": datetime.now(timezone.utc).date().isoformat(), "status": "downloaded"}
             print(f"Restored pending consulting original {name} ({row['bytes']} bytes)")
-    save(queue, list(remaining.values()))
     save(seen_path, seen)
     manifest["downloaded_count"] = len(current)
     manifest["pending_restore_failures"] = failures
@@ -110,10 +107,26 @@ def restore(root, queue, archive, seen_path, fetch=download_pdf, discovery_exit=
         raise RuntimeError("Source discovery could not verify zero new consulting PDFs")
 
 
-def acknowledge(root, queue):
+def acknowledge(root, queue, translations):
+    inventory = {identity(row) for row in read_json(root / MANIFEST)["downloaded"]}
+    if not inventory:
+        return
+    summary = read_json(translations / "translation_summary.json")
+    accepted = set()
+    for report in summary["reports"]:
+        # The extraction receipt binds the exact input bytes to the translated
+        # source directory. Display titles and translation ordinals can change.
+        source = read_json(Path(report["source_report_dir"]) / "status.json")
+        filename = re.fullmatch(r"[0-9]{4}-(.+\.pdf)", source["source_pdf"])
+        key = (filename.group(1), source["original_pdf_sha256"]) if filename else None
+        if key not in inventory or key in accepted:
+            raise ValueError("Translated consulting PDF does not match the fetched originals")
+        accepted.add(key)
+    if not accepted or len(accepted) != summary["successful_count"] or summary["failures"]:
+        raise ValueError("Consulting handoff contains incomplete translation receipts")
     pending = pending_rows(queue)
-    for row in read_json(root / MANIFEST)["downloaded"]:
-        pending.pop(identity(row), None)
+    for key in accepted:
+        del pending[key]
     save(queue, list(pending.values()))
 
 
@@ -122,13 +135,16 @@ def main():
     parser.add_argument("operation", choices=("stage", "restore", "acknowledge"))
     parser.add_argument("--root", type=Path, default=Path("_consulting_latest_pdfs"))
     parser.add_argument("--discovery-exit", type=int, choices=(0, 2), default=0)
+    parser.add_argument("--translations", type=Path)
     args = parser.parse_args()
     if args.operation == "stage":
         stage(args.root, QUEUE)
     elif args.operation == "restore":
         restore(args.root, QUEUE, ARCHIVE, SEEN, discovery_exit=args.discovery_exit)
     else:
-        acknowledge(args.root, QUEUE)
+        if args.translations is None:
+            parser.error("acknowledge requires --translations")
+        acknowledge(args.root, QUEUE, args.translations)
 
 
 if __name__ == "__main__":

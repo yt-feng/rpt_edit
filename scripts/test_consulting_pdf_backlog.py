@@ -34,6 +34,21 @@ class PendingOriginals(unittest.TestCase):
         backlog.save(self.manifest, {"date": "261130", "institutions": ["mckinsey"],
                                      "downloaded": rows, "downloaded_count": len(rows)})
 
+    def handoff(self, rows):
+        reports = []
+        for index, row in enumerate(rows, 1):
+            source = self.root / f"extracted-{index}"
+            source.mkdir(exist_ok=True)
+            backlog.save(source / "status.json", {
+                "source_pdf": f"{index:04d}-" + row["local_filename"],
+                "original_pdf_sha256": row["sha256"],
+            })
+            reports.append({"source_report_dir": str(source)})
+        backlog.save(self.root / "translation_summary.json", {
+            "reports": reports, "successful_count": len(reports), "failures": [],
+        })
+        backlog.acknowledge(self.root, self.queue, self.root)
+
     def fetch(self, session, urls, dest, timeout, size, **options):
         self.assertEqual(urls, [self.item["pdf_url"]])
         dest.write_bytes(self.bytes)
@@ -53,7 +68,7 @@ class PendingOriginals(unittest.TestCase):
         self.assertEqual(backlog.read_json(self.manifest)["downloaded"], [self.item])
         self.assertEqual(backlog.read_json(self.queue), [self.item])
         self.assertEqual(backlog.read_json(self.seen)["items"][backlog.source_key(self.item)]["status"], "downloaded")
-        backlog.acknowledge(self.root, self.queue)
+        self.handoff([self.item])
         self.assertEqual(backlog.read_json(self.queue), [])
 
     def test_live_or_already_handed_off_original_never_redownloaded(self):
@@ -61,6 +76,7 @@ class PendingOriginals(unittest.TestCase):
         self.restore(lambda *a, **kw: self.fail("live input redownloaded"))
         self.assertEqual(backlog.read_json(self.manifest)["downloaded_count"], 1)
         backlog.append_archive(self.archive, self.item)
+        self.handoff([self.item])
         self.discovery([])
         self.restore(lambda *a, **kw: self.fail("archived input redownloaded"))
         self.assertEqual(backlog.read_json(self.manifest)["downloaded_count"], 0)
@@ -79,10 +95,27 @@ class PendingOriginals(unittest.TestCase):
         live = dict(self.item, title="New", source_page_url="https://pages.mckinsey.com/new.pdf")
         live["local_filename"] = f"McKinsey_New_{backlog.short_hash(backlog.source_key(live))}.pdf"
         self.discovery([live])
+        backlog.stage(self.root, self.queue)
         self.restore()
-        backlog.acknowledge(self.root, self.queue)
+        self.handoff([live])
         self.assertEqual(backlog.read_json(self.queue), [self.item])
         self.assertEqual(backlog.read_json(self.manifest)["downloaded"], [live])
+
+    def test_partial_translation_acknowledges_only_handed_off_originals(self):
+        second = dict(self.item, title="Second", source_page_url="https://pages.mckinsey.com/second.pdf")
+        second["local_filename"] = f"McKinsey_Second_{backlog.short_hash(backlog.source_key(second))}.pdf"
+        self.discovery([self.item, second])
+        backlog.stage(self.root, self.queue)
+        for row in [self.item, second]:
+            backlog.append_archive(self.archive, row)
+        self.handoff([second])
+        self.assertEqual(backlog.read_json(self.queue), [self.item])
+        self.discovery([])
+        self.restore()
+        self.assertEqual(backlog.read_json(self.manifest)["downloaded"], [self.item])
+        self.assertEqual(len(self.archive.read_text().splitlines()), 2)
+        self.handoff([self.item])
+        self.assertEqual(backlog.read_json(self.queue), [])
 
     def test_clean_zero_remains_distinct_from_failed_discovery(self):
         self.discovery([])

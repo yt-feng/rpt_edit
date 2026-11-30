@@ -276,7 +276,8 @@ jobs:
       - name: Commit PDF link archive and seen state
         if: inputs.legacy_recovery_request == ''
         run: |
-          python scripts/consulting_pdf_backlog.py acknowledge
+          python scripts/consulting_pdf_backlog.py acknowledge \
+            --translations "portal_translated_reports/consulting/${{ steps.fetch.outputs.date_folder }}"
           bash scripts/commit_output_dir.sh institution_feeds "Update consulting PDF link archive" 8 true
 
       - name: Upload run artifacts
