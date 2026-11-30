@@ -198,6 +198,7 @@ def article_identity(article):
 def matched_current_drafts(account, receipts, catalog, session, token, timeout):
     expected = {}
     titles = {}
+    cover_edit_keys = {}
     for draft in receipts:
         articles = materialize_private_article_payload(draft["articles"], os.environ.get("PORTAL_SITE_URL", ""))
         for article in articles:
@@ -207,21 +208,35 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
             require(key not in expected, "duplicate_archived_article_identity")
             expected[key] = identity
             titles.setdefault(article["title"], []).append(identity)
+            body_images = {wechat_image_url_identity(url) for url, alt in wechat_content_images(article["content"])
+                           if alt != "KC桌面"}
+            if len(body_images - {""}) >= 2:
+                canonical = (article["title"], identity["prose"], tuple(identity["images"]), identity["source"])
+                require(canonical not in cover_edit_keys, "ambiguous_archive_with_edited_cover")
+                cover_edit_keys[canonical] = key
     found = Counter()
     originals = []
     differences = Counter()
     mixed = False
     for row in catalog:
         keys = []
+        matches = []
+        cover_edits = 0
         for article in draft_news_items(row):
             identity = article_identity(article)
             key = fingerprint(identity)
             keys.append(key)
-            if key not in expected:
+            if key in expected:
+                matches.append(key)
+            else:
+                canonical = (article.get("title"), identity["prose"], tuple(identity["images"]), identity["source"])
+                if identity["cover"] and canonical in cover_edit_keys:
+                    matches.append(cover_edit_keys[canonical])
+                    cover_edits += 1
+                    continue
                 for candidate in titles.get(article.get("title"), []):
                     fields = ",".join(field for field in identity if candidate[field] != identity[field])
                     differences[fields] += 1
-        matches = [key for key in keys if key in expected]
         found.update(matches)
         if not matches:
             continue
@@ -229,9 +244,11 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
             mixed = True
             continue
         articles = writable_articles(get_draft(session, token, row["media_id"], timeout))
-        require([fingerprint(article_identity(article)) for article in articles] == keys,
+        require([fingerprint(article_identity(article)) for article in articles] == keys
+                and [a["title"] for a in articles] == [a["title"] for a in draft_news_items(row)],
                 "current_draft_changed_during_snapshot")
-        originals.append({"media_id": row["media_id"], "articles": articles, "status": "present"})
+        originals.append({"media_id": row["media_id"], "articles": articles, "status": "present",
+                          "edited_receipt_covers": cover_edits})
     if mixed or set(found) != set(expected) or any(count != 1 for count in found.values()):
         raise CohortMismatch(account, "current_articles_not_uniquely_bound", {
             "expected": len(expected), "matched": len(found), "duplicate": sum(count > 1 for count in found.values()),
@@ -242,6 +259,7 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
 
 def snapshot(drafts, tokens, session, timeout, *, match_current=False):
     accounts = {}
+    mismatches = {}
     for account in dict.fromkeys(draft_account(row) for row in drafts):
         token = tokens[account]
         catalog = read_complete_draft_catalog(session, token, timeout)
@@ -251,7 +269,11 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
         missing = [{"media_id": row["media_id"], "article_count": len(row["articles"])}
                    for row in receipts if row["media_id"] not in live_ids]
         if match_current:
-            originals = matched_current_drafts(account, receipts, catalog, session, token, timeout)
+            try:
+                originals = matched_current_drafts(account, receipts, catalog, session, token, timeout)
+            except CohortMismatch as error:
+                mismatches[account] = error.evidence
+                continue
         else:
             for draft in receipts:
                 if draft["media_id"] in live_ids:
@@ -274,6 +296,13 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
             "originals": originals, "unavailable": missing, "groups": groups,
             "baseline_ids": sorted(live_ids), "status": "planned",
         }
+    if mismatches:
+        account = next(iter(mismatches))
+        raise CohortMismatch(account, "current_articles_not_uniquely_bound", {
+            "unresolved_accounts": {ACCOUNT_NAMES[key]: evidence for key, evidence in mismatches.items()},
+            "matched_accounts": {ACCOUNT_NAMES[key]: [len(row["articles"]) for row in target["originals"]]
+                                 for key, target in accounts.items()},
+        })
     return accounts
 
 
@@ -366,6 +395,7 @@ def public_report(state, apply):
             "remaining_articles": sum(len(group["articles"]) for group in row["groups"]),
             "original_drafts": len(row["originals"]),
             "original_group_sizes": [len(original["articles"]) for original in row["originals"]],
+            "edited_receipt_covers": sum(original.get("edited_receipt_covers", 0) for original in row["originals"]),
             "unavailable_original_drafts": len(row["unavailable"]),
             "group_sizes": [len(group["articles"]) for group in row["groups"]],
             "deleted_original_drafts": sum(original["status"] == "deleted" for original in row["originals"]),

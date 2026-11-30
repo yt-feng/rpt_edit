@@ -199,6 +199,31 @@ class RegroupTests(unittest.TestCase):
             self.apply(state)
         self.assertEqual((self.api.adds, self.api.deletes), ([], []))
 
+    def test_cover_edit_requires_unique_unchanged_title_prose_source_and_multiple_body_images(self):
+        images = ''.join(f'<img src="https://mmbiz.qpic.cn/{label}/0" alt="chart">' for label in ("first", "second"))
+        source = {**article(1), "content": article(1)["content"] + images, "content_source_url": "https://source.example/page"}
+        edited = {**source, "thumb_media_id": "editor-cover", "pic_crop_1_1": "0_0.1_1_0.9"}
+        receipts = [{"account": "tt", "media_id": "old", "articles": [source]}]
+        tokens = {"tt": "tt"}
+        self.api.drafts = {("tt", "merged"): [edited]}
+        target = regroup.snapshot(receipts, tokens, None, 1, match_current=True)["tt"]
+        self.assertEqual(target["originals"][0]["edited_receipt_covers"], 1)
+        self.assertEqual(target["groups"][0]["articles"], [edited])
+        for field, replacement in (("title", "Similar title"), ("content", edited["content"] + "new text"),
+                                   ("content_source_url", "https://source.example/different"),
+                                   ("content", edited["content"].replace("/first/", "/third/"))):
+            with self.subTest(field=field):
+                self.api.drafts = {("tt", "merged"): [{**edited, field: replacement}]}
+                with self.assertRaises(regroup.CohortMismatch):
+                    regroup.snapshot(receipts, tokens, None, 1, match_current=True)
+        self.api.drafts = {("tt", "merged"): [edited], ("tt", "copied"): [source]}
+        with self.assertRaises(regroup.CohortMismatch):
+            regroup.snapshot(receipts, tokens, None, 1, match_current=True)
+        receipts[0]["articles"].append({**source, "thumb_media_id": "another-cover"})
+        with self.assertRaisesRegex(ValueError, "ambiguous_archive"):
+            regroup.snapshot(receipts, tokens, None, 1, match_current=True)
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
     def test_remaining_three_accounts_are_balanced_and_manual_edits_survive(self):
         state = self.fixture({"kc": 10, "tt": 9, "pankou": 9})
         original = [copy.deepcopy(row) for rows in self.api.drafts.values() for row in rows]

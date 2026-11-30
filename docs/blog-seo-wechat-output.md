@@ -113,7 +113,9 @@ and resumes accepted writes from its private checkpoint. Drafts absent from
 the live draft inventory are excluded from the default regrouping. When a
 day's articles have been merged into new draft IDs, `regroup_match_current`
 searches each account's complete draft inventory for the receipt's prose,
-cover, ordered body images and source link. Every article must occur once
+cover, ordered body images and source link. It can retain an edited cover when
+the title, full prose, source link and complete ordered images still match
+uniquely, including at least two distinct body images. Every article must occur once
 and each matched draft must contain only articles from the receipt. Preview
 reports current and proposed group sizes. Apply keeps compliant groups,
 backs up the current articles under a dedicated private checkpoint, and
