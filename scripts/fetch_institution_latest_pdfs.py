@@ -1030,8 +1030,7 @@ def oecd_report_pdf(url: str, publication_id: str) -> bool:
 
 def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: int, today: str) -> list[dict[str, Any]]:
     params = {"filter": f"prefix:10.1787,until-pub-date:{today},type:report,type:book,type:monograph",
-              "rows": 100, "sort": "published", "order": "desc",
-              "select": "DOI,resource,title,published,link"}
+              "rows": 100, "sort": "published", "order": "desc"}
     try:
         response = http_get(session, "https://api.crossref.org/works", timeout, params=params)
         response.raise_for_status()
@@ -1633,9 +1632,22 @@ def _without_bcg_external_pdf_footnotes(html_text: str, base_url: str) -> str:
     )
 
 
-def scrape_pdf_candidates(html_text: str, base_url: str, *, publication_url: str = "") -> list[str]:
+def scrape_pdf_candidates(html_text: str, base_url: str, *, publication_url: str = "",
+                          publication_guid: str = "") -> list[str]:
     if urlsplit(base_url).hostname in {"bis.org", "www.bis.org"}:
         return scrape_bis_pdf_candidates(html_text, base_url)
+    if urlsplit(publication_url or base_url).hostname == "www.adb.org" and publication_guid.isdecimal():
+        # The RSS GUID is also the publisher's file directory. The main cover
+        # links its original before supplementary files and related reports.
+        path = "/sites/default/files/publication/" + publication_guid + "/"
+        for match in PDF_HREF_RE.finditer(html_text):
+            url = urljoin(base_url, html.unescape(match[1]))
+            parts = urlsplit(url)
+            if (parts.scheme == "https" and parts.netloc == "www.adb.org" and parts.path.startswith(path)
+                    and not re.search(r"(?:^|[-_])(?:appendix|appendices|annex|supplement)(?:[0-9._-]|$)",
+                                      parts.path.rsplit("/", 1)[-1], re.I)):
+                return [url]
+        return []
     if urlsplit(publication_url or base_url).hostname == "www.oecd.org":
         # Redirects can change a DOI-based slug to a dated family slug. Always
         # bind the actual download to the original publication ID.
@@ -2448,7 +2460,8 @@ def _main(imf_browser=None) -> int:
                         page = http_get(session, item["scrape_url"], args.request_timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
                         page.raise_for_status()
                         candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"],
-                                                                publication_url=item["scrape_url"])
+                                                                publication_url=item["scrape_url"],
+                                                                publication_guid=str(item.get("guid", "")))
                         if not item["title"]:
                             item["title"] = _extract_html_title(page.text)
                     except Exception as exc:  # noqa: BLE001 - network error: retry next run
@@ -2535,7 +2548,8 @@ def _main(imf_browser=None) -> int:
                         page = http_get(session, item["scrape_url"], args.request_timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
                         page.raise_for_status()
                         scraped_candidates = scrape_pdf_candidates(page.text, getattr(page, "url", None) or item["scrape_url"],
-                                                                publication_url=item["scrape_url"])
+                                                                publication_url=item["scrape_url"],
+                                                                publication_guid=str(item.get("guid", "")))
                         scraped_candidates = filter_institution_pdf_candidates(key, scraped_candidates)
                         if cfg.get("pdf_exclude"):
                             scraped_candidates = [

@@ -93,6 +93,16 @@ class RecentPublicationTests(unittest.TestCase):
             self.assertTrue(fetcher.pdf_cites_own_oecd_doi(path, canonical))
             self.assertFalse(fetcher.pdf_cites_own_oecd_doi(path, canonical.replace("64707ff8", "01234567")))
 
+    def test_adb_absent_original_never_substitutes_an_appendix_or_another_report(self):
+        page = "https://www.adb.org/publications/monetary-tightening-without-disinflation"
+        root = "/sites/default/files/publication/1193111/ewp-870-monetary-tightening-without-disinflation"
+        body = (f'<a href="{root}-appendix.pdf">Appendix</a>'
+                '<a href="/sites/default/files/publication/1193000/unrelated.pdf">Related</a>')
+        self.assertEqual(fetcher.scrape_pdf_candidates(body, page, publication_guid="1193111"), [])
+        body += f'<a href="{root}.pdf">Download</a>'
+        self.assertEqual(fetcher.scrape_pdf_candidates(body, page, publication_guid="1193111"),
+                         ["https://www.adb.org" + root + ".pdf"])
+
     def test_required_feeds_use_plain_public_clients_and_preserve_adb_guid(self):
         for key in ("oecd", "adb"):
             cfg = fetcher.INSTITUTIONS[key]
