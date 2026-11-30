@@ -57,8 +57,9 @@ class FakeResponse:
 class RecentPublicationTests(unittest.TestCase):
     def test_oecd_registry_uses_existing_page_identity_and_checks_report_pdf(self):
         key = "41257da5-en"
-        page = f"https://www.oecd.org/en/publications/student-assessment_{key}.html"
-        known_pdf = "https://www.oecd.org/content/dam/oecd/en/publications/reports/" + fetcher.OECD_CONFIRMED_PDFS[key]
+        page = f"https://www.oecd.org/en/publications/strengthening-moldova-s-student-assessment-system_{key}.html"
+        known_pdf = ("https://www.oecd.org/content/dam/oecd/en/publications/reports/2026/11/"
+                     "strengthening-moldova-s-student-assessment-system_0f29d96c/41257da5-en.pdf")
         other_pdf = known_pdf.replace(key + ".pdf", "abcd0000-en.pdf")
         row = {"DOI": "10.1787/" + key, "resource": {"primary": {"URL": page}},
                "title": ["Student assessment"], "published": {"date-parts": [[2026, 11, 30]]},
@@ -75,8 +76,55 @@ class RecentPublicationTests(unittest.TestCase):
         self.assertEqual(fetcher.scrape_pdf_candidates(body, "https://www.oecd.org/en/publications/dated_family.html",
                                                        publication_url=page), [known_pdf])
 
+    def test_joint_edition_skips_only_a_previously_accepted_original(self):
+        adb_url = "https://www.adb.org/adbi/publications/labor-migration-in-asia"
+        page = "https://www.oecd.org/en/publications/labor-migration-in-asia_48512df1-en.html"
+        date = fetcher.datetime.now(fetcher.timezone.utc).date().isoformat()
+        row = dict(title="Joint edition", date=date, source_url=page, guid=page, scrape_url=page,
+                   pdf_candidates=["https://www.oecd.org/content/dam/oecd/en/publications/48512df1-en.pdf"],
+                   adb_copublisher_url=adb_url)
+        adb = dict(title="Joint edition", date=date, source_url=adb_url, guid="1193366", scrape_url=adb_url,
+                   pdf_candidates=["https://www.adb.org/sites/default/files/publication/1193366/report.pdf"])
+
+        def download(session, urls, destination, *args, **kwargs):
+            destination.write_bytes(b"%PDF-1.7 report")
+            return urls[0], "ok"
+
+        for prior in (False, True):
+            with self.subTest(prior=prior), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                state = root / "seen.json"
+                archive = root / "archive.jsonl"
+                if prior:
+                    archive.write_text(json.dumps({"institution": "adb", "source_page_url": adb_url}) + "\n")
+                args = ["fetcher", "--institutions", "oecd,adb", "--output-dir", str(root / "pdfs"),
+                        "--seen-state-path", str(state), "--archive-path", str(archive)]
+                # An old ADB archive predates the alias. When the OECD file is
+                # the first available edition, its registered ADB peer is then seen.
+                with (patch.object(fetcher.sys, "argv", args),
+                      patch.object(fetcher, "collect_oecd_items", return_value=[row]),
+                      patch.object(fetcher, "collect_rss_items", return_value=[] if prior else [adb]),
+                      patch.object(fetcher, "download_pdf", side_effect=download) as get_pdf):
+                    fetcher._main()
+                self.assertEqual(get_pdf.call_count, 0 if prior else 1)
+                seen = json.loads(state.read_text())["items"]
+                self.assertEqual(seen["oecd:" + page]["status"], "duplicate_pdf" if prior else "downloaded")
+                if not prior:
+                    self.assertEqual(seen["adb:1193366"]["status"], "duplicate_pdf")
+                    self.assertIn("copublished:" + adb_url, seen)
+
+    def test_recorded_links_are_unique_official_and_exclude_joint_editions(self):
+        rows = json.loads(fetcher.OECD_LINKS_PATH.read_text())
+        self.assertEqual(len(rows), 28)
+        self.assertEqual(len({row["doi"] for row in rows}), len(rows))
+        self.assertFalse({"10.1787/48512df1-en", "10.1787/64707ff8-en"} & {row["doi"] for row in rows})
+        for row in rows:
+            key = row["doi"].removeprefix("10.1787/")
+            self.assertTrue(fetcher.oecd_report_pdf(row["pdf_url"], key))
+            self.assertTrue(row["source_page_url"].endswith(f"_{key}.html"))
+
     def test_copublisher_selects_only_english_full_report_matching_registered_doi(self):
-        import pymupdf
+        from test_imf_ieo_followup import pdf_bytes
 
         page = "https://health.ec.europa.eu/state-health-eu/health-glance-europe-2026_en"
         asset = "/document/download/62c458ad-f0d6-4460-80be-c3b023473cab_en?filename=2026_healthatglance_rep_en.pdf"
@@ -86,9 +134,7 @@ class RecentPublicationTests(unittest.TestCase):
             self.assertEqual(fetcher.ec_health_report_links(Mock(), page, 10), ["https://health.ec.europa.eu" + asset])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.pdf"
-            with pymupdf.open() as doc:
-                doc.new_page().insert_text((72, 72), "Cite as doi:10.1787/64707ff8-en.")
-                doc.save(path)
+            path.write_bytes(pdf_bytes("Cite as doi:10.1787/64707ff8-en."))
             canonical = "https://www.oecd.org/en/publications/health-at-a-glance-europe-2026_64707ff8-en.html"
             self.assertTrue(fetcher.pdf_cites_own_oecd_doi(path, canonical))
             self.assertFalse(fetcher.pdf_cites_own_oecd_doi(path, canonical.replace("64707ff8", "01234567")))

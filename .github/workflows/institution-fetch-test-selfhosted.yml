@@ -40,6 +40,7 @@ jobs:
           sparse-checkout: |
             .github
             scripts
+            institution_feeds/reviewed_originals/oecd-*-publisher-links.json
             requirements.txt
 
       - name: Set up Python

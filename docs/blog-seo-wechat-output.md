@@ -121,6 +121,12 @@ reports current and proposed group sizes. `regroup_accounts` can restrict
 both preview and apply to named accounts, with their own checkpoint. Apply keeps compliant groups,
 backs up the current articles under a dedicated private checkpoint, and
 reads each replacement back before removing a superseded draft.
+For an editor-selected cover with a live WeChat CDN URL and no material ID,
+preview reads the live image and checks existing permanent material for
+identical dimensions, decoded pixels and color profile. Apply can upload the
+exact backed-up live image when needed, then verifies its permanent material
+and the new draft's crop rectangles. An interrupted upload is reconciled by
+its content-derived filename and pixel readback before any further operation.
 
 
 ## Public Blog title contract

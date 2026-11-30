@@ -1,11 +1,14 @@
 """Exercise balanced groups and interrupted replacement without losing source drafts."""
 import copy
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from PIL import Image
 
 import regroup_wechat_drafts as regroup
 from push_portal_translated_to_wechat_drafts import WeChatError
@@ -235,12 +238,66 @@ class RegroupTests(unittest.TestCase):
         with patch.object(regroup, "read_complete_draft_catalog", return_value=catalog):
             target = regroup.snapshot(receipts, {"tt": "tt"}, None, 1, match_current=True)["tt"]
             self.assertEqual(target["groups"][0]["articles"], [edited])
-            self.api.drafts["tt", "current"] = [no_id]
+            self.api.drafts["tt", "current"] = [{**no_id, "thumb_url": ""}]
             with self.assertRaises(regroup.CohortMismatch) as caught:
                 regroup.snapshot(receipts, {"tt": "tt"}, None, 1, match_current=True)
         self.assertEqual(caught.exception.evidence["unresolved_accounts"]["TT与老葛"]["missing_live_covers"], [
-            {"group_size": 1, "position": 1, "catalog_cover_url": True, "get_cover_url": True, "get_cover_crops": False}])
+            {"group_size": 1, "position": 1, "catalog_cover_url": True, "get_cover_url": False, "get_cover_crops": False}])
         self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
+    def test_exact_live_cover_upload_resumes_lost_ack_and_preserves_crops(self):
+        def png(color):
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), color).save(buf, "PNG")
+            return buf.getvalue()
+        live = png("red")
+        different = regroup.cover_media.image_proof(png("green"))
+        expected = regroup.cover_media.image_proof(live)
+        images = ''.join(f'<img src="https://mmbiz.qpic.cn/{label}/0">' for label in ("first", "second"))
+        source = {**article(1), "content": article(1)["content"] + images}
+        receipts = [{"account": "tt", "media_id": "old", "articles": [source, article(2), article(3), article(4)]}]
+        actual = {**source, "thumb_media_id": "", "thumb_url": "https://mmbiz.qpic.cn/new-cover/0",
+                  "cover_info": {"crop_percent_list": [{"ratio":"1_1", "x1":0.1, "x2":0.9, "y1":0, "y2":1}]}}
+        self.api.drafts["tt", "merged"] = [actual, article(2), article(3), article(4)]
+        self.enterContext(patch.object(regroup.cover_media, "live_bytes", return_value=live))
+        self.enterContext(patch.object(regroup.cover_media, "material_proof",
+                                       side_effect=lambda _s, _t, media, _n: expected if media == "new-cover" else different))
+        filename = "wechat-live-cover-" + expected["sha256"] + ".png"
+        materials = self.enterContext(patch.object(regroup.cover_media, "recent_materials", return_value=[]))
+        session = MagicMock()
+        target = regroup.snapshot(receipts, {"tt": "tt"}, session, 1, match_current=True)["tt"]
+        state = {"accounts": {"tt": target}}
+        self.assertEqual(target["live_covers"][actual["thumb_url"]]["status"], "not_started")
+        self.assertEqual(session.post.call_count, 0)
+        self.checkpoint.save(state)
+        session.post.side_effect = ConnectionError("lost upload ACK")
+        with self.assertRaises(ConnectionError):
+            regroup.apply_account(state, "tt", "tt", session, 1, self.checkpoint)
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+        self.assertEqual(session.post.call_count, 1)
+        with self.assertRaisesRegex(ValueError, "cover_upload_ack_unresolved"):
+            regroup.apply_account(copy.deepcopy(self.checkpoint.saved), "tt", "tt", session, 1, self.checkpoint)
+        materials.return_value = [{"name": filename, "media_id": "new-cover"}]
+        regroup.apply_account(copy.deepcopy(self.checkpoint.saved), "tt", "tt", session, 1, self.checkpoint)
+        self.assertEqual(session.post.call_count, 1)
+        new = next(row for rows in self.api.drafts.values() for row in rows if row["title"] == source["title"])
+        self.assertEqual(new["thumb_media_id"], "new-cover")
+        self.assertEqual(new["pic_crop_1_1"], "0.1_0_0.9_1")
+        self.assertNotIn(("tt", "merged"), self.api.drafts)
+
+    def test_existing_material_is_admitted_only_after_exact_live_pixel_verification(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), "red").save(buf, "PNG")
+        proof = regroup.cover_media.image_proof(buf.getvalue())
+        with patch.object(regroup.cover_media, "live_bytes", return_value=buf.getvalue()), \
+             patch.object(regroup.cover_media, "material_proof", return_value=proof), \
+             patch.object(regroup.cover_media, "recent_materials") as listing:
+            current = regroup.cover_media.prepare(None, "tt", {"thumb_url": "https://mmbiz.qpic.cn/a/0"}, "original", 1)
+        self.assertEqual((current["status"], current["media_id"]), ("verified", "original"))
+        listing.assert_not_called()
+        with patch.object(regroup.cover_media, "material_proof", return_value={**proof, "pixels": "different"}):
+            with self.assertRaisesRegex(ValueError, "cover_material_changed"):
+                regroup.cover_media.ensure_material(current, None, "tt", 1, lambda: self.fail("unexpected write"))
 
     def test_remaining_three_accounts_are_balanced_and_manual_edits_survive(self):
         state = self.fixture({"kc": 10, "tt": 9, "pankou": 9})

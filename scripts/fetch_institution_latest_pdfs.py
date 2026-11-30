@@ -1010,15 +1010,10 @@ def bis_publication_guid(link: str) -> str:
     return link
 
 
-# Publisher download links confirmed on the corresponding OECD publication
-# pages. Match them only to a live DOI record and its actual publication date.
-# This also allows the pending November titles through while the HTML is down.
-OECD_CONFIRMED_PDFS = {
-    "01f642f9-en": "2026/11/minority-shareholding-and-co-ordinated-effects_07ffd5dd/01f642f9-en.pdf",
-    "3d9e3a4f-en": "2026/11/financing-potential-cures_ceedf674/3d9e3a4f-en.pdf",
-    "41257da5-en": "2026/11/strengthening-moldova-s-student-assessment-system_0f29d96c/41257da5-en.pdf",
-    "e4457919-en": "2026/11/positioning-workforce-health-and-well-being-at-the-core-of-corporate-non-financial-reporting_36e20fa6/e4457919-en.pdf",
-}
+# Public hyperlinks recorded from the publisher's Download PDF controls. They
+# only supplement matching dated live registrations within the requested window.
+OECD_LINKS_PATH = (Path(__file__).resolve().parents[1] / "institution_feeds" / "reviewed_originals"
+                   / "oecd-2026-11-30-publisher-links.json")
 
 
 def oecd_report_pdf(url: str, publication_id: str) -> bool:
@@ -1040,6 +1035,8 @@ def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: 
     except (ValueError, KeyError, TypeError, requests.RequestException) as exc:
         warn(f"OECD Crossref discovery failed: {exc}")
         return collect_html_listing_items(cfg, session, timeout)
+    reviewed_links = ({entry["doi"]: entry for entry in json.loads(OECD_LINKS_PATH.read_text(encoding="utf-8"))}
+                      if OECD_LINKS_PATH.is_file() else {})
     items = []
     for row in rows:
         doi = re.fullmatch(r"10\.1787/([a-z0-9-]+-en)", str(row.get("DOI", "")))
@@ -1055,16 +1052,18 @@ def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: 
         published = datetime(year, month, day).date().isoformat()
         candidates = [link["URL"] for link in row.get("link", [])
                       if oecd_report_pdf(str(link.get("URL", "")), doi[1])]
-        if doi[1] in OECD_CONFIRMED_PDFS:
-            candidates.append("https://www.oecd.org/content/dam/oecd/en/publications/reports/"
-                              + OECD_CONFIRMED_PDFS[doi[1]])
+        reviewed = reviewed_links.get(doi[0])
+        if (reviewed and reviewed["source_page_url"] == page and reviewed["published"] == published
+                and oecd_report_pdf(reviewed["pdf_url"], doi[1])):
+            candidates.append(reviewed["pdf_url"])
         item = dict(title=title, guid=page, source_url=page, date=published,
                     pdf_candidates=list(dict.fromkeys(candidates)), scrape_url=page)
         for partner in row["resource"].get("secondary", []):
             url = str(partner.get("URL", ""))
             if re.fullmatch(r"https://health\.ec\.europa\.eu/[a-z0-9/-]+_en", url):
                 item["ec_health_landing"] = url
-                break
+            if re.fullmatch(r"https://www\.adb\.org/(?:adbi/)?publications/[a-z0-9-]+", url):
+                item["adb_copublisher_url"] = url
         items.append(item)
     log(f"  OECD Crossref -> {len(items)} dated English publications")
     return items or collect_html_listing_items(cfg, session, timeout)
@@ -1080,13 +1079,15 @@ def ec_health_report_links(session, url, timeout):
 
 
 def pdf_cites_own_oecd_doi(path: Path, page: str) -> bool:
-    import pymupdf
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
 
     publication_id = page.rsplit("_", 1)[-1].removesuffix(".html")
     try:
-        with pymupdf.open(path) as doc:
-            front_matter = "\n".join(doc[i].get_text() for i in range(min(5, len(doc))))
-    except (RuntimeError, ValueError, OSError):
+        with path.open("rb") as stream:
+            pages = PdfReader(stream).pages
+            front_matter = "\n".join(pages[i].extract_text() or "" for i in range(min(5, len(pages))))
+    except (PyPdfError, ValueError, OSError):
         return False
     return bool(re.search(r"10\.1787/" + re.escape(publication_id) + r"(?![a-z0-9-])", front_matter, re.I))
 
@@ -2221,6 +2222,13 @@ def _main(imf_browser=None) -> int:
     skipped: list[dict[str, Any]] = []
     source_checks: list[dict[str, Any]] = []
     used_pdf_urls: set[str] = set()
+    archived_adb_pages = set()
+    if "oecd" in enabled and archive_path.is_file():
+        for line in archive_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if row.get("institution") == "adb":
+                    archived_adb_pages.add(row.get("source_page_url"))
 
     proxy_url: str | None = None
     browser_enabled = bool(imf_browser is not None and imf_browser.enabled)
@@ -2323,6 +2331,15 @@ def _main(imf_browser=None) -> int:
                 continue
             if (dedup_key in seen_items and not force_reprocess
                     and not (key == "imf" and pending and dedup_key in pending.items)):
+                continue
+
+            # Both publishers can advertise the same jointly published work
+            # with different PDF URLs. Reuse the first accepted original.
+            adb_page = item["source_url"] if key == "adb" else item.get("adb_copublisher_url")
+            if adb_page and not force_reprocess and ((key == "oecd" and adb_page in archived_adb_pages)
+                    or "copublished:" + adb_page in seen_items):
+                seen_items[dedup_key] = {"first_seen": today, "status": "duplicate_pdf"}
+                skipped.append({"institution": key, "source_url": item["source_url"], "reason": "copublished_pdf"})
                 continue
 
             source_year = bcg_publication_year(item["source_url"]) if key == "bcg" else None
@@ -2592,6 +2609,10 @@ def _main(imf_browser=None) -> int:
             used_pdf_urls.add(used_url)
 
             seen_items[dedup_key] = {"first_seen": today, "status": "downloaded"}
+            if adb_page:
+                archived_adb_pages.add(adb_page)
+                if item.get("adb_copublisher_url"):
+                    seen_items["copublished:" + adb_page] = {"first_seen": today, "status": "downloaded"}
             record = {
                 "archived_at": datetime.now(timezone.utc).isoformat(),
                 "date": args.date,

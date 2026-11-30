@@ -17,6 +17,7 @@ from pathlib import Path
 
 import requests
 
+import wechat_regroup_cover as cover_media
 from delete_wechat_drafts import delete_draft
 from private_workflow_handoff import build_r2_client, r2_bucket
 from push_portal_translated_to_wechat_drafts import (
@@ -78,12 +79,18 @@ def fingerprint(value):
     return hashlib.sha256(encoded(value)).hexdigest()
 
 
-def writable_articles(data):
+def writable_articles(data, covers=None, session=None, timeout=60):
     articles = draft_news_items(data)
     require(bool(articles) and len(articles) <= 9, "invalid_live_article_count")
     result = []
     for article in articles:
         require(article.get("article_type", "news") == "news", "unsupported_article_type")
+        if not article.get("thumb_media_id") and covers and article.get("thumb_url") in covers:
+            proof = covers[article["thumb_url"]]
+            image = cover_media.live_bytes(session, article["thumb_url"], timeout)
+            require(hashlib.sha256(image).hexdigest() == proof["sha256"], "live_cover_changed_since_snapshot")
+            material = proof["media_id"] if proof["status"] == "verified" else "regroup-live-cover-" + proof["sha256"]
+            article = {**article, "thumb_media_id": material}
         require(all(isinstance(article.get(key), str) and article[key].strip()
                     for key in ("title", "content", "thumb_media_id")), "incomplete_live_article")
         writable = {key: article[key] for key in FIELDS if key in article}
@@ -199,7 +206,7 @@ def cover_independent_key(article, identity):
     return article.get("title"), identity["prose"], tuple(identity["images"]), identity["source"]
 
 
-def matched_current_drafts(account, receipts, catalog, session, token, timeout):
+def matched_current_drafts(account, receipts, catalog, session, token, timeout, covers):
     expected = {}
     titles = {}
     cover_edit_keys = {}
@@ -237,7 +244,16 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
                 and (not a.get("thumb_media_id") or a.get("thumb_media_id") == b.get("thumb_media_id"))
                 for a, b in zip(current, observed)), "current_draft_changed_during_snapshot")
             for index in coverless:
-                if not observed[index].get("thumb_media_id"):
+                item = observed[index]
+                if not item.get("thumb_media_id") and item.get("thumb_url"):
+                    url = item["thumb_url"]
+                    canonical = cover_independent_key(item, article_identity(item))
+                    proof = covers.get(url)
+                    if proof is None:
+                        proof = cover_media.prepare(session, token, item, expected[cover_edit_keys[canonical]]["cover"], timeout)
+                        covers[url] = proof
+                    observed[index] = {**item, "thumb_media_id": proof["media_id"] or "regroup-live-cover-" + proof["sha256"]}
+                elif not item.get("thumb_media_id"):
                     missing_covers.append({"group_size": len(observed), "position": index + 1,
                                            "catalog_cover_url": bool(current[index].get("thumb_url")),
                                            "get_cover_url": bool(observed[index].get("thumb_url")),
@@ -267,7 +283,8 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout):
         if len(keys) != len(matches):
             mixed = True
             continue
-        articles = writable_articles(detail if detail is not None else get_draft(session, token, row["media_id"], timeout))
+        articles = writable_articles(detail if detail is not None else get_draft(session, token, row["media_id"], timeout),
+                                     covers, session, timeout)
         require([fingerprint(article_identity(article)) for article in articles] == keys
                 and [a["title"] for a in articles] == [a["title"] for a in current],
                 "current_draft_changed_during_snapshot")
@@ -290,12 +307,13 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
         catalog = read_complete_draft_catalog(session, token, timeout)
         live_ids = {row["media_id"] for row in catalog}
         originals = []
+        covers = {}
         receipts = [row for row in drafts if draft_account(row) == account]
         missing = [{"media_id": row["media_id"], "article_count": len(row["articles"])}
                    for row in receipts if row["media_id"] not in live_ids]
         if match_current:
             try:
-                originals = matched_current_drafts(account, receipts, catalog, session, token, timeout)
+                originals = matched_current_drafts(account, receipts, catalog, session, token, timeout, covers)
             except CohortMismatch as error:
                 mismatches[account] = error.evidence
                 continue
@@ -319,7 +337,7 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
         accounts[account] = {
             "account_fingerprint": hashlib.sha256(account_credentials(account)[0].encode()).hexdigest(),
             "originals": originals, "unavailable": missing, "groups": groups,
-            "baseline_ids": sorted(live_ids), "status": "planned",
+            "baseline_ids": sorted(live_ids), "status": "planned", "live_covers": covers,
         }
     if mismatches:
         account = next(iter(mismatches))
@@ -331,8 +349,8 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
     return accounts
 
 
-def check_group(session, token, group, timeout):
-    actual = writable_articles(get_draft(session, token, group["media_id"], timeout))
+def check_group(session, token, group, timeout, covers=None):
+    actual = writable_articles(get_draft(session, token, group["media_id"], timeout), covers, session, timeout)
     if not group_matches(actual, group["articles"]):
         raise ContentMismatch(actual, group["articles"])
 
@@ -347,7 +365,22 @@ def recover_pending_group(session, token, account, group, timeout):
 
 def apply_account(state, account, token, session, timeout, checkpoint):
     target = state["accounts"][account]
+    covers = target.get("live_covers", {})
+    def bind_verified_materials():
+        for proof in covers.values():
+            if proof["status"] == "verified":
+                marker = "regroup-live-cover-" + proof["sha256"]
+                for group in [*target["originals"], *target["groups"]]:
+                    for article in group["articles"]:
+                        if article["thumb_media_id"] == marker:
+                            article["thumb_media_id"] = proof["media_id"]
+    bind_verified_materials()
     check_originals(target, session, token, timeout)
+    for proof in covers.values():
+        cover_media.ensure_material(proof, session, token, timeout, lambda: checkpoint.save(state))
+    if covers:
+        bind_verified_materials()
+        checkpoint.save(state)
     for group in target["groups"]:
         if group["status"] == "add_in_flight":
             recover_pending_group(session, token, target, group, timeout)
@@ -364,7 +397,7 @@ def apply_account(state, account, token, session, timeout, checkpoint):
                 raise
             group.update(media_id=media_id, status="accepted")
             checkpoint.save(state)
-        check_group(session, token, group, timeout)
+        check_group(session, token, group, timeout, covers)
         group["status"] = "verified"
         checkpoint.save(state)
 
@@ -375,13 +408,13 @@ def apply_account(state, account, token, session, timeout, checkpoint):
         if original["media_id"] in kept_ids or original["status"] == "deleted":
             continue
         try:
-            actual = writable_articles(get_draft(session, token, original["media_id"], timeout))
+            actual = writable_articles(get_draft(session, token, original["media_id"], timeout), covers, session, timeout)
         except WeChatError as error:
             require(error.errcode == 40007 and original["status"] == "delete_in_flight", "original_draft_disappeared")
         else:
             require(group_matches(actual, original["articles"]), "original_content_changed_before_delete")
             for group in target["groups"]:
-                check_group(session, token, group, timeout)
+                check_group(session, token, group, timeout, covers)
             original["status"] = "delete_in_flight"
             checkpoint.save(state)
             delete_draft(session, token, original["media_id"], timeout)
@@ -393,7 +426,7 @@ def apply_account(state, account, token, session, timeout, checkpoint):
     expected_articles = Counter(fingerprint(article) for row in target["originals"] for article in row["articles"])
     actual_articles = []
     for group in target["groups"]:
-        require(group["media_id"] in current and group_matches(writable_articles(current[group["media_id"]]), group["articles"]),
+        require(group["media_id"] in current and group_matches(writable_articles(current[group["media_id"]], covers, session, timeout), group["articles"]),
                 "final_replacement_readback_failed")
         actual_articles.extend(group["articles"])
     require(Counter(map(fingerprint, actual_articles)) == expected_articles, "final_article_count_mismatch")
@@ -407,7 +440,7 @@ def check_originals(target, session, token, timeout):
     for original in target["originals"]:
         if original["status"] in {"deleted", "delete_in_flight"}:
             continue
-        actual = writable_articles(get_draft(session, token, original["media_id"], timeout))
+        actual = writable_articles(get_draft(session, token, original["media_id"], timeout), target.get("live_covers"), session, timeout)
         require(group_matches(actual, original["articles"]), "original_content_changed_since_snapshot")
 
 
@@ -421,6 +454,8 @@ def public_report(state, apply):
             "original_drafts": len(row["originals"]),
             "original_group_sizes": [len(original["articles"]) for original in row["originals"]],
             "edited_receipt_covers": sum(original.get("edited_receipt_covers", 0) for original in row["originals"]),
+            "live_cover_images": [{"width": c["width"], "height": c["height"], "material_status": c["status"]}
+                                  for c in row.get("live_covers", {}).values()],
             "unavailable_original_drafts": len(row["unavailable"]),
             "group_sizes": [len(group["articles"]) for group in row["groups"]],
             "deleted_original_drafts": sum(original["status"] == "deleted" for original in row["originals"]),
