@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ from wechat_accounts import draft_account, draft_tokens
 
 from push_portal_translated_to_wechat_drafts import (
     WeChatError,
+    draft_group_key,
     get_draft,
     get_stable_access_token,
     materialize_private_article_payload,
@@ -23,7 +26,7 @@ from push_portal_translated_to_wechat_drafts import (
 )
 
 
-def load_drafts(artifact_root: Path) -> list[dict[str, Any]]:
+def load_drafts(artifact_root: Path, *, with_acceptance=False) -> list[dict[str, Any]]:
     root = artifact_root.resolve()
     summaries = sorted(root.rglob("wechat_draft_summary.json"))
     if not summaries:
@@ -66,6 +69,15 @@ def load_drafts(artifact_root: Path) -> list[dict[str, Any]]:
                 ):
                     raise ValueError("Routed draft receipt must identify each source directory")
                 row.update(account=identity[0], report_dirs=dirs)
+            if with_acceptance:
+                proof = draft.get("draft_get") or {}
+                row["initially_verified"] = bool(
+                    summary.get("dry_run") is False and summary.get("publish") is False
+                    and draft.get("status") == "verified" and draft.get("media_id")
+                    and draft.get("group_key") == draft_group_key(articles, account=draft.get("account"))
+                    and proof.get("article_count") == proof.get("expected_article_count") == len(articles)
+                    and all(proof.get(field) is True for field in ("ok", "matches_expected_titles",
+                            "matches_expected_article_count", "matches_editorial_contract", "matches_media_contract")))
             drafts.append(row)
     if not drafts:
         raise ValueError("Artifact contains no existing drafts")
@@ -179,6 +191,10 @@ def verify_existing(drafts: list[dict[str, Any]], session: requests.Session, tok
         report.update(verification_scope="restored_receipt_identity",
                       existing_draft_count=sum(row["id_exists"] is True for row in results),
                       interpretation="Checks draft ID existence and ordered titles/count only; does not verify body, editorial/media contract or publication status.")
+    elif results:
+        from wechat_relocated_articles import delivery_counts, verify_relocated
+        results = verify_relocated(drafts, results, session, tokens, timeout)
+        report.update(delivery_counts(drafts, results), ok=all(row.get("ok") is True for row in results), drafts=results)
     return report
 
 
@@ -188,10 +204,14 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--timeout", type=int, default=60)
     args = parser.parse_args()
-    drafts = load_drafts(args.artifact_root)
-    with requests.Session() as session:
-        tokens = draft_tokens(session, drafts, args.timeout, get_stable_access_token)
-        report = verify_existing(drafts, session, tokens, args.timeout)
+    drafts = load_drafts(args.artifact_root, with_acceptance=True)
+    try:
+        with requests.Session() as session, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            tokens = draft_tokens(session, drafts, args.timeout, get_stable_access_token)
+            report = verify_existing(drafts, session, tokens, args.timeout)
+    except Exception as error:
+        report = {"ok": False, "read_only": True, "error_type": type(error).__name__,
+                  "draft_count": len(drafts), "verified_article_count": 0, "verified_draft_count": 0}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: value for key, value in report.items() if key != "drafts"}, ensure_ascii=False))

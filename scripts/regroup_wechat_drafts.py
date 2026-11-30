@@ -169,7 +169,7 @@ class PrivateCheckpoint:
         require(self.load() == state, "regroup_checkpoint_readback_mismatch")
 
 
-def source_drafts(root, publication_date):
+def source_drafts(root, publication_date, *, require_full_readback=False):
     summaries = list(root.rglob("wechat_draft_summary.json"))
     require(bool(summaries), "source_summary_missing")
     for path in summaries:
@@ -182,7 +182,31 @@ def source_drafts(root, publication_date):
                 and summary.get("publish") is False, "source_is_not_a_verified_draft_upload")
         require(all(row.get("status") == "verified" and not row.get("publish_id")
                     for row in summary.get("drafts", [])), "source_draft_is_not_verified")
+    if require_full_readback:
+        require(len(summaries) == 1, "receipt_bundle_requires_one_summary_per_artifact")
+        rows = load_drafts(root, with_acceptance=True)
+        require(all(row["initially_verified"] for row in rows), "source_draft_initial_readback_not_verified")
+        return rows
     return load_drafts(root)
+
+
+def bundled_source_drafts(root, receipts, publication_date, primary):
+    require(isinstance(receipts, list) and 2 <= len(receipts) <= 4
+            and receipts[0].get("run_id") == str(primary), "invalid_regroup_receipt_bundle")
+    seen_runs = set()
+    seen_drafts = set()
+    drafts = []
+    for row in sorted(receipts, key=lambda receipt: receipt["run_id"]):
+        run_id = row.get("run_id")
+        require(isinstance(run_id, str) and re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and run_id not in seen_runs,
+                "invalid_regroup_bundle_run_id")
+        seen_runs.add(run_id)
+        for draft in source_drafts(root / run_id, publication_date, require_full_readback=True):
+            identity = (draft_account(draft), draft["media_id"])
+            require(identity not in seen_drafts, "overlapping_regroup_source_drafts")
+            seen_drafts.add(identity)
+            drafts.append(draft)
+    return drafts
 
 
 class CohortMismatch(ValueError):
@@ -469,6 +493,7 @@ def main(argv=None):
     parser.add_argument("--publication-date", type=date.fromisoformat, required=True)
     parser.add_argument("--source-run-id", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--receipt-bundle", type=Path, help="Validated production receipts for a same-day live regroup")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--match-current", action="store_true", help="Match the entire receipt across current draft IDs")
     parser.add_argument("--accounts", default="", help="Comma-separated account aliases to regroup")
@@ -478,7 +503,13 @@ def main(argv=None):
     state = None
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            drafts = source_drafts(args.artifact_root, args.publication_date)
+            receipts = None
+            if args.receipt_bundle:
+                require(args.match_current, "receipt_bundle_requires_current_draft_matching")
+                receipts = json.loads(args.receipt_bundle.read_text())
+                drafts = bundled_source_drafts(args.artifact_root, receipts, args.publication_date, args.source_run_id)
+            else:
+                drafts = source_drafts(args.artifact_root, args.publication_date)
             selected = {part.strip() for part in args.accounts.split(",")} if args.accounts else set()
             if selected:
                 require(args.match_current and selected.issubset({draft_account(row) for row in drafts}),
@@ -486,6 +517,8 @@ def main(argv=None):
                 drafts = [draft for draft in drafts if draft_account(draft) in selected]
             source_identity = fingerprint(drafts)
             scope = "current-articles-v1" if args.match_current else "v1"
+            if receipts:
+                scope += "/bundle-" + fingerprint(sorted(receipts, key=lambda row: row["run_id"]))
             if selected:
                 scope += "/" + "-".join(sorted(selected))
             key = f"_workflow-state/wechat/regroup/{scope}/{args.publication_date}/{args.source_run_id}.json"

@@ -174,12 +174,13 @@ def source_selection(source_dir: Path, source_kind: str, expected_count: int,
 
 
 def live_draft_readback(drafts: list[dict], timeout: int) -> list[dict]:
-    """Only token acquisition and draft/get; never repair, create or publish."""
+    """Verify saved IDs and resolve confirmed missing IDs against the live account inventory."""
     import os
     import requests
     from push_portal_translated_to_wechat_drafts import (
         get_stable_access_token, materialize_private_article_payload, verify_draft_get,
     )
+    from wechat_relocated_articles import verify_relocated
     results = []
     with requests.Session() as session:
         tokens = draft_tokens(session, drafts, timeout, get_stable_access_token)
@@ -188,7 +189,7 @@ def live_draft_readback(drafts: list[dict], timeout: int) -> list[dict]:
             articles = materialize_private_article_payload(draft["articles"], os.environ.get("PORTAL_SITE_URL", ""))
             results.append(verify_draft_get(session, token, draft["media_id"], timeout,
                                             len(articles), articles, repair_media=False))
-    return results
+        return verify_relocated(drafts, results, session, tokens, timeout)
 
 
 def validate_delivery(output_dir: Path, source_dir: Path, source_kind: str, expected_count: int,
@@ -265,7 +266,7 @@ def validate_delivery(output_dir: Path, source_dir: Path, source_kind: str, expe
                 saved = institution_wechat_delivery_outputs(output_dir)
                 require(saved["wechat_verified"] == "true" and int(saved["verified_article_count"]) == len(allowed), "invalid_saved_readback")
                 from verify_existing_wechat_drafts import load_drafts
-                drafts = load_drafts(output_dir)
+                drafts = load_drafts(output_dir, with_acceptance=True)
                 routed = any("account" in row for row in articles)
                 if routed:
                     require(all(row.get("account") in ACCOUNT_NAMES for row in articles)
@@ -284,18 +285,27 @@ def validate_delivery(output_dir: Path, source_dir: Path, source_kind: str, expe
                             == [item["wechat_title"] for item in allowed], "payload_source_title_mismatch")
                 current = (readback or live_draft_readback)(drafts, timeout)
                 require(isinstance(current, list) and len(current) == len(drafts), "incomplete_live_readback")
+                checked = []
                 for draft, row in zip(drafts, current):
-                    require(isinstance(row, dict) and all(row.get(key) is True for key in (
+                    require(isinstance(row, dict), "incomplete_live_readback")
+                    valid = all(row.get(key) is True for key in (
                         "ok", "matches_editorial_contract", "matches_expected_article_count",
                         "matches_expected_titles", "matches_media_contract"))
-                        and count_matches(row.get("article_count"), len(draft["articles"]))
+                    valid = (valid and count_matches(row.get("article_count"), len(draft["articles"]))
                         and count_matches(row.get("expected_article_count"), len(draft["articles"]))
-                        and row.get("media_repair_attempted", False) is False, "current_draft_verification_failed")
-                report.update(ok=True, delivery_complete=True, wechat_verified=True, status="verified",
-                              verified_article_count=len(allowed), verified_draft_count=len(drafts))
+                        and row.get("media_repair_attempted", False) is False)
+                    if not valid and row.get("relocation_status") != "unresolved":
+                        row = {**row, "verified_article_count": 0, "current_group_indices": []}
+                    checked.append({**row, "ok": valid})
+                from wechat_relocated_articles import delivery_counts
+                counts = delivery_counts(drafts, checked)
+                per_account = counts.pop("verified_article_counts_by_alias")
+                report.update(counts)
                 if routed:
-                    counts = Counter(row["account"] for row in articles)
-                    report["verified_articles_by_account"] = {name: counts[account] for account, name in ACCOUNT_NAMES.items()}
+                    report["verified_articles_by_account"] = {name: per_account.get(account, 0) for account, name in ACCOUNT_NAMES.items()}
+                require(all(row["ok"] for row in checked) and counts["verified_article_count"] == len(allowed),
+                        "current_draft_verification_failed")
+                report.update(ok=True, delivery_complete=True, wechat_verified=True, status="verified")
     except DeliveryValidationError as exc:
         report["error_code"] = str(exc)
     except Exception as exc:
