@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "38e07c6708c2f36e7b1e414cce917918048cc9d58c11adc95fef58c2e9b16732",
+  "slug": "bbg-20261129-38e07c6708c2f36e",
+  "date": "2026-11-29",
+  "title": "AI安全三部分框架：关键问题，不能只交给模型",
+  "speaker": "Ken Chenault",
+  "category": "shows",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-11-29/bloomberg-this-weekend-11-29-2026-video",
+  "start": 1565.8,
+  "end": 1633.2,
+  "segments": [
+    {
+      "start": 1565.85,
+      "end": 1582.97,
+      "en": "and we set up a framework and that framework has three parts. One that was very important is that you need to build safety into the architecture. Second, you need to have an experienced",
+      "zh": "我们建立了一个框架，包含三部分。很重要的一点是，架构中必须内置安全。其次，需要有经验丰富、知识渊博的人"
+    },
+    {
+      "start": 1582.97,
+      "end": 1592.81,
+      "en": "and knowledgeable human dealing with key issues because you can't leave that to just the models.",
+      "zh": "来处理关键问题，不能只交给模型。"
+    },
+    {
+      "start": 1592.81,
+      "end": 1608.65,
+      "en": "And I think what was also important is that we've got to create an environment where companies take",
+      "zh": "同样重要的是，我们要营造一个让公司承担责任的环境，"
+    },
+    {
+      "start": 1608.65,
+      "end": 1619.45,
+      "en": "a responsibility because you can't just put something out there and say safety has to be sacrificed",
+      "zh": "不能推出产品后就说为了速度可以牺牲安全。"
+    },
+    {
+      "start": 1619.45,
+      "end": 1627.05,
+      "en": "because of speed. We, in fact, said you've got to focus on both speed and safety and you can't",
+      "zh": "我们强调必须兼顾速度与安全，不能牺牲安全。"
+    },
+    {
+      "start": 1627.05,
+      "end": 1633.2,
+      "en": "trade off safety. How much of an outlier are you calling for this kind of societal responsibility",
+      "zh": "您呼吁的这种社会责任，在多大程度上是特例？"
+    }
+  ]
+}
