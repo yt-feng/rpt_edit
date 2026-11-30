@@ -387,8 +387,10 @@ set -e
                     output.write_text("")
                     subprocess.run(["bash", "-ec", script], cwd=root, check=True, capture_output=True,
                                    env={**os.environ, "REQUESTED_INSTITUTIONS": requested, "GITHUB_OUTPUT": str(output)})
-                    self.assertEqual(output.read_text().splitlines(),
-                                     [f"institutions={expected}", f"includes_imf={includes_imf}"])
+                    includes_adb = str("adb" in expected.split(",")).lower()
+                    self.assertEqual(output.read_text().splitlines(), [f"institutions={expected}",
+                                     f"includes_adb={includes_adb}", f"includes_imf={includes_imf}"])
+        self.assertIn("steps.source_selection.outputs.includes_adb == 'true' && steps.fetch.outcome", workflow)
         self.assertIn("&& steps.source_selection.outputs.includes_imf == 'true'", imf_setup)
         self.assertIn("steps.source_selection.outputs.includes_imf == 'true' && steps.fetch.outcome", workflow)
         self.assertIn("INSTITUTION_SOURCES: ${{ steps.source_selection.outputs.institutions }}", workflow)

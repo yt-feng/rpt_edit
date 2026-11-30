@@ -135,6 +135,7 @@ jobs:
           python scripts/test_fetch_institution_latest_pdfs.py
           python scripts/test_institution_source_health.py
           python scripts/test_institution_pending_intake.py
+          python scripts/test_adb_pending_intake.py
 
       - name: Select institution sources
         id: source_selection
@@ -153,6 +154,7 @@ jobs:
           print(f'Institution sources: {selection}')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
               stream.write(f'institutions={selection}\n')
+              stream.write(f"includes_adb={str('adb' in sources).lower()}\n")
               stream.write(f"includes_imf={str('imf' in sources).lower()}\n")
           PY
 
@@ -289,6 +291,7 @@ jobs:
           set +e
           "${fetch_runner[@]}" scripts/fetch_institution_latest_pdfs.py \
             --output-dir _institution_latest_pdfs \
+            --adb-pending-intake-path institution_feeds/pending_intake/adb.json \
             --pending-intake-path institution_feeds/pending_intake/imf.json \
             --imf-pending-retries "$IMF_PENDING_RETRIES" \
             --dependency-holds "$RUNNER_TEMP/institution-held-sources.json" \
@@ -322,6 +325,12 @@ jobs:
         run: |
           python scripts/institution_pending_intake.py institution_feeds/pending_intake/imf.json
           bash scripts/commit_output_dir.sh "institution_feeds/pending_intake/imf.json" "Checkpoint unresolved IMF intake" 8 true
+
+      - name: Persist throttled ADB intake before downstream work
+        if: ${{ always() && !cancelled() && steps.source_selection.outputs.includes_adb == 'true' && steps.fetch.outcome != 'skipped' }}
+        run: |
+          python scripts/adb_pending_intake.py institution_feeds/pending_intake/adb.json
+          bash scripts/commit_output_dir.sh "institution_feeds/pending_intake/adb.json" "Checkpoint rate-limited ADB publications" 8 true
 
       - name: Save validated source retry dates before downstream work
         if: ${{ always() && !cancelled() && steps.fetch.outcome == 'success' && steps.fetch.outputs.source_health != 'accepted_source_recovery' }}

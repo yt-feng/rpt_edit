@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "institution": "adb",
+  "retry_at": "2026-12-01T00:00:00+08:00",
+  "items": {
+    "1192461": {
+      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
+      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
+      "published": "2026-11-24",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1192451": {
+      "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
+      "title": "Asia Bond Monitor – November 2026",
+      "published": "2026-11-25",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1175796": {
+      "source_url": "https://www.adb.org/publications/adaptive-social-protection-bangladesh",
+      "title": "Strengthening Adaptive Social Protection in Bangladesh",
+      "published": "2026-11-27",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1193111": {
+      "source_url": "https://www.adb.org/publications/monetary-tightening-without-disinflation",
+      "title": "Monetary Tightening without Disinflation? Cross-Country Evidence on Heterogeneous Transmission",
+      "published": "2026-11-27",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1193156": {
+      "source_url": "https://www.adb.org/publications/adaptive-social-protection-lessons-bangladesh-report",
+      "title": "Adaptive Social Protection: Lessons from Climate Resilience Initiatives in Bangladesh",
+      "published": "2026-11-27",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1193276": {
+      "source_url": "https://www.adb.org/adbi/publications/sailing-towards-sustainability-the-promise-of-blue-bonds",
+      "title": "Sailing Towards Sustainability: The Promise of Blue Bonds",
+      "published": "2026-11-27",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    }
+  }
+}
