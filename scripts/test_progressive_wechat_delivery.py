@@ -187,6 +187,20 @@ class ProgressiveTests(unittest.TestCase):
             self.assertTrue(all(len(group['source_ids']) <= 8 for group in plan['groups']))
         self.assertEqual([len(group['source_ids']) for group in plan['groups']], [8] * 10)
 
+    def test_default_plan_balances_articles_before_sizing_each_accounts_drafts(self):
+        # The 32-source batch on November 29 received 12/11/9 articles.
+        rows = [{'process_local_path': f'_selected/{index:02d}-report.pdf',
+                 'content_sha256': progressive.digest(str(index).encode())} for index in range(32)]
+        progressive.write_json(self.manifest, rows)
+        self.store = Store()
+        plan = self.make_plan()
+        groups = [[group for group in plan['groups'] if group['account'] == account]
+                  for account in progressive.ACCOUNT_NAMES]
+        self.assertEqual([sum(len(group['source_ids']) for group in account_groups)
+                          for account_groups in groups], [11, 11, 10])
+        self.assertEqual([len(account_groups) for account_groups in groups], [5, 5, 5])
+        self.assertEqual(self.make_plan(), plan)
+
     def test_existing_route_assignments_are_never_moved(self):
         routes = [hashlib.sha256(str(index).encode()).hexdigest() for index in range(80)]
         original = {source: tuple(progressive.ACCOUNT_NAMES)[index % 3] for index, source in enumerate(routes[:60])}

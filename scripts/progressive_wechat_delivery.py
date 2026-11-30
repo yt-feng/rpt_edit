@@ -133,13 +133,15 @@ def balanced_route_reservation(client, bucket, route_ids, capacity):
         existing = {account: sum(assigned.get(source) == account for source in route_ids) for account in accounts}
         total = len(route_ids)
         count = max(min(len(accounts) * MIN_DRAFTS_PER_ACCOUNT, total), (total + capacity - 1) // capacity)
-        slots = {account: (existing[account] + capacity - 1) // capacity for account in accounts}
-        for _ in range(count - sum(slots.values())):
-            account = min(accounts, key=slots.get)
-            slots[account] += 1
-        # Even a heavily preassigned manifest may have enough fresh sources
-        # left to give every account three distinct leads.
-        limits = {account: max(MIN_DRAFTS_PER_ACCOUNT, slots[account] * capacity) for account in accounts}
+        # The normal Daily plan sizes drafts after balancing articles. Only the
+        # explicit capacity mode reserves a fixed global number of draft slots.
+        limits = dict.fromkeys(accounts, total)
+        if capacity != DEFAULT_ARTICLES_PER_DRAFT:
+            slots = {account: (existing[account] + capacity - 1) // capacity for account in accounts}
+            for _ in range(count - sum(slots.values())):
+                account = min(accounts, key=slots.get)
+                slots[account] += 1
+            limits = {account: max(MIN_DRAFTS_PER_ACCOUNT, slots[account] * capacity) for account in accounts}
         quotas = dict(existing)
         for _ in range(total - sum(quotas.values())):
             eligible = [account for account in accounts if quotas[account] < limits[account]]

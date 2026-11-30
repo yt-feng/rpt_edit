@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+import consulting_pdf_backlog as backlog
+
+
+class PendingOriginals(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.queue = self.root / "pending.json"
+        self.archive = self.root / "archive.jsonl"
+        self.manifest = self.root / backlog.MANIFEST
+        self.seen = self.root / "seen.json"
+        self.bytes = b"%PDF-1.6\noriginal"
+        self.item = {
+            "institution": "mckinsey", "source_page_url": "https://pages.mckinsey.com/original.pdf",
+            "pdf_url": "https://pages.mckinsey.com/original.pdf", "title": "Report",
+            "bytes": len(self.bytes), "sha256": hashlib.sha256(self.bytes).hexdigest(),
+            "date": "261129",
+        }
+        self.item["local_filename"] = f"McKinsey_Report_{backlog.short_hash(backlog.source_key(self.item))}.pdf"
+        backlog.save(self.queue, [])
+        self.archive.touch()
+        backlog.save(self.seen, {"version": 1, "items": {}})
+        self.discovery([self.item])
+
+    def discovery(self, rows):
+        backlog.save(self.manifest, {"date": "261130", "institutions": ["mckinsey"],
+                                     "downloaded": rows, "downloaded_count": len(rows)})
+
+    def fetch(self, session, urls, dest, timeout, size, **options):
+        self.assertEqual(urls, [self.item["pdf_url"]])
+        dest.write_bytes(self.bytes)
+        return urls[0], "ok"
+
+    def restore(self, fetch=None, discovery_exit=0):
+        backlog.restore(self.root, self.queue, self.archive, self.seen,
+                        fetch=fetch or self.fetch, discovery_exit=discovery_exit)
+
+    def test_failed_build_survives_rotated_feed_and_acknowledges_once(self):
+        backlog.stage(self.root, self.queue)
+        backlog.stage(self.root, self.queue)
+        self.assertEqual(backlog.read_json(self.queue), [self.item])
+        self.discovery([])
+        self.restore(discovery_exit=2)
+        self.assertEqual((self.root / self.item["local_filename"]).read_bytes(), self.bytes)
+        self.assertEqual(backlog.read_json(self.manifest)["downloaded"], [self.item])
+        self.assertEqual(backlog.read_json(self.queue), [self.item])
+        self.assertEqual(backlog.read_json(self.seen)["items"][backlog.source_key(self.item)]["status"], "downloaded")
+        backlog.acknowledge(self.root, self.queue)
+        self.assertEqual(backlog.read_json(self.queue), [])
+
+    def test_live_or_already_handed_off_original_never_redownloaded(self):
+        backlog.stage(self.root, self.queue)
+        self.restore(lambda *a, **kw: self.fail("live input redownloaded"))
+        self.assertEqual(backlog.read_json(self.manifest)["downloaded_count"], 1)
+        backlog.append_archive(self.archive, self.item)
+        self.discovery([])
+        self.restore(lambda *a, **kw: self.fail("archived input redownloaded"))
+        self.assertEqual(backlog.read_json(self.manifest)["downloaded_count"], 0)
+        self.assertEqual(backlog.read_json(self.queue), [])
+
+    def test_changed_pdf_is_retained_for_retry_without_consuming_new_input(self):
+        backlog.stage(self.root, self.queue)
+        self.bytes = self.bytes[:-1] + b"X"
+        self.discovery([])
+        with self.assertRaisesRegex(RuntimeError, "remain unprocessed"):
+            self.restore()
+        self.assertFalse((self.root / self.item["local_filename"]).exists())
+        self.assertEqual(backlog.read_json(self.seen)["items"], {})
+        self.assertEqual(self.archive.read_text(), "")
+        self.assertEqual(backlog.read_json(self.queue), [self.item])
+        live = dict(self.item, title="New", source_page_url="https://pages.mckinsey.com/new.pdf")
+        live["local_filename"] = f"McKinsey_New_{backlog.short_hash(backlog.source_key(live))}.pdf"
+        self.discovery([live])
+        self.restore()
+        backlog.acknowledge(self.root, self.queue)
+        self.assertEqual(backlog.read_json(self.queue), [self.item])
+        self.assertEqual(backlog.read_json(self.manifest)["downloaded"], [live])
+
+    def test_clean_zero_remains_distinct_from_failed_discovery(self):
+        self.discovery([])
+        with self.assertRaisesRegex(RuntimeError, "discovery"):
+            self.restore(discovery_exit=2)
+        self.restore()
+
+
+if __name__ == "__main__":
+    unittest.main()
