@@ -304,6 +304,7 @@ jobs:
           python scripts/test_wechat_api_verification.py
           python scripts/test_wechat_account_routing.py
           python scripts/test_regroup_wechat_drafts.py
+          python scripts/test_wechat_regroup_receipts.py
           python scripts/test_free_editorial_images.py
           python scripts/test_wechat_media_contract.py
           python scripts/test_wechat_editorial_images.py
@@ -319,6 +320,7 @@ jobs:
           python scripts/test_download_dropbox_latest_pdfs.py
           python scripts/test_inspect_dropbox_source.py
           python scripts/test_verify_existing_wechat_drafts.py
+          python scripts/test_wechat_relocated_articles.py
           python scripts/test_audit_wechat_article_presence.py
           python scripts/test_restore_missing_wechat_drafts.py
           python scripts/test_sensitive_title_guard.py

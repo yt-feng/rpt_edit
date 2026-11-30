@@ -16,6 +16,10 @@ on:
         description: "Find receipt articles in current merged drafts using their content and media"
         type: boolean
         default: false
+      regroup_extra_runs:
+        description: "Up to three additional same-day production run IDs, comma separated, to regroup current drafts"
+        type: string
+        default: ""
       regroup_accounts:
         description: "Optional account aliases for current draft matching, e.g. kc,pankou"
         type: string
@@ -98,6 +102,7 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt "boto3>=1.37.32,<2"
       - name: Bind regrouping to an accepted production draft artifact
+        if: ${{ inputs.regroup_extra_runs == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
@@ -126,12 +131,58 @@ jobs:
           require(run.get("head_branch") == "main" and run.get("path") in allowed, "regroup_source_is_not_a_production_upload")
           print("Verified source run, production workflow, and exact diagnostic artifact.")
           PY
+      - name: Bind all same-day production uploads and exact artifacts
+        id: bundle
+        if: ${{ inputs.regroup_extra_runs != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          REGROUP_DATE: ${{ inputs.regroup_date }}
+          REGROUP_EXTRA_RUNS: ${{ inputs.regroup_extra_runs }}
+          REGROUP_MATCH_CURRENT: ${{ inputs.regroup_match_current }}
+          AUDIT_PRESENCE: ${{ inputs.audit_presence }}
+          RESTORE_MISSING: ${{ inputs.restore_missing }}
+        run: python scripts/wechat_regroup_receipts.py
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.regroup_extra_runs == '' }}
         with:
           name: ${{ inputs.artifact_name }}
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
           path: _wechat_regroup_source
+      - uses: actions/download-artifact@v4
+        if: ${{ steps.bundle.outputs.artifact0 != '' }}
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact0 }}
+          run-id: ${{ steps.bundle.outputs.run0 }}
+          github-token: ${{ github.token }}
+          path: _wechat_regroup_source/${{ steps.bundle.outputs.run0 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: ${{ steps.bundle.outputs.artifact1 != '' }}
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact1 }}
+          run-id: ${{ steps.bundle.outputs.run1 }}
+          github-token: ${{ github.token }}
+          path: _wechat_regroup_source/${{ steps.bundle.outputs.run1 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: ${{ steps.bundle.outputs.artifact2 != '' }}
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact2 }}
+          run-id: ${{ steps.bundle.outputs.run2 }}
+          github-token: ${{ github.token }}
+          path: _wechat_regroup_source/${{ steps.bundle.outputs.run2 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: ${{ steps.bundle.outputs.artifact3 != '' }}
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact3 }}
+          run-id: ${{ steps.bundle.outputs.run3 }}
+          github-token: ${{ github.token }}
+          path: _wechat_regroup_source/${{ steps.bundle.outputs.run3 }}
+          merge-multiple: true
       - name: Regroup remaining drafts and verify their current contents
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -149,9 +200,11 @@ jobs:
           REGROUP_APPLY: ${{ inputs.regroup_apply }}
           REGROUP_MATCH_CURRENT: ${{ inputs.regroup_match_current }}
           REGROUP_ACCOUNTS: ${{ inputs.regroup_accounts }}
+          REGROUP_EXTRA_RUNS: ${{ inputs.regroup_extra_runs }}
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
         run: |
           OPTIONS=()
+          if [ -n "$REGROUP_EXTRA_RUNS" ]; then OPTIONS+=(--receipt-bundle _wechat_regroup_bundle.json); fi
           if [ "$REGROUP_APPLY" = true ]; then OPTIONS+=(--apply); fi
           if [ "$REGROUP_MATCH_CURRENT" = true ]; then OPTIONS+=(--match-current); fi
           if [ -n "$REGROUP_ACCOUNTS" ]; then OPTIONS+=(--accounts "$REGROUP_ACCOUNTS"); fi
@@ -169,7 +222,7 @@ jobs:
           retention-days: 14
 
   verify-existing:
-    if: ${{ !inputs.check_accounts_only && inputs.regroup_date == '' }}
+    if: ${{ !inputs.check_accounts_only && inputs.regroup_date == '' && inputs.regroup_extra_runs == '' }}
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 20
     steps:
@@ -233,6 +286,7 @@ jobs:
       - name: Test draft readback
         run: |
           python scripts/test_verify_existing_wechat_drafts.py
+          python scripts/test_wechat_relocated_articles.py
           python scripts/test_audit_wechat_article_presence.py
           python scripts/test_restore_missing_wechat_drafts.py
 
