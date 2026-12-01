@@ -22,7 +22,7 @@ from fetch_institution_latest_pdfs import source_request_headers
 
 WORKFLOW = '.github/workflows/institution-mineru-recovery.yml'
 PRODUCER = '.github/workflows/institution-latest-pdf-to-wechat.yml'
-DOMAINS = {'imf.org', 'worldbank.org', 'bis.org', 'oecd.org', 'adb.org', 'weforum.org', 'unctad.org', 'wto.org', 'bruegel.org'}
+DOMAINS = {'imf.org', 'worldbank.org', 'bis.org', 'oecd.org', 'adb.org', 'weforum.org', 'unctad.org', 'wto.org', 'bruegel.org', 'wipo.int', 'ecb.europa.eu'}
 MAX_PDF = 64 * 1024 * 1024
 MAX_TOTAL = 512 * 1024 * 1024
 MAX_SOURCE_URLS = 4

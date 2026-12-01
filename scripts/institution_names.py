@@ -40,6 +40,8 @@ INSTITUTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bWEF\b|World\s+Economic\s+Forum", re.I), "世界经济论坛"),
     (re.compile(r"\bUNCTAD\b|United\s+Nations\s+Conference\s+on\s+Trade", re.I), "联合国贸发会议"),
     (re.compile(r"\bWTO\b|World\s+Trade\s+Organi[sz]ation", re.I), "世界贸易组织"),
+    (re.compile(r"\bWIPO\b|World\s+Intellectual\s+Property\s+Organization", re.I), "世界知识产权组织"),
+    (re.compile(r"\bECB\b|European\s+Central\s+Bank", re.I), "欧洲央行"),
     (re.compile(r"\bBruegel\b", re.I), "布鲁盖尔研究所"),
     (re.compile(r"\bARK\s+Invest\b|\bARKInvest\b|\bARKK\b|Cathie\s+Wood", re.I), "木头姐ARK"),
     # MBB strategy consultancies.

@@ -143,6 +143,8 @@ INSTITUTION_KEY_TO_CN = {
     "unctad": "联合国贸发会议",
     "wto": "世界贸易组织",
     "bruegel": "布鲁盖尔研究所",
+    "wipo": "世界知识产权组织",
+    "ecb": "欧洲央行",
     "rand": "兰德公司",
     "brookings": "布鲁金斯学会",
     "mckinsey": "麦肯锡",
