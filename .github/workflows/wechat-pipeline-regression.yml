@@ -207,7 +207,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Research public evidence and read back the attributable example
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
         run: python scripts/probe_kc_commentary.py
       - uses: actions/upload-artifact@v4
