@@ -358,7 +358,7 @@ class RegroupTests(unittest.TestCase):
         return regroup.reconcile_daily_edition(self.receipts, tokens, None, self.day, apply, 1,
             lambda key: self.checkpoints.setdefault(key, Checkpoint()))
 
-    def test_edition_balances_all_accounts_then_recovers_an_external_merge_and_late_arrival(self):
+    def test_edition_balances_intact_receipts_and_late_arrivals_while_holding_an_external_merge(self):
         items = [article(i) for i in range(10)]
         self.edition_setup({("kc","a"):items[:1], ("kc","b"):items[1:3], ("kc","c"):items[3:],
                             ("tt","d"):[article(f"tt-{i}") for i in range(5)],
@@ -378,17 +378,21 @@ class RegroupTests(unittest.TestCase):
         # A later edit combines the five TT articles under a previously unseen ID.
         groups = [key for key in self.api.drafts if key[0] == "tt"]
         self.api.drafts["tt","manual"] = [a for key in groups for a in self.api.drafts.pop(key)]
-        self.assertTrue(self.edition()["complete"])
-        self.assertNotIn(("tt","manual"), self.api.drafts)
+        held = self.edition()
+        self.assertFalse(held["complete"])
+        self.assertEqual(held["accounts"][1]["status"], "held_for_editor")
+        self.assertIn(("tt","manual"), self.api.drafts)
+        self.assertEqual((self.api.adds, self.api.deletes), writes)
         self.assertEqual(self.api.drafts["kc","yesterday"], [article("prior")])
         self.api.drafts["kc","institution"] = [article("late")]
         self.receipts.append(dict(account="kc", media_id="institution", articles=[article("late")]))
         final = self.edition()
-        self.assertTrue(final["complete"])
+        self.assertFalse(final["complete"])
         self.assertEqual(final["accounts"][0]["group_sizes"], [3,4,4])
-        self.assertEqual(sum(row["remaining_articles"] for row in final["accounts"]), 19)
+        self.assertEqual(final["accounts"][1]["status"], "held_for_editor")
+        self.assertEqual(sum(row.get("remaining_articles", 0) for row in final["accounts"]), 14)
 
-    def test_edition_resumes_uncertain_add_before_applying_expanded_receipts(self):
+    def test_edition_does_not_claim_an_unacknowledged_add_even_with_expanded_receipts(self):
         self.edition_setup({("kc","a"):[article(i) for i in range(7)]})
         self.api.lose_add_ack = True
         self.assertFalse(self.edition()["complete"])
@@ -397,9 +401,92 @@ class RegroupTests(unittest.TestCase):
         self.api.drafts["kc","b"] = [article("late")]
         self.receipts.append(dict(account="kc", media_id="b", articles=[article("late")]))
         report = self.edition()
-        self.assertTrue(report["complete"])
-        self.assertEqual(report["accounts"][0]["group_sizes"], [2,3,3])
-        self.assertEqual(sum(map(len, self.api.drafts.values())), 8)
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["accounts"][0]["reason"], "previous_add_owner_unconfirmed")
+        self.assertEqual(len(self.api.adds), 1)
+        self.assertEqual(self.api.deletes, [])
+        self.assertEqual(self.edition()["accounts"], report["accounts"])
+
+    def test_merged_or_edited_source_is_held_on_first_scan_without_adding_any_copy(self):
+        rows = [article(i) for i in range(5)]
+        for change in ("merged", "new_id", "digest", "author", "cover", "prose"):
+            with self.subTest(change=change):
+                self.api.drafts.clear()
+                self.edition_setup({("kc","a"):rows[:1], ("kc","b"):rows[1:3], ("kc","c"):rows[3:]})
+                if change == "merged":
+                    self.api.drafts.clear()
+                    self.api.drafts["kc","editor"] = copy.deepcopy(rows)
+                elif change == "new_id":
+                    self.api.drafts["kc","editor"] = self.api.drafts.pop(("kc","a"))
+                else:
+                    field = {"digest":"digest","author":"author","cover":"thumb_media_id","prose":"content"}[change]
+                    self.api.drafts["kc","a"][0][field] = "editorial change"
+                live = copy.deepcopy(self.api.drafts)
+                for _ in range(2):
+                    self.assertEqual(self.edition()["accounts"][0]["status"], "held_for_editor")
+                    self.assertEqual(self.api.drafts, live)
+                    self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
+    def test_scheduled_original_rolls_back_only_own_acknowledged_copies_and_stays_held(self):
+        rows = [article(i) for i in range(6)]
+        self.edition_setup({("kc","a"):rows[:2], ("kc","b"):rows[2:]})
+        live = copy.deepcopy(self.api.drafts)
+        denied = []
+        def delete(session, token, media, timeout):
+            if media == "b":
+                denied.append(media)
+                raise WeChatError("scheduled", errcode=53407, errmsg="定时发布中，无法删除或修改 rid: hidden")
+            return self.api.delete(session, token, media, timeout)
+        with patch.object(regroup, "delete_draft", side_effect=delete):
+            for _ in range(2):
+                row = self.edition()["accounts"][0]
+                self.assertEqual((row["status"], row["reason"]), ("held_for_editor","scheduled_original_preserved"))
+        self.assertEqual(self.api.drafts, live)
+        self.assertEqual(denied, ["b"])
+        self.assertEqual(self.api.adds, self.api.deletes)
+        self.assertEqual(len(self.api.adds), 2)
+
+    def test_partial_original_deletion_or_editor_change_prevents_copy_cleanup(self):
+        for condition in ("partly_deleted", "changed_original", "changed_copy"):
+            with self.subTest(condition=condition):
+                self.api.drafts.clear()
+                self.api.adds.clear()
+                self.api.deletes.clear()
+                rows = [article(i) for i in range(6)]
+                self.edition_setup({("kc","a"):rows[:1], ("kc","b"):rows[1:]})
+                def delete(session, token, media, timeout):
+                    if media == ("b" if condition == "partly_deleted" else "a"):
+                        if condition == "changed_original":
+                            self.api.drafts["kc","b"][0]["digest"] = "editor"
+                        if condition == "changed_copy":
+                            self.api.drafts[self.api.adds[-1]][0]["digest"] = "editor"
+                        raise WeChatError("scheduled", errcode=53407, errmsg="定时发布中，无法删除或修改")
+                    return self.api.delete(session, token, media, timeout)
+                with patch.object(regroup, "delete_draft", side_effect=delete):
+                    self.assertEqual(self.edition()["accounts"][0]["reason"], "scheduled_original_cleanup_unverified")
+                self.assertTrue(set(self.api.adds).issubset(self.api.drafts))
+                self.assertEqual(self.api.deletes, [("kc","a")] if condition == "partly_deleted" else [])
+                self.assertEqual(self.edition()["accounts"][0]["status"], "held_for_editor")
+
+    def test_lost_rollback_delete_ack_is_resumed_without_duplicate_deletes(self):
+        rows = [article(i) for i in range(5)]
+        self.edition_setup({("kc","a"):rows})
+        def delete(session, token, media, timeout):
+            if media == "a":
+                raise WeChatError("scheduled", errcode=53407, errmsg="定时发布中，无法删除或修改")
+            return self.api.delete(session, token, media, timeout)
+        self.api.lose_delete_ack = True
+        with patch.object(regroup, "delete_draft", side_effect=delete):
+            self.assertFalse(self.edition()["complete"])
+            self.assertEqual(self.edition()["accounts"][0]["reason"], "scheduled_original_preserved")
+        self.assertEqual(self.api.drafts, {("kc","a"):rows})
+        self.assertEqual(self.api.adds, self.api.deletes)
+
+    def test_only_the_exact_scheduled_delete_error_enables_rollback(self):
+        msg = "定时发布中，无法删除或修改"
+        for code, text, expected in ((53407,msg,True), (53407,msg + " rid: test",True),
+                                     (53407,"other",False), (48001,msg,False), (None,msg,False)):
+            self.assertEqual(regroup.scheduled_publication_lock(WeChatError("fixture", errcode=code, errmsg=text)),expected)
 
     def test_unknown_or_published_content_cannot_be_recreated_or_block_other_accounts(self):
         self.edition_setup({("tt","a"):[article(i) for i in range(4)],

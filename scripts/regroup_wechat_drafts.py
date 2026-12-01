@@ -332,7 +332,11 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout, 
     return originals
 
 
-def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edition=False):
+class EditionHeld(ValueError):
+    """The editor owns the current layout or a scheduled original must be preserved."""
+
+
+def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edition=False, trusted_groups=None):
     accounts = {}
     mismatches = {}
     for account in dict.fromkeys(draft_account(row) for row in drafts):
@@ -348,6 +352,14 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edi
             try:
                 originals = matched_current_drafts(account, receipts, catalog, session, token, timeout, covers)
             except CohortMismatch as error:
+                if trusted_groups is not None:
+                    evidence = error.evidence
+                    if evidence["mixed_group"] or evidence["duplicate"] or evidence["same_title_different_fields"]:
+                        raise EditionHeld("current_edition_has_edited_or_ambiguous_articles") from None
+                    for media in live_ids.intersection(trusted_groups):
+                        current = writable_articles(get_draft(session, token, media, timeout), covers, session, timeout)
+                        if not group_matches(current, trusted_groups[media]):
+                            raise EditionHeld("editor_changed_current_draft") from None
                 mismatches[account] = error.evidence
                 continue
         else:
@@ -355,6 +367,13 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edi
                 if draft["media_id"] in live_ids:
                     articles = writable_articles(get_draft(session, token, draft["media_id"], timeout))
                     originals.append({"media_id": draft["media_id"], "articles": articles, "status": "present"})
+        if trusted_groups is not None:
+            for original in originals:
+                expected_group = trusted_groups.get(original["media_id"])
+                if expected_group is None:
+                    raise EditionHeld("current_edition_has_editor_created_draft")
+                if not group_matches(original["articles"], expected_group):
+                    raise EditionHeld("editor_changed_current_draft")
         all_articles = [article for original in originals for article in original["articles"]]
         require(len({fingerprint(article) for article in all_articles}) == len(all_articles), "duplicate_source_articles")
         groups = []
@@ -406,7 +425,74 @@ def recover_pending_group(session, token, account, group, timeout):
     group.update(media_id=matches[0], status="accepted")
 
 
-def apply_account(state, account, token, session, timeout, checkpoint):
+def scheduled_publication_lock(error):
+    return (isinstance(error, WeChatError) and error.errcode == 53407
+            and isinstance(error.errmsg, str) and error.errmsg.startswith("定时发布中，无法删除或修改"))
+
+
+def finish_scheduled_hold(state, account, token, session, timeout, checkpoint):
+    target = state["accounts"][account]
+    # Roll back only IDs positively returned from our own draft/add. A catalog
+    # match after a lost add acknowledgement does not establish ownership.
+    originals = target["originals"]
+    copies = [g for g in target["groups"] if g["media_id"] not in target["baseline_ids"]]
+    def held(reason):
+        target.update(status="held_for_editor", hold_reason=reason)
+        checkpoint.save(state)
+        raise EditionHeld(reason)
+
+    def verify_originals():
+        for row in originals:
+            check_group(session, token, row, timeout, target.get("live_covers", {}))
+
+    if (any(row["status"] != "present" for row in originals)
+            or len({g["media_id"] for g in copies}) != len(copies)
+            or any(g.get("created_by_edition") is not True or g["status"] not in
+                   {"verified", "rollback_delete_in_flight", "rolled_back"} for g in copies)):
+        held("scheduled_original_cleanup_unverified")
+    try:
+        verify_originals()
+        for group in copies:
+            if group["status"] == "verified":
+                check_group(session, token, group, timeout, target.get("live_covers", {}))
+    except (ValueError, WeChatError):
+        held("scheduled_original_cleanup_unverified")
+    for group in copies:
+        if group["status"] == "rolled_back":
+            continue
+        try:
+            verify_originals()
+        except (ValueError, WeChatError):
+            held("scheduled_original_cleanup_unverified")
+        try:
+            check_group(session, token, group, timeout, target.get("live_covers", {}))
+        except WeChatError as error:
+            if error.errcode != 40007 or group["status"] != "rollback_delete_in_flight":
+                held("scheduled_original_cleanup_unverified")
+        except ValueError:
+            held("scheduled_original_cleanup_unverified")
+        else:
+            group["status"] = "rollback_delete_in_flight"
+            checkpoint.save(state)
+            try:
+                delete_draft(session, token, group["media_id"], timeout)
+            except WeChatError as error:
+                if error.errcode is None:
+                    raise  # Reconcile an uncertain acknowledgement on the next run.
+                held("scheduled_original_cleanup_unverified")
+            try:
+                get_draft(session, token, group["media_id"], timeout)
+            except WeChatError as error:
+                if error.errcode != 40007:
+                    held("scheduled_original_cleanup_unverified")
+            else:
+                held("scheduled_original_cleanup_unverified")
+        group["status"] = "rolled_back"
+        checkpoint.save(state)
+    held("scheduled_original_preserved")
+
+
+def apply_account(state, account, token, session, timeout, checkpoint, *, daily_edition=False):
     target = state["accounts"][account]
     covers = target.get("live_covers", {})
     def bind_verified_materials():
@@ -426,6 +512,12 @@ def apply_account(state, account, token, session, timeout, checkpoint):
         checkpoint.save(state)
     for group in target["groups"]:
         if group["status"] == "add_in_flight":
+            if daily_edition:
+                # draft/add never returned an ID. An editor can also have
+                # created an identical draft since this private checkpoint.
+                target.update(status="held_for_editor", hold_reason="previous_add_owner_unconfirmed")
+                checkpoint.save(state)
+                raise EditionHeld(target["hold_reason"])
             recover_pending_group(session, token, target, group, timeout)
             checkpoint.save(state)
         if group["status"] == "not_started":
@@ -439,6 +531,8 @@ def apply_account(state, account, token, session, timeout, checkpoint):
                     checkpoint.save(state)
                 raise
             group.update(media_id=media_id, status="accepted")
+            if daily_edition:
+                group["created_by_edition"] = True
             checkpoint.save(state)
         check_group(session, token, group, timeout, covers)
         group["status"] = "verified"
@@ -460,7 +554,15 @@ def apply_account(state, account, token, session, timeout, checkpoint):
                 check_group(session, token, group, timeout, covers)
             original["status"] = "delete_in_flight"
             checkpoint.save(state)
-            delete_draft(session, token, original["media_id"], timeout)
+            try:
+                delete_draft(session, token, original["media_id"], timeout)
+            except WeChatError as error:
+                if not daily_edition or not scheduled_publication_lock(error):
+                    raise
+                original["status"] = "present"
+                target["status"] = "scheduled_rollback_pending"
+                checkpoint.save(state)
+                finish_scheduled_hold(state, account, token, session, timeout, checkpoint)
         original["status"] = "deleted"
         checkpoint.save(state)
 
@@ -512,20 +614,43 @@ def reconcile_edition_account(drafts, account, tokens, session, day, apply, time
     checkpoint = checkpoint_for(prefix + "/current.json")
     sources = sorted(fingerprint((draft["media_id"], draft["articles"])) for draft in drafts)
     account_id = hashlib.sha256(account_credentials(account)[0].encode()).hexdigest()
-    prior = checkpoint.load() if apply else None
+    trusted_groups = {draft["media_id"]: materialize_private_article_payload(
+        draft["articles"], os.environ.get("PORTAL_SITE_URL", "")) for draft in drafts}
+    prior = checkpoint.load()
     if prior:
         require(prior.get("publication_date") == day.isoformat() and prior.get("version") == 1
                 and set(prior.get("accounts", {})) == {account}
                 and prior["accounts"][account]["account_fingerprint"] == account_id
                 and set(prior["source_groups"]).issubset(sources), "daily_edition_receipt_or_account_changed")
-        if prior["accounts"][account]["status"] != "complete":
-            apply_account(prior, account, tokens[account], session, timeout, checkpoint)
+        previous = prior["accounts"][account]
+        if previous["status"] == "held_for_editor":
+            raise EditionHeld(previous["hold_reason"])
+        if previous["status"] == "scheduled_rollback_pending":
+            if apply:
+                finish_scheduled_hold(prior, account, tokens[account], session, timeout, checkpoint)
+            raise EditionHeld("scheduled_original_preserved")
+        if previous["status"] != "complete":
+            if not apply:
+                raise EditionHeld("prior_edition_write_unresolved")
+            if not prior.get("verified_edition_owners") and any(
+                    original["media_id"] not in trusted_groups
+                    or not group_matches(original["articles"], trusted_groups[original["media_id"]])
+                    for original in previous["originals"]):
+                raise EditionHeld("prior_edition_original_owner_unconfirmed")
+            apply_account(prior, account, tokens[account], session, timeout, checkpoint, daily_edition=True)
+        trusted_groups.update({group["media_id"]: group["articles"] for group in previous["groups"]
+                               if group["status"] in {"verified", "accepted"} and
+                               (group.get("created_by_edition") or group.get("retained_verified_group"))})
 
-    # Always inspect the live layout even when the same producer receipts were
-    # verified before. An editor may subsequently have combined those drafts.
-    accounts = snapshot(drafts, tokens, session, timeout, match_current=True, daily_edition=True)
+    # Content alone identifies an article, not who owns a later editable draft.
+    accounts = snapshot(drafts, tokens, session, timeout, match_current=True, daily_edition=True,
+                        trusted_groups=trusted_groups)
     target = accounts[account]
-    state = {"version": 1, "publication_date": day.isoformat(), "source_groups": sources, "accounts": accounts}
+    for group in target["groups"]:
+        if group["media_id"] in trusted_groups and group["status"] == "accepted":
+            group["retained_verified_group"] = True
+    state = {"version": 1, "publication_date": day.isoformat(), "source_groups": sources, "accounts": accounts,
+             "verified_edition_owners": True}
     unchanged = all(group["status"] == "accepted" for group in target["groups"])
     if unchanged:
         target["status"] = "complete" if apply else "planned"
@@ -540,7 +665,7 @@ def reconcile_edition_account(drafts, account, tokens, session, day, apply, time
         if backup.load() is None:
             backup.save(state)
         checkpoint.save(state)
-        apply_account(state, account, tokens[account], session, timeout, checkpoint)
+        apply_account(state, account, tokens[account], session, timeout, checkpoint, daily_edition=True)
     return public_report(state, apply)["accounts"][0]
 
 
@@ -551,6 +676,9 @@ def reconcile_daily_edition(drafts, tokens, session, day, apply, timeout, checkp
         own = [draft for draft in drafts if draft_account(draft) == account]
         try:
             row = reconcile_edition_account(own, account, tokens, session, day, apply, timeout, checkpoint_for)
+        except EditionHeld as error:
+            row = {"account": ACCOUNT_NAMES[account], "status": "held_for_editor", "reason": str(error)}
+            failures.append(account)
         except Exception as error:
             row = {"account": ACCOUNT_NAMES[account], "status": "unverified", "error_type": type(error).__name__}
             if isinstance(error, (CohortMismatch, ContentMismatch)) or type(error) is ValueError:

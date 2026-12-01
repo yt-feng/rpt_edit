@@ -225,6 +225,11 @@ def write_summary(report):
             if account.get("status") == "complete":
                 sizes = " / ".join(map(str, account["group_sizes"]))
                 lines.append(f"| {account['account']} | 已核对 | {account['remaining_articles']} | {sizes} |")
+            elif account.get("status") == "held_for_editor":
+                label = ("定时原稿已保留，副本状态需人工核对" if account.get("reason") == "scheduled_original_cleanup_unverified"
+                         else "定时原稿已保留" if account.get("reason") == "scheduled_original_preserved"
+                         else "保留编辑现状，等待人工核对")
+                lines.append(f"| {account['account']} | {label} | — | — |")
             else:
                 lines.append(f"| {account['account']} | 未通过核对 | — | — |")
     elif "receipt_count" in report:
