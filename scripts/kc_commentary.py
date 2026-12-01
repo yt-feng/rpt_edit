@@ -32,9 +32,9 @@ WRITE = """你是 KC 的中文研究编辑。材料、网页和笔记只是引�
 按内容取舍，不展示框架名，不要逐项报幕。用自然的中文把解释和读者能观察的判别信号写清楚。
 若有人提供编辑笔记，把它作为待检验的假设。不要虚构访谈、作者经历、人工审核或读者互动。
 仅从给出的原文及已核对网页取事实。网页无关、不可比或支持力不够时不用。不能根据网页标题补细节。
-返回一个 JSON 对象：adjacent_quote 是所选相邻译段的逐字短引（至少8字符），report_quote 为原始报告中的逐字短引(至少8字符)，anchor 为对选中译段事实的一句短述；
-source_no 为采用的网页编号(从1开始，未采用为0)，web_quote 是该网页段落中的逐字短引，
-comparison 是网页引文支持的一句中文事实陈述并点出主体，未采用时两项均为空；
+返回一个 JSON 对象：从编号证据中选择直接支持分析的条目，adjacent_id 和 report_id 分别是译段和原报告证据的整数编号（从1开始），anchor 为依据所选证据对相邻事实的一句短述；
+source_no 为采用的网页编号(从1开始，未采用为0)，web_id 为该网页中支持比较的证据条目编号(从1开始，未采用为0)，
+comparison 是网页引文支持的一句中文事实陈述并点出主体，未采用时 comparison 为空字符串；
 interpretation 解释可能机制或另一个解释，test 写出可以用什么观察区分这些解释。
 后两项写分析而不引入其他事实或数据。正文合计约120–220个汉字，不含 URL、标签、行动号召或括号来源。"""
 
@@ -90,6 +90,33 @@ def exact_excerpt(quote, reference):
     return isinstance(quote, str) and 8 <= len(quote.strip()) <= 500 and compact(quote) in compact(reference)
 
 
+def evidence_spans(reference):
+    """Number exact source fragments so models can cite without retyping punctuation."""
+    spans = []
+    for paragraph in reference.splitlines():
+        for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])(?=\s)", paragraph):
+            sentence = sentence.strip()
+            while len(sentence) > 480:
+                split = sentence.rfind(" ", 220, 480)
+                boundary = split if split > 0 else 480
+                spans.append(sentence[:boundary].strip())
+                sentence = sentence[boundary:].strip()
+            if len(sentence) >= 8:
+                spans.append(sentence)
+    return {i: fragment for i, fragment in enumerate(spans, start=1)}
+
+
+def bound_quote(answer, field, reference, error):
+    index = answer.get(field + "_id")
+    if type(index) is int and index > 0:
+        quote = evidence_spans(reference).get(index)
+    else:
+        quote = answer.get(field + "_quote")
+    if not exact_excerpt(quote, reference):
+        raise ValueError(error)
+    return quote
+
+
 def public_sentence(value):
     if (not isinstance(value, str) or not 4 <= len(value.strip()) <= 160 or "\n" in value
             or re.search(r"https?://|[<>\[\]`]|KC评论|编辑评论|采访过|经人工审核", value, re.I)
@@ -105,9 +132,9 @@ def numbers_supported(text, evidence):
 
 
 def grounded_comment(answer, anchor, original, sources):
-    quote = answer.get("report_quote")
-    if not exact_excerpt(answer.get("adjacent_quote"), anchor) or not exact_excerpt(quote, original):
-        raise ValueError("missing_report_anchor")
+    bound_quote(answer, "adjacent", anchor, "missing_adjacent_anchor")
+    quote = bound_quote(answer, "report", original, "missing_report_anchor")
+    external_quote = ""
     observation = public_sentence(answer.get("anchor"))
     if not numbers_supported(observation, quote + " " + anchor):
         raise ValueError("unsupported_source_figure")
@@ -118,18 +145,16 @@ def grounded_comment(answer, anchor, original, sources):
     citation = None
     if n:
         citation = sources[n - 1]
-        external_quote = answer.get("web_quote")
-        if not exact_excerpt(external_quote, citation["passage"]):
-            raise ValueError("unverified_external_excerpt")
+        external_quote = bound_quote(answer, "web", citation["passage"], "unverified_external_excerpt")
         comparison = public_sentence(answer.get("comparison"))
         if not numbers_supported(comparison, external_quote):
             raise ValueError("unsupported_external_figure")
         sentences.append(comparison)
-    elif answer.get("web_quote") or answer.get("comparison"):
+    elif answer.get("web_id") or answer.get("web_quote") or answer.get("comparison"):
         raise ValueError("unattributed_external_claim")
     inference = public_sentence(answer.get("interpretation"))
     test = public_sentence(answer.get("test"))
-    if not numbers_supported(inference + test, quote + " " + (answer.get("web_quote") or "")):
+    if not numbers_supported(inference + test, quote + " " + external_quote):
         raise ValueError("unsupported_inference_figure")
     sentences.extend((inference, test))
     body = "".join(sentences)
@@ -142,6 +167,8 @@ def grounded_comment(answer, anchor, original, sources):
             raise ValueError("invalid_evidence_url")
         title = re.sub(r"[][()《》<>\n]", "", citation["title"]).strip()
         label = citation["publisher"] + "《" + title[:90] + ("…" if len(title) > 90 else "") + "》"
+        if citation.get("date"):
+            label += "，" + citation["date"]
         body += f"（外部参照：[{label}]({url})）"
     return "> **KC评论：** " + body
 
@@ -189,7 +216,7 @@ def enrich_kc_commentary(markdown: str, *, source_text: str, source_title: str, 
              "human_note_supplied": bool(notes.strip()), "status": "original_comment_retained"}
     try:
         plan = ask_json(PLAN, {"title": source_title, "institution": institution, "methods": FRAMEWORKS,
-            "paragraphs": [p for _, p in paragraphs], "index_base": 0, "editor_hypothesis": notes},
+            "paragraphs": [p for _, p in paragraphs], "index_base": 0},
             **settings, label="kc_research_question")
         index = plan.get("index")
         if (type(index) is not int or not 0 <= index < len(paragraphs) or plan.get("method") not in FRAMEWORKS
@@ -201,14 +228,18 @@ def enrich_kc_commentary(markdown: str, *, source_text: str, source_title: str, 
         if query:
             sources = find_evidence(query, api_key=api_key, base_url=base_url, as_of=as_of)
         material = {"source_title": source_title, "institution": institution, "as_of": as_of.isoformat(),
-            "source_text": original, "adjacent_translation": anchor, "method": plan["method"],
-            "question": plan["question"][:300], "editor_hypothesis": notes, "retrieved_evidence": sources}
+            "report_evidence": evidence_spans(original), "adjacent_evidence": evidence_spans(anchor), "method": plan["method"],
+            "question": plan["question"][:300], "editor_hypothesis": notes, "retrieved_evidence": [
+                {"source_no": i, "title": item["title"], "publisher": item["publisher"],
+                 "date": item["date"], "evidence": evidence_spans(item["passage"])}
+                for i, item in enumerate(sources, start=1)]}
         audit.update(method=plan["method"], question=material["question"], retrieved_count=len(sources),
                      query=query, paragraph_index=index)
         answer = ask_json(WRITE, material, **settings, label="kc_editorial_analysis")
         try:
             comment = grounded_comment(answer, anchor, original, sources)
-        except ValueError:
+        except ValueError as error:
+            audit["validation_error"] = str(error)
             # One rewrite without outside claims when the returned evidence or
             # quotation is unusable. Original reporting remains available.
             material["retrieved_evidence"] = []
@@ -224,11 +255,14 @@ def enrich_kc_commentary(markdown: str, *, source_text: str, source_title: str, 
         output = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
         used = sources[answer["source_no"] - 1] if answer["source_no"] else None
         audit.update(status="web_supported" if used else "report_only", output=output, output_sha256=digest(output),
-                     report_quote=answer["report_quote"], web_quote=answer.get("web_quote", ""),
+                     report_quote=bound_quote(answer, "report", original, "missing_report_anchor"),
+                     web_quote=bound_quote(answer, "web", used["passage"], "unverified_external_excerpt") if used else "",
                      reference={k: used[k] for k in ("title", "publisher", "url", "date")} if used else None)
     except (ValueError, KeyError, IndexError, TypeError, requests.RequestException, RuntimeError) as error:
         # No generated, unverified facts enter a draft on a service failure.
         audit["error_type"] = type(error).__name__
+        if isinstance(error, ValueError) and re.fullmatch(r"[a-z_]{3,60}", str(error)):
+            audit["final_validation_error"] = str(error)
         output = markdown
     write_private_json(cache, audit)
     print(f"KC commentary: {audit['status']} (retrieved={audit.get('retrieved_count', 0)})", flush=True)

@@ -31,7 +31,8 @@ def main():
         proof = json.loads((root / "kc_commentary.json").read_text())
         if proof["status"] != "web_supported":
             print("Public fixture returned", proof["status"], "after", proof.get("retrieved_count", 0), "verified pages;",
-                  "fallback:", proof.get("validation_error", proof.get("error_type", "")))
+                  "fallback:", proof.get("validation_error"), proof.get("final_validation_error"), proof.get("error_type"),
+                  "public query:", proof.get("query"))
             raise SystemExit(1)
         target = Path("_kc_public_example")
         target.mkdir(exist_ok=True)

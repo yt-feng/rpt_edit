@@ -3,6 +3,7 @@ name: WeChat pipeline regression
 on:
   pull_request:
     paths:
+      - "scripts/*kc_editorial*"
       - "scripts/*kc_commentary*"
       - "scripts/*kc_web_evidence*"
       - "scripts/*runner_apt_packages*"
@@ -91,6 +92,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "scripts/*kc_editorial*"
       - "scripts/*kc_commentary*"
       - "scripts/*kc_web_evidence*"
       - "scripts/*runner_apt_packages*"
@@ -343,6 +345,7 @@ jobs:
           python scripts/test_wechat_output_contract.py
           python scripts/test_kc_web_evidence.py
           python scripts/test_kc_commentary.py
+          python scripts/test_kc_editorial_outputs.py
           python scripts/test_wechat_article_quality.py
           python scripts/test_wechat_filename_titles.py
           python scripts/test_repair_wechat_institution_titles.py
