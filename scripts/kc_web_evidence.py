@@ -3,12 +3,16 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from difflib import SequenceMatcher
+from email.parser import BytesHeaderParser
+from html.parser import HTMLParser
 import logging
+import os
 import re
+import subprocess
 import time
 import textwrap
 import unicodedata
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -168,17 +172,23 @@ def source_url(value: str) -> str:
     return urlunsplit(parsed._replace(query=urlencode(parameters)))
 
 
-def _candidate(result, as_of, excluded_title, excluded_url):
-    url = source_url(result.get("url"))
+def _source_identity(url, excluded_title, excluded_url):
     if not url or url == excluded_url:
-        return None
+        return ""
     parsed = urlsplit(url)
     slugs = [part for part in parsed.path.split("/") if len(re.findall(r"[^\W_]+", unquote(part))) >= 3]
     slugs.extend(value for key, value in parse_qsl(parsed.query) if key.casefold() in {"title", "slug"})
     if any(_same_report(excluded_title, part) for part in slugs):
-        return None
+        return ""
     host = parsed.hostname.removeprefix("www.")
-    publisher = "欧盟统计局" if host == "ec.europa.eu" and parsed.path.startswith("/eurostat/") else PUBLISHERS[host]
+    return "欧盟统计局" if host == "ec.europa.eu" and parsed.path.startswith("/eurostat/") else PUBLISHERS[host]
+
+
+def _candidate(result, as_of, excluded_title, excluded_url):
+    url = source_url(result.get("url"))
+    publisher = _source_identity(url, excluded_title, excluded_url)
+    if not publisher:
+        return None
     indexed = result.get("date")
     if indexed:
         try:
@@ -232,9 +242,184 @@ def _search_candidates(client, query, api_key, as_of, excluded_title, excluded_u
     return list(candidates.values())
 
 
-def _read_candidate(client, entry, api_key, as_of, excluded_title, keywords):
+HTML_LIMIT = 2 * 1024 * 1024
+HEADER_LIMIT = 48 * 1024
+PUBLISHER_SECONDS = 12
+
+
+class _ArticleHTML(HTMLParser):
+    """Keep article paragraphs and datelines, excluding navigation, hidden UI and link lists."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+    IGNORED = {"aside", "nav", "footer", "form", "button", "svg", "script", "style", "noscript", "template", "dialog", "iframe"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.fields = []
+        self.metadata_date = ""
+        self.article_count = 0
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if len(self.stack) > 256:
+            raise ValueError("publisher_html_depth")
+        if tag == "meta":
+            key = (attrs.get("property") or attrs.get("name") or attrs.get("itemprop") or "").lower()
+            if key in {"article:published_time", "datepublished", "dc.date.issued", "dcterms.issued", "citation_publication_date"}:
+                self.metadata_date = self.metadata_date or (attrs.get("content") or "")
+        if tag in self.VOID:
+            return
+        if tag == "p" and self.stack and self.stack[-1][0] == "p":
+            self.handle_endtag("p")
+        _, hidden, scope, in_link, field = self.stack[-1] if self.stack else ("", False, 0, False, None)
+        role = attrs.get("role")
+        hidden = hidden or tag in self.IGNORED or role in {"navigation", "banner", "contentinfo", "complementary"} or (
+            "hidden" in attrs or attrs.get("aria-hidden") == "true")
+        if not hidden:
+            if tag == "article" or role == "article":
+                self.article_count += 1
+                scope = self.article_count + 1
+            elif tag == "main" or role == "main":
+                scope = max(1, scope)
+            semantic_date = bool(re.search(r"\b(?:published|publication-date|article-date|date-published)\b",
+                                           (attrs.get("class") or "") + " " + (attrs.get("itemprop") or ""), re.I))
+            if tag in {"p", "h1", "title", "time"} or semantic_date:
+                # Keep markup positions and text separately so links cannot supply the bulk of a paragraph.
+                field = ["time" if semantic_date else tag, scope, [], 0]
+                self.fields.append(field)
+                if tag == "time" and attrs.get("datetime"):
+                    field[2].append(attrs["datetime"] + " ")
+        self.stack.append((tag, hidden, scope, in_link or tag == "a", field))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if self.stack:
+            _, hidden, _, in_link, field = self.stack[-1]
+            if not hidden and field is not None:
+                field[2].append(data)
+                if in_link:
+                    field[3] += len(data.strip())
+
+    def article(self):
+        titles, headings, dates, paragraphs = [], [], [], []
+        for tag, scope, pieces, linked in self.fields:
+            text = " ".join("".join(pieces).split())
+            if not text:
+                continue
+            if tag == "p" and len(text) >= 75 and linked < len(text) / 2:
+                paragraphs.append((scope, text))
+            elif tag == "h1":
+                headings.append((scope, text))
+            elif tag == "title":
+                titles.append(text)
+            elif tag == "time" or (tag == "p" and _published(text)):
+                dates.append((scope, text))
+        if not paragraphs or len({h for _, h in headings}) > 1:
+            return {}
+        sections = {level for level, _ in paragraphs}
+        matched = {level for level, _ in headings} & sections
+        if matched:
+            scope = max(matched)
+        elif len(sections) == 1 and (headings or max(sections) >= 1):
+            scope = next(iter(sections))
+        else:
+            return {}
+        headings = [h for _, h in headings]
+        title = next(iter(headings or titles), "")
+        dateline = self.metadata_date or next((t for level, t in dates if level == scope), "")
+        iso = re.match(r"^([0-9]{4}[-/][0-9]{2}[-/][0-9]{2})(?:T|\s|$)", dateline)
+        if iso:
+            dateline = iso[1].replace("/", "-")
+        content = [dateline, *("# " + h for h in (*headings, *titles)),
+                   *(t for level, t in paragraphs if level == scope)]
+        return {"title": title, "content": "\n\n".join(content)}
+
+
+def _publisher_get(url, remaining):
+    """One anonymous GET. Curl enforces a wall deadline including DNS, headers and the response body."""
+    # The first switch disables curlrc. Preserve the normal network route and trust
+    # store while omitting application credentials, cookie jars and netrc settings.
+    command = ["curl", "--disable", "--silent", "--globoff", "--proto", "=https", "--include",
+               "--suppress-connect-headers", "--connect-timeout", str(min(4, remaining)), "--max-time", str(remaining),
+               "--max-filesize", str(HTML_LIMIT), "--header", "Accept: text/html,application/xhtml+xml",
+               "--header", "Accept-Encoding: identity", "--user-agent", "KCDesk-Research/1.0", "--", url]
+    transport_env = {"path", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssl_cert_file",
+                     "ssl_cert_dir", "curl_ca_bundle", "curl_ssl_backend"}
+    env = {key: value for key, value in os.environ.items() if key.lower() in transport_env}
+    max_wire = HTML_LIMIT + HEADER_LIMIT
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env=env) as process:
+        try:
+            wire = process.stdout.read(max_wire + 1)
+            if len(wire) > max_wire or process.wait(timeout=remaining) != 0:
+                return None
+        finally:
+            if process.poll() is None:
+                process.kill()
+    while wire:
+        header, sep, body = wire.partition(b"\r\n\r\n")
+        if not sep or len(header) > HEADER_LIMIT:
+            return None
+        first, _, fields = header.partition(b"\r\n")
+        status = re.fullmatch(rb"HTTP/[0-9.]+ ([0-9]{3})(?: .*)?", first)
+        if not status:
+            return None
+        code = int(status[1])
+        if 100 <= code < 200:
+            wire = body
+            continue
+        if len(body) > HTML_LIMIT:
+            return None
+        return code, BytesHeaderParser().parsebytes(fields), body
+    return None
+
+
+def _publisher_page(start_url, publisher, excluded_title, excluded_url):
+    url = source_url(start_url)
+    visited = set()
+    deadline = time.monotonic() + PUBLISHER_SECONDS
+    try:
+        for _ in range(3):  # Up to two same-publisher, individually approved redirects.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or url in visited or _source_identity(url, excluded_title, excluded_url) != publisher:
+                return {}
+            visited.add(url)
+            response = _publisher_get(url, remaining)
+            if not response or time.monotonic() >= deadline:
+                return {}
+            status, headers, body = response
+            if status in {301, 302, 303, 307, 308}:
+                locations = headers.get_all("Location", [])
+                if len(locations) != 1:
+                    return {}
+                url = source_url(urljoin(url, locations[0]))
+                continue
+            if status != 200 or headers.get_content_type() not in {"text/html", "application/xhtml+xml"}:
+                return {}
+            if headers.get("Content-Encoding", "identity").lower() != "identity":
+                return {}
+            parser = _ArticleHTML()
+            parser.feed(body.decode(headers.get_content_charset() or "utf-8", errors="replace"))
+            parser.close()
+            return {**parser.article(), "url": url}
+    except (OSError, ValueError, LookupError, AssertionError, subprocess.SubprocessError):
+        pass
+    return {}
+
+
+def _read_candidate(client, entry, api_key, as_of, excluded_title, excluded_url, keywords):
     url, publisher, search_title = entry
     fetched = _request(client, "fetch", {"url": url}, api_key)
+    retrieved_via = "deepseek_fetch"
+    if not isinstance(fetched.get("content"), str) or not fetched["content"].strip():
+        fetched = _publisher_page(url, publisher, excluded_title, excluded_url)
+        url = fetched.get("url", url)
+        retrieved_via = "publisher_https"
     title, content = fetched.get("title"), fetched.get("content")
     if not isinstance(title, str) or not isinstance(content, str):
         return None
@@ -252,7 +437,7 @@ def _read_candidate(client, entry, api_key, as_of, excluded_title, keywords):
     if not passage:
         return None
     return {"title": title, "publisher": publisher, "url": url,
-            "date": published.isoformat() if published else "", "passage": passage}
+            "date": published.isoformat() if published else "", "passage": passage, "retrieved_via": retrieved_via}
 
 
 def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, session=None,
@@ -292,8 +477,8 @@ def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, sessi
             entry = min(remaining, key=lambda row: (row[1] in verified_publishers, row[1] in tried_publishers))
             tried_urls.add(entry[0])
             tried_publishers.add(entry[1])
-            page = _read_candidate(client, entry, api_key, as_of, excluded_title, keywords)
-            if page:
+            page = _read_candidate(client, entry, api_key, as_of, excluded_title, excluded_url, keywords)
+            if page and all(row["url"] != page["url"] for row in evidence):
                 evidence.append(page)
                 verified_publishers.add(entry[1])
         if len(evidence) == 2 or len(tried_urls) >= 4 or alternative == query:
