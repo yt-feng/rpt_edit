@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import worker from "../../workers/portal-suite-worker/src/index.js";
 
 const PILOT = { id: "pilot-1", username: "pilot-reader", email: "pilot@example.invalid" };
@@ -53,7 +53,7 @@ test("the pilot searches public report metadata and unauthorized callers cannot 
   const first = await (await search(" 储能 ", 1, env)).json();
   assert.deepEqual(first.items, [{
     id: "5914581", title: "储能行业2027年度策略", institution: "A&B", date: "2026-11-23",
-    url: "https://www.fxbaogao.com/detail/5914581",
+    url: "/doc.html?source=fxbaogao&id=5914581",
   }]);
   assert.equal(first.total, 1);
   assert.equal(first.has_more, false);
@@ -76,6 +76,60 @@ test("empty queries and later guest pages never repeat page one", async (t) => {
   }
   assert.equal((await search("AIGC", "-2")).status, 400);
   assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("previously cached external search links become internal links without a new lookup", async (t) => {
+  const env = fixture();
+  const upstream = t.mock.method(globalThis, "fetch");
+  const digest = createHash("sha256").update("fxbaogao:1:储能").digest("hex");
+  await env.REPORT_BUCKET.put(`_search-cache/fxbaogao/${digest}.json`, JSON.stringify({
+    cached_at: new Date().toISOString(),
+    payload: { page: 1, total: 1, items: [{ id: "5914581", title: "储能", date: "2026-11-23",
+      url: "https://www.fxbaogao.com/detail/5914581", fileUrl: "https://third.example/file" }] },
+  }));
+  const result = await (await search("储能", 1, env)).json();
+  assert.equal(result.cache_status, "fresh");
+  assert.equal(result.items[0].url, "/doc.html?source=fxbaogao&id=5914581");
+  assert.doesNotMatch(JSON.stringify(result), /https?:|fileUrl/);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("a direct detail visit resolves the exact catalogue ID, returns metadata, and guards repeated visits", async (t) => {
+  const env = fixture();
+  const path = "fxbaogao/detail?id=5914581";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://api.fxbaogao.com/mofoun/report/searchReport/searchNoAuth");
+    assert.equal(JSON.parse(init.body).docId, "5914581");
+    return Response.json({ code: 0, data: { count: 1, dataList: [{ docId: 5914581, title: "<em>储能</em>行业2027年度策略",
+      orgName: "国金证券", pubTimeStr: "2026/11/23/", industryName: "电气设备", authors: ["-"], pageNum: 34,
+      pdfPath: "https://upstream.invalid/file.pdf", fileUrl: "https://upstream.invalid/visible", paragraphObjs: [{ content: "raw" }],
+    }] } });
+  });
+  const first = await call(path, env, token(PILOT));
+  assert.equal(first.status, 200);
+  assert.match(first.headers.get("cache-control"), /no-store/);
+  const expected = { id: "5914581", title: "储能行业2027年度策略", institution: "国金证券", date: "2026-11-23",
+    industry: "电气设备", page_count: 34, size_bytes: null, authors: [], author: "", summary: "" };
+  assert.deepEqual(await first.json(), { item: expected });
+  assert.deepEqual(await (await call(path, env, token(PILOT))).json(), { item: expected });
+  for (const [bearer, status] of [[null, 401], ["invalid", 401], [token(OTHER), 403]]) {
+    const denied = await call(path, env, bearer);
+    assert.equal(denied.status, status);
+    assert.equal((await denied.json()).item, undefined);
+  }
+  assert.equal((await call("fxbaogao/detail?id=001", env, token(PILOT))).status, 400);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test("detail distinguishes missing metadata from upstream failure and ignores unrelated catalogue hits", async (t) => {
+  let reply = { code: 0, data: { count: 0, dataList: null } };
+  t.mock.method(globalThis, "fetch", async () => Response.json(reply));
+  const detail = () => call("fxbaogao/detail?id=5914581", fixture(), token(PILOT));
+  assert.equal((await detail()).status, 404);
+  reply = { code: 0, data: { dataList: [{ docId: 456, title: "Unrelated" }] } };
+  assert.equal((await detail()).status, 404);
+  reply = { code: 1, data: {} };
+  assert.equal((await detail()).status, 503);
 });
 
 test("a legitimate empty result is distinct from an upstream failure", async (t) => {

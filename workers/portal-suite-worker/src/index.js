@@ -19361,8 +19361,9 @@ async function reserveReportRequestRateLimit(env, scope, identity, limit, nowMs 
 }
 
 async function reportRequestDedupeKey(env, record) {
+  const idNamespace = record.source === "fxbaogao" ? "fxbaogao-id" : "id";
   const identity = record.report_id
-    ? `id:${record.report_id}`
+    ? `${idNamespace}:${record.report_id}`
     : `title:${record.title}|source:${record.source}|institution:${record.institution}`;
   const digest = await reportRequestPrivateHash(env, "dedupe", `${record.requester_email}|${identity}`);
   return `${REPORT_REQUEST_PREFIX}/items/${digest}.json`;
@@ -19904,8 +19905,9 @@ function reportRequestEmailContent(record) {
   const fields = [
     ["报告标题", record.title],
     ["报告编号", record.report_id],
-    ["来源", record.source],
+    ["来源", record.source === "fxbaogao" ? "F 报告" : record.source],
     ["机构", record.institution],
+    ["申请备注", record.note],
     ["页面路径", record.page_path],
     ["申请邮箱", record.requester_email],
     ["账号用户", record.authenticated ? (record.requester_username || "是") : "游客"],
@@ -19949,8 +19951,10 @@ function reportRequestAcceptedResponse(request, env, status, deduplicated, detai
 function reportRequestAdminIndexEntry(keyValue, value) {
   const key = String(keyValue || "");
   const requestId = key.split("/").pop().replace(/\.json$/i, "").toLowerCase();
-  const source = cleanContactReportSource(value && value.source);
-  const reportId = cleanContactReportOriginId(source, value && value.report_id);
+  const source = reportRequestQueueSource(value && value.source);
+  const reportId = source === "fxbaogao"
+    ? cleanFxbaogaoId(value && value.report_id)
+    : cleanContactReportOriginId(source, value && value.report_id);
   if (!/^[a-f0-9]{64}$/.test(requestId) || !source || !reportId) return null;
   return {
     request_id: requestId,
@@ -20190,6 +20194,10 @@ async function handleReportRequest(request, env) {
       return privateJsonResponse(request, env, 401, { ok: false, detail: error.message || "请重新登录后提交。" });
     }
   }
+  const rawSource = cleanReportRequestText(payload.source, 100).toLowerCase();
+  if (rawSource === "fxbaogao" && !fReportPilotEnabled(env, user)) {
+    return privateJsonResponse(request, env, user ? 403 : 401, { ok: false, detail: "当前账号无法申请此报告。" });
+  }
   const accountEmail = normalizeEmail(user && user.email);
   const requesterEmail = accountEmail && !isGeneratedEmail(accountEmail)
     ? accountEmail
@@ -20198,13 +20206,25 @@ async function handleReportRequest(request, env) {
     return privateJsonResponse(request, env, 400, { ok: false, detail: "请填写有效邮箱。" });
   }
   const submittedTitle = cleanPublicReportText(payload.title, 240);
-  const rawSource = cleanReportRequestText(payload.source, 100).toLowerCase();
   const contactSource = cleanContactReportSource(rawSource);
   const reportId = contactSource
     ? cleanContactReportOriginId(contactSource, payload.report_id)
     : cleanReportRequestText(payload.report_id, 180);
   let canonicalTarget = null;
-  if (contactSource) {
+  if (rawSource === "fxbaogao") {
+    if (!cleanFxbaogaoId(reportId)) {
+      return privateJsonResponse(request, env, 400, { ok: false, detail: "报告编号无效。" });
+    }
+    try {
+      canonicalTarget = await loadFxbaogaoReport(env, reportId);
+    } catch (error) {
+      const missing = error?.status === 404;
+      return privateJsonResponse(request, env, missing ? 404 : 503, {
+        ok: false, retryable: !missing,
+        detail: missing ? "报告未找到。" : "报告信息暂时无法核验，请稍后重试。",
+      });
+    }
+  } else if (contactSource) {
     const targetToken = payload.request_token || payload.target_token;
     const tokenProof = reportId
       ? await inspectContactReportTargetToken(env, targetToken, contactSource, reportId)
@@ -20223,8 +20243,8 @@ async function handleReportRequest(request, env) {
       return privateJsonResponse(request, env, 400, { ok: false, detail: "报告信息未找到，请返回搜索结果后重新申请。" });
     }
   }
-  const title = contactSource
-    ? cleanPublicReportText(canonicalTarget && canonicalTarget.title, 240)
+  const title = canonicalTarget
+    ? cleanPublicReportText(canonicalTarget.title, 240)
     : submittedTitle;
   if (!title) {
     return privateJsonResponse(request, env, 400, { ok: false, detail: "缺少报告标题，请刷新页面后重试。" });
@@ -20233,16 +20253,17 @@ async function handleReportRequest(request, env) {
     report_id: reportId,
     title,
     source: contactSource || rawSource,
-    institution: contactSource
-      ? cleanPublicReportText(canonicalTarget && canonicalTarget.institution, 180)
+    ...(rawSource === "fxbaogao" ? { note: cleanReportRequestText(payload.note, 500) } : {}),
+    institution: canonicalTarget
+      ? cleanPublicReportText(canonicalTarget.institution, 180)
       : cleanPublicReportText(payload.institution, 180),
     page_path: cleanReportRequestPagePath(payload.page_path),
     requester_email: requesterEmail,
     requester_user_id: cleanReportRequestText(user && user.id, 100),
     requester_username: cleanReportRequestText(user && user.username, 80),
     authenticated: Boolean(user),
-    target_verified: Boolean(contactSource),
-    target_verified_at: contactSource ? new Date().toISOString() : "",
+    target_verified: Boolean(canonicalTarget),
+    target_verified_at: canonicalTarget ? new Date().toISOString() : "",
   };
 
   try {
@@ -21346,12 +21367,17 @@ function reportRequestAdminQueueCompare(left, right) {
     || String(right && right.request_id || "").localeCompare(String(left && left.request_id || ""));
 }
 
+function reportRequestQueueSource(value) {
+  const source = String(value || "").trim().toLowerCase();
+  return source === "fxbaogao" ? source : cleanContactReportSource(source);
+}
+
 function encodeReportRequestAdminCursor(row, source, query) {
   if (!row || !/^[a-f0-9]{64}$/.test(String(row.request_id || ""))) return "";
   return `request:${base64UrlEncodeText(JSON.stringify({
     attempted_at: String(row.attempted_at || ""),
     request_id: String(row.request_id || ""),
-    source: cleanContactReportSource(source),
+    source: reportRequestQueueSource(source),
     query: normalizeText(query),
   }))}`;
 }
@@ -21373,14 +21399,14 @@ function decodeReportRequestAdminCursor(value, source, query) {
   if (
     !parsed
     || !/^[a-f0-9]{64}$/.test(requestId)
-    || cleanContactReportSource(parsed.source) !== cleanContactReportSource(source)
+    || reportRequestQueueSource(parsed.source) !== reportRequestQueueSource(source)
     || normalizeText(parsed.query) !== normalizeText(query)
   ) throw new TypeError("申请队列游标无效或筛选条件已变化。");
   return { attempted_at: attemptedAt, request_id: requestId };
 }
 
 async function listAdminReportRequestQueue(env, sourceValue, queryValue, limitValue, cursorValue = "", ctx = null) {
-  const source = cleanContactReportSource(sourceValue);
+  const source = reportRequestQueueSource(sourceValue);
   const query = normalizeText(cleanReportRequestText(queryValue, 160));
   const limit = Math.max(1, Math.min(200, Math.floor(Number(limitValue) || 100)));
   const cursor = decodeReportRequestAdminCursor(cursorValue, source, query);
@@ -21391,9 +21417,7 @@ async function listAdminReportRequestQueue(env, sourceValue, queryValue, limitVa
     else repair.catch(() => null);
   }
   const rows = current.index.items.filter((raw) => {
-    const rowSource = cleanContactReportSource(raw && raw.source);
-    const originId = cleanContactReportOriginId(rowSource, raw && raw.report_id);
-    if (!originId || (source && rowSource !== source)) return false;
+    if (source && raw.source !== source) return false;
     const searchable = normalizeText([raw.title, raw.institution, raw.report_id, raw.requester_email].join(" "));
     if (query && !query.split(" ").filter(Boolean).every((token) => searchable.includes(token))) return null;
     return true;
@@ -21413,6 +21437,9 @@ async function listAdminReportRequestQueue(env, sourceValue, queryValue, limitVa
   }
   const pageRows = matched.slice(startIndex, startIndex + limit);
   const items = await mapWithConcurrency(pageRows, 8, async (row) => {
+    if (row.source === "fxbaogao") {
+      return { ...row, available: false, availability: "contact_only", uploadable: false };
+    }
     const binding = await readContactReportBinding(env, row.source, row.report_id, { verifyObject: true });
     const available = Boolean(binding);
     const needsVerification = !available && row.target_verified !== true;
@@ -21455,7 +21482,7 @@ async function handleAccountAdminReportRequests(request, env, ctx = null) {
   }
   const url = new URL(request.url);
   const rawSource = String(url.searchParams.get("source") || "").trim();
-  if (rawSource && !cleanContactReportSource(rawSource)) {
+  if (rawSource && !reportRequestQueueSource(rawSource)) {
     return jsonResponse(request, env, 400, { detail: "报告来源无效。" });
   }
   try {
@@ -21900,8 +21927,22 @@ function publicSearchItem(item) {
   return row;
 }
 
-function publicSearchPayload(_source, payload) {
+function publicSearchPayload(source, payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  if (source === "fxbaogao") {
+    // Older cached rows contain an external URL. Return only the fields used by the site.
+    const items = [];
+    for (const row of Array.isArray(payload.items) ? payload.items : []) {
+      const id = cleanFxbaogaoId(row?.id);
+      const title = publicSourceText(row?.title);
+      if (!id || !title) continue;
+      items.push({
+        id, title, institution: publicSourceText(row.institution), date: normalizeHotReportDate(row.date),
+        url: `/doc.html?source=fxbaogao&id=${id}`,
+      });
+    }
+    return { items, total: items.length, page: payload.page, has_more: false };
+  }
   const output = { ...payload };
   if (Array.isArray(output.items)) output.items = output.items.map(publicSearchItem);
   if (Array.isArray(output.facetItems)) output.facetItems = output.facetItems.map(publicSearchItem);
@@ -27430,7 +27471,13 @@ function fxbaogaoText(value) {
   return cleanHtmlText(String(value || "").replace(/<\/?em>/gi, ""));
 }
 
-async function handleFxbaogaoSearch(request, env) {
+function cleanFxbaogaoId(value) {
+  if (typeof value !== "string" && !Number.isSafeInteger(value)) return "";
+  const id = String(value);
+  return /^[1-9]\d{0,15}$/.test(id) ? id : "";
+}
+
+async function fxbaogaoAccessDenied(request, env) {
   let user;
   try {
     user = await currentUserFromRequest(env, request);
@@ -27441,7 +27488,27 @@ async function handleFxbaogaoSearch(request, env) {
   if (!fReportPilotEnabled(env, user)) {
     return jsonResponse(request, env, 403, { error: "Search access unavailable." });
   }
+  return null;
+}
 
+async function fetchFxbaogaoRows(params) {
+  const result = await fetchExternalSearchJsonWithTimeout(
+    "https://api.fxbaogao.com/mofoun/report/searchReport/searchNoAuth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    },
+  );
+  if (result?.code === 0 && result.data?.count === 0 && result.data.dataList === null) return [];
+  if (result?.code !== 0 || !Array.isArray(result.data?.dataList)) {
+    throw new Error("Report search is unavailable.");
+  }
+  return result.data.dataList;
+}
+
+async function handleFxbaogaoSearch(request, env) {
+  const denied = await fxbaogaoAccessDenied(request, env);
+  if (denied) return denied;
   const url = new URL(request.url);
   const query = compactSearchQuery(url.searchParams.get("q"));
   const page = Number(url.searchParams.get("page") || 1);
@@ -27453,23 +27520,12 @@ async function handleFxbaogaoSearch(request, env) {
   if (!query || page > 1) return jsonResponse(request, env, 200, empty);
 
   return handleCachedSearch(request, env, "fxbaogao", query, page, empty, async () => {
-    const result = await fetchExternalSearchJsonWithTimeout(
-      "https://api.fxbaogao.com/mofoun/report/searchReport/searchNoAuth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keywords: query, pageNum: 1, pageSize: 20, order: "2", pdfPage: "-1" }),
-      },
-    );
-    if (result?.code === 0 && result.data?.count === 0 && result.data.dataList === null) return empty;
-    if (result?.code !== 0 || !Array.isArray(result.data?.dataList)) {
-      throw new Error("Report search is unavailable.");
-    }
-
+    const rows = await fetchFxbaogaoRows({ keywords: query, pageNum: 1, pageSize: 20, order: "2", pdfPage: "-1" });
     const items = [];
     const seen = new Set();
-    for (const row of result.data.dataList.slice(0, 20)) {
-      const id = String(row?.docId || "");
-      if (!/^[1-9]\d{0,15}$/.test(id) || seen.has(id)) continue;
+    for (const row of rows.slice(0, 20)) {
+      const id = cleanFxbaogaoId(row?.docId);
+      if (!id || seen.has(id)) continue;
       const title = fxbaogaoText(row.title);
       if (!title) continue;
       seen.add(id);
@@ -27478,11 +27534,57 @@ async function handleFxbaogaoSearch(request, env) {
         title,
         institution: fxbaogaoText(row.orgName),
         date: normalizeHotReportDate(row.pubTimeStr),
-        url: `https://www.fxbaogao.com/detail/${id}`,
       });
     }
     return { ...empty, items, total: items.length };
   });
+}
+
+async function loadFxbaogaoReport(env, value) {
+  const id = cleanFxbaogaoId(value);
+  if (!id) throw Object.assign(new Error("Invalid report ID."), { status: 400 });
+  const source = "fxbaogao-detail";
+  const cached = await getSearchCache(env, source, id, 1);
+  const previous = cached?.payload?.item;
+  const knownItem = previous?.id === id && previous.title ? previous : null;
+  if (knownItem && cachedPayloadIsFresh(cached)) return knownItem;
+
+  try {
+    // The public report catalogue accepts docId directly, including on a first visit.
+    const rows = await fetchFxbaogaoRows({ docId: id, pageNum: 1, pageSize: 1, paragraphSize: 0 });
+    const row = rows.find((entry) => cleanFxbaogaoId(entry?.docId) === id);
+    if (!row) throw Object.assign(new Error("Report not found."), { status: 404 });
+    const title = publicSourceText(fxbaogaoText(row.title));
+    if (!title) throw new Error("Missing report title.");
+    const authors = (Array.isArray(row.authors) ? row.authors : [])
+      .filter((name) => typeof name === "string").map(fxbaogaoText).filter((name) => name && name !== "-");
+    const pages = Number(row.pageNum);
+    const size = Number(row.sizeBytes);
+    const item = {
+      id, title, institution: publicSourceText(fxbaogaoText(row.orgName)), date: normalizeHotReportDate(row.pubTimeStr),
+      page_count: Number.isSafeInteger(pages) && pages > 0 ? pages : null,
+      size_bytes: Number.isSafeInteger(size) && size > 0 ? size : null,
+      industry: fxbaogaoText(row.industryName), authors, author: authors.join("、"),
+      summary: typeof row.summary === "string" ? fxbaogaoText(row.summary).slice(0, 1500) : "",
+    };
+    await putSearchCache(env, source, id, 1, { item });
+    return item;
+  } catch (error) {
+    if (error?.status === 404) throw error;
+    if (knownItem) return knownItem;
+    throw Object.assign(new Error("Report details are temporarily unavailable."), { status: 503 });
+  }
+}
+
+async function handleFxbaogaoDetail(request, env) {
+  const denied = await fxbaogaoAccessDenied(request, env);
+  if (denied) return denied;
+  try {
+    const item = await loadFxbaogaoReport(env, new URL(request.url).searchParams.get("id"));
+    return privateJsonResponse(request, env, 200, { item });
+  } catch (error) {
+    return privateJsonResponse(request, env, error.status || 503, { error: error.message });
+  }
 }
 
 async function handleAuthoritySearch(request, env) {
@@ -28358,6 +28460,9 @@ export default {
 
     if (pathname === "/fxbaogao/search" && request.method === "GET") {
       return handleFxbaogaoSearch(request, env);
+    }
+    if (pathname === "/fxbaogao/detail" && request.method === "GET") {
+      return handleFxbaogaoDetail(request, env);
     }
 
     if (pathname === "/authority/search" && request.method === "GET") {

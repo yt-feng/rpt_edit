@@ -312,3 +312,111 @@ test("a failed canonical lookup says the application was not sent and never fake
   assert.match(elements.get("reportRequestStatus").className, /\berror\b/u);
   assert.equal(elements.get("reportRequestSubmit").disabled, false);
 });
+
+const fReportModule = await readFile(new URL("../site_src/assets/fxbaogao-search.js", import.meta.url), "utf8");
+
+function fReportRuntime(item, { token = "member", delayDetail = false, ...options } = {}) {
+  const h = createRuntime(item, options);
+  const panel = { innerHTML: "", replaceChildren() { this.innerHTML = ""; } };
+  h.elements.set("externalDetail", panel);
+  h.elements.set("reportRequestNote", control(" 请提供完整图表 "));
+  h.context.window.location.search = "?source=fxbaogao&id=123&title=Untrusted&institution=Untrusted";
+  h.context.document.title = "报告线索 | KC桌面";
+  h.context.window.addEventListener = () => {};
+  let notify;
+  let release;
+  let requestStarted;
+  const requested = new Promise((resolve) => { requestStarted = resolve; });
+  const baseFetch = h.context.fetch;
+  h.context.fetch = async (url, options) => {
+    if (delayDetail && url.includes("/fxbaogao/detail")) {
+      requestStarted();
+      await new Promise((resolve) => { release = resolve; });
+    }
+    return baseFetch(url, options);
+  };
+  Object.assign(h.context, {
+    AbortController,
+    loadOptionalJson: async () => ({}),
+    workerBaseUrl: () => "/api",
+    initAccountGate() {}, initAdminGate() {}, initNewsfeedNav() {},
+    loadAuthSession: () => token ? { token, user: { email: "reader@example.com" } } : null,
+    fReportToken: () => token || "",
+    watchFReportSession(_url, fn) { notify = fn; },
+    waitForAuthSessionRefresh: async () => {},
+  });
+  const start = appSource.indexOf("  async function initExternalDetail()");
+  const end = appSource.indexOf("    let item = externalItemFromParams", start);
+  const entry = appSource.slice(start, end).replace('import("/assets/fxbaogao-search.js?v=fxbaogao-1")', "Promise.resolve(detailModule)");
+  vm.runInContext(`
+    ${fReportModule.replaceAll("export ", "")}
+    ${extractFunction(appSource, "escapeHtml")}
+    ${extractFunction(appSource, "field")}
+    ${extractFunction(appSource, "formatSize")}
+    ${extractFunction(appSource, "reportRequestMarkup")}
+    const detailModule = { initFReportDetail };
+    ${entry}
+      throw new Error("Private links must not enter public metadata hydration");
+    }
+  `, h.context);
+  return { ...h, panel, open: () => h.context.initExternalDetail(), requested, finish: () => release(),
+    signOut() { token = null; return notify(); },
+  };
+}
+
+test("shared F report detail uses authorized metadata and submits the existing download application", async () => {
+  const h = fReportRuntime({
+    id: "123", title: "储能<趋势>", institution: "发现报告", industry: "能源", authors: ["张三", "李四"],
+    date: "2026-12-01", page_count: 14, size_bytes: 20480, summary: "<script>报告摘要",
+  });
+  await h.open();
+  assert.equal(h.calls[0].url, "/api/fxbaogao/detail?id=123");
+  assert.equal(h.calls[0].init.headers.Authorization, "Bearer member");
+  assert.match(h.panel.innerHTML, /储能&lt;趋势&gt;/);
+  assert.match(h.panel.innerHTML, /张三、李四/);
+  assert.match(h.panel.innerHTML, /14 页/);
+  assert.match(h.panel.innerHTML, /20 KB/);
+  assert.match(h.panel.innerHTML, /&lt;script&gt;报告摘要/);
+  assert.match(h.panel.innerHTML, /reportRequestForm/);
+  assert.match(h.panel.innerHTML, /<textarea id="reportRequestNote"[^>]+maxlength="500"/);
+  assert.doesNotMatch(h.panel.innerHTML, /Untrusted|发现报告|www\.fxbaogao\.com/);
+  await h.elements.get("reportRequestForm").submit();
+  assert.equal(h.calls[1].url, "/api/report-request");
+  const body = JSON.parse(h.calls[1].init.body);
+  assert.equal(body.source, "fxbaogao");
+  assert.equal(body.note, "请提供完整图表");
+  assert.equal(h.elements.get("reportRequestNote").readOnly, true);
+  assert.equal(body.report_id, "123");
+  assert.equal(body.requester_email, "reader@example.com");
+  assert.match(h.elements.get("reportRequestStatus").textContent, /申请已提交/);
+  await h.signOut();
+  assert.doesNotMatch(h.panel.innerHTML, /reportRequestForm|储能|报告摘要/);
+  assert.doesNotMatch(h.context.document.title, /储能/);
+});
+
+test("unavailable metadata is omitted and guest or superseded detail requests cannot reveal the report", async () => {
+  const item = { id: "123", title: "资料标题" };
+  const partial = fReportRuntime(item);
+  await partial.open();
+  assert.match(partial.panel.innerHTML, /资料标题/);
+  assert.doesNotMatch(partial.panel.innerHTML, /页数|文件大小|摘要|作者|行业/);
+
+  const guest = fReportRuntime(item, { token: null });
+  await guest.open();
+  assert.equal(guest.calls.length, 0);
+  assert.match(guest.panel.innerHTML, /请先登录/);
+  assert.doesNotMatch(guest.panel.innerHTML, /资料标题|F 报告|Untrusted|reportRequestForm/);
+
+  const late = fReportRuntime(item, { delayDetail: true });
+  const opening = late.open();
+  await late.requested;
+  await late.signOut();
+  late.finish();
+  await opening;
+  assert.doesNotMatch(late.panel.innerHTML, /资料标题|reportRequestForm/);
+
+  const missing = fReportRuntime(item, { contactItemOk: false });
+  await missing.open();
+  assert.match(missing.panel.innerHTML, /未找到报告/);
+  assert.doesNotMatch(missing.panel.innerHTML, /reportRequestForm/);
+});
