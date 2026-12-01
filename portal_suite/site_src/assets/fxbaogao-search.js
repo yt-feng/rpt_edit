@@ -68,13 +68,17 @@ export function mountFxbaogao(anchor, locale, escapeHtml) {
       results.innerHTML = "";
       setStatus("");
     },
-    async search(base, query, signal, isCurrent) {
+    async search(base, query, signal, isCurrent, headers) {
       section.hidden = false;
       const siteParams = new URLSearchParams({ keywords: query, order: "2", nop: "-1" });
       more.href = `https://www.fxbaogao.com/rp?${siteParams}`;
       setStatus(labels.searching);
-      const response = await fetch(`${base}/fxbaogao/search?q=${encodeURIComponent(query)}`, { cache: "no-store", signal });
-      if (!response.ok) throw new Error("Search unavailable");
+      const response = await fetch(`${base}/fxbaogao/search?q=${encodeURIComponent(query)}`, { cache: "no-store", headers, signal });
+      if (!response.ok) {
+        const error = new Error("Search unavailable");
+        error.status = response.status;
+        throw error;
+      }
       const data = await response.json();
       if (!isCurrent()) return 0;
       if (!Array.isArray(data.items) || data.cache_status === "miss") throw new Error("Search unavailable");

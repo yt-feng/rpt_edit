@@ -136,7 +136,7 @@
   }
 
   function searchResumeLocale() {
-    // Shared catalog assets can serve another page language; scope only this local record.
+    // Scope saved searches to the page language.
     const language = typeof document === "undefined" ? "" : document.documentElement?.lang;
     return typeof language === "string" && language.trim() ? language.trim() : CONTENT_LOCALE;
   }
@@ -799,7 +799,7 @@
         return "/api";
       }
     } catch (_error) {
-      // Relative URLs are fine.
+      // Use the configured relative URL.
     }
     return configured || "/api";
   }
@@ -824,16 +824,20 @@
     }
   }
 
+  let verifiedAuthUser = null;
+
   function saveAuthSession(session) {
+    verifiedAuthUser = session.user;
     try {
       localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
     } catch (_error) {
-      // Ignore storage errors; the current page still has the response.
+      // Storage may be unavailable.
     }
     document.dispatchEvent(new CustomEvent("portal-auth-change"));
   }
 
   function clearAuthSession() {
+    verifiedAuthUser = null;
     try {
       localStorage.removeItem(AUTH_SESSION_KEY);
     } catch (_error) {
@@ -1102,7 +1106,7 @@
         saveAuthSession(refreshed);
         return refreshed;
       } catch (_error) {
-        // A temporary verification failure must not sign an existing user out.
+        // Keep the session on transient errors.
         return null;
       } finally {
         clearTimeout(timer);
@@ -2294,9 +2298,9 @@
         const requestKind = membershipRequestKind(membershipRequestKindInput && membershipRequestKindInput.value);
         const requestSession = loadAuthSession();
         const requestToken = String(requestSession && requestSession.token || "");
-        // Another in-flight auth check may have cleared the session since this form opened.
+        // Recheck the session before submitting.
         updateMembershipEmailState(requestSession);
-        // Authenticated requests bind the authoritative account email server-side.
+        // The server supplies the account email.
         if (!requestToken && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(requesterEmail)) {
           setMembershipRequestStatus("请填写有效的常用邮箱。", "error");
           trackMembershipRequest("form_error", { status: "error", error: "validation_email" });
@@ -2337,7 +2341,7 @@
             const currentSession = loadAuthSession();
             if (!currentSession || currentSession.token === requestToken) {
               if (currentSession) clearAuthSession();
-              // Keep the complete draft and require an explicit retry as a guest.
+              // Preserve the draft for a guest retry.
               updateMembershipEmailState(null);
               updateRequestView();
               throw new Error("登录状态已过期，已保留申请内容。可直接重新提交，无需登录。");
@@ -2541,7 +2545,7 @@
       }
     });
 
-    // Choose the requested mode before loading one captcha for the initial form.
+    // Set the mode before loading the captcha.
     emailLabel.hidden = mode !== "register";
     email.required = mode === "register";
     if (registrationNotice) registrationNotice.textContent = registrationNoticeText(mode);
@@ -8591,7 +8595,6 @@
       thinktank: 0,
       external: 0,
       reportA: 0,
-      fxbaogao: 0,
       authority: 0,
     };
     const HOT_REPORT_PAGE_SIZE = 24;
@@ -9566,6 +9569,12 @@
     const reportAStatus = document.getElementById("reportAStatus");
     const authoritySection = document.getElementById("authoritySection");
     let fxbaogao;
+    function fReportToken() {
+      const session = loadAuthSession();
+      return verifiedAuthUser?.features?.f_report_search === true && verifiedAuthUser.id === session?.user.id
+        && session.user.features?.f_report_search === true ? session.token : "";
+    }
+    let fReportOwner = fReportToken();
     const authorityResults = document.getElementById("authorityResults");
     const authorityCount = document.getElementById("authorityCount");
     const authorityStatus = document.getElementById("authorityStatus");
@@ -9581,7 +9590,6 @@
       thinktank: 18_000,
       external: 16_000,
       reportA: 18_000,
-      fxbaogao: 18_000,
       authority: 18_000,
     };
     const remoteSourceStates = new Map();
@@ -9616,11 +9624,7 @@
         searchSourceProgressItems.innerHTML = "";
         return;
       }
-      const rows = Object.keys(remoteSourceLabels).map((source) => ({
-        source,
-        label: remoteSourceLabels[source],
-        state: remoteSourceStates.get(source) || (source === "catalog" ? "done" : "waiting"),
-      }));
+      const rows = [...remoteSourceStates].map(([source, state]) => ({ label: remoteSourceLabels[source], state }));
       const settled = rows.filter((row) => ["done", "error"].includes(row.state)).length;
       searchSourceProgress.hidden = false;
       if (searchSourceProgressSummary) {
@@ -9772,13 +9776,6 @@
       if (authorityCount) authorityCount.textContent = "";
       setAuthorityStatus("");
       searchResultCounts.authority = 0;
-      renderSearchRecommendations();
-    }
-
-    function prepareRemoteSearch(query) {
-      for (const source of Object.keys(remoteSourceDeadlineMs)) {
-        searchResultCounts[source] = query && externalUrl ? null : 0;
-      }
       renderSearchRecommendations();
     }
 
@@ -10090,21 +10087,27 @@
     }
 
     async function runFxbaogaoSearch(query, signal, generation) {
-      if (!externalUrl || !authoritySection) return;
-      const isCurrent = () => generation === remoteSearchGeneration && query === input.value.trim() && !signal.aborted;
+      const owner = fReportOwner;
+      if (!owner || !externalUrl || !authoritySection) return;
+      const isCurrent = () => generation === remoteSearchGeneration && query === input.value.trim()
+        && !signal.aborted && owner === fReportToken();
       try {
         const { mountFxbaogao } = await import("/assets/fxbaogao-search.js?v=fxbaogao-1");
         if (!isCurrent()) return;
         if (!fxbaogao) fxbaogao = mountFxbaogao(authoritySection, CONTENT_LOCALE, escapeHtml);
         setRemoteSourceState("fxbaogao", "searching", query);
-        const count = await fxbaogao.search(externalUrl, query, signal, isCurrent);
+        const count = await fxbaogao.search(externalUrl, query, signal, isCurrent, authHeaders());
         if (!isCurrent()) return;
         searchResultCounts.fxbaogao = count;
         trackEvent(workerUrl, "search", { source: "fxbaogao", query, result_count: count });
         setRemoteSourceState("fxbaogao", "done", query);
         renderSearchRecommendations();
-      } catch (_error) {
-        if (isCurrent()) markRemoteSourceUnavailable("fxbaogao", query, generation, "搜索暂不可用。");
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (error.status === 401 || error.status === 403) {
+          verifiedAuthUser = null;
+          syncFReportAccess();
+        } else markRemoteSourceUnavailable("fxbaogao", query, generation, "搜索暂不可用。");
       }
     }
 
@@ -10194,7 +10197,7 @@
       const generation = ++remoteSearchGeneration;
       abortRemoteSearches();
       if (fxbaogao) fxbaogao.reset();
-      searchResultCounts.fxbaogao = 0;
+      delete searchResultCounts.fxbaogao;
       const query = input.value.trim();
       if (scopeFilter.value === "charts" || !query) {
         hideThinkTankResults();
@@ -10210,10 +10213,12 @@
       }
       remoteSourceStates.clear();
       remoteSourceStates.set("catalog", fullCatalogReady ? "done" : "searching");
-      for (const source of Object.keys(remoteSourceDeadlineMs)) {
+      const sources = Object.keys(remoteSourceLabels).filter((source) => source !== "catalog" && (source !== "fxbaogao" || fReportOwner));
+      for (const source of sources) {
         remoteSourceStates.set(source, "waiting");
+        searchResultCounts[source] = externalUrl ? null : 0;
       }
-      prepareRemoteSearch(query);
+      renderSearchRecommendations();
       renderRemoteSourceProgress(query);
       externalTimer = window.setTimeout(() => {
         if (generation !== remoteSearchGeneration || query !== input.value.trim()) return;
@@ -10221,16 +10226,33 @@
           runRemoteSearchWithDeadline("thinktank", query, generation, runThinkTankSearch),
           runRemoteSearchWithDeadline("external", query, generation, runExternalSearch),
           runRemoteSearchWithDeadline("reportA", query, generation, runReportASearch),
-          runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),
+          fReportOwner && runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),
           runRemoteSearchWithDeadline("authority", query, generation, runAuthoritySearch),
         ]).then(() => {
           if (generation !== remoteSearchGeneration || query !== input.value.trim()) return;
-          for (const source of Object.keys(remoteSourceDeadlineMs)) {
+          for (const source of sources) {
             markRemoteSourceUnavailable(source, query, generation, "此来源未完成，可稍后重试。");
           }
         });
       }, 480);
     }
+
+    function syncFReportAccess() {
+      const owner = fReportToken();
+      if (owner === fReportOwner) return;
+      fReportOwner = owner;
+      scheduleExternalSearch();
+    }
+    document.addEventListener("portal-auth-change", syncFReportAccess);
+    window.addEventListener("storage", (event) => {
+      if (event.key !== null && event.key !== AUTH_SESSION_KEY) return;
+      syncFReportAccess();
+      const session = loadAuthSession();
+      if (!session || session.user.id !== verifiedAuthUser?.id) {
+        verifiedAuthUser = null;
+        if (session) refreshAuthSession(workerUrl);
+      }
+    });
 
     [externalDateFilter, externalIncludeHtml].filter(Boolean).forEach((control) => {
       control.addEventListener("change", () => {
@@ -10431,14 +10453,12 @@
         if (!shard || !/^[a-zA-Z0-9._-]+\.json$/.test(String(shard.file || ""))) continue;
         mergeSearchIndex(await loadJson(`${root}/${shard.file}`));
         scheduleTextIndexRender(searchTextById.size > 0 && searchTextById.size === Number(shard.item_count || 0));
-        // Parsing and indexing stay in bounded tasks even on lower-memory
-        // mobile browsers; the former 90 MB monolith is never downloaded.
+        // Index shards incrementally on lower-memory devices.
         await new Promise((resolve) => window.setTimeout(resolve, 30));
       }
       return manifest;
     };
-    // The full text corpus is intentionally opt-in. It is much larger than the
-    // title/catalog index and must never compete with typing or first paint.
+    // Load full text only when selected.
     const startTextIndexLoad = () => {
       if (historyTextState !== "idle") return;
       historyTextState = "loading";
@@ -10477,9 +10497,7 @@
     }
     renderHotReports();
     loadHotReports(initialHotReportQuery);
-    // zh-Hans keeps its established post-Hot-Reports catalog start. Localized
-    // homes may localize the bounded Hot Reports overlay after first paint, but
-    // the full historical catalog and its overlay require explicit user intent.
+    // Localized pages defer the full catalog until user input.
     if (deferLocalizedHomeCatalog) {
       localizedHotOverlayStarter.schedule();
     } else {

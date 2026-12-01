@@ -39,12 +39,15 @@ function control(value = "") {
     setAttribute() {},
     addEventListener(name, listener) { listeners.set(name, [...listeners.get(name) || [], listener]); },
     removeEventListener(name, listener) { listeners.set(name, (listeners.get(name) || []).filter((entry) => entry !== listener)); },
-    emit(name) { return Promise.all((listeners.get(name) || []).map((listener) => listener({}))); },
+    emit(name, event = {}) { return Promise.all((listeners.get(name) || []).map((listener) => listener(event))); },
     focus() {},
   };
 }
 
-function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
+const pilotSession = { token: "pilot-token", user: { id: "pilot", features: { f_report_search: true } } };
+const otherSession = { token: "other-token", user: { id: "other", username: "twotigers", role: "super" } };
+
+function home({ query = "", scope = "all", ignoreAbort = false, session, verified = true } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, control());
@@ -58,6 +61,9 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
   const requests = [];
   const events = [];
   const storage = new Map();
+  if (session) storage.set("session", JSON.stringify(session));
+  const documentEvents = control();
+  const windowEvents = control();
   const timers = new Map();
   let timerId = 0;
   let now = 0;
@@ -68,6 +74,10 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
   const context = vm.createContext({
     AbortController,
     URLSearchParams,
+    CustomEvent,
+    AUTH_SESSION_KEY: "session",
+    verifiedAuthUser: verified && session ? session.user : null,
+    refreshAuthSession() {},
     input,
     scopeFilter,
     workerUrl: "https://portal.example.invalid/api",
@@ -104,10 +114,13 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
     chartSearchSection: control(),
     chartSearchStatus: control(),
     hotReportSearchTimer: 0,
-    document: { getElementById(id) {
+    document: { addEventListener: documentEvents.addEventListener,
+      dispatchEvent(event) { return documentEvents.emit(event.type, event); },
+      getElementById(id) {
       return id.startsWith("fxbaogao") ? elements.get(id) || null : element(id);
     } },
     window: {
+      addEventListener: windowEvents.addEventListener,
       location: { search: query ? `?q=${encodeURIComponent(query)}` : "" },
       localStorage: {
         getItem: (key) => storage.get(key) || null,
@@ -117,10 +130,10 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
       setTimeout(fn, delay) { timers.set(++timerId, { fn, due: now + delay }); return timerId; },
       clearTimeout(id) { timers.delete(id); },
     },
-    fetch(url, { signal }) {
+    fetch(url, { signal, headers }) {
       const operation = deferred();
       const request = {
-        url: new URL(url), signal,
+        url: new URL(url), signal, headers,
         reply(data, status = 200) {
           operation.resolve({ ok: status < 400, status, json: async () => data });
         },
@@ -150,11 +163,16 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
     captureEarlyInput() {},
     ensureChartSearchIndex: () => chartIndex.promise,
   });
+  context.localStorage = context.window.localStorage;
   element("authoritySection").ownerDocument = context.document;
   // Execute the production request pipeline, actual initial scheduling, and
   // actual input/scope listeners; only unrelated catalog rendering is stubbed.
   vm.runInContext(`
     ${source.slice(source.indexOf("  const LAST_SEARCH_KEY ="), source.indexOf("  const HOT_REPORT_FIRST_PAGE_CACHE_KEY ="))}
+    ${functionSource("loadAuthSession")}
+    ${functionSource("saveAuthSession")}
+    ${functionSource("clearAuthSession")}
+    ${functionSource("authHeaders")}
     ${functionSource("escapeHtml")}
     ${fxbaogaoModule.replace("export function mountFxbaogao", "function mountFxbaogao")}
     ${functionSource("hotReportLocalStorage")}
@@ -170,6 +188,13 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
   return {
     element, insertions, requests, events, counts, input, scopeFilter, chartIndex,
     states: context.sourceStates,
+    signIn: context.saveAuthSession,
+    signOut: context.clearAuthSession,
+    changeTabSession(session) {
+      if (session) storage.set("session", JSON.stringify(session));
+      else storage.delete("session");
+      return windowEvents.emit("storage", { key: "session" });
+    },
     enter(value) { input.value = value; input.emit("input"); },
     tick(ms) {
       now += ms;
@@ -210,7 +235,7 @@ test("typing searches all sources and clearing restores latest reports", async (
   await setImmediate();
   assert.deepEqual(h.requests.filter((request) => request.url.searchParams.get("q") === "energy")
     .map((request) => request.url.pathname).sort(), [
-    "/api/authority/search", "/api/external/search", "/api/fxbaogao/search", "/api/report-a/search", "/api/thinktank/search",
+    "/api/authority/search", "/api/external/search", "/api/report-a/search", "/api/thinktank/search",
   ]);
   h.thinktank("energy").reply({ items: [{ id: "thinktank:energy", title: "Energy results" }] });
   await setImmediate();
@@ -341,7 +366,7 @@ test("an unavailable source returned with HTTP 200 is a search error, while an H
 
 test("FXBaogao mounts above authority and returns public report links for a shared search URL", async () => {
   const query = "算力 & AI";
-  const h = home({ query });
+  const h = home({ query, session: pilotSession });
   assert.equal(h.insertions.length, 0, "blank homes and initial catalog loading should not need the new module");
   h.tick(480);
   await setImmediate();
@@ -350,6 +375,7 @@ test("FXBaogao mounts above authority and returns public report links for a shar
   assert.match(h.insertions[0].markup, /<h2 id="fxbaogaoTitle">F 报告<\/h2>/);
   const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
   assert.equal(request.url.searchParams.get("q"), query);
+  assert.equal(request.headers.Authorization, "Bearer pilot-token");
   assert.equal(h.element("fxbaogaoSection").hidden, false);
   assert.equal(h.element("fxbaogaoStatus").textContent, "正在搜索 F 报告…");
   assert.match(h.element("searchSourceProgressItems").innerHTML, />F 报告 搜索中</);
@@ -378,7 +404,7 @@ test("FXBaogao mounts above authority and returns public report links for a shar
 });
 
 test("FXBaogao ignores obsolete results and distinguishes empty hits from an unavailable source", async () => {
-  const h = home({ query: "old", ignoreAbort: true });
+  const h = home({ query: "old", ignoreAbort: true, session: pilotSession });
   const currentRequest = () => h.requests.filter(({ url }) => url.pathname === "/api/fxbaogao/search").at(-1);
   h.tick(480);
   await setImmediate();
@@ -403,6 +429,58 @@ test("FXBaogao ignores obsolete results and distinguishes empty hits from an una
   assert.equal(h.element("fxbaogaoResults").innerHTML, "");
   h.enter("");
   assert.equal(h.element("fxbaogaoSection").hidden, true);
-  assert.equal(h.counts.fxbaogao, 0);
+  assert.equal(Object.hasOwn(h.counts, "fxbaogao"), false);
   assert.equal(h.element("fxbaogaoResults").innerHTML, "");
+});
+
+test("F Reports is absent for guests, ordinary accounts and an unverified local capability", async () => {
+  for (const identity of [{}, { session: otherSession }, { session: pilotSession, verified: false }]) {
+    const h = home({ query: "energy", ...identity });
+    h.tick(480);
+    await setImmediate();
+    assert.ok(h.thinktank("energy"));
+    assert.equal(h.requests.some(({ url }) => url.pathname === "/api/fxbaogao/search"), false);
+    assert.equal(h.insertions.length, 0);
+    assert.equal(h.states.has("fxbaogao"), false);
+    assert.equal(Object.hasOwn(h.counts, "fxbaogao"), false);
+    assert.doesNotMatch(h.element("searchSourceProgressItems").innerHTML, /F 报告/);
+  }
+});
+
+test("F Reports follows verified sign-in and clears immediately across logout or account switches", async () => {
+  for (const change of [
+    (h) => h.signOut(),
+    (h) => h.signIn(otherSession),
+    (h) => h.changeTabSession(otherSession),
+  ]) {
+    const h = home({ query: "energy", ignoreAbort: true });
+    h.signIn(pilotSession);
+    h.tick(480);
+    await setImmediate();
+    const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
+    assert.equal(request.headers.Authorization, "Bearer pilot-token");
+    await change(h);
+    assert.equal(request.signal.aborted, true);
+    request.reply({ items: [{ title: "Private result", url: "https://www.fxbaogao.com/detail/123" }] });
+    await setImmediate();
+    assert.equal(h.element("fxbaogaoSection").hidden, true);
+    assert.equal(h.element("fxbaogaoResults").innerHTML, "");
+    assert.equal(h.states.has("fxbaogao"), false);
+    assert.equal(Object.hasOwn(h.counts, "fxbaogao"), false);
+    assert.doesNotMatch(h.element("searchSourceProgressItems").innerHTML, /F 报告/);
+  }
+});
+
+test("denial from the Worker hides F Reports without a public error chip", async () => {
+  for (const status of [401, 403]) {
+    const h = home({ query: "energy", session: pilotSession });
+    h.tick(480);
+    await setImmediate();
+    h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search").reply({}, status);
+    await setImmediate();
+    assert.equal(h.element("fxbaogaoSection").hidden, true);
+    assert.equal(h.states.has("fxbaogao"), false);
+    assert.equal(Object.hasOwn(h.counts, "fxbaogao"), false);
+    assert.doesNotMatch(h.element("searchSourceProgressItems").innerHTML, /F 报告/);
+  }
 });

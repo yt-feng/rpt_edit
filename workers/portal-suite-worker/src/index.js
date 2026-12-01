@@ -2886,6 +2886,17 @@ async function siteUserPasswordMatches(env, user, password) {
   );
 }
 
+function fReportPilotEnabled(env, user) {
+  const pilot = cleanEnv(env.F_REPORT_PILOT_USERNAME).toLowerCase();
+  return USERNAME_PATTERN.test(pilot) && !accountDisabled(user) && normalizeUsername(user?.username) === pilot;
+}
+
+function publicSessionUser(env, user) {
+  const account = publicUser(user);
+  if (fReportPilotEnabled(env, user)) account.features = { f_report_search: true };
+  return account;
+}
+
 async function authSuccessResponse(request, env, status, user, extra = {}) {
   const repaired = await repairSiteUserIndexesInR2(env, user);
   const merged = await mergeSiteUserAdminState(env, repaired);
@@ -2894,7 +2905,7 @@ async function authSuccessResponse(request, env, status, user, extra = {}) {
   }
   return jsonResponse(request, env, status, {
     token: await createUserToken(env, merged),
-    user: publicUser(merged),
+    user: publicSessionUser(env, merged),
     ...extra,
   });
 }
@@ -5032,7 +5043,7 @@ async function handleAuth(request, env) {
       const user = await currentUserFromRequest(env, request);
       return jsonResponse(request, env, 200, {
         token: await createUserToken(env, user),
-        user: publicUser(user),
+        user: publicSessionUser(env, user),
       });
     } catch (error) {
       return jsonResponse(request, env, 401, { detail: error.message || "Please log in." });
@@ -27420,6 +27431,17 @@ function fxbaogaoText(value) {
 }
 
 async function handleFxbaogaoSearch(request, env) {
+  let user;
+  try {
+    user = await currentUserFromRequest(env, request);
+  } catch (error) {
+    const status = accessErrorStatus(error);
+    return jsonResponse(request, env, status, { error: "Search access unavailable." });
+  }
+  if (!fReportPilotEnabled(env, user)) {
+    return jsonResponse(request, env, 403, { error: "Search access unavailable." });
+  }
+
   const url = new URL(request.url);
   const query = compactSearchQuery(url.searchParams.get("q"));
   const page = Number(url.searchParams.get("page") || 1);
