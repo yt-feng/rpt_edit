@@ -46,6 +46,9 @@ def check_rendered_citation(markdown, reference):
 def main():
     with TemporaryDirectory() as temp:
         root = Path(temp)
+        # Fixture direction is public. It seeds a topic, never a URL, report, or answer.
+        (root / "kc_editor_notes.md").write_text(
+            "公开检索词：United States business AI adoption firm size Census survey", encoding="utf-8")
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         output = enrich_kc_commentary(BODY, source_text=ORIGINAL, source_title="Use of artificial intelligence in enterprises",
             institution="Eurostat", source_url=SOURCE, report_dir=root, api_key=os.environ["DEEPSEEK_API_KEY"],
@@ -63,7 +66,7 @@ def main():
         target.mkdir(exist_ok=True)
         (target / "sample.md").write_text(output + f"\n原资料：[Eurostat]({SOURCE})\n", encoding="utf-8")
         (target / "result.json").write_text(json.dumps({k: proof[k] for k in (
-            "status", "as_of", "method", "retrieved_count", "reference", "human_note_supplied")}, ensure_ascii=False))
+            "status", "as_of", "method", "retrieved_count", "retrieved_via", "reference", "human_note_supplied", "query_from_editor")}, ensure_ascii=False))
         print("Verified public comparison:", proof["reference"]["publisher"], "—", proof["reference"]["title"])
 
 

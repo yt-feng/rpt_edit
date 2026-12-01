@@ -96,6 +96,14 @@ class EditorialTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 kc.grounded_comment({**ANSWER, **change}, ANCHOR + " 17%", ORIGINAL, [EVIDENCE])
 
+    def test_explicit_public_terms_can_steer_search_without_exposing_the_note(self):
+        (self.root / "kc_editor_notes.md").write_text("值得检验的观察另行讨论。\n公开检索词：AI adoption firm size")
+        with patch.object(kc, "find_evidence", return_value=[EVIDENCE]) as fetch, patch.object(kc, "ask_json",
+                 side_effect=[PLAN, ANSWER, {"accepted": True}]):
+            kc.enrich_kc_commentary(BODY, **self.call)
+        self.assertEqual(fetch.call_args.args, ("AI adoption firm size",))
+        self.assertTrue(json.loads((self.root / "kc_commentary.json").read_text())["query_from_editor"])
+
     def test_only_public_topical_terms_reach_search(self):
         for query in ("https://internal.invalid/x", "client name Apple", "company contract 9876543", "Public topic",
                       "employee@domain.example", "秘密报告原名", ""):

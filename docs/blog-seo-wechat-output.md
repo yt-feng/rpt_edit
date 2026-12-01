@@ -190,7 +190,8 @@ specific source passage. Choose a method that fits the question, such as a
 bottleneck analysis or a counterfactual comparison. Explain an alternative
 interpretation and identify an observation that would distinguish it. A human
 editor can supply a hypothesis in the report’s private `kc_editor_notes.md`.
-Treat it as an idea to test. Attribute interviews or human review only where
+Treat it as an idea to test. A separately labeled `公开检索词` line may specify
+a public topic in English for the search. Other notes stay out of the search query. Attribute interviews or human review only where
 there is actual evidence.
 
 The editorial stage uses DeepSeek Search for public topic terms and DeepSeek
