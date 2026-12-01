@@ -238,6 +238,7 @@ def enrich_kc_commentary(markdown: str, *, source_text: str, source_title: str, 
     settings = dict(api_key=api_key, base_url=base_url, model=model)
     as_of = min(edition_date, datetime.now(ZoneInfo("Asia/Shanghai")).date())
     audit = {"version": VERSION, "input_key": input_key, "as_of": as_of.isoformat(),
+             "edition_date": edition_date.isoformat(),
              "human_note_supplied": bool(notes.strip()), "status": "original_comment_retained"}
     try:
         plan = ask_json(PLAN, {"title": source_title, "institution": institution, "methods": FRAMEWORKS,

@@ -47,6 +47,7 @@ class EditorialTests(unittest.TestCase):
         audit = json.loads((self.root / "kc_commentary.json").read_text())
         self.assertEqual(audit["status"], "web_supported")
         self.assertTrue(audit["human_note_supplied"])
+        self.assertEqual(audit["edition_date"], self.call["edition_date"].isoformat())
         self.assertEqual(audit["reference"]["url"], EVIDENCE["url"])
 
     def test_numbered_exact_spans_do_not_depend_on_model_transcription(self):
