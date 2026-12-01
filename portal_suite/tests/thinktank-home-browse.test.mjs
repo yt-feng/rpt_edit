@@ -347,26 +347,30 @@ test("FXBaogao mounts above authority and returns public report links for a shar
   await setImmediate();
   assert.equal(h.insertions.length, 1);
   assert.equal(h.insertions[0].position, "beforebegin");
-  assert.match(h.insertions[0].markup, /<h2 id="fxbaogaoTitle">发现报告<\/h2>/);
+  assert.match(h.insertions[0].markup, /<h2 id="fxbaogaoTitle">F 报告<\/h2>/);
   const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
   assert.equal(request.url.searchParams.get("q"), query);
   assert.equal(h.element("fxbaogaoSection").hidden, false);
-  assert.match(h.element("fxbaogaoStatus").textContent, /正在搜索/);
+  assert.equal(h.element("fxbaogaoStatus").textContent, "正在搜索 F 报告…");
+  assert.match(h.element("searchSourceProgressItems").innerHTML, />F 报告 搜索中</);
+  assert.match(h.insertions[0].markup, /在 F 报告中继续检索/);
   request.reply({
     total: 274,
     cache_status: "stale",
     items: [
       { title: "<算力>", org: "A&B", date: "2026-12-01", url: "https://www.fxbaogao.com/detail/123" },
+      { title: "行业观察", institution: "发现报告", url: "https://www.fxbaogao.com/detail/456" },
       { title: "Unexpected URL", url: "https://www.fxbaogao.com.example.org/detail/999" },
     ],
   });
   await setImmediate();
-  assert.equal(h.counts.fxbaogao, 1);
-  assert.equal(h.element("fxbaogaoCount").textContent, "1 条");
+  assert.equal(h.counts.fxbaogao, 2);
+  assert.equal(h.element("fxbaogaoCount").textContent, "2 条");
   assert.match(h.element("fxbaogaoResults").innerHTML, /href="https:\/\/www\.fxbaogao\.com\/detail\/123" target="_blank" rel="noopener noreferrer"/);
   assert.match(h.element("fxbaogaoResults").innerHTML, /&lt;算力&gt;/);
   assert.match(h.element("fxbaogaoResults").innerHTML, /A&amp;B · 2026-12-01/);
-  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /Unexpected URL/);
+  assert.match(h.element("fxbaogaoResults").innerHTML, /class="related-meta">F 报告</);
+  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /发现报告|Unexpected URL/);
   assert.match(h.element("fxbaogaoStatus").textContent, /缓存/);
   const more = new URL(h.element("fxbaogaoMore").href);
   assert.equal(more.origin + more.pathname, "https://www.fxbaogao.com/rp");

@@ -9590,7 +9590,7 @@
       thinktank: "国际智库",
       external: "其他报告",
       reportA: "报告线索",
-      fxbaogao: "发现报告",
+      fxbaogao: "F 报告",
       authority: "高权报告",
     };
     const thinkTankItems = new Map();

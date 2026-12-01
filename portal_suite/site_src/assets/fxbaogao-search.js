@@ -1,18 +1,18 @@
 const copy = {
   "zh-Hans": {
-    title: "发现报告", more: "在发现报告中继续检索", searching: "正在搜索发现报告…",
+    title: "F 报告", more: "在 F 报告中继续检索", searching: "正在搜索 F 报告…",
     empty: "暂无匹配结果。", stale: "当前显示缓存结果。", count: (n) => `${n} 条`,
   },
   ko: {
-    title: "FXBaogao", more: "FXBaogao에서 검색 계속", searching: "FXBaogao 검색 중…",
+    title: "F 보고서", more: "F 보고서에서 검색 계속", searching: "F 보고서 검색 중…",
     empty: "검색 결과가 없습니다.", stale: "저장된 검색 결과를 표시합니다.", count: (n) => `${n}건`,
   },
   ja: {
-    title: "FXBaogao", more: "FXBaogaoで検索を続ける", searching: "FXBaogaoを検索中…",
+    title: "F レポート", more: "F レポートで検索を続ける", searching: "F レポートを検索中…",
     empty: "該当するレポートがありません。", stale: "保存済みの検索結果を表示しています。", count: (n) => `${n}件`,
   },
   ar: {
-    title: "FXBaogao", more: "متابعة البحث في FXBaogao", searching: "جارٍ البحث في FXBaogao…",
+    title: "تقارير F", more: "متابعة البحث في تقارير F", searching: "جارٍ البحث في تقارير F…",
     empty: "لا توجد نتائج مطابقة.", stale: "تُعرض نتائج البحث المحفوظة.", count: (n) => String(n),
   },
 };
@@ -49,7 +49,9 @@ export function mountFxbaogao(anchor, locale, escapeHtml) {
     const title = String(item && item.title || "").trim();
     const url = String(item && item.url || "");
     if (!title || !/^https:\/\/www\.fxbaogao\.com\/detail\/\d+$/.test(url)) return "";
-    const meta = [item.org || item.institution, item.date].filter(Boolean).join(" · ");
+    const publisher = String(item.org || item.institution || "").trim();
+    const institution = /^(?:发现报告|發現報告|(?:www\.)?fxbaogao(?:\.com)?)$/i.test(publisher) ? labels.title : publisher;
+    const meta = [institution, item.date].filter(Boolean).join(" · ");
     return `
       <a class="related-row" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
         <span class="related-title">${escapeHtml(title)}</span>
