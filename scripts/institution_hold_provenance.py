@@ -26,7 +26,7 @@ REPOSITORY_ID = 1225092405
 PRODUCER = '.github/workflows/institution-latest-pdf-to-wechat.yml'
 MANIFEST = '_institution_latest_pdfs/institution_run_manifest.json'
 DOMAINS = {'imf.org', 'worldbank.org', 'bis.org', 'oecd.org', 'adb.org',
-           'weforum.org', 'unctad.org', 'wto.org', 'bruegel.org'}
+           'weforum.org', 'unctad.org', 'wto.org', 'bruegel.org', 'wipo.int', 'ecb.europa.eu'}
 MAX_METADATA = 1024 * 1024
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_MANIFEST = 1024 * 1024

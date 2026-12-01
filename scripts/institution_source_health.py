@@ -15,7 +15,8 @@ from pathlib import Path
 import re
 import sys
 
-from fetch_institution_latest_pdfs import DEFAULT_PUBLIC_INSTITUTION_KEYS, INSTITUTIONS, short_hash, slug
+from fetch_institution_latest_pdfs import (DEFAULT_PUBLIC_INSTITUTION_KEYS, INSTITUTIONS, edition_institutions,
+                                           shanghai_day, short_hash, slug)
 from imf_elibrary_resolver import ResolutionError, source_url, title_key, validate_official_pair, validate_publication_url
 from institution_verified_originals import RECOVERY_FIELDS, official_url
 from institution_admitted_originals import RESUME_FIELDS, AdmittedOriginalError, validate_resume
@@ -129,7 +130,7 @@ def validate_followup_download(row: dict) -> None:
     require(row.get("local_filename") == f"IMF_{slug(row['title'])}_{short_hash('imf:' + proof['source_guid'])}.pdf")
 
 
-def enabled_sources(value: str) -> list[str]:
+def enabled_sources(value: str, *, edition_day: date | None = None) -> list[str]:
     value = value.strip().lower()
     if value in {"all", "*", ""}:
         result = list(DEFAULT_PUBLIC_INSTITUTION_KEYS)
@@ -139,6 +140,8 @@ def enabled_sources(value: str) -> list[str]:
         result = [part.strip() for part in value.split(",") if part.strip()]
     require(bool(result) and len(result) == len(set(result))
             and all(key in INSTITUTIONS for key in result))
+    result = edition_institutions(result, edition_day or shanghai_day())
+    require(bool(result))
     return result
 
 
@@ -147,7 +150,7 @@ def classify(manifest: object, *, producer_exit_code: int, log_exit_code: int,
     require(log_exit_code == 0 and producer_exit_code in {0, 2})
     require(bool(re.fullmatch(r"[0-9]{6}", date_folder)))
     try:
-        datetime.strptime(date_folder, "%y%m%d")
+        edition_day = datetime.strptime(date_folder, "%y%m%d").date()
     except ValueError:
         raise InvalidSourceHealth("source_health_contract_invalid") from None
     require(isinstance(manifest, dict))
@@ -161,7 +164,7 @@ def classify(manifest: object, *, producer_exit_code: int, log_exit_code: int,
         raise InvalidSourceHealth("source_health_contract_invalid") from None
     require(generated.tzinfo is not None and type(manifest["force_reprocess"]) is bool)
     count(manifest["since_days"])
-    enabled = enabled_sources(institutions)
+    enabled = enabled_sources(institutions, edition_day=edition_day)
     require(manifest["institutions"] == enabled)
     downloaded, skipped, checks = (manifest[key] for key in ("downloaded", "skipped", "source_checks"))
     require(all(isinstance(rows, list) for rows in (downloaded, skipped, checks)))

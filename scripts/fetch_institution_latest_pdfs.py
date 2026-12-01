@@ -14,6 +14,8 @@ Instead of reading PDFs from Dropbox, it pulls the newest publications from:
 - UNCTAD     联合国贸发会议     (publications listing)
 - WTO        世界贸易组织       (news RSS feed; report launches carry PDFs)
 - Bruegel    布鲁盖尔研究所     (publications RSS feed)
+- WIPO       世界知识产权组织   (thematic publications RSS feed)
+- ECB        欧洲央行           (thematic Working Paper Series RSS feed)
 
 RAND and Brookings remain configured for explicit --institutions runs but are
 excluded from the default set (topics too politically sensitive for WeChat).
@@ -60,7 +62,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.entities import name2codepoint
 from html.parser import HTMLParser
@@ -70,6 +72,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
+from institution_research_rss import parse_research_feed, validate_research_pdf_url, wipo_pdf_candidates
 from adb_pending_intake import AdbIntake
 from institution_pending_intake import PendingIntake
 from institution_verified_originals import VerifiedOriginalError, VerifiedOriginals
@@ -297,6 +300,18 @@ INSTITUTIONS: dict[str, dict[str, Any]] = {
         # commentary are skipped.
         "include": r"bruegel\.org/(?:working-paper|policy-brief|blueprint|essay|report)",
     },
+    "wipo": {
+        "name_en": "WIPO", "name_cn": "世界知识产权组织", "token": "WIPO",
+        "kind": "rss", "research_feed": "wipo", "pdf": "scrape", "plain_session": True,
+        "feeds": ["https://www.wipo.int/rss/publications.xml"],
+        "required_for_clean_zero": True, "require_pdf": True,
+    },
+    "ecb": {
+        "name_en": "ECB", "name_cn": "欧洲央行", "token": "ECB",
+        "kind": "rss", "research_feed": "ecb", "pdf": "direct", "plain_session": True,
+        "feeds": ["https://www.ecb.europa.eu/rss/wppub.html"],
+        "required_for_clean_zero": True, "require_pdf": True,
+    },
     "rand": {
         "name_en": "RAND",
         "name_cn": "兰德公司",
@@ -390,8 +405,19 @@ INSTITUTIONS: dict[str, dict[str, Any]] = {
 # deliberately NOT here (topics too politically sensitive for the WeChat
 # account); they remain in INSTITUTIONS for explicit --institutions runs.
 DEFAULT_PUBLIC_INSTITUTION_KEYS = [
-    "imf", "worldbank", "bis", "oecd", "adb", "wef", "unctad", "wto", "bruegel",
+    "imf", "worldbank", "bis", "oecd", "adb", "wef", "unctad", "wto", "bruegel", "wipo", "ecb",
 ]
+
+
+def edition_institutions(keys: Iterable[str], edition_day: date) -> list[str]:
+    # These two publishers enter the regular selection with the Dec 2 Shanghai edition.
+    if edition_day < date(2026, 12, 2):
+        return [key for key in keys if key not in {"wipo", "ecb"}]
+    return list(keys)
+
+
+def shanghai_day() -> date:
+    return datetime.now(timezone(timedelta(hours=8))).date()
 
 
 def log(message: str) -> None:
@@ -956,7 +982,12 @@ def collect_rss_items(cfg: dict[str, Any], session: requests.Session, timeout: i
         try:
             resp = http_get(session, feed_url, timeout, cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
             resp.raise_for_status()
-            parsed = parse_feed(resp.content)
+            if cfg.get("research_feed"):
+                if resp.url != feed_url:
+                    raise ValueError("Research RSS redirected away from its registered feed")
+                parsed = parse_research_feed(cfg["research_feed"], resp.content)
+            else:
+                parsed = parse_feed(resp.content)
         except Exception as exc:  # noqa: BLE001 - isolate feed failures
             warn(f"feed failed: {feed_url}: {exc}")
             continue
@@ -985,6 +1016,7 @@ def collect_rss_items(cfg: dict[str, Any], session: requests.Session, timeout: i
                 "source_url": link,
                 "guid": guid,
                 "date": entry["date"],
+                **({"research_topic": entry["research_topic"]} if cfg.get("research_feed") else {}),
                 "pdf_candidates": _derive_pdf_candidates(cfg, link),
                 "scrape_url": link if cfg.get("pdf") in {"scrape", "bis_publication"} else "",
             })
@@ -1638,6 +1670,8 @@ def _without_bcg_external_pdf_footnotes(html_text: str, base_url: str) -> str:
 
 def scrape_pdf_candidates(html_text: str, base_url: str, *, publication_url: str = "",
                           publication_guid: str = "") -> list[str]:
+    if urlsplit(publication_url or base_url).hostname in {"wipo.int", "www.wipo.int"}:
+        return wipo_pdf_candidates(html_text, base_url, publication_url or base_url)
     if urlsplit(base_url).hostname in {"bis.org", "www.bis.org"}:
         return scrape_bis_pdf_candidates(html_text, base_url)
     if urlsplit(publication_url or base_url).hostname == "www.adb.org" and publication_guid.isdecimal():
@@ -1947,7 +1981,7 @@ def resolve_imf_ieo_followup(cfg, session, item, dest, timeout, max_bytes, *, im
         return download_followup(identity, ieo_session, dest, min(max_bytes, MAX_PDF), min(timeout, 60))
 
 
-def download_pdf(session: requests.Session, urls: Iterable[str], dest: Path, timeout: int, max_bytes: int, impersonate: bool = False, profile: str | None = None, proxy: str | None = None) -> tuple[str | None, str]:
+def download_pdf(session: requests.Session, urls: Iterable[str], dest: Path, timeout: int, max_bytes: int, impersonate: bool = False, profile: str | None = None, proxy: str | None = None, *, research_publisher: str = "") -> tuple[str | None, str]:
     """Try each candidate URL; save the first that is a real PDF. Returns (used_url, status)."""
     last_status = "no_candidate"
     for url in urls:
@@ -1973,6 +2007,12 @@ def download_pdf(session: requests.Session, urls: Iterable[str], dest: Path, tim
                     continue
             else:
                 with http_get(session, url, timeout, stream=True) as resp:
+                    if research_publisher and (
+                        not validate_research_pdf_url(resp.url, research_publisher)
+                        or urlsplit(resp.url).path.lstrip("/") != urlsplit(url).path.lstrip("/")
+                    ):
+                        last_status = "publisher_original_redirect_mismatch"
+                        continue
                     if resp.status_code >= 400:
                         last_status = f"http_{resp.status_code}"
                         continue
@@ -2198,6 +2238,11 @@ def _main(imf_browser=None) -> int:
         if unknown:
             raise SystemExit(f"Unknown institution keys: {unknown}. Known: {list(INSTITUTIONS)}")
 
+    edition = datetime.strptime(args.date, "%y%m%d").date()
+    enabled = edition_institutions(enabled, min(edition, shanghai_day()))
+    if not enabled:
+        raise SystemExit("No selected institutions are active for this Shanghai edition")
+
     source_session = requests.Session()
     source_session.headers.update(source_request_headers(args.user_agent))
     plain_session = requests.Session()
@@ -2342,6 +2387,9 @@ def _main(imf_browser=None) -> int:
             if args.max_total and len(downloaded) >= args.max_total:
                 break
 
+            if item.get("research_topic") is False:
+                skipped.append({"institution": key, "source_url": item["source_url"], "reason": "outside_research_topics"})
+                continue
             dedup_key = f"{key}:{item['guid'] or item['source_url']}"
             known_title = item['title'] or item['guid'] or item['source_url']
             held_name = f"{cfg['token']}_{slug(known_title)}_{short_hash(dedup_key)}.pdf"
@@ -2560,7 +2608,9 @@ def _main(imf_browser=None) -> int:
                 if key == "worldbank":
                     candidates = worldbank_download_candidates(candidates)
                 dest = output_dir / filename
-                used_url, status = download_pdf(session, candidates[:3], dest, args.request_timeout, max_bytes, impersonate=cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"), proxy=cfg.get("_proxy"))
+                used_url, status = download_pdf(session, candidates[:3], dest, args.request_timeout, max_bytes,
+                                                impersonate=cfg.get("impersonate", False), profile=cfg.get("impersonate_profile"),
+                                                proxy=cfg.get("_proxy"), research_publisher=cfg.get("research_feed", ""))
                 if status == "ok" and used_url in partner_links and not pdf_cites_own_oecd_doi(dest, item["source_url"]):
                     dest.unlink(missing_ok=True)
                     used_url, status = None, "copublisher_doi_mismatch"

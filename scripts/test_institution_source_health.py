@@ -377,7 +377,7 @@ set -e
         selection, imf_setup = workflow.split("      - name: Select institution sources\n", 1)[1].split(
             "      - name: Set up official IMF download route\n", 1)
         script = dedent(selection.split("        run: |\n", 1)[1])
-        scheduled = "worldbank,bis,oecd,adb,wef,unctad,wto,bruegel"
+        scheduled = ",".join(source for source in health.enabled_sources("all") if source != "imf")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             for requested, expected, includes_imf in (("", scheduled, "false"), (" ", scheduled, "false"),

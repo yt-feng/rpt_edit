@@ -18,7 +18,7 @@ on:
           - imf-reviewed-20261012
           - imf-live-exact-20261015
       institutions:
-        description: "Comma list or all (imf,worldbank,bis,oecd,adb,wef,unctad,wto,bruegel)"
+        description: "Comma-separated source keys, or all (includes WIPO and ECB from the December 2 Shanghai edition)"
         required: true
         default: "all"
       since_days:
