@@ -846,6 +846,25 @@
     document.dispatchEvent(new CustomEvent("portal-auth-change"));
   }
 
+  function fReportToken() {
+    const session = loadAuthSession();
+    return verifiedAuthUser?.features?.f_report_search === true && verifiedAuthUser.id === session?.user.id
+      && session.user.features?.f_report_search === true ? session.token : "";
+  }
+
+  function watchFReportSession(workerUrl, update) {
+    document.addEventListener("portal-auth-change", update);
+    window.addEventListener("storage", (event) => {
+      if (event.key !== null && event.key !== AUTH_SESSION_KEY) return;
+      update();
+      const session = loadAuthSession();
+      if (!session || session.user.id !== verifiedAuthUser?.id) {
+        verifiedAuthUser = null;
+        if (session) refreshAuthSession(workerUrl);
+      }
+    });
+  }
+
   function authHeaders() {
     const session = loadAuthSession();
     return session && session.token ? { "Authorization": `Bearer ${session.token}` } : {};
@@ -6059,6 +6078,7 @@
   }
 
   function adminIntakeSourceLabel(source) {
+    if (source === "fxbaogao") return "F 报告";
     if (source === "authority") return "高权报告";
     if (source === "report-a") return "报告A";
     return "Catalog";
@@ -9569,11 +9589,6 @@
     const reportAStatus = document.getElementById("reportAStatus");
     const authoritySection = document.getElementById("authoritySection");
     let fxbaogao;
-    function fReportToken() {
-      const session = loadAuthSession();
-      return verifiedAuthUser?.features?.f_report_search === true && verifiedAuthUser.id === session?.user.id
-        && session.user.features?.f_report_search === true ? session.token : "";
-    }
     let fReportOwner = fReportToken();
     const authorityResults = document.getElementById("authorityResults");
     const authorityCount = document.getElementById("authorityCount");
@@ -10243,16 +10258,7 @@
       fReportOwner = owner;
       scheduleExternalSearch();
     }
-    document.addEventListener("portal-auth-change", syncFReportAccess);
-    window.addEventListener("storage", (event) => {
-      if (event.key !== null && event.key !== AUTH_SESSION_KEY) return;
-      syncFReportAccess();
-      const session = loadAuthSession();
-      if (!session || session.user.id !== verifiedAuthUser?.id) {
-        verifiedAuthUser = null;
-        if (session) refreshAuthSession(workerUrl);
-      }
-    });
+    watchFReportSession(workerUrl, syncFReportAccess);
 
     [externalDateFilter, externalIncludeHtml].filter(Boolean).forEach((control) => {
       control.addEventListener("change", () => {
@@ -12776,13 +12782,14 @@
     }
   }
 
-  function reportRequestMarkup(item) {
+  function reportRequestMarkup(item, noteField = "") {
     const session = loadAuthSession();
     const defaultEmail = session && session.user ? String(session.user.email || "").trim() : "";
     const accountEmail = Boolean(defaultEmail);
     return `
       <form class="report-request-form" id="reportRequestForm">
         <p class="report-request-expectation">提交后无需打开邮件客户端。我们会在 <b>24 小时内</b>通过你填写的邮箱回复；如暂时无法提供，也会告知处理结果。</p>
+        ${noteField}
         <div class="report-request-fields">
           <label class="report-request-email-label" for="reportRequesterEmail">
             <span>接收回复的邮箱${accountEmail ? "（账号邮箱）" : ""}</span>
@@ -12799,7 +12806,7 @@
     `;
   }
 
-  function initReportRequest(workerUrl, item) {
+  function initReportRequest(workerUrl, item, note) {
     const form = document.getElementById("reportRequestForm");
     const email = document.getElementById("reportRequesterEmail");
     const website = document.getElementById("reportRequestWebsite");
@@ -12859,6 +12866,7 @@
             page_path: currentAnalyticsPath(),
             requester_email: requesterEmail,
             request_token: requestToken,
+            ...(note ? { note: note.value.trim().slice(0, 500) } : {}),
             honeypot: website ? String(website.value || "") : "",
           }),
         });
@@ -12866,6 +12874,7 @@
         if (!response.ok || !data.ok) throw new Error(data.detail || "申请提交失败，请稍后重试。");
 
         email.readOnly = true;
+        if (note) note.readOnly = true;
         submit.textContent = data.deduplicated ? "申请已记录" : "申请已提交";
         setRequestStatus(
           data.detail || "申请已提交。我们会在24小时内通过邮箱回复，请勿重复提交。",
@@ -12885,6 +12894,13 @@
 
   async function initExternalDetail() {
     const params = new URLSearchParams(window.location.search);
+    if (params.get("source") === "fxbaogao") {
+      const { initFReportDetail } = await import("/assets/fxbaogao-search.js?v=fxbaogao-1");
+      return initFReportDetail(params.get("id"), {
+        loadOptionalJson, workerBaseUrl, initAccountGate, initAdminGate, initNewsfeedNav, fReportToken,
+        loadAuthSession, watchFReportSession, waitForAuthSessionRefresh, escapeHtml, field, formatSize, reportRequestMarkup, initReportRequest,
+      });
+    }
     let item = externalItemFromParams(params);
     const target = document.getElementById("externalDetail");
     if (!validDocId(item)) {
@@ -12944,43 +12960,18 @@
     const displayTitle = hasMeaningfulDocTitle(item) ? reportRequestTitle(item) : "报告详情";
     document.title = `${displayTitle} | ${PUBLIC_BRAND}`;
     const contactAvailable = isContactOnlyItem(item) && item.available === true;
-    const detailFields = isAuthorityItem(item)
-      ? `
-        ${field("板块", docSourceLabel(item))}
-        ${field("Category", authorityKindLabel(item.kind, item.kind_label))}
-        ${field("Institution", item.institution || "-")}
-        ${field("Date", item.date || "-")}
-        ${field("Pages", item.page_count ? `${item.page_count}页` : "-")}
-        ${contactAvailable ? field("PDF", formatSize(item.size_bytes) || "Available") : ""}
-        ${contactAvailable ? field("全文权限", "1个月及以上全站会员") : ""}
-      `
-      : (isReportAItem(item) ? `
-        ${field("板块", docSourceLabel(item))}
-        ${field("Institution", item.institution || "-")}
-        ${field("Date", item.date || "-")}
-        ${field("Category", item.category || "-")}
-        ${field("Author", item.author || "-")}
-        ${field("Pages", item.page_count ? `${item.page_count}页` : "-")}
-        ${contactAvailable ? field("PDF", formatSize(item.size_bytes) || "Available") : ""}
-        ${contactAvailable ? field("全文权限", "1个月及以上全站会员") : ""}
-      ` : (isHotReportItem(item) ? `
-        ${field("板块", docSourceLabel(item))}
-        ${field("Institution", item.institution || "-")}
-        ${field("Date", item.date || "-")}
-        ${field("PDF", formatSize(item.size_bytes) || "Available")}
-        ${field("全文权限", "1个月及以上全站会员")}
-      ` : (isThinkTankItem(item) ? `
-        ${field("板块", docSourceLabel(item))}
-        ${field("Institution", item.institution || "-")}
-        ${field("Date", item.date || "-")}
-        ${field("Pages", item.page_count ? `${item.page_count}页` : "-")}
-        ${field("PDF", formatSize(item.size_bytes) || "Available")}
-      ` : `
-        ${field("板块", docSourceLabel(item))}
-        ${field("Institution", item.institution || "-")}
-        ${field("Date", item.date || "-")}
-        ${field("Type", item.file_type || "-")}
-      `)));
+    const detailFields = [field("板块", docSourceLabel(item))];
+    if (isAuthorityItem(item)) detailFields.push(field("Category", authorityKindLabel(item.kind, item.kind_label)));
+    detailFields.push(field("Institution", item.institution), field("Date", item.date));
+    if (isReportAItem(item)) detailFields.push(field("Category", item.category), field("Author", item.author));
+    if (isContactOnlyItem(item) || isThinkTankItem(item)) {
+      detailFields.push(field("Pages", item.page_count ? `${item.page_count}页` : "-"));
+    }
+    if (contactAvailable || isHotReportItem(item) || isThinkTankItem(item)) {
+      detailFields.push(field("PDF", formatSize(item.size_bytes) || "Available"));
+    }
+    if (contactAvailable || isHotReportItem(item)) detailFields.push(field("全文权限", "1个月及以上全站会员"));
+    if (item.source === EXTERNAL_SOURCE) detailFields.push(field("Type", item.file_type));
     const detailHeader = `
       <div>
         <h1 class="detail-title">${escapeHtml(displayTitle)}</h1>
@@ -12990,7 +12981,7 @@
           : (isHotReportItem(item) ? "1个月及以上全站会员可下载全文。" : "Password-protected report delivery.")}</p>
       </div>
       <div class="detail-grid">
-        ${detailFields}
+        ${detailFields.join("")}
       </div>
     `;
     if (isContactOnlyItem(item)) {

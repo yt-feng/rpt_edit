@@ -630,6 +630,66 @@ test("successful report requests deduplicate for 24 hours", async () => {
   assert.equal(sends, 1);
 });
 
+test("F report applications require the verified pilot before fetching metadata or reserving a request", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: "pilot-reader" };
+  const other = { id: "other-user", username: "other-reader", email: "other@example.net" };
+  await bucket.put(`_account/users/username/${other.username}`, JSON.stringify(other));
+  const token = await accountToken(env.MASTER_KEY, other);
+  const body = requestBody({ source: "fxbaogao", report_id: "1234567" });
+  let outbound = 0;
+  await withMockFetch(async () => { outbound++; throw new Error("unexpected request"); }, async () => {
+    assert.equal((await postReportRequest(env, body)).response.status, 401);
+    assert.equal((await postReportRequest(env, body, { headers: { Authorization: `Bearer ${token}` } })).response.status, 403);
+  });
+  assert.equal(outbound, 0);
+  assert.equal(bucket.jsonRows("_report-requests/").length, 0);
+});
+
+test("F report applications use the canonical report, deduplicate and reach the admin queue", async () => {
+  const bucket = new MemoryR2();
+  const pilot = { id: "pilot-id", username: "pilot-reader", email: "pilot@example.net" };
+  const admin = { id: "admin-id", username: "admin-a", email: "admin-a@users.portal.example.invalid" };
+  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: pilot.username };
+  for (const user of [pilot, admin]) {
+    await bucket.put(`_account/users/username/${user.username}`, JSON.stringify(user));
+  }
+  await bucket.put("_report-requests/v1/admin-index.json", JSON.stringify({ version: 1, migration_complete: true, items: [] }));
+  const headers = { Authorization: `Bearer ${await accountToken(env.MASTER_KEY, pilot)}` };
+  const body = requestBody({ source: "fxbaogao", report_id: "1234567", title: "Client title", note: "请发 <PDF> 版" });
+  const deliveries = [];
+  await withMockFetch(async (url, init) => {
+    if (String(url).startsWith("https://api.fxbaogao.com/")) {
+      assert.equal(String(JSON.parse(init.body).docId), body.report_id);
+      return Response.json({ code: 0, data: { count: 1, dataList: [
+        { docId: 1234567, title: "Canonical report", orgName: "Example Bank", pageNum: 34 },
+      ] } });
+    }
+    assert.equal(url, "https://api.brevo.com/v3/smtp/email");
+    deliveries.push(JSON.parse(init.body));
+    return brevoSuccess();
+  }, async () => {
+    assert.equal((await postReportRequest(env, body, { headers })).response.status, 202);
+    assert.equal((await postReportRequest(env, body, { headers })).data.deduplicated, true);
+  });
+  assert.equal(deliveries.length, 1);
+  assert.match(deliveries[0].textContent, /F 报告/);
+  assert.match(deliveries[0].textContent, /申请备注：请发 <PDF> 版/);
+  assert.match(deliveries[0].htmlContent, /请发 &lt;PDF&gt; 版/);
+  assert.doesNotMatch(deliveries[0].textContent, /Client title/);
+  assert.equal(bucket.jsonRows("_report-requests/v1/items/")[0].value.note, body.note);
+  const queue = await worker.fetch(new Request("https://worker.example.invalid/account-admin/report-requests?source=fxbaogao", {
+    headers: { Authorization: `Bearer ${await accountToken(env.MASTER_KEY, admin)}` },
+  }), env, {});
+  assert.equal(queue.status, 200);
+  const { items } = await queue.json();
+  assert.equal(items.length, 1);
+  assert.deepEqual(
+    [items[0].source, items[0].report_id, items[0].title, items[0].institution, items[0].requester_email, items[0].target_verified],
+    ["fxbaogao", body.report_id, "Canonical report", "Example Bank", pilot.email, true],
+  );
+});
+
 test("report request applies a rolling per-email limit", async () => {
   const bucket = new MemoryR2();
   const env = envFor(bucket);

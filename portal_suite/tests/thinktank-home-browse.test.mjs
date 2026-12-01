@@ -173,8 +173,10 @@ function home({ query = "", scope = "all", ignoreAbort = false, session, verifie
     ${functionSource("saveAuthSession")}
     ${functionSource("clearAuthSession")}
     ${functionSource("authHeaders")}
+    ${functionSource("fReportToken")}
+    ${functionSource("watchFReportSession")}
     ${functionSource("escapeHtml")}
-    ${fxbaogaoModule.replace("export function mountFxbaogao", "function mountFxbaogao")}
+    ${fxbaogaoModule.replaceAll("export ", "")}
     ${functionSource("hotReportLocalStorage")}
     ${functionSource("searchResumeLocale")}
     ${functionSource("readLastSearch")}
@@ -364,7 +366,7 @@ test("an unavailable source returned with HTTP 200 is a search error, while an H
   assert.equal(browse.states.size, 0);
 });
 
-test("FXBaogao mounts above authority and returns public report links for a shared search URL", async () => {
+test("F Reports mounts above authority and returns internal detail links for a shared search URL", async () => {
   const query = "算力 & AI";
   const h = home({ query, session: pilotSession });
   assert.equal(h.insertions.length, 0, "blank homes and initial catalog loading should not need the new module");
@@ -379,28 +381,25 @@ test("FXBaogao mounts above authority and returns public report links for a shar
   assert.equal(h.element("fxbaogaoSection").hidden, false);
   assert.equal(h.element("fxbaogaoStatus").textContent, "正在搜索 F 报告…");
   assert.match(h.element("searchSourceProgressItems").innerHTML, />F 报告 搜索中</);
-  assert.match(h.insertions[0].markup, /在 F 报告中继续检索/);
+  assert.doesNotMatch(h.insertions[0].markup, /继续检索|fxbaogaoMore|https?:/);
   request.reply({
     total: 274,
     cache_status: "stale",
     items: [
-      { title: "<算力>", org: "A&B", date: "2026-12-01", url: "https://www.fxbaogao.com/detail/123" },
-      { title: "行业观察", institution: "发现报告", url: "https://www.fxbaogao.com/detail/456" },
-      { title: "Unexpected URL", url: "https://www.fxbaogao.com.example.org/detail/999" },
+      { id: "123", title: "<算力>", org: "A&B", date: "2026-12-01", url: "https://www.fxbaogao.com/detail/123" },
+      { id: "456", title: "行业观察", institution: "发现报告", url: "https://www.fxbaogao.com/detail/456" },
+      { id: "99&x=1", title: "Invalid ID", url: "https://www.fxbaogao.com.example.org/detail/999" },
     ],
   });
   await setImmediate();
   assert.equal(h.counts.fxbaogao, 2);
   assert.equal(h.element("fxbaogaoCount").textContent, "2 条");
-  assert.match(h.element("fxbaogaoResults").innerHTML, /href="https:\/\/www\.fxbaogao\.com\/detail\/123" target="_blank" rel="noopener noreferrer"/);
+  assert.match(h.element("fxbaogaoResults").innerHTML, /href="\/doc\.html\?source=fxbaogao&amp;id=123" target="_blank" rel="noopener noreferrer"/);
   assert.match(h.element("fxbaogaoResults").innerHTML, /&lt;算力&gt;/);
   assert.match(h.element("fxbaogaoResults").innerHTML, /A&amp;B · 2026-12-01/);
   assert.match(h.element("fxbaogaoResults").innerHTML, /class="related-meta">F 报告</);
-  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /发现报告|Unexpected URL/);
+  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /发现报告|Invalid ID|https?:/);
   assert.match(h.element("fxbaogaoStatus").textContent, /缓存/);
-  const more = new URL(h.element("fxbaogaoMore").href);
-  assert.equal(more.origin + more.pathname, "https://www.fxbaogao.com/rp");
-  assert.equal(more.searchParams.get("keywords"), query);
 });
 
 test("FXBaogao ignores obsolete results and distinguishes empty hits from an unavailable source", async () => {

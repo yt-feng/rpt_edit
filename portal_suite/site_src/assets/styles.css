@@ -1548,7 +1548,8 @@ a.secondary-button {
   font-weight: 800;
 }
 
-.report-request-email-label input {
+.report-request-email-label input,
+.report-request-email-label textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
@@ -1559,6 +1560,11 @@ a.secondary-button {
   color: var(--ink);
   font: inherit;
   font-weight: 500;
+}
+
+.report-request-email-label textarea {
+  padding: 10px 12px;
+  resize: vertical;
 }
 
 .report-request-trap {
