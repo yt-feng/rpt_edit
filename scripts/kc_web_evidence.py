@@ -45,7 +45,7 @@ BOILERPLATE = re.compile(r"access denied|verify you are human|enable javascript|
 NAVIGATION = re.compile(r"/(?:search|login|signin|redirect(?:ion)?|linkout|outbound|events?|about-us|contact-us)(?:[./;]|$)", re.I)
 PRIVATE_PARAM = re.compile(r"token|signature|password|credential|api[_-]?key|redirect|^(?:url|next|dest(?:ination)?|target|return_?url|continue)$", re.I)
 # Keep the public subject intact. Where the subject has specialist primary
-# publishers, use the documented site: clauses in the one allowed search.
+# publishers, narrow a second search only after an open search yields no usable page.
 TOPIC_SITES = (
     (r"patent|intellectual property|trademark|专利|知识产权", ("wipo.int", "epo.org", "oecd.org")),
     (r"\bai\b|artificial intelligence|machine learning|generative|人工智能", ("oecd.org", "ec.europa.eu", "hai.stanford.edu", "nist.gov")),
@@ -53,10 +53,14 @@ TOPIC_SITES = (
     (r"research and development|r&d|innovat|productivity|创新", ("oecd.org", "ncses.nsf.gov", "nber.org")),
     (r"broadband|telecom|connectivity|通信", ("itu.int", "oecd.org", "ec.europa.eu")),
     (r"renewable|energy|electricity|能源", ("iea.org", "irena.org", "eia.gov")),
+    (r"monetary|central bank|interest rate|inflation|credit|banking|通胀|利率", ("federalreserve.gov", "ecb.europa.eu", "bis.org")),
+    (r"labou?r|employment|wages|workforce|就业|工资", ("bls.gov", "oecd.org", "nber.org")),
+    (r"tariff|trade|export|import|supply chain|关税|出口", ("wto.org", "unctad.org", "oecd.org")),
+    (r"food|agricultur|farming|农业|粮食", ("fao.org", "oecd.org", "worldbank.org")),
 )
 
 
-def _search_query(query):
+def _scoped_query(query):
     compiled = query
     for pattern, sites in TOPIC_SITES:
         if not re.search(pattern, query, re.I):
@@ -103,7 +107,6 @@ def _same_report(original, candidate):
     if remaining_left and remaining_right:
         return False
     return match.size >= 4 and match.size >= 0.8 * min(len(left), len(right))
-
 
 
 def _request(client, operation, body, key):
@@ -217,6 +220,41 @@ def _relevant_passage(content, title, query_terms):
     return "\n[…]\n".join(dict.fromkeys(row[1] for row in paragraphs if row[1] in selected))
 
 
+def _search_candidates(client, query, api_key, as_of, excluded_title, excluded_url):
+    search = _request(client, "search", {"query": query, "count": 25, "need_content": False}, api_key)
+    results = search.get("results")
+    if not isinstance(results, list):
+        return None
+    candidates = {}
+    for result in results:
+        if isinstance(result, dict) and (entry := _candidate(result, as_of, excluded_title, excluded_url)):
+            candidates.setdefault(entry[0], entry)
+    return list(candidates.values())
+
+
+def _read_candidate(client, entry, api_key, as_of, excluded_title, keywords):
+    url, publisher, search_title = entry
+    fetched = _request(client, "fetch", {"url": url}, api_key)
+    title, content = fetched.get("title"), fetched.get("content")
+    if not isinstance(title, str) or not isinstance(content, str):
+        return None
+    title = clean_text(title, 250)
+    required_terms = _terms(search_title)
+    if not required_terms or len(required_terms & _terms(title)) < min(2, len(required_terms)):
+        return None
+    headings = re.findall(r"(?m)^# (.+)$", content[:3000])[:2]
+    if any(_same_report(excluded_title, text) for text in (title, *headings)):
+        return None
+    published = _published(content)
+    if not title or BOILERPLATE.search(title) or (published and published > as_of):
+        return None
+    passage = _relevant_passage(content, title, keywords)
+    if not passage:
+        return None
+    return {"title": title, "publisher": publisher, "url": url,
+            "date": published.isoformat() if published else "", "passage": passage}
+
+
 def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, session=None,
                   exclude_source_title: str = "", exclude_source_url: str = "") -> list[dict]:
     """Fetch up to two source extracts for public keywords supplied by the caller."""
@@ -229,39 +267,35 @@ def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, sessi
     if not keywords:
         return []
     client = session if session is not None else requests
-    search = _request(client, "search", {"query": _search_query(query), "count": 25, "need_content": False}, api_key)
-    results = search.get("results")
-    if not isinstance(results, list):
-        return []
-    candidates = {}
     excluded_title = clean_text(exclude_source_title, 350)
     excluded_url = source_url(exclude_source_url)
-    for result in results:
-        if isinstance(result, dict) and (entry := _candidate(result, as_of, excluded_title, excluded_url)):
-            candidates.setdefault(entry[0], entry[1:])
-    # Prefer independent publishers for the two reads while preserving search rank.
-    ordered = list(candidates)
-    if len(ordered) > 1:
-        ordered[1:] = sorted(ordered[1:], key=lambda url: candidates[url][0] == candidates[ordered[0]][0])
+    candidates = _search_candidates(client, query, api_key, as_of, excluded_title, excluded_url)
+    if candidates is None:
+        return []
+    alternative = _scoped_query(query)
     evidence = []
-    for url in ordered[:2]:
-        fetched = _request(client, "fetch", {"url": url}, api_key)
-        title, content = fetched.get("title"), fetched.get("content")
-        if not isinstance(title, str) or not isinstance(content, str):
-            continue
-        title = clean_text(title, 250)
-        publisher, search_title = candidates[url]
-        required_terms = _terms(search_title)
-        if not required_terms or len(required_terms & _terms(title)) < min(2, len(required_terms)):
-            continue
-        headings = re.findall(r"(?m)^# (.+)$", content[:3000])[:2]
-        if any(_same_report(excluded_title, text) for text in (title, *headings)):
-            continue
-        published = _published(content)
-        if not title or BOILERPLATE.search(title) or (published and published > as_of):
-            continue
-        passage = _relevant_passage(content, title, keywords)
-        if passage:
-            evidence.append({"title": title, "publisher": publisher, "url": url,
-                             "date": published.isoformat() if published else "", "passage": passage})
+    tried_urls = set()
+    tried_publishers = set()
+    verified_publishers = set()
+    for phase in range(2):
+        if phase and not evidence and alternative != query:
+            # Prefer newly scoped results, with untried open results still available
+            # even if the fallback search is unavailable or repeats the same URLs.
+            fallback = _search_candidates(client, alternative, api_key, as_of, excluded_title, excluded_url)
+            candidates = (fallback or []) + candidates
+        limit = 2 if phase == 0 and alternative != query else 4
+        while len(tried_urls) < limit and len(evidence) < 2:
+            remaining = [entry for entry in candidates if entry[0] not in tried_urls]
+            if not remaining:
+                break
+            # Preserve the engine's rank among equally independent publishers.
+            entry = min(remaining, key=lambda row: (row[1] in verified_publishers, row[1] in tried_publishers))
+            tried_urls.add(entry[0])
+            tried_publishers.add(entry[1])
+            page = _read_candidate(client, entry, api_key, as_of, excluded_title, keywords)
+            if page:
+                evidence.append(page)
+                verified_publishers.add(entry[1])
+        if len(evidence) == 2 or len(tried_urls) >= 4 or alternative == query:
+            break
     return evidence

@@ -39,7 +39,7 @@ class WebEvidenceTests(unittest.TestCase):
             {"title": PAGE["title"], "publisher": "世界知识产权组织", "url": URL, "date": "2026-11-27", "passage": TEXT}])
         search, fetch = self.client.post.call_args_list
         self.assertEqual(search.args, (evidence.API + "/v1/tools/search",))
-        self.assertIn(QUERY, search.kwargs["json"]["query"])
+        self.assertEqual(QUERY, search.kwargs["json"]["query"])
         self.assertFalse(search.kwargs["json"]["need_content"])
         self.assertEqual(fetch.args, (evidence.API + "/v1/tools/fetch",))
         self.assertEqual(fetch.kwargs["json"], {"url": URL})
@@ -58,9 +58,9 @@ class WebEvidenceTests(unittest.TestCase):
                                                       result(rerank_score=0.2), result(rerank_score="2.5")]
         self.client.post.return_value = response({"results": candidates})
         self.assertEqual(self.find(), [])
-        self.assertEqual(self.client.post.call_count, 1)
+        self.assertEqual(self.client.post.call_count, 2)
 
-    def test_max_two_distinct_urls_prefers_independent_sources_and_preserves_query(self):
+    def test_stops_after_two_verified_pages_from_independent_publishers(self):
         other = "https://www.oecd.org/en/publications/chip-research.html"
         self.client.post.side_effect = [response({"results": [result(), result(URL + "#abstract"),
                                                               result(URL + "-other"), result(other)]}),
@@ -78,7 +78,7 @@ class WebEvidenceTests(unittest.TestCase):
         ]
         for payload in bad_pages:
             with self.subTest(payload=payload):
-                self.client.post.side_effect = [response({"results": [result()]}), response(payload)]
+                self.client.post.side_effect = [response({"results": [result()]}), response(payload), response({"results": []})]
                 self.assertEqual(self.find(), [])
         self.client.post.side_effect = [response({"results": [result()]}), response({**PAGE, "content": TEXT})]
         self.assertEqual(self.find()[0]["date"], "")
@@ -101,7 +101,7 @@ class WebEvidenceTests(unittest.TestCase):
             with self.subTest(status=status), self.assertLogs(evidence.LOG, "WARNING"):
                 self.client.post.side_effect = [response({}, status)]
                 self.assertEqual(self.find(), [])
-        for payload in ({}, {"results": []}, {"results": "invalid"}):
+        for payload in ({}, {"results": "invalid"}):
             self.client.post.side_effect = [response(payload)]
             self.assertEqual(self.find(), [])
 
@@ -130,7 +130,7 @@ class WebEvidenceTests(unittest.TestCase):
                      {**PAGE, "content": "# " + original + "\\n\\n" + TEXT},
                      {**PAGE, "title": "Enterprise navigation directory"}):
             with self.subTest(title=page["title"]):
-                self.client.post.side_effect = [response({"results": [indexed]}), response(page)]
+                self.client.post.side_effect = [response({"results": [indexed]}), response(page), response({"results": []})]
                 self.assertEqual(self.find(exclude_source_title=original), [])
         for url in ("https://wipo.int/redirect.aspx", "https://wipo.int/outbound/news",
                     "https://wipo.int/portal?destination=https://example.org", "https://wipo.int/article?k=%2F%2Fforeign",
@@ -144,20 +144,69 @@ class WebEvidenceTests(unittest.TestCase):
                          URL + "?id=4886&title=Annual_Report")
         self.assertEqual(evidence.source_url(URL + "?id=4886&" + tracking + "&next=private"), "")
 
-    def test_niche_query_scopes_the_single_search_and_keeps_the_full_original_topic(self):
+    def test_empty_open_results_use_scoped_fallback_keeping_full_original_topic(self):
         topic = "enterprise AI adoption and digital skills"
         result_url = "https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Digital_skills"
         text = "The enterprise AI adoption survey cross-tabulates enterprise size with digital skills training by country."
-        self.client.post.side_effect = [response({"results": [result(result_url, title="Enterprise AI adoption")]}),
+        self.client.post.side_effect = [response({"results": []}),
+                                        response({"results": [result(result_url, title="Enterprise AI adoption")]}),
                                         response({"title": "Enterprise AI adoption | Eurostat", "content": text})]
         rows = self.find(topic, exclude_source_title="Use of artificial intelligence in enterprises")
         self.assertEqual([row["publisher"] for row in rows], ["欧盟统计局"])
-        sent = self.client.post.call_args_list[0].kwargs["json"]["query"]
+        self.assertEqual(self.client.post.call_args_list[0].kwargs["json"]["query"], topic)
+        sent = self.client.post.call_args_list[1].kwargs["json"]["query"]
         self.assertTrue(sent.startswith(topic))
         self.assertIn("site:ec.europa.eu", sent)
         self.assertLessEqual(len(sent), 128)
         longest = "semiconductor " + "x" * 114
-        self.assertEqual(evidence._search_query(longest), longest)
+        self.assertEqual(evidence._scoped_query(longest), longest)
+
+    def test_two_dead_open_pages_then_scoped_recovery_skips_duplicates(self):
+        other = "https://www.nist.gov/publications/chip-research"
+        third = "https://www.oecd.org/en/publications/chip-sector"
+        fourth = "https://www.epo.org/en/reports/chip-technology"
+        self.client.post.side_effect = [
+            response({"results": [result(), result(other)]}), response({}, 404), response({}, 404),
+            response({"results": [result(URL + "#top"), result(other), result(third), result(fourth)]}),
+            response(PAGE), response(PAGE),
+        ]
+        with self.assertLogs(evidence.LOG, "WARNING"):
+            rows = self.find()
+        self.assertEqual([row["url"] for row in rows], [third, fourth])
+        calls = [call.kwargs["json"] for call in self.client.post.call_args_list]
+        self.assertEqual(calls[0]["query"], QUERY)
+        self.assertIn("site:wipo.int", calls[3]["query"])
+        self.assertEqual([body["url"] for body in calls if "url" in body], [URL, other, third, fourth])
+
+    def test_continues_open_search_after_misses_without_scoping_verified_pages(self):
+        urls = [URL + str(i) for i in range(5)]
+        self.client.post.side_effect = [
+            response({"results": [result(url) for url in urls]}),
+            response({}, 404), response(PAGE), response({}, 404), response(PAGE),
+        ]
+        with self.assertLogs(evidence.LOG, "WARNING"):
+            rows = self.find()
+        self.assertEqual([row["url"] for row in rows], [urls[1], urls[3]])
+        calls = [call.kwargs["json"] for call in self.client.post.call_args_list]
+        self.assertEqual([body["query"] for body in calls if "query" in body], [QUERY])
+        self.assertEqual([body["url"] for body in calls if "url" in body], urls[:4])
+
+    def test_empty_fallback_keeps_open_candidates_and_never_exceeds_four_distinct_urls(self):
+        urls = [URL + str(i) for i in range(5)]
+        self.client.post.side_effect = [
+            response({"results": [result(url) for url in urls]}),
+            response({}, 404), response({}, 404), response({"results": [result(urls[0])]}),
+            response({}, 404), response({}, 404),
+        ]
+        with self.assertLogs(evidence.LOG, "WARNING"):
+            self.assertEqual(self.find(), [])
+        calls = [call.kwargs["json"] for call in self.client.post.call_args_list]
+        self.assertEqual([body["url"] for body in calls if "url" in body], urls[:4])
+
+    def test_no_specialist_sites_does_not_repeat_identical_search(self):
+        self.client.post.side_effect = [response({"results": []})]
+        self.assertEqual(self.find("consumer prices"), [])
+        self.assertEqual(self.client.post.call_count, 1)
 
     def test_chinese_query_can_retrieve_chinese_publisher_prose(self):
         words = "半导体专利申请"
