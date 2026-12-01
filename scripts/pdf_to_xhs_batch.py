@@ -39,6 +39,7 @@ from wechat_title_optimizer import (
     extract_title_candidates,
 )
 from sensitive_content_guard import sanitize_wechat_stock_language
+from wechat_editorial_output import edition_for_report
 from wechat_article_quality import (
     WECHAT_EDITOR_SYSTEM_PROMPT,
     audit_wechat_article_markdown,
@@ -1225,6 +1226,15 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     ]
     if blocking_issues:
         raise RuntimeError(f"WeChat article failed deterministic editorial guard: {blocking_issues}")
+    edition = edition_for_report(item_dir)
+    if edition is not None:
+        from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
+        if edition >= KC_COMMENTARY_START:
+            wechat_article = enrich_kc_commentary(wechat_article, source_text=source_text,
+                source_title=source_filename, institution=institution_name or "", report_dir=item_dir,
+                api_key=os.getenv("DEEPSEEK_API_KEY", ""), base_url=args.deepseek_base_url,
+                model=args.model, edition_date=edition)
+            status["kc_commentary_edition"] = edition.isoformat()
     (item_dir / "wechat_article.md").write_text(wechat_article, encoding="utf-8")
     status["wechat_article"] = "wechat_article.md"
     status["wechat_editorial_model"] = args.model

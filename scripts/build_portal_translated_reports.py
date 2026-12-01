@@ -27,6 +27,7 @@ from typing import Any
 import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
+from wechat_editorial_output import edition_for_report, write_wechat_edition
 from wechat_editorial_binding import BoundArticle, read_bound_article
 from wechat_account_routing import routing_source_name
 from report_extraction_source import has_extraction_source, resolve_extraction_source
@@ -670,19 +671,22 @@ def prepare_clean_markdown(
     out_dir: Path,
     max_images: int,
     strict_chart_images: bool = False,
+    preserve_source: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     source_markdown = resolve_extraction_source(report_dir).path
     lines = source_markdown.read_text(encoding="utf-8", errors="ignore").splitlines()
-    lines = lines[: find_disclosure_start(lines)]
-    lines = strip_details_blocks(lines)
-    body_start = first_body_line(lines)
-    headings = collect_initial_headings(lines, body_start)
+    if preserve_source:
+        body_start, headings = 0, []
+    else:
+        lines = strip_details_blocks(lines[: find_disclosure_start(lines)])
+        body_start = first_body_line(lines)
+        headings = collect_initial_headings(lines, body_start)
 
     output_lines: list[str] = []
     if headings:
         output_lines.extend(headings)
         output_lines.append("")
-    else:
+    elif not preserve_source or not any(line.startswith("# ") for line in lines):
         output_lines.extend([f"# {report_title(report_dir)}", ""])
 
     assets_dir = out_dir / "assets"
@@ -706,6 +710,11 @@ def prepare_clean_markdown(
 
         image_match = IMAGE_RE.search(stripped)
         if image_match:
+            if preserve_source:
+                # Keep captions and surrounding sentences when a figure shares a line with text.
+                caption = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", stripped).strip()
+                if caption:
+                    output_lines.append(caption)
             if source_bound_inventory:
                 # The audited inventory below decides which original exhibits
                 # survive; raw Markdown order must not reintroduce portraits.
@@ -730,9 +739,7 @@ def prepare_clean_markdown(
                     image_index += 1
             continue
 
-        if is_noise_line(stripped):
-            continue
-        if stripped.startswith("<") and stripped.endswith(">"):
+        if not preserve_source and (is_noise_line(stripped) or (stripped.startswith("<") and stripped.endswith(">"))):
             continue
         output_lines.append(stripped)
 
@@ -755,7 +762,7 @@ def prepare_clean_markdown(
             image_index += 1
     clean_md = "\n".join(output_lines)
     clean_md = re.sub(r"\n{4,}", "\n\n\n", clean_md).strip() + "\n"
-    return sanitize_text(clean_md), figures
+    return (clean_md if preserve_source else sanitize_text(clean_md)), figures
 
 
 def split_markdown_chunks(markdown: str, max_chars: int) -> list[str]:
@@ -880,14 +887,14 @@ def translate_chunk(chunk: str, args: argparse.Namespace, chunk_index: int, chun
         source_fallback=lambda event: record_translation_source_fallback(args, 'body', event))
 
 
-def translate_markdown(markdown: str, args: argparse.Namespace) -> str:
+def translate_markdown(markdown: str, args: argparse.Namespace, *, preserve_source=False) -> str:
     # The adapter preserves Markdown/image tokens and checkpoints individual
     # text segments. A resumed report reuses its successful segment translations.
     text = offline_translator(args).translate_markdown(markdown, target="zh", source=None,
         source_fallback=lambda event: record_translation_source_fallback(args, 'body', event))
     if markdown.strip() and not text.strip():
         raise RuntimeError("Local report translation returned an empty result")
-    return sanitize_text(text).strip() + "\n"
+    return (text if preserve_source else sanitize_text(text)).strip() + "\n"
 
 
 def remove_unwanted_image_tokens(markdown: str, allowed_tokens: list[str]) -> str:
@@ -1322,7 +1329,12 @@ def render_pdf(translated_markdown: str, figures: list[dict[str, Any]], output_p
             bullet = re.sub(r"^(?:[-*]|\d+[.)])\s+", "", line).strip()
             story.append(Paragraph("- " + xml_text(bullet), styles["PortalBullet"]))
             continue
-        if TABLE_LINE_RE.match(line) or TABLE_SEP_RE.match(line):
+        if TABLE_SEP_RE.match(line):
+            continue
+        if TABLE_LINE_RE.match(line):
+            flush_paragraph(paragraph_buffer, story, styles)
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            story.append(Paragraph(xml_text("  |  ".join(cells)), styles["PortalBody"]))
             continue
         paragraph_buffer.append(line)
     flush_paragraph(paragraph_buffer, story, styles)
@@ -1355,6 +1367,32 @@ def reusable_upstream_editorial(report_dir: Path, figures: list[dict[str, Any]])
     return body, bound
 
 
+def translated_excerpt(markdown: str, figures: list[dict], title: str) -> str:
+    """Use intact sentences from the translated source for the shorter WeChat edition."""
+    lines = markdown.splitlines()
+    summary_heading = re.compile(r"^#{1,6}\s*(?:执行摘要|内容摘要|摘要|概要|主要发现|关键发现|executive summary|abstract)\s*$", re.I)
+    start = next((i + 1 for i, line in enumerate(lines) if summary_heading.match(line.strip())), 0)
+    blocks, count = [], 0
+    for line in lines[start:]:
+        text = line.strip()
+        if not text or text.startswith(("#", "|", "<", "[[", "![")) or is_noise_line(text):
+            continue
+        if not re.search(r"[。！？.!?]", text) or len(text) < 20:
+            continue
+        sentences = re.findall(r".+?(?:[。！？]+[”’」）]?|[.!?]+(?=\s|$)|$)", text)
+        for sentence in sentences:
+            if count + len(sentence) > 850 and blocks:
+                break
+            blocks.append(sentence.strip())
+            count += len(sentence)
+        if count >= 650:
+            break
+    if not blocks:
+        blocks = [line.strip() for line in lines if line.strip() and not line.startswith(("#", "![", "[["))][:2]
+    tokens = [item["token"] for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS]]
+    return insert_article_tokens("# " + title + "\n\n" + "\n\n".join(blocks), tokens)
+
+
 def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.Namespace) -> dict[str, Any]:
     extraction = resolve_extraction_source(report_dir)
     source_title = report_title(report_dir)
@@ -1372,7 +1410,12 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         source_preview = source_path.read_text(encoding="utf-8", errors="ignore")[:1600]
     institution_name = infer_institution_name(report_dir.name, source_title, source_preview)
     article_style = is_public_or_consulting_report(report_dir, source_title, source_preview)
-    if article_style:
+    edition = edition_for_report(report_dir)
+    full_translation = False
+    if edition is not None:
+        from kc_commentary import KC_COMMENTARY_START
+        full_translation = edition >= KC_COMMENTARY_START
+    if article_style and not full_translation:
         log(f"  Using article-style rewrite and strict chart filtering for {institution_name or report_dir.name}")
 
     clean_md, figures = prepare_clean_markdown(
@@ -1380,6 +1423,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         report_out_dir,
         args.max_images_per_report,
         strict_chart_images=article_style,
+        **({"preserve_source": True} if full_translation else {}),
     )
     (report_out_dir / "source_clean.md").write_text(clean_md, encoding="utf-8")
     (report_out_dir / "figure_manifest.json").write_text(json.dumps(figures, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1388,8 +1432,13 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     if extraction.cache_namespace():
         cache_root = cache_root / extraction.cache_namespace()
     args._generation_cache_dir = cache_root / "editorial"
-    reused = reusable_upstream_editorial(report_dir, figures) if article_style else None
-    if reused:
+    reused = reusable_upstream_editorial(report_dir, figures) if article_style or full_translation else None
+    source_translation = None
+    if full_translation:
+        offline_translator(args, cache_root / "hymt")
+        source_translation = translate_markdown(clean_md, args, preserve_source=True)
+        translated_md = reused[0] if reused else translated_excerpt(source_translation, figures, source_title)
+    elif reused:
         translated_md = reused[0]
         log("  Reused verified upstream WeChat body and title without another editorial request")
     elif article_style:
@@ -1408,7 +1457,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
             translated_md,
             institution_name,
             args,
-            editorial=article_style,
+            editorial=article_style and not (full_translation and getattr(args, "offline_only", False)),
         )
     display_title, title_stock_changes = sanitize_wechat_stock_language(display_title, strict_wording=False)
     title_before_neutralization = display_title
@@ -1440,10 +1489,32 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         heading, separator, rest = translated_md.partition('\n')
         translated_md = heading + separator + '\n> 部分内容保留原文。\n' + rest
     translated_path = report_out_dir / "translated.md"
-    translated_path.write_text(translated_md, encoding="utf-8")
+    wechat_binding = None
+    if full_translation:
+        if source_fallbacks:
+            source_translation = "> 部分内容保留原文。\n\n" + source_translation
+        translated_path.write_text(source_translation, encoding="utf-8")
+        prior_status = report_dir / "status.json"
+        reused_commentary = reused and prior_status.is_file() and (
+            json.loads(prior_status.read_bytes()).get("kc_commentary_edition") == edition.isoformat())
+        if not reused_commentary and not getattr(args, "offline_only", False):
+            from kc_commentary import enrich_kc_commentary
+            cache = cache_root / "editorial" / extraction.sha256 / "kc_commentary.json"
+            receipt = report_dir / "kc_commentary.json"
+            if not receipt.exists() and cache.is_file():
+                shutil.copyfile(cache, receipt)
+            translated_md = enrich_kc_commentary(translated_md, source_text=clean_md, source_title=source_title,
+                institution=institution_name or "", report_dir=report_dir, api_key=os.getenv("DEEPSEEK_API_KEY", ""),
+                base_url=args.deepseek_base_url, model=args.model, edition_date=edition)
+            if receipt.is_file():
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(receipt, cache)
+        wechat_binding = write_wechat_edition(report_out_dir, translated_md)
+    else:
+        translated_path.write_text(translated_md, encoding="utf-8")
 
     output_pdf = report_out_dir / f"portal_translated_report_{index:02d}.pdf"
-    render_pdf(translated_md, figures, output_pdf, display_title)
+    render_pdf(source_translation if full_translation else translated_md, figures, output_pdf, display_title)
 
     status = {
         "global_index": index,
@@ -1469,6 +1540,10 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         "upstream_editorial_binding": reused[1].binding if reused else None,
         "stock_language_sanitized": stock_changes[:40] + title_stock_changes[:20] + stock_changes_after_title[:20],
     }
+    if full_translation:
+        status.update(wechat_edition_files=wechat_binding, body_provider=offline_translation_provider(),
+                      translation_model=offline_translator(args).model_id,
+                      wechat_body_provider="upstream-editorial-cache" if reused else "translated-source-excerpt")
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**status, "output_dir": str(report_out_dir), "pdf_path": str(output_pdf)}
 

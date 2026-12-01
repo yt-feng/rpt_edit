@@ -163,9 +163,10 @@ def source_selection(source_dir: Path, source_kind: str, expected_count: int,
                 # Policy selection uses original metadata; build_article then
                 # sanitizes stock wording before selecting the final title.
                 from sensitive_content_guard import sanitize_wechat_stock_language
+                from wechat_editorial_output import translated_wechat_markdown
                 directory = Path(row["report_dir"])
                 markdown, _ = sanitize_wechat_stock_language(
-                    (directory / "translated.md").read_text(encoding="utf-8", errors="ignore"),
+                    translated_wechat_markdown(directory),
                     strict_h1_wording=False,
                 )
                 row = translated_article_title_metadata(directory, markdown)

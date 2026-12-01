@@ -35,7 +35,8 @@ except Exception:
     def sanitize_wechat_stock_language(text: str) -> tuple[str, list[str]]:
         return text, []
     def is_source_material(path: Path) -> bool:
-        return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json"} or any(
+        return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json",
+                                      "kc_editor_notes.md", "kc_commentary.json"} or any(
             part.lower() in {"mineru_raw", "figure_source_evidence"} for part in path.parts
         )
 
@@ -114,7 +115,8 @@ def log(message: str) -> None:
 
 
 def sanitize_text(text: str) -> str:
-    text = str(text or "")
+    from wechat_editorial_output import protect_kc_references
+    text, restore_references = protect_kc_references(str(text or ""))
     for pattern, replacement in BRAND_PATTERNS:
         text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
     for pattern, replacement in GENERIC_BANK_PHRASES:
@@ -123,7 +125,7 @@ def sanitize_text(text: str) -> str:
     text = re.sub(r"JPM\s*\((?:J\.?P\.?\s*Morgan|摩根大通)\)", "JPM", text, flags=re.IGNORECASE)
     text = re.sub(r"MS\s*\((?:Morgan\s+Stanley|摩根士丹利|大摩)\)", "MS", text, flags=re.IGNORECASE)
     text = re.sub(r"BofA\s*\((?:Bank\s+of\s+America|美银|美银证券)\)", "BofA", text, flags=re.IGNORECASE)
-    return text
+    return restore_references(text)
 
 
 def remove_emoji(text: str) -> str:
