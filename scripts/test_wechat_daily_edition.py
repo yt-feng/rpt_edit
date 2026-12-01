@@ -15,7 +15,7 @@ from wechat_regroup_receipts import bind_upload
 
 
 DAY = date(2026, 12, 2)
-REPO = "yt-feng/rpt_edit"
+REPO = "example/reports"
 SHA = "c" * 40
 
 
