@@ -55,7 +55,8 @@ def main():
         if proof["status"] != "web_supported":
             print("Public fixture returned", proof["status"], "after", proof.get("retrieved_count", 0), "verified pages;",
                   "fallback:", proof.get("validation_error"), proof.get("final_validation_error"), proof.get("error_type"),
-                  "public query:", proof.get("query"))
+                  "public query:", proof.get("query"), "editorial review of public fixture:",
+                  proof.get("review_correction"), proof.get("remaining_objection"))
             raise SystemExit(1)
         check_rendered_citation(output, proof["reference"])
         target = Path("_kc_public_example")
