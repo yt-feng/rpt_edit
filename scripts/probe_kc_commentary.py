@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
+import push_portal_translated_to_wechat_drafts as wechat
 
 SOURCE = "https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Use_of_artificial_intelligence_in_enterprises"
 ORIGINAL = ("Eurostat's 2025 survey found AI use among 17% of small businesses in the EU. "
@@ -19,6 +21,26 @@ BODY = """# 欧盟企业使用人工智能的规模差异
 
 欧盟统计局的调查显示，2025 年欧盟小型企业中，17% 使用了人工智能，中型企业的比例为 30.36%，大型企业为 55.03%。调查涵盖至少有 10 名从业人员的企业。这个指标统计使用人工智能的企业占比，不能直接说明项目的回报。
 """
+
+
+def check_rendered_citation(markdown, reference):
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.destinations = set()
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.destinations.add(dict(attrs).get("href"))
+
+    title = markdown.splitlines()[0].removeprefix("# ")
+    content, *_ = wechat.render_fitted_wechat_html(markdown, title, wechat.BRAND, {}, [], "",
+        wechat.BOTTOM_DISCLAIMER, "", "Eurostat", 1200, 19000, 50000, complete_comments=True)
+    links = Links()
+    links.feed(content)
+    links.close()
+    if reference["url"] not in links.destinations or reference["publisher"] not in content:
+        raise ValueError("Public sample citation absent from WeChat HTML")
 
 
 def main():
@@ -35,6 +57,7 @@ def main():
                   "fallback:", proof.get("validation_error"), proof.get("final_validation_error"), proof.get("error_type"),
                   "public query:", proof.get("query"))
             raise SystemExit(1)
+        check_rendered_citation(output, proof["reference"])
         target = Path("_kc_public_example")
         target.mkdir(exist_ok=True)
         (target / "sample.md").write_text(output + f"\n原资料：[Eurostat]({SOURCE})\n", encoding="utf-8")
