@@ -215,6 +215,18 @@ class EditorialEditions(unittest.TestCase):
         self.assertTrue(finalize_outputs.sanitize_text(line).endswith(citation))
         self.assertFalse(guard.should_process(Path("kc_editor_notes.md")))
 
+    def test_historical_recovery_ignores_stray_article_but_new_editions_require_binding(self):
+        for folder in ("260914", "261202"):
+            path = self.root / "institutions" / folder / "report"
+            path.mkdir(parents=True)
+            (path / "translated.md").write_text("原有译稿")
+            (path / "wechat_article.md").write_text("未经验证的侧稿")
+            if folder == "260914":
+                self.assertEqual(translated_wechat_markdown(path, {}), "原有译稿")
+            else:
+                with self.assertRaisesRegex(ValueError, "Unbound"):
+                    translated_wechat_markdown(path, {})
+
     def test_long_source_keeps_comment_and_clickable_reference_within_visible_budget(self):
         body = "实际交付日期和预期存在差距。" * 80
         md = "# " + TITLE + "\n\n" + body + "\n\n" + COMMENT + REF + "\n\n" + body

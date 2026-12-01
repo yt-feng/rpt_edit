@@ -128,14 +128,20 @@ def write_wechat_edition(directory: Path, article: str) -> dict:
 
 
 def translated_wechat_markdown(directory: Path, status=None) -> str:
-    sidecar = directory / "wechat_article.md"
     metadata = directory / "translation_status.json"
     if status is None and metadata.is_file():
         status = json.loads(metadata.read_bytes())
     binding = status.get("wechat_edition_files") if isinstance(status, dict) else None
     if binding is None:
-        if sidecar.exists() or sidecar.is_symlink():
+        from kc_commentary import KC_COMMENTARY_START
+        folder = directory.parent
+        known_edition = (re.fullmatch(r"(?:20)?[0-9]{6}", folder.name)
+                         and wechat_publication_date(folder.name, folder.parent.name) >= KC_COMMENTARY_START)
+        if known_edition or (isinstance(status, dict) and
+                             ("translated_pdf_sha256" in status or "wechat_body_provider" in status)):
             raise ValueError("Unbound WeChat translation edition")
+        # Old handoffs can contain both files. Their authenticated delivery path
+        # always used the translation and never read this optional sibling.
         return (directory / "translated.md").read_text(encoding="utf-8")
     files = {"wechat_article.md", "source_clean.md", "translated.md"}
     if not isinstance(binding, dict) or set(binding) != files:
