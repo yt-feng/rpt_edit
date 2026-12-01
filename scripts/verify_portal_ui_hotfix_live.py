@@ -76,19 +76,23 @@ def verify(origin, receipt, session, *, expect_previous=False):
     if not isinstance(changes, dict) or not changes:
         raise ValueError("Missing changed asset inventory")
     samples = {name for name in changes if name.startswith("assets/") or "/" not in name}
+    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:index\.html|assets/app\.js)", name)}
+    samples.update(locale_paths)
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))
     if english:
         samples.update(["en/index.html", english[0], english[-1]])
     checked = {}
     for name in sorted(samples):
-        if not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
+        if name not in locale_paths and not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
             raise ValueError("Unexpected acceptance path")
         descriptor = changes[name]
         digest = descriptor["sha256"]
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid asset digest")
         route = {"index.html": "/", "charts.html": "/charts", "en/index.html": "/en/"}.get(name, "/" + name)
-        url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") else "")
+        if name in locale_paths and name.endswith("/index.html"):
+            route = "/" + name.removesuffix("index.html")
+        url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or name.endswith("/assets/app.js") else "")
         response = fetch(session, url)
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
             raise ValueError("Live UI bytes differ from committed candidate")
