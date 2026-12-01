@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from difflib import SequenceMatcher
 import logging
 import re
 import time
 import textwrap
-from urllib.parse import parse_qsl, urlsplit
+import unicodedata
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 import requests
 
@@ -24,6 +26,9 @@ PUBLISHERS = {
     "itu.int": "国际电信联盟", "iea.org": "国际能源署", "irena.org": "国际可再生能源署",
     "hai.stanford.edu": "斯坦福大学以人为本人工智能研究院", "stats.gov.cn": "中国国家统计局",
     "imf.org": "国际货币基金组织", "unido.org": "联合国工业发展组织", "unesco.org": "联合国教科文组织",
+    "oecd.ai": "经合组织人工智能政策观察平台", "epo.org": "欧洲专利局", "ncses.nsf.gov": "美国国家科学与工程统计中心",
+    "ons.gov.uk": "英国国家统计局", "census.gov": "美国人口普查局", "digital-strategy.ec.europa.eu": "欧盟委员会",
+    "publications.jrc.ec.europa.eu": "欧盟联合研究中心", "joint-research-centre.ec.europa.eu": "欧盟联合研究中心",
     "fao.org": "联合国粮农组织", "ec.europa.eu": "欧盟委员会", "eia.gov": "美国能源信息署",
 }
 COMMON = set("the and for with from about data report research study analysis evidence latest trend official "
@@ -37,8 +42,68 @@ DATELINE = re.compile(
 )
 BOILERPLATE = re.compile(r"access denied|verify you are human|enable javascript|subscribe to our newsletter|"
                          r"accept all cookies|manage cookies|skip to main content|page not found", re.I)
-NAVIGATION = re.compile(r"/(?:search|login|signin|redirect|events?|about-us|contact-us)(?:/|$)", re.I)
-PRIVATE_PARAM = re.compile(r"token|signature|password|credential|api[_-]?key|redirect|^url$|^next$", re.I)
+NAVIGATION = re.compile(r"/(?:search|login|signin|redirect(?:ion)?|linkout|outbound|events?|about-us|contact-us)(?:[./;]|$)", re.I)
+PRIVATE_PARAM = re.compile(r"token|signature|password|credential|api[_-]?key|redirect|^(?:url|next|dest(?:ination)?|target|return_?url|continue)$", re.I)
+# Keep the public subject intact. Where the subject has specialist primary
+# publishers, use the documented site: clauses in the one allowed search.
+TOPIC_SITES = (
+    (r"patent|intellectual property|trademark|专利|知识产权", ("wipo.int", "epo.org", "oecd.org")),
+    (r"\bai\b|artificial intelligence|machine learning|generative|人工智能", ("oecd.org", "ec.europa.eu", "hai.stanford.edu", "nist.gov")),
+    (r"semiconductor|microelectronic|quantum|chip|半导体", ("nist.gov", "wipo.int", "publications.jrc.ec.europa.eu")),
+    (r"research and development|r&d|innovat|productivity|创新", ("oecd.org", "ncses.nsf.gov", "nber.org")),
+    (r"broadband|telecom|connectivity|通信", ("itu.int", "oecd.org", "ec.europa.eu")),
+    (r"renewable|energy|electricity|能源", ("iea.org", "irena.org", "eia.gov")),
+)
+
+
+def _search_query(query):
+    compiled = query
+    for pattern, sites in TOPIC_SITES:
+        if not re.search(pattern, query, re.I):
+            continue
+        for index, host in enumerate(sites):
+            clause = (" OR " if index else " ") + "site:" + host
+            if len(compiled + clause) > 128:
+                break
+            compiled += clause
+        break
+    return compiled
+
+
+def _same_report(original, candidate):
+    """Match title wrappers, publisher suffixes, filename slugs and small punctuation edits."""
+    if not original or not candidate:
+        return False
+    def words(text):
+        text = unicodedata.normalize("NFKC", unquote(text)).casefold()
+        text = re.sub(r"(?:[-_][0-9a-f]{8,64})?\.(?:pdf|html?)$", "", text)
+        return re.findall(r"[^\W_]+", text)
+    left, right = words(original), words(candidate)
+    if not left or not right:
+        return False
+    years = [set(re.findall(r"(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])", " ".join(side))) for side in (left, right)]
+    if years[0] and years[1] and years[0].isdisjoint(years[1]):
+        return False
+    a, b = " ".join(left), " ".join(right)
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    if len(short.replace(" ", "")) < 9:
+        return False
+    if (" " + short + " ") in (" " + long + " "):
+        return True
+    match = SequenceMatcher(None, left, right, autojunk=False).find_longest_match()
+    # Allow a site header and a file prefix to wrap the same underlying title.
+    # Distinct subjects in otherwise identical titles (e.g. households vs firms)
+    # remain independent.
+    wrappers = {"pdf", "wipo", "oecd", "ecb", "bcg", "bis", "adb", "imf", "eurostat", "statistics", "explained",
+                "report", "publication", "research", "working", "paper", "en", "english"}
+    remaining_left = set(left[:match.a] + left[match.a + match.size:]) - wrappers
+    remaining_right = set(right[:match.b] + right[match.b + match.size:]) - wrappers
+    if remaining_left and remaining_right:
+        return False
+    return match.size >= 4 and match.size >= 0.8 * min(len(left), len(right))
+
 
 
 def _request(client, operation, body, key):
@@ -87,18 +152,30 @@ def source_url(value: str) -> str:
     url = canonical_url(value)
     parsed = urlsplit(url)
     host = (parsed.hostname or "").removeprefix("www.")
-    if host not in PUBLISHERS or NAVIGATION.search(parsed.path):
+    path = unquote(parsed.path)
+    if host not in PUBLISHERS or NAVIGATION.search(path) or path.startswith("//") or "\\" in path:
         return ""
-    if any(PRIVATE_PARAM.search(k) for k, _ in parse_qsl(parsed.query)):
-        return ""
-    return url
+    parameters = []
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+        if key.casefold() in {"hubs_content", "hubs_content-cta", "list_view"}:
+            continue
+        if PRIVATE_PARAM.search(key) or re.match(r"(?:https?:)?//", unquote(value).strip(), re.I):
+            return ""
+        parameters.append((key, value))
+    return urlunsplit(parsed._replace(query=urlencode(parameters)))
 
 
-def _candidate(result, as_of):
+def _candidate(result, as_of, excluded_title, excluded_url):
     url = source_url(result.get("url"))
-    if not url:
+    if not url or url == excluded_url:
         return None
-    publisher = PUBLISHERS[urlsplit(url).hostname.removeprefix("www.")]
+    parsed = urlsplit(url)
+    slugs = [part for part in parsed.path.split("/") if len(re.findall(r"[^\W_]+", unquote(part))) >= 3]
+    slugs.extend(value for key, value in parse_qsl(parsed.query) if key.casefold() in {"title", "slug"})
+    if any(_same_report(excluded_title, part) for part in slugs):
+        return None
+    host = parsed.hostname.removeprefix("www.")
+    publisher = "欧盟统计局" if host == "ec.europa.eu" and parsed.path.startswith("/eurostat/") else PUBLISHERS[host]
     indexed = result.get("date")
     if indexed:
         try:
@@ -110,7 +187,7 @@ def _candidate(result, as_of):
     if type(score) not in (int, float) or not 1.5 <= score <= 3:
         return None
     search_title = result.get("title")
-    if not isinstance(search_title, str) or not search_title.strip():
+    if not isinstance(search_title, str) or not search_title.strip() or _same_report(excluded_title, search_title):
         return None
     return url, publisher, search_title
 
@@ -140,7 +217,8 @@ def _relevant_passage(content, title, query_terms):
     return "\n[…]\n".join(dict.fromkeys(row[1] for row in paragraphs if row[1] in selected))
 
 
-def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, session=None) -> list[dict]:
+def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, session=None,
+                  exclude_source_title: str = "", exclude_source_url: str = "") -> list[dict]:
     """Fetch up to two source extracts for public keywords supplied by the caller."""
     if not api_key or not isinstance(base_url, str) or base_url.rstrip("/") not in (API, API + "/v1"):
         return []
@@ -151,13 +229,15 @@ def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, sessi
     if not keywords:
         return []
     client = session if session is not None else requests
-    search = _request(client, "search", {"query": query, "count": 25, "need_content": False}, api_key)
+    search = _request(client, "search", {"query": _search_query(query), "count": 25, "need_content": False}, api_key)
     results = search.get("results")
     if not isinstance(results, list):
         return []
     candidates = {}
+    excluded_title = clean_text(exclude_source_title, 350)
+    excluded_url = source_url(exclude_source_url)
     for result in results:
-        if isinstance(result, dict) and (entry := _candidate(result, as_of)):
+        if isinstance(result, dict) and (entry := _candidate(result, as_of, excluded_title, excluded_url)):
             candidates.setdefault(entry[0], entry[1:])
     # Prefer independent publishers for the two reads while preserving search rank.
     ordered = list(candidates)
@@ -171,7 +251,11 @@ def find_evidence(query: str, *, api_key: str, base_url: str, as_of: date, sessi
             continue
         title = clean_text(title, 250)
         publisher, search_title = candidates[url]
-        if not (_terms(search_title) & _terms(title)):
+        required_terms = _terms(search_title)
+        if not required_terms or len(required_terms & _terms(title)) < min(2, len(required_terms)):
+            continue
+        headings = re.findall(r"(?m)^# (.+)$", content[:3000])[:2]
+        if any(_same_report(excluded_title, text) for text in (title, *headings)):
             continue
         published = _published(content)
         if not title or BOILERPLATE.search(title) or (published and published > as_of):

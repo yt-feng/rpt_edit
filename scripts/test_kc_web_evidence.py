@@ -105,6 +105,60 @@ class WebEvidenceTests(unittest.TestCase):
             self.client.post.side_effect = [response(payload)]
             self.assertEqual(self.find(), [])
 
+    def test_excludes_original_across_title_wrappers_and_urls_but_keeps_independent_same_publisher(self):
+        original = "WIPO_World-Intellectual-Property-Indicators-2026_abcdef01.pdf"
+        wrapped = result(URL, title="World Intellectual Property Indicators 2026 | WIPO")
+        slugged = result(URL + "/world-intellectual-property-indicators-2026/en/index.html")
+        original_url = "https://www.wipo.int/publications/en/details.jsp?id=4886"
+        same_url = result(original_url + "&utm_medium=email")
+        other_edition = result(URL + "-prior", title="World Intellectual Property Indicators 2025")
+        self.client.post.side_effect = [
+            response({"results": [wrapped, slugged, same_url, other_edition]}),
+            response({**PAGE, "title": other_edition["title"]}),
+        ]
+        found = self.find(exclude_source_title=original, exclude_source_url=original_url)
+        self.assertEqual([r["url"] for r in found], [other_edition["url"]])
+        self.assertEqual(self.client.post.call_count, 2)
+        self.assertFalse(evidence._same_report("Use of artificial intelligence in enterprises",
+                                               "Use of artificial intelligence in universities"))
+        self.assertNotIn(original, str(self.client.post.call_args_list))
+
+    def test_drops_original_hidden_in_fetched_title_or_heading_and_wrong_page_after_redirect(self):
+        original = "Enterprise AI adoption barriers"
+        indexed = result(title="Enterprise AI adoption and patent filings")
+        for page in ({**PAGE, "title": original + " | WIPO"},
+                     {**PAGE, "content": "# " + original + "\\n\\n" + TEXT},
+                     {**PAGE, "title": "Enterprise navigation directory"}):
+            with self.subTest(title=page["title"]):
+                self.client.post.side_effect = [response({"results": [indexed]}), response(page)]
+                self.assertEqual(self.find(exclude_source_title=original), [])
+        for url in ("https://wipo.int/redirect.aspx", "https://wipo.int/outbound/news",
+                    "https://wipo.int/portal?destination=https://example.org", "https://wipo.int/article?k=%2F%2Fforeign",
+                    "https://wipo.int/article%5Cfoo", "https://wipo.int/%2f%2fevil", "https://wipo.int/go?returnUrl=x"):
+            self.assertEqual(evidence.source_url(url), "", url)
+
+    def test_removes_auxiliary_tracking_and_keeps_public_document_identifiers(self):
+        tracking = "hubs_content-cta=footer-features-analytics&hubs_content=www.hubspot.es%2Fbusiness-templates&list_view=true"
+        self.assertEqual(evidence.source_url(URL + "?" + tracking), URL)
+        self.assertEqual(evidence.source_url(URL + "?id=4886&" + tracking + "&title=Annual_Report"),
+                         URL + "?id=4886&title=Annual_Report")
+        self.assertEqual(evidence.source_url(URL + "?id=4886&" + tracking + "&next=private"), "")
+
+    def test_niche_query_scopes_the_single_search_and_keeps_the_full_original_topic(self):
+        topic = "enterprise AI adoption and digital skills"
+        result_url = "https://ec.europa.eu/eurostat/statistics-explained/index.php?title=Digital_skills"
+        text = "The enterprise AI adoption survey cross-tabulates enterprise size with digital skills training by country."
+        self.client.post.side_effect = [response({"results": [result(result_url, title="Enterprise AI adoption")]}),
+                                        response({"title": "Enterprise AI adoption | Eurostat", "content": text})]
+        rows = self.find(topic, exclude_source_title="Use of artificial intelligence in enterprises")
+        self.assertEqual([row["publisher"] for row in rows], ["欧盟统计局"])
+        sent = self.client.post.call_args_list[0].kwargs["json"]["query"]
+        self.assertTrue(sent.startswith(topic))
+        self.assertIn("site:ec.europa.eu", sent)
+        self.assertLessEqual(len(sent), 128)
+        longest = "semiconductor " + "x" * 114
+        self.assertEqual(evidence._search_query(longest), longest)
+
     def test_chinese_query_can_retrieve_chinese_publisher_prose(self):
         words = "半导体专利申请"
         body = "根据各地区提交的年度记录，半导体专利申请数量持续增加，比较采用统一的申请日期和同族专利口径。" * 2
