@@ -209,6 +209,74 @@ class ProgressiveTests(unittest.TestCase):
         self.assertTrue(all(assigned[source] == account for source, account in original.items()))
         self.assertEqual(sum(counts.values()), 10)
 
+    def test_december_second_publication_freezes_three_groups_and_resumes_partial_delivery(self):
+        rows = [{'process_local_path': f'_selected/{index:02d}-report.pdf',
+                 'content_sha256': progressive.digest(str(index).encode())} for index in range(30)]
+        progressive.write_json(self.manifest, rows)
+        self.plan = self.make_plan(date_folder='261201')
+        sizes = [len(group['source_ids']) for group in self.plan['groups']]
+        self.assertEqual(sizes, [3] * 6 + [4] * 3)
+        self.assertEqual(self.plan['articles_per_draft'], 4)
+        first_round = self.materialize(self.plan['sources'][:9])
+        partial = self.send(first_round)
+        names = progressive.ACCOUNT_NAMES.values()
+        self.assertEqual(partial['verified_drafts_by_account'], dict.fromkeys(names, 1))
+        self.assertEqual(self.make_plan(date_folder='261201'), self.plan)
+        self.send(first_round)
+        self.assertEqual(len(self.uploaded), 3)
+        directories = self.materialize()
+        self.send(directories)
+        self.presence()
+        receipt = progressive.validate_progressive_delivery(self.output, self.plan, directories)
+        self.assertEqual(receipt['verified_drafts_by_account'], dict.fromkeys(names, 3))
+        self.assertEqual(receipt['verified_article_count'], 30)
+        self.assertEqual(len(set(self.uploaded)), len(self.uploaded))
+        with self.assertRaisesRegex(ValueError, 'options_changed'):
+            self.make_plan(date_folder='261201', articles_per_draft=4)
+
+    def test_cutover_uses_publication_date_and_preserves_frozen_plans_and_explicit_one(self):
+        def sizes(plan):
+            return [len(group['source_ids']) for group in plan['groups'] if group['account'] == 'kc']
+        self.assertEqual(sizes(self.make_plan(date_folder='261130')), [1, 1, 2])
+        self.assertEqual(sizes(self.make_plan(date_folder='20261201', articles_per_draft=1)), [1] * 4)
+        with patch.object(progressive, 'exact_three_enabled', return_value=False):
+            legacy = self.make_plan(date_folder='261201', source_run_id='9666')
+        self.assertNotIn('requested_articles_per_draft', legacy)
+        self.assertEqual(self.make_plan(date_folder='261201', source_run_id='9666'), legacy)
+        self.assertEqual(sizes(self.make_plan(date_folder='261201', max_articles='2')), [1])
+
+    def test_new_default_adds_a_draft_only_after_three_eight_article_drafts_fill(self):
+        rows = [{'process_local_path': f'_selected/{index:02d}-report.pdf',
+                 'content_sha256': progressive.digest(str(index).encode())} for index in range(73)]
+        progressive.write_json(self.manifest, rows)
+        plan = self.make_plan(date_folder='261201')
+        sizes = [[len(group['source_ids']) for group in plan['groups'] if group['account'] == account]
+                 for account in progressive.ACCOUNT_NAMES]
+        self.assertEqual(sizes, [[6, 6, 6, 7], [8, 8, 8], [8, 8, 8]])
+
+    def test_excluded_fixed_group_keeps_its_receipt_and_counts_only_delivered_drafts(self):
+        self.plan = self.make_plan(date_folder='261201')
+        self.source_root = self.root / 'xhs' / self.plan['date_folder']
+        first = self.plan['groups'][0]
+        self.assertEqual(len(first['source_ids']), 1)
+        source = first['source_ids'][0]
+        record = next(row for row in self.plan['sources'] if row['source_id'] == source)
+        partial = self.materialize([record])
+        (partial[source] / 'wechat_article.md').write_text('# 高盛：人民币定价机制出现变化\n\n正文是一段说明。')
+        args = ['--dropbox-output-root', str(self.source_root.parent), '--dry-run']
+        receipt = progressive.upload_ready_groups(self.plan, partial, self.output, self.root, self.store, 'private', args)
+        self.assertEqual(receipt['skipped_title_policy_count'], 1)
+        self.assertEqual(receipt['draft_count'], 0)
+        directories = self.materialize()
+        self.send(directories)
+        self.presence()
+        final = progressive.validate_progressive_delivery(self.output, self.plan, directories)
+        self.assertEqual(final['verified_article_count'], 11)
+        self.assertEqual(final['policy_excluded_count'], 1)
+        self.assertEqual(final['verified_drafts_by_account'][progressive.ACCOUNT_NAMES[first['account']]], 2)
+        self.assertEqual(final['verified_draft_count'], 8)
+        self.assertNotIn(first['group_id'], self.uploaded)
+
     def test_pinned_sources_keep_three_drafts_per_account_when_possible(self):
         accounts = tuple(progressive.ACCOUNT_NAMES)
         for pinned, fresh, capacity, expected in (

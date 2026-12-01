@@ -88,7 +88,7 @@ on:
         type: boolean
         default: false
       wechat_draft_articles_per_draft:
-        description: "Maximum articles per draft, including its lead. The default prioritizes three short drafts per account."
+        description: "Default 3 selects three balanced drafts per account from the December 2 edition. Other values set an upload group limit."
         required: true
         default: "3"
       wechat_draft_max_body_chars:

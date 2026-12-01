@@ -59,6 +59,7 @@ permissions:
 concurrency:
   group: wechat-draft-readback
   cancel-in-progress: false
+  queue: max
 
 jobs:
   check-account-access:

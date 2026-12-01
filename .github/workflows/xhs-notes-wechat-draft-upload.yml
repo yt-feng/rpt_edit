@@ -36,7 +36,7 @@ on:
         required: true
         default: "0"
       articles_per_draft:
-        description: "Maximum articles per draft, evenly grouped with at least three drafts when possible"
+        description: "Default 3 selects three balanced drafts per account from the December 2 edition. Other values set an upload group limit."
         required: true
         default: "3"
       max_body_chars:

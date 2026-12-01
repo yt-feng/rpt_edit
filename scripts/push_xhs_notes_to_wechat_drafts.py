@@ -16,6 +16,7 @@ from typing import Any
 
 import requests
 
+from wechat_account_routing import wechat_publication_date
 from wechat_draft_grouping import account_group_sizes
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1016,8 +1017,10 @@ def main(*, submit_draft=None, selected_reports=None, planned_routes=None, fixed
 
     built_articles: list[dict[str, Any]] = []
     pending_groups: dict[str | None, list[dict[str, Any]]] = {account: [] for account in destinations}
+    publication_day = (wechat_publication_date(date_dir.name, os.getenv("WECHAT_ROUTING_SCOPE"))
+                       if any(routes.values()) else None)
     group_sizes = ({account: [sum(route == account for route in routes.values())] for account in destinations}
-                   if fixed_group else account_group_sizes(selected, routes, output_dir, args.articles_per_draft))
+                   if fixed_group else account_group_sizes(selected, routes, output_dir, args.articles_per_draft, publication_day))
     if fixed_group and (len(destinations) > 1 or len(selected) > args.articles_per_draft):
         raise ValueError("A fixed draft group must stay within one account and the configured size limit")
     group_indices = dict.fromkeys(destinations, 0)

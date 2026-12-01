@@ -36,7 +36,7 @@ from urllib.parse import quote, urlsplit
 import requests
 from PIL import Image, ImageDraw
 
-from wechat_account_routing import plan_destinations
+from wechat_account_routing import plan_destinations, wechat_publication_date
 from wechat_accounts import ACCOUNT_NAMES, all_account_credentials
 from wechat_draft_grouping import DEFAULT_ARTICLES_PER_DRAFT, account_group_sizes
 from institution_names import ensure_title_has_institution, infer_institution_name
@@ -3754,7 +3754,9 @@ def main() -> int:
             pacing_sleep(f"After building WeChat article {idx}/{len(selected)}", args.article_delay_seconds, args.dry_run)
 
     drafts = []
-    group_sizes = account_group_sizes(selected, routes, output_dir, args.articles_per_draft)
+    publication_day = (wechat_publication_date(date_dir.name, os.getenv("WECHAT_ROUTING_SCOPE"))
+                       if any(routes.values()) else None)
+    group_sizes = account_group_sizes(selected, routes, output_dir, args.articles_per_draft, publication_day)
 
     def create_draft(group: list[dict[str, Any]], target: DraftDestination) -> None:
         access_token = target.token

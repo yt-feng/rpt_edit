@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from difflib import SequenceMatcher
 import hashlib
 import html
@@ -31,7 +32,10 @@ from repair_wechat_draft_images import (
 from verify_existing_wechat_drafts import load_drafts
 from wechat_account_routing import parse_source_date
 from wechat_accounts import ACCOUNT_NAMES, account_credentials, draft_account, draft_tokens
-from wechat_draft_grouping import balanced_draft_groups, DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT
+from wechat_draft_grouping import (
+    balanced_draft_groups, DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT,
+    exact_three_enabled, exact_three_group_sizes,
+)
 
 FIELDS = (*WECHAT_DRAFT_WRITABLE_FIELDS, "article_type", "show_cover_pic", "pic_crop_235_1", "pic_crop_1_1")
 MAX_STATE_BYTES = 16 * 1024 * 1024
@@ -169,14 +173,15 @@ class PrivateCheckpoint:
         require(self.load() == state, "regroup_checkpoint_readback_mismatch")
 
 
-def source_drafts(root, publication_date, *, require_full_readback=False):
+def source_drafts(root, publication_date, *, require_full_readback=False, day_offset=None):
     summaries = list(root.rglob("wechat_draft_summary.json"))
     require(bool(summaries), "source_summary_missing")
     for path in summaries:
         summary = json.loads(path.read_text())
         published_on = parse_source_date(summary.get("date_folder", ""))
-        if summary.get("source") == "xhs_notes/dropbox":
-            published_on += timedelta(days=1)
+        offset = int(summary.get("source") == "xhs_notes/dropbox") if day_offset is None else day_offset
+        require(type(offset) is int and offset in (0, 1), "invalid_regroup_publication_offset")
+        published_on += timedelta(days=offset)
         require(published_on == publication_date, "source_publication_date_mismatch")
         require(summary.get("status") == "verified" and summary.get("dry_run") is False
                 and summary.get("publish") is False, "source_is_not_a_verified_draft_upload")
@@ -190,21 +195,25 @@ def source_drafts(root, publication_date, *, require_full_readback=False):
     return load_drafts(root)
 
 
-def bundled_source_drafts(root, receipts, publication_date, primary):
-    require(isinstance(receipts, list) and 2 <= len(receipts) <= 4
+def bundled_source_drafts(root, receipts, publication_date, primary, *, daily_edition=False):
+    require(isinstance(receipts, list) and (bool(receipts) if daily_edition else 2 <= len(receipts) <= 4)
             and receipts[0].get("run_id") == str(primary), "invalid_regroup_receipt_bundle")
     seen_runs = set()
-    seen_drafts = set()
+    seen_drafts = {}
     drafts = []
     for row in sorted(receipts, key=lambda receipt: receipt["run_id"]):
         run_id = row.get("run_id")
         require(isinstance(run_id, str) and re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and run_id not in seen_runs,
                 "invalid_regroup_bundle_run_id")
         seen_runs.add(run_id)
-        for draft in source_drafts(root / run_id, publication_date, require_full_readback=True):
+        for draft in source_drafts(root / run_id, publication_date, require_full_readback=True,
+                                   day_offset=row.get("day_offset") if daily_edition else None):
             identity = (draft_account(draft), draft["media_id"])
+            proof = fingerprint(draft["articles"])
+            if daily_edition and seen_drafts.get(identity) == proof:
+                continue
             require(identity not in seen_drafts, "overlapping_regroup_source_drafts")
-            seen_drafts.add(identity)
+            seen_drafts[identity] = proof
             drafts.append(draft)
     return drafts
 
@@ -323,7 +332,7 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout, 
     return originals
 
 
-def snapshot(drafts, tokens, session, timeout, *, match_current=False):
+def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edition=False):
     accounts = {}
     mismatches = {}
     for account in dict.fromkeys(draft_account(row) for row in drafts):
@@ -352,7 +361,17 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False):
         sizes = [len(row["articles"]) for row in originals]
         compliant = (len(sizes) >= min(len(all_articles), MIN_DRAFTS_PER_ACCOUNT)
                      and all(size <= DEFAULT_ARTICLES_PER_DRAFT for size in sizes))
-        layout = [row["articles"] for row in originals] if match_current and compliant else balanced_draft_groups(all_articles)
+        if daily_edition:
+            expected_sizes = exact_three_group_sizes(len(all_articles))
+            if sorted(sizes) == expected_sizes:
+                layout = [row["articles"] for row in originals]
+            else:
+                layout, offset = [], 0
+                for size in expected_sizes:
+                    layout.append(all_articles[offset:offset + size])
+                    offset += size
+        else:
+            layout = [row["articles"] for row in originals] if match_current and compliant else balanced_draft_groups(all_articles)
         for articles in layout:
             existing = [row["media_id"] for row in originals if group_matches(row["articles"], articles)]
             require(len(existing) <= 1, "ambiguous_original_group")
@@ -487,6 +506,67 @@ def public_report(state, apply):
     }
 
 
+def reconcile_edition_account(drafts, account, tokens, session, day, apply, timeout, checkpoint_for):
+    """Resume a partial write before incorporating late arrivals or later editor changes."""
+    prefix = f"_workflow-state/wechat/daily-edition/{day}/{account}"
+    checkpoint = checkpoint_for(prefix + "/current.json")
+    sources = sorted(fingerprint((draft["media_id"], draft["articles"])) for draft in drafts)
+    account_id = hashlib.sha256(account_credentials(account)[0].encode()).hexdigest()
+    prior = checkpoint.load() if apply else None
+    if prior:
+        require(prior.get("publication_date") == day.isoformat() and prior.get("version") == 1
+                and set(prior.get("accounts", {})) == {account}
+                and prior["accounts"][account]["account_fingerprint"] == account_id
+                and set(prior["source_groups"]).issubset(sources), "daily_edition_receipt_or_account_changed")
+        if prior["accounts"][account]["status"] != "complete":
+            apply_account(prior, account, tokens[account], session, timeout, checkpoint)
+
+    # Always inspect the live layout even when the same producer receipts were
+    # verified before. An editor may subsequently have combined those drafts.
+    accounts = snapshot(drafts, tokens, session, timeout, match_current=True, daily_edition=True)
+    target = accounts[account]
+    state = {"version": 1, "publication_date": day.isoformat(), "source_groups": sources, "accounts": accounts}
+    unchanged = all(group["status"] == "accepted" for group in target["groups"])
+    if unchanged:
+        target["status"] = "complete" if apply else "planned"
+        # Record the expanded source set even if the new layout was already balanced.
+        if apply and (not prior or prior["source_groups"] != sources):
+            checkpoint.save(state)
+    elif apply:
+        # Keep the pre-change backup when a later producer adds more articles,
+        # or a manual merge requires another pass over the same receipts.
+        revision = fingerprint((sources, target["originals"]))
+        backup = checkpoint_for(f"{prefix}/originals/{revision}.json")
+        if backup.load() is None:
+            backup.save(state)
+        checkpoint.save(state)
+        apply_account(state, account, tokens[account], session, timeout, checkpoint)
+    return public_report(state, apply)["accounts"][0]
+
+
+def reconcile_daily_edition(drafts, tokens, session, day, apply, timeout, checkpoint_for):
+    report = {"publication_date": day.isoformat(), "applied": apply, "complete": False, "accounts": []}
+    failures = []
+    for account in dict.fromkeys(draft_account(draft) for draft in drafts):
+        own = [draft for draft in drafts if draft_account(draft) == account]
+        try:
+            row = reconcile_edition_account(own, account, tokens, session, day, apply, timeout, checkpoint_for)
+        except Exception as error:
+            row = {"account": ACCOUNT_NAMES[account], "status": "unverified", "error_type": type(error).__name__}
+            if isinstance(error, (CohortMismatch, ContentMismatch)) or type(error) is ValueError:
+                row["error_code"] = str(error)
+            if isinstance(error, CohortMismatch):
+                row["identity_checks"] = error.evidence
+            if isinstance(error, WeChatError):
+                row["wechat_error_code"] = error.errcode
+            failures.append(account)
+        report["accounts"].append(row)
+    if failures:
+        report["error_type"] = "UnverifiedEdition"
+    report["complete"] = apply and bool(report["accounts"]) and not failures
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact-root", type=Path, required=True)
@@ -494,6 +574,7 @@ def main(argv=None):
     parser.add_argument("--source-run-id", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--receipt-bundle", type=Path, help="Validated production receipts for a same-day live regroup")
+    parser.add_argument("--daily-edition", action="store_true", help="Balance all authenticated receipts for a Beijing publication day")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--match-current", action="store_true", help="Match the entire receipt across current draft IDs")
     parser.add_argument("--accounts", default="", help="Comma-separated account aliases to regroup")
@@ -503,44 +584,57 @@ def main(argv=None):
     state = None
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            if args.daily_edition:
+                require(args.match_current and args.receipt_bundle and not args.accounts, "daily_edition_requires_all_receipts")
+                require(exact_three_enabled(args.publication_date), "daily_edition_before_cutover")
+                require(not args.apply or args.publication_date == datetime.now(ZoneInfo("Asia/Shanghai")).date(),
+                        "daily_edition_only_applies_to_current_day")
             receipts = None
             if args.receipt_bundle:
                 require(args.match_current, "receipt_bundle_requires_current_draft_matching")
                 receipts = json.loads(args.receipt_bundle.read_text())
-                drafts = bundled_source_drafts(args.artifact_root, receipts, args.publication_date, args.source_run_id)
+                drafts = bundled_source_drafts(args.artifact_root, receipts, args.publication_date, args.source_run_id,
+                                              daily_edition=args.daily_edition)
             else:
                 drafts = source_drafts(args.artifact_root, args.publication_date)
-            selected = {part.strip() for part in args.accounts.split(",")} if args.accounts else set()
-            if selected:
-                require(args.match_current and selected.issubset({draft_account(row) for row in drafts}),
-                        "invalid_regroup_accounts")
-                drafts = [draft for draft in drafts if draft_account(draft) in selected]
-            source_identity = fingerprint(drafts)
-            scope = "current-articles-v1" if args.match_current else "v1"
-            if receipts:
-                scope += "/bundle-" + fingerprint(sorted(receipts, key=lambda row: row["run_id"]))
-            if selected:
-                scope += "/" + "-".join(sorted(selected))
-            key = f"_workflow-state/wechat/regroup/{scope}/{args.publication_date}/{args.source_run_id}.json"
-            checkpoint = PrivateCheckpoint(build_r2_client(), r2_bucket(), key)
-            state = None if args.match_current and not args.apply else checkpoint.load()
-            if state is not None:
-                require(state.get("version") == 1 and state.get("source_identity") == source_identity
-                        and state.get("publication_date") == args.publication_date.isoformat(), "regroup_source_changed")
-            with requests.Session() as session:
-                tokens = draft_tokens(session, drafts, args.timeout, get_stable_access_token)
-                if state is None:
-                    state = {"version": 1, "publication_date": args.publication_date.isoformat(),
-                             "source_identity": source_identity,
-                             "accounts": snapshot(drafts, tokens, session, args.timeout, match_current=args.match_current)}
-                    if args.apply:
-                        checkpoint.save(state)
-                for account, target in state["accounts"].items():
-                    require(target["account_fingerprint"] == hashlib.sha256(account_credentials(account)[0].encode()).hexdigest(),
-                            "regroup_account_changed")
-                    if args.apply:
-                        apply_account(state, account, tokens[account], session, args.timeout, checkpoint)
-                report = public_report(state, args.apply)
+            if args.daily_edition:
+                with requests.Session() as session:
+                    tokens = draft_tokens(session, drafts, args.timeout, get_stable_access_token)
+                    client, bucket = build_r2_client(), r2_bucket()
+                    report = reconcile_daily_edition(drafts, tokens, session, args.publication_date,
+                        args.apply, args.timeout, lambda key: PrivateCheckpoint(client, bucket, key))
+            else:
+                selected = {part.strip() for part in args.accounts.split(",")} if args.accounts else set()
+                if selected:
+                    require(args.match_current and selected.issubset({draft_account(row) for row in drafts}),
+                            "invalid_regroup_accounts")
+                    drafts = [draft for draft in drafts if draft_account(draft) in selected]
+                source_identity = fingerprint(drafts)
+                scope = "current-articles-v1" if args.match_current else "v1"
+                if receipts:
+                    scope += "/bundle-" + fingerprint(sorted(receipts, key=lambda row: row["run_id"]))
+                if selected:
+                    scope += "/" + "-".join(sorted(selected))
+                key = f"_workflow-state/wechat/regroup/{scope}/{args.publication_date}/{args.source_run_id}.json"
+                checkpoint = PrivateCheckpoint(build_r2_client(), r2_bucket(), key)
+                state = None if args.match_current and not args.apply else checkpoint.load()
+                if state is not None:
+                    require(state.get("version") == 1 and state.get("source_identity") == source_identity
+                            and state.get("publication_date") == args.publication_date.isoformat(), "regroup_source_changed")
+                with requests.Session() as session:
+                    tokens = draft_tokens(session, drafts, args.timeout, get_stable_access_token)
+                    if state is None:
+                        state = {"version": 1, "publication_date": args.publication_date.isoformat(),
+                                 "source_identity": source_identity,
+                                 "accounts": snapshot(drafts, tokens, session, args.timeout, match_current=args.match_current)}
+                        if args.apply:
+                            checkpoint.save(state)
+                    for account, target in state["accounts"].items():
+                        require(target["account_fingerprint"] == hashlib.sha256(account_credentials(account)[0].encode()).hexdigest(),
+                                "regroup_account_changed")
+                        if args.apply:
+                            apply_account(state, account, tokens[account], session, args.timeout, checkpoint)
+                    report = public_report(state, args.apply)
     except Exception as error:
         if state is not None:
             report = public_report(state, args.apply)
