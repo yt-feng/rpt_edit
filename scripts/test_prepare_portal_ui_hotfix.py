@@ -327,6 +327,38 @@ class HotfixTests(unittest.TestCase):
         self.assertTrue(all(row[3] == before[row[2]]['ETag'] for row in copies))
         self.assertFalse(any(row[0] == 'copy' and row[1] == self.target_prefix+retained for row in self.client.trace))
 
+    def test_only_pre_pilot_locale_homepage_retires_its_public_source(self):
+        registration = 'runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),'
+        old = ("""    let fxbaogao;
+      fxbaogao: 0,
+      fxbaogao: 18_000,
+      fxbaogao: "리포트",
+        fxbaogao: fxbaogao && fxbaogao.bindings,
+    async function runFxbaogaoSearch(query, signal, generation) {
+      await import("/assets/fxbaogao-search.js?v=123456789abc");
+    }
+
+    async function runAuthoritySearch() {}
+      if (fxbaogao) fxbaogao.reset();
+      searchResultCounts.fxbaogao = 0;
+          """ + registration + "\n").encode()
+        ja = b'// pre-feature locale application'
+        ar = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/assets/app.js').read_bytes()
+        home = b'<p>Retained locale home</p><script src="assets/app.js?v=cached"></script>'
+        self.replace_source_bodies({'ko/index.html': home, 'ko/assets/app.js': old,
+                                    'ja/index.html': home, 'ja/assets/app.js': ja,
+                                    'ar/index.html': home, 'ar/assets/app.js': ar})
+        result = self.run_prepare()
+        self.assertEqual({path for path in result['changed_files'] if path[:3] in ('ko/', 'ja/', 'ar/')},
+                         {'ko/index.html', 'ko/assets/app.js'})
+        bundle = self.client.objects[self.target_prefix + 'ko/assets/app.js']['Body']
+        self.assertEqual(bundle, b'    async function runAuthoritySearch() {}\n')
+        digest = hashlib.sha256(bundle).hexdigest()[:12].encode()
+        self.assertEqual(self.client.objects[self.target_prefix + 'ko/index.html']['Body'],
+                         home.replace(b'cached', digest))
+        with self.assertRaisesRegex(RuntimeError, 'Unrecognized'):
+            hotfix.retire_public_locale_search(old.replace(b'fxbaogao: 0,', b'unknownShape: 0,'))
+
     def test_new_refresh_and_search_modules_are_added_and_versioned_without_touching_reports(self):
         added = ('assets/admin-report-refresh.js', 'assets/fxbaogao-search.js')
         for relative in added:

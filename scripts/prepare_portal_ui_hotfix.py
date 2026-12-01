@@ -147,7 +147,7 @@ def copy_verified(client: Any, bucket: str, source: str, target: str, descriptor
     return 'copied'
 
 
-def root_html_versions(body: bytes, files: dict[str, dict[str, Any]]) -> bytes:
+def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale: str = '') -> bytes:
     """Version approved scripts and stylesheets, preserving other HTML bytes."""
     source = body.decode('utf-8'); offsets = [0]
     for line in source.splitlines(keepends=True): offsets.append(offsets[-1] + len(line))
@@ -165,11 +165,16 @@ def root_html_versions(body: bytes, files: dict[str, dict[str, Any]]) -> bytes:
                 if group is None: continue
                 value = match[group]
                 path = re.fullmatch(r'(?:/|\./)?assets/([a-z0-9_.-]+\.(?:js|css))(?:\?v=[a-zA-Z0-9_.-]+)?', value)
+                if locale:
+                    path = re.fullmatch(rf'(?:/{locale}/|(?:\./)?)assets/(app\.js)(?:\?v=[a-zA-Z0-9_.-]+)?', value) if tag == 'script' else None
                 if path and path[1] in ASSETS:
-                    replacement = value.split('?', 1)[0] + '?v=' + files['assets/' + path[1]]['sha256'][:12]
+                    relative = (locale + '/' if locale else '') + 'assets/' + path[1]
+                    replacement = value.split('?', 1)[0] + '?v=' + files[relative]['sha256'][:12]
                     replacements.append((start + match.start(group), start + match.end(group), replacement))
         handle_startendtag = handle_starttag
     parser = Scripts(convert_charrefs=False); parser.feed(source); parser.close()
+    if locale:
+        require(len(replacements) == 1, 'Expected one localized homepage app reference')
     for start, end, replacement in reversed(replacements): source = source[:start] + replacement + source[end:]
     return source.encode('utf-8')
 
@@ -232,6 +237,25 @@ def root_html_analytics_patch(relative: str, body: bytes) -> bytes:
     return (source[:start] + ACTIVITY_OPTIONS_AFTER + source[end:]).encode('utf-8')
 
 
+def retire_public_locale_search(app: bytes) -> bytes:
+    """Remove the earlier public search registration from retained translated apps."""
+    if b'runFxbaogaoSearch' not in app:
+        return app
+    registration = b'runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),'
+    if not re.search(rb'^ +' + re.escape(registration) + rb'$', app, re.M) and b'f_report_search' in app:
+        return app
+    require(app.count(registration) == 1, 'Unrecognized localized search registration')
+    # Only the old release had an unconditional registration. Its translated
+    # strings vary by locale, but its declaration and control flow are fixed.
+    retired, functions = re.subn(rb'^    async function runFxbaogaoSearch\(query, signal, generation\) \{\n'
+                                 rb'(?:(?: {6}[^\n]*)?\n)*    \}\n\n(?=    async function runAuthoritySearch\()', b'', app, flags=re.M)
+    lines = rb'^ +(?:let fxbaogao;|fxbaogao: [^\n]+,|if \(fxbaogao\) fxbaogao\.reset\(\);|searchResultCounts\.fxbaogao = 0;|' + re.escape(registration) + rb')\n'
+    retired, registrations = re.subn(lines, b'', retired, flags=re.M)
+    require(functions == 1 and registrations == 8 and b'fxbaogao' not in retired.lower(),
+            'Unrecognized public locale search app; existing locale bytes retained')
+    return retired
+
+
 def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, str],
                                    old: dict[str, dict[str, Any]], files: dict[str, dict[str, Any]]) -> bytes | None:
     """Rebind only changed asset references; retain the original provenance encoding."""
@@ -263,7 +287,7 @@ def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, s
     # mismatched old descriptor into apparently verified candidate metadata.
     checked(raw, old)
     manifest = json.loads(raw.decode('utf-8'))
-    changed_assets = {path for path, row in files.items() if path.startswith('assets/')
+    changed_assets = {path for path, row in files.items() if (path.startswith('assets/') or re.fullmatch(r'(?:ko|ja|ar)/(?:assets/app\.js|index\.html)', path))
                       and any(row[field] != old.get(path, {}).get(field) for field in ('size', 'sha256'))}
     changed = False
 
@@ -323,6 +347,21 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         updated = root_html_versions(root_html_analytics_patch(relative, raw), files)
         if updated != raw:
             bodies[relative] = updated; files[relative] = descriptor_with_body(old[relative], updated)
+    for locale in locale_routes.LOCALES:
+        relative = f'{locale}/assets/app.js'
+        if relative not in old:
+            continue
+        prefix = publish.slot_prefix(active['slot'])
+        raw = read_verified_candidate_body(client, bucket, prefix + relative, old[relative], maximum=MAX_ASSET_BYTES)
+        updated = retire_public_locale_search(raw)
+        if updated == raw:
+            continue
+        bodies[relative] = updated
+        files[relative] = descriptor_with_body(old[relative], updated)
+        home = f'{locale}/index.html'
+        raw_home = read_verified_candidate_body(client, bucket, prefix + home, old[home], maximum=MAX_HTML_BYTES)
+        bodies[home] = root_html_versions(raw_home, files, locale=locale)
+        files[home] = descriptor_with_body(old[home], bodies[home])
     approved = english.read_active(store, active)
     if approved:
         ledger = english.read_ledger(store, approved['ledger_sha256'])

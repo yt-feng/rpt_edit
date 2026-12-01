@@ -40,6 +40,7 @@ class Acceptance(unittest.TestCase):
                 if path == '/api/course/full/access': return Response({}, 401)
                 if path == '/charts.html': return Response(b'', 301, {'Location': '/charts'})
                 name = 'charts.html' if path == '/charts' else 'en/index.html' if path == '/en/' else path[1:]
+                if path in ('/ko/', '/ar/', '/ja/'): name = path[1:] + 'index.html'
                 raw = pages[name] + (b'corrupt' if self.corrupt else b'')
                 return Response(raw)
             def post(self, url, **kwargs):
@@ -58,6 +59,17 @@ class Acceptance(unittest.TestCase):
         self.assertIn(ORIGIN+'/charts', session.calls)
         self.assertNotIn(ORIGIN+'/charts.html', session.calls)
         self.assertFalse(any('/download' in call for call in session.calls))
+
+    def test_retired_locale_home_and_versioned_app_are_verified(self):
+        receipt, session = self.fixture()
+        for name in ('ko/index.html', 'ko/assets/app.js'):
+            body = ('safe bytes: ' + name).encode()
+            session.pages[name] = body
+            receipt['changed_files'][name] = {'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
+        verify(ORIGIN, receipt, session)
+        self.assertIn(ORIGIN + '/ko/', session.calls)
+        digest = receipt['changed_files']['ko/assets/app.js']['sha256'][:12]
+        self.assertIn(ORIGIN + '/ko/assets/app.js?v=' + digest, session.calls)
 
     def test_exact_fingerprints_do_not_hide_a_deployed_session_key_mismatch(self):
         receipt, session = self.fixture(english_key='portal_auth_session')

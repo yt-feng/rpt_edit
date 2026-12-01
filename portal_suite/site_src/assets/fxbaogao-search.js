@@ -69,6 +69,11 @@ export function mountFxbaogao(anchor, locale, escapeHtml) {
       setStatus("");
     },
     async search(base, query, signal, isCurrent, headers) {
+      // Older homepage loaders call this module without a verified account.
+      if (!headers?.Authorization) {
+        this.reset();
+        return 0;
+      }
       section.hidden = false;
       const siteParams = new URLSearchParams({ keywords: query, order: "2", nop: "-1" });
       more.href = `https://www.fxbaogao.com/rp?${siteParams}`;
