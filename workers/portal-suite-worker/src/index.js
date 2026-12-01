@@ -27414,6 +27414,55 @@ async function authoritySearchMirrorFallback(env, query, page, requestedKind, fi
   };
 }
 
+function fxbaogaoText(value) {
+  // Search highlights can sit inside a word or Chinese phrase.
+  return cleanHtmlText(String(value || "").replace(/<\/?em>/gi, ""));
+}
+
+async function handleFxbaogaoSearch(request, env) {
+  const url = new URL(request.url);
+  const query = compactSearchQuery(url.searchParams.get("q"));
+  const page = Number(url.searchParams.get("page") || 1);
+  if (!Number.isSafeInteger(page) || page < 1) {
+    return jsonResponse(request, env, 400, { error: "Invalid page." });
+  }
+  // The public search returns its first page even when a later page is requested.
+  const empty = { items: [], total: 0, page, has_more: false };
+  if (!query || page > 1) return jsonResponse(request, env, 200, empty);
+
+  return handleCachedSearch(request, env, "fxbaogao", query, page, empty, async () => {
+    const result = await fetchExternalSearchJsonWithTimeout(
+      "https://api.fxbaogao.com/mofoun/report/searchReport/searchNoAuth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keywords: query, pageNum: 1, pageSize: 20, order: "2", pdfPage: "-1" }),
+      },
+    );
+    if (result?.code === 0 && result.data?.count === 0 && result.data.dataList === null) return empty;
+    if (result?.code !== 0 || !Array.isArray(result.data?.dataList)) {
+      throw new Error("Report search is unavailable.");
+    }
+
+    const items = [];
+    const seen = new Set();
+    for (const row of result.data.dataList.slice(0, 20)) {
+      const id = String(row?.docId || "");
+      if (!/^[1-9]\d{0,15}$/.test(id) || seen.has(id)) continue;
+      const title = fxbaogaoText(row.title);
+      if (!title) continue;
+      seen.add(id);
+      items.push({
+        id,
+        title,
+        institution: fxbaogaoText(row.orgName),
+        date: normalizeHotReportDate(row.pubTimeStr),
+        url: `https://www.fxbaogao.com/detail/${id}`,
+      });
+    }
+    return { ...empty, items, total: items.length };
+  });
+}
+
 async function handleAuthoritySearch(request, env) {
   const url = new URL(request.url);
   const query = String(url.searchParams.get("q") || "").trim();
@@ -28283,6 +28332,10 @@ export default {
 
     if (pathname === "/thinktank/pdf" && (request.method === "GET" || request.method === "POST")) {
       return handleThinkTankPdf(request, env, ctx);
+    }
+
+    if (pathname === "/fxbaogao/search" && request.method === "GET") {
+      return handleFxbaogaoSearch(request, env);
     }
 
     if (pathname === "/authority/search" && request.method === "GET") {
