@@ -84,9 +84,11 @@ class FakeR2:
             raise Denied()
         if Key not in self.objects:
             raise Missing()
-        body = FakeBody(self.objects[Key]["body"])
+        value = self.objects[Key]
+        body = FakeBody(value["body"])
         self.bodies.append(body)
-        return {"Body": body, "ContentLength": self.objects[Key]["ContentLength"],
+        return {"Body": body, **{name: copy.deepcopy(value[name]) for name in
+                                  ("ContentLength", "Metadata", "ContentType", "CacheControl")},
                 "ResponseMetadata": {"RetryAttempts": 0}}
 
 

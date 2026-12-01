@@ -239,7 +239,8 @@ class RetentionTests(unittest.TestCase):
                              resume.MAX_DIAGNOSTICS_EXPANDED_BYTES)
 
     def test_corrupt_remote_file_never_promotes_a_partial_locale_tree(self):
-        self.client.objects[publisher.slot_prefix("a") + "ko/index.html"]["body"] = b"corrupt"
+        object_row = self.client.objects[publisher.slot_prefix("a") + "ko/index.html"]
+        object_row["body"] = b"x" * len(object_row["body"])
         with self.assertRaisesRegex(RuntimeError, "differs from manifest"):
             self.run_retention()
         self.assertFalse((self.root / "ko").exists())

@@ -68,7 +68,8 @@ class FakeR2:
             self.operations.append(("get", Key))
             if Key not in self.objects:
                 raise MissingObject(Key)
-            return {"Body": io.BytesIO(self.objects[Key]["body"])}
+            row = self.objects[Key]
+            return {"Body": io.BytesIO(row["body"]), **self.object_metadata(row)}
 
     def head_object(self, *, Bucket: str, Key: str):
         del Bucket
@@ -80,14 +81,17 @@ class FakeR2:
                 raise failures.pop(0)
             if Key not in self.objects:
                 raise MissingObject(Key)
-            row = self.objects[Key]
-            return {
-                "ContentLength": len(row["body"]),
-                "Metadata": dict(row.get("metadata") or {}),
-                "ContentType": row.get("content_type") or "",
-                "CacheControl": row.get("cache_control") or "",
-                "ContentEncoding": row.get("content_encoding") or "",
-            }
+            return self.object_metadata(self.objects[Key])
+
+    @staticmethod
+    def object_metadata(row):
+        return {
+            "ContentLength": len(row["body"]),
+            "Metadata": dict(row.get("metadata") or {}),
+            "ContentType": row.get("content_type") or "",
+            "CacheControl": row.get("cache_control") or "",
+            "ContentEncoding": row.get("content_encoding") or "",
+        }
 
     def put_object(self, *, Bucket: str, Key: str, Body, Metadata=None, **kwargs):
         del Bucket

@@ -69,18 +69,23 @@ class PreparedStaticSlotTests(unittest.TestCase):
         key = publisher.slot_prefix(self.slot) + relative
         descriptor = self.manifest["files"][relative]
         raw = self.client.objects[key]["body"]
-        for restored, valid in ((raw, True), (b"x" * len(raw), False)):
-            with self.subTest(valid=valid):
+        metadata = self.client.object_metadata(self.client.objects[key])
+        for restored, headers, error in (
+            (raw, metadata, None),
+            (b"x" * len(raw), metadata, "content differs"),
+            (raw, {**metadata, "Metadata": {"sha256": "0" * 64}}, "metadata differs"),
+        ):
+            with self.subTest(error=error):
                 broken, complete = io.BytesIO(b"partial"), io.BytesIO(restored)
                 broken.read = Mock(side_effect=TimeoutError("interrupted"))
                 with patch.object(self.client, "get_object", side_effect=[
-                    {"Body": broken}, {"Body": complete},
+                    {"Body": broken, **metadata}, {"Body": complete, **headers},
                 ]) as get, patch("r2_transport.time.sleep"):
-                    if valid:
+                    if error is None:
                         self.assertEqual(guard.read_verified_candidate_body(
                             self.client, "bucket", key, descriptor, maximum=1024), raw)
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "content differs"):
+                        with self.assertRaisesRegex(RuntimeError, error):
                             guard.read_verified_candidate_body(self.client, "bucket", key, descriptor, maximum=1024)
                 self.assertEqual(get.call_count, 2)
                 self.assertTrue(broken.closed and complete.closed)
@@ -189,7 +194,7 @@ class PreparedStaticSlotTests(unittest.TestCase):
         self.assertTrue(all(operation in {"head", "get"} for operation, _key in self.client.operations))
         for path in files:
             self.assertIn(("get", publisher.slot_prefix(self.slot) + path), self.client.operations)
-        self.assertEqual(self.client.operations.count(("head", publisher.slot_prefix(self.slot) + "ja/report.html")), 1)
+        self.assertNotIn(("head", publisher.slot_prefix(self.slot) + "ja/report.html"), self.client.operations)
 
     def extended_files(self, *, locales=None, pages_per_locale=33, page_counts=None) -> dict[str, bytes]:
         locales = locales or select_locales("all-supported")
@@ -264,13 +269,14 @@ class PreparedStaticSlotTests(unittest.TestCase):
         operations = Counter(self.client.operations)
         for relative in extended:
             self.assertEqual(operations["get", publisher.slot_prefix(self.slot) + relative], 1, relative)
+            if relative not in guard.REQUIRED_STATIC_PATHS:
+                self.assertEqual(operations["head", publisher.slot_prefix(self.slot) + relative], 0, relative)
         for relative in publisher.DEFAULT_RUNTIME_PATHS:
             self.assertEqual(operations["head", publisher.runtime_release_prefix(self.release) + Path(relative).name], 1)
         # The final identity reads are deliberately not deduplicated.
         self.assertEqual(operations["get", publisher.manifest_key(self.slot)], 2)
         self.assertEqual(operations["get", publisher.runtime_manifest_key(self.release)], 2)
         self.assertEqual(operations["head", publisher.incomplete_key(self.slot)], 3)
-        self.assertEqual(len(self.client.operations), 16443)
         output = diagnostics.getvalue()
         self.assertIn("phase=extended-pages completed=8065/8065", output)
         self.assertIn("phase=final-identity", output)

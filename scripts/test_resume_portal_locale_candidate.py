@@ -985,7 +985,10 @@ class ResumeTests(unittest.TestCase):
                 resume.read_pinned_manifest(self.r2, "bucket", PREVIOUS)
         self.assertTrue(oversized.closed)
         corrupted = io.BytesIO(b"x" * (len(APP) + 1))
-        with patch.object(self.r2, "get_object", return_value={"Body": corrupted}):
+        expected = self.previous_manifest["files"]["assets/app.js"]
+        with patch.object(self.r2, "get_object", return_value={
+            "Body": corrupted, "ContentLength": expected["size"], "Metadata": {"sha256": expected["sha256"]},
+        }):
             with self.assertRaisesRegex(resume.ResumeError, "byte size bound"):
                 resume.read_pinned_app(self.r2, "bucket", self.previous_manifest)
         self.assertTrue(corrupted.closed)

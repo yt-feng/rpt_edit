@@ -138,21 +138,31 @@ def read_json_object(client: Any, bucket: str, key: str) -> dict[str, Any] | Non
 
 def read_verified_candidate_body(
     client: Any, bucket: str, key: str, descriptor: dict[str, Any], *, maximum: int,
-    metadata: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> bytes:
     if not 0 < int(descriptor["size"]) <= maximum:
         raise RuntimeError(f"Prepared object byte size exceeds its bound: {key}")
-    matches = (remote_object_matches_descriptor(client, bucket, key, descriptor) if metadata is None else
-               int(metadata.get("ContentLength", -1)) == int(descriptor["size"])
-               and str((metadata.get("Metadata") or {}).get("sha256") or "") == descriptor["sha256"])
-    if not matches:
-        raise RuntimeError(f"Prepared object metadata differs from its manifest: {key}")
+
+    def verify_response(response: dict[str, Any]) -> None:
+        # Check metadata from the same GET that supplies the bytes. The
+        # bounded reader repeats this check if an interrupted stream restarts.
+        if (response.get("ContentLength") != int(descriptor["size"])
+                or (response.get("Metadata") or {}).get("sha256") != descriptor["sha256"]):
+            raise RuntimeError(f"Prepared object metadata differs from its manifest: {key}")
+        if headers is not None:
+            headers["content-type"] = str(response.get("ContentType") or "")
+
     try:
-        body = read_r2_bytes(client, bucket, key, maximum=int(descriptor["size"]))
+        body = read_r2_bytes(client, bucket, key, maximum=int(descriptor["size"]),
+                             validate_response=verify_response)
     except R2BodyError as error:
         if error.category == "size_invalid":
             raise RuntimeError("Prepared object exceeds its byte size bound") from error
         raise RuntimeError(f"Prepared object content differs from its manifest: {key}") from error
+    except Exception as error:
+        if upload_error_code(error) not in {"404", "nosuchkey", "notfound"}:
+            raise
+        raise RuntimeError(f"Prepared object metadata differs from its manifest: {key}") from error
     if len(body) != descriptor["size"] or hashlib.sha256(body).hexdigest() != descriptor["sha256"]:
         raise RuntimeError(f"Prepared object content differs from its manifest: {key}")
     return body
@@ -179,15 +189,14 @@ def verify_candidate_locale_routes(
         if url not in allowed:
             raise locale_routes.RouteVerificationError("Locale request is outside the declared static candidate")
         relative, descriptor, locale = allowed[url]
+        headers = {}
         try:
-            metadata = client.head_object(Bucket=bucket, Key=prefix + relative)
             body = read_verified_candidate_body(
                 client, bucket, prefix + relative, descriptor, maximum=locale_routes.MAX_RESPONSE_BYTES,
-                metadata=metadata,
+                headers=headers,
             )
         except Exception as error:
             raise locale_routes.RouteVerificationError(f"Prepared locale object failed verification: {relative}: {error}") from error
-        headers = {"content-type": str(metadata.get("ContentType") or "")}
         if locale:
             # The static host derives Content-Language from this fixed route.
             headers["content-language"] = locale
