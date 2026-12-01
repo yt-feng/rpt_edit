@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.request import Request
 import zipfile
 
 import wechat_daily_edition as edition
@@ -130,8 +131,20 @@ class DailyEdition(unittest.TestCase):
     def test_index_includes_late_artifacts_after_an_entire_old_page(self):
         pages = [[{"id": i, "created_at": "2026-11-01T18:30:00Z"} for i in range(1, 101)],
                  [{"id": 200, "created_at": "2026-12-01T18:30:00Z"}]]
-        with patch.object(edition, "github_api", side_effect=[Mock(stdout=json.dumps({"artifacts": page})) for page in pages]):
+        with patch.object(edition, "github_api", side_effect=[{"artifacts": page} for page in pages]):
             self.assertEqual([row["id"] for row in edition.recent_artifacts(REPO, DAY)], [200])
+
+    def test_signed_artifact_redirect_never_carries_api_authorization(self):
+        req = Request("https://api.github.com/repos/acme/repo/actions/artifacts/2/zip",
+                      headers={"Accept": "application/vnd.github+json", "Authorization": "Bearer dummy"})
+        handler = edition.ArtifactRedirect()
+        for location in ("https://blob.example/archive?sig=fixture", "https://api.github.com/download"):
+            result = handler.redirect_request(req, None, 302, "Found", {"Location": location}, location)
+            self.assertEqual(result.full_url, location)
+            self.assertIsNone(result.get_header("Authorization"))
+            self.assertEqual(req.get_header("Authorization"), "Bearer dummy")
+        with self.assertRaisesRegex(ValueError, "invalid_github_artifact_redirect"):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://blob.example/file")
 
     def test_partial_verification_summary_keeps_counts_and_marks_unverified_account(self):
         report = dict(publication_date=DAY.isoformat(), complete=False, applied=True, accounts=[

@@ -2,6 +2,7 @@
 import argparse
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,9 @@ import subprocess
 import sys
 import time
 import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 import zipfile
 
@@ -63,17 +67,42 @@ def export_event_gate():
         print(f"reconcile={str(allowed).lower()}", f"trigger={trigger}", f"edition={now.date()}", sep="\n", file=output)
 
 
-def github_api(repository, endpoint, **kwargs):
+class ArtifactRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        require(target.scheme == "https" and target.hostname and target.username is None and target.password is None,
+                "invalid_github_artifact_redirect")
+        redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
+        if redirected:
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def github_api(repository, endpoint, *, stdout=None):
+    """Read a JSON page or stream a signed archive without forwarding the token."""
+    request = Request(f"https://api.github.com/repos/{repository}/{endpoint}", headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+    })
+    request.add_unredirected_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+    opener = build_opener(ArtifactRedirect())
     for attempt in range(3):
         try:
-            return subprocess.run(["gh", "api", f"repos/{repository}/{endpoint}"], check=True, timeout=90, **kwargs)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            with opener.open(request, timeout=60) as response:
+                if stdout is None:
+                    return json.load(response)
+                stdout.seek(0)
+                stdout.truncate()
+                shutil.copyfileobj(response, stdout)
+                return
+        except HTTPError as error:
+            status = error.code
+            error.close()
+            if status not in {408, 429, 500, 502, 503, 504} or attempt == 2:
+                raise ValueError(f"github_edition_read_http_{status}") from None
+        except (HTTPException, URLError, TimeoutError):
             if attempt == 2:
-                raise
-            if output := kwargs.get("stdout"):
-                output.seek(0)
-                output.truncate()
-            time.sleep(1 + 2 * attempt)
+                raise ValueError("github_edition_read_unavailable") from None
+        time.sleep(1 + 2 * attempt)
 
 
 def recent_artifacts(repository, day):
@@ -84,7 +113,7 @@ def recent_artifacts(repository, day):
     page = 1
     while True:
         endpoint = f"actions/artifacts?per_page=100&page={page}"
-        items = json.loads(github_api(repository, endpoint, capture_output=True).stdout)["artifacts"]
+        items = github_api(repository, endpoint)["artifacts"]
         require(isinstance(items, list), "invalid_edition_artifact_page")
         # The REST list is ordered by artifact ID, not created_at. A runner can
         # finalize an older artifact after newer IDs, so examine every page.
@@ -172,7 +201,7 @@ def select_receipts(repository, day, workspace, by_run, *, make_history, downloa
         # Reruns restore the previous draft checkpoint. An earlier authenticated
         # receipt remains useful if a later attempt only reran unrelated jobs.
         # A partial latest upload must be investigated before changing drafts.
-        attempt, retry, prefix, artifact = sorted(usable, key=lambda item: (-item[0], item[1]))[0]
+        artifact = min(usable, key=lambda item: (-item[0], item[1]))[3]
         require(len({item[2] for item in usable}) == 1, "multiple_edition_upload_paths_in_one_run")
         binding = bind_upload(repository, run_id, day, history, artifact=artifact)
         directory = workspace / run_id
