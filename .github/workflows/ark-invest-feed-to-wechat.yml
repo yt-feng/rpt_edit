@@ -280,6 +280,8 @@ jobs:
             ark_translated_progress.log
             xhs_notes/ark
             portal_translated_reports/ark
+            !**/kc_editor_notes.md
+            !**/kc_commentary.json
           if-no-files-found: error
           overwrite: true
 

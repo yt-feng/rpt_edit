@@ -39,6 +39,8 @@ from wechat_title_optimizer import (
     extract_title_candidates,
 )
 from sensitive_content_guard import sanitize_wechat_stock_language
+from wechat_editorial_output import (SOURCE_TRANSLATOR, attributed_excerpt, completed_commentary,
+                                    edition_for_report, source_excerpt_prompt)
 from wechat_article_quality import (
     WECHAT_EDITOR_SYSTEM_PROMPT,
     audit_wechat_article_markdown,
@@ -1143,7 +1145,16 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     institution_name = infer_institution_name(source_filename, status.get("source_pdf"), source_text[:2000])
     if institution_name:
         status["institution_name"] = institution_name
-    wechat_prompt = build_wechat_prompt(Path(args.wechat_prompt_template), source_text, args, institution_name)
+    from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
+    edition = edition_for_report(item_dir)
+    faithful_source = edition is not None and edition >= KC_COMMENTARY_START
+    if faithful_source:
+        digest_source = trim_source_text(source_text, args.wechat_prompt_chars)
+        wechat_prompt = source_excerpt_prompt(digest_source, source_filename, institution_name, args.wechat_length)
+        body_instruction = SOURCE_TRANSLATOR
+    else:
+        wechat_prompt = build_wechat_prompt(Path(args.wechat_prompt_template), source_text, args, institution_name)
+        body_instruction = WECHAT_EDITOR_SYSTEM_PROMPT
     (item_dir / "prompt_for_wechat.md").write_text(wechat_prompt, encoding="utf-8")
     if progress is not None:
         import copy
@@ -1157,11 +1168,14 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
         wechat_article = progress.saved_body()
         if wechat_article is None:
             wechat_article = request_text(wechat_prompt,args,"WeChat article",temperature=0.38,
-                system_content=WECHAT_EDITOR_SYSTEM_PROMPT)
+                system_content=body_instruction)
     else:
         request_text = None
         wechat_article = safe_generate_text(wechat_prompt,args,"WeChat article",temperature=0.38,
-            system_content=WECHAT_EDITOR_SYSTEM_PROMPT)
+            system_content=body_instruction)
+    if faithful_source:
+        wechat_article = attributed_excerpt(wechat_article, institution_name)
+        status["wechat_source_excerpt_edition"] = edition.isoformat()
     wechat_article, stock_changes = sanitize_wechat_stock_language(wechat_article)
     if stock_changes:
         status["wechat_stock_language_sanitized"] = stock_changes[:40]
@@ -1225,6 +1239,15 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     ]
     if blocking_issues:
         raise RuntimeError(f"WeChat article failed deterministic editorial guard: {blocking_issues}")
+    if faithful_source:
+        wechat_article = enrich_kc_commentary(wechat_article, source_text=source_text,
+            source_title=source_filename, institution=institution_name or "", report_dir=item_dir,
+            api_key=os.getenv("DEEPSEEK_API_KEY", ""), base_url=args.deepseek_base_url,
+            model=args.model, edition_date=edition)
+        if completed_commentary(item_dir, wechat_article, edition):
+            status["kc_commentary_edition"] = edition.isoformat()
+        else:
+            status.pop("kc_commentary_edition", None)
     (item_dir / "wechat_article.md").write_text(wechat_article, encoding="utf-8")
     status["wechat_article"] = "wechat_article.md"
     status["wechat_editorial_model"] = args.model

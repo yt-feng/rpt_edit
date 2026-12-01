@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+from wechat_editorial_output import protect_kc_references
 import time
 from pathlib import Path
 from typing import Any
@@ -811,7 +812,7 @@ def hard_blocked_wechat_title_reason(title: str) -> str | None:
 
 def apply_local_guard(text: str) -> tuple[str, list[str]]:
     changes: list[str] = []
-    protected = text
+    protected, restore_references = protect_kc_references(text)
     for key, token in PROTECTED_TERMS.items():
         protected = protected.replace(key, token)
     for pattern, repl in LOCAL_REPLACEMENTS:
@@ -825,7 +826,7 @@ def apply_local_guard(text: str) -> tuple[str, list[str]]:
     for key, token in PROTECTED_TERMS.items():
         protected = protected.replace(token, key)
     protected = re.sub(r"\n{4,}", "\n\n\n", protected)
-    return protected, changes
+    return restore_references(protected), changes
 
 
 def sanitize_wechat_strict_wording(text: str) -> tuple[str, list[str]]:
@@ -867,7 +868,8 @@ def sanitize_wechat_stock_language(
     """Remove broker calls; optionally neutralize broader finance-adjacent wording."""
     changes: list[str] = []
     out_lines: list[str] = []
-    for raw in (text or "").splitlines():
+    text, restore_references = protect_kc_references(text or "")
+    for raw in text.splitlines():
         line = raw.rstrip()
         stripped = line.strip()
         if stripped.startswith("![") or re.fullmatch(r"\[\[PORTAL_IMAGE_\d{3}\]\]", stripped):
@@ -934,7 +936,7 @@ def sanitize_wechat_stock_language(
     cleaned = "\n".join(out_lines)
     cleaned = re.sub(r"(仍在调整){2,}", "仍在调整", cleaned)
     cleaned = re.sub(r"\n{4,}", "\n\n\n", cleaned)
-    return cleaned, changes
+    return restore_references(cleaned), changes
 
 
 def contains_wechat_stock_forbidden_language(text: str) -> bool:
@@ -1092,7 +1094,8 @@ def deepseek_rewrite(text: str, detected_hits: list[dict[str, Any]], model: str,
 
 def is_source_material(path: Path) -> bool:
     """Original extraction files are input evidence, never generated copy."""
-    return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json"} or any(
+    return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json",
+                                      "kc_editor_notes.md", "kc_commentary.json"} or any(
         part.lower() in {"mineru_raw", "figure_source_evidence"} for part in path.parts
     )
 

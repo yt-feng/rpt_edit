@@ -184,13 +184,22 @@ references and defines a three-step editorial rhythm: source evidence, a plain
 causal explanation, and an explicit choice of the next variable worth
 watching.
 
-`KC评论` is therefore a short editorial argument rather than a generic caveat.
-It must stay next to the evidence it explains, normally use two or three
-complete sentences, and may use restrained first-person wording such as
-`我的理解是` or `我更关注的是`. It may not invent holdings, interviews,
-historical calls, reader questions, or facts outside the source report. The
-reference material supplies tone and reasoning structure only; advice-like or
-sensitive source claims are not inherited.
+From the Shanghai edition of 2026-12-02, keep the institution’s findings,
+figures and attribution in the translated text. Write one `KC评论` beside a
+specific source passage. Choose a method that fits the question, such as a
+bottleneck analysis or a counterfactual comparison. Explain an alternative
+interpretation and identify an observation that would distinguish it. A human
+editor can supply a hypothesis in the report’s private `kc_editor_notes.md`.
+Treat it as an idea to test. A separately labeled `公开检索词` line may specify
+a public topic in English for the search. Other notes stay out of the search query. Attribute interviews or human review only where
+there is actual evidence.
+
+The editorial stage uses DeepSeek Search for public topic terms and DeepSeek
+Fetch to read the selected institutional pages. Every published comparison
+carries the institution and page title. Its supporting passage and the
+report excerpt are recorded privately. If a source cannot be substantiated,
+use only the original report for the analysis. Historical editions keep their
+existing editorial path.
 
 ## Public footer and private website value
 

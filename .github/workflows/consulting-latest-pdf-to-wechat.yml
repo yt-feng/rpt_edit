@@ -241,6 +241,7 @@ jobs:
             rm -rf "portal_translated_reports/consulting/$DATE"
           fi
           python scripts/build_portal_translated_reports.py \
+            --source-manifest "_consulting_latest_pdfs/institution_run_manifest.json" \
             --dropbox-output-root "xhs_notes/consulting" \
             --date-folder "$DATE" \
             --output-root "portal_translated_reports/consulting" \
@@ -269,8 +270,14 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
           DATE="${{ steps.fetch.outputs.date_folder }}"
+          SOURCE="portal_translated_reports/consulting/$DATE"
+          PDF_ARGS=()
+          if [[ "$DATE" > "261201" ]]; then
+            python scripts/archive_institution_translations.py --source "$SOURCE"
+            PDF_ARGS+=(--include-translated-pdfs)
+          fi
           python scripts/private_workflow_handoff.py upload-dir \
-            --source "portal_translated_reports/consulting/$DATE" \
+            --source "$SOURCE" "${PDF_ARGS[@]}" \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/$DATE/translated.tar.gz"
 
       - name: Commit PDF link archive and seen state

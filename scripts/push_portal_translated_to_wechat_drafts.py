@@ -54,6 +54,7 @@ from sensitive_content_guard import (
     nomura_sensitive_wechat_report_reasons,
     sanitize_wechat_stock_language,
 )
+from wechat_editorial_output import KC_REFERENCE, translated_wechat_markdown
 from wechat_article_quality import (
     PORTAL_CTA_PATTERN,
     audit_wechat_article_markdown,
@@ -1243,7 +1244,14 @@ def portal_comment_html(text: str) -> str:
         normalized,
         flags=re.I,
     )
-    content = inline_markdown(normalized, context="comment")
+    citation = KC_REFERENCE.search(normalized)
+    content = inline_markdown(normalized[:citation.start()] if citation else normalized, context="comment")
+    if citation:
+        from kc_web_evidence import source_url
+        url = source_url(citation[2])
+        if url:
+            label = html.escape(citation[1])
+            content += f'（外部参照：<a href="{html.escape(url, quote=True)}">{label}</a>）'
     if not content:
         return ""
     return (
@@ -1376,7 +1384,7 @@ def after_image_note_html(text: str) -> str:
     )
 
 
-def compose_limited_html(parts: list[str], tail_parts: list[str], max_chars: int) -> str:
+def compose_limited_html(parts: list[str], tail_parts: list[str], max_chars: int, required=()) -> str:
     tail = [part for part in tail_parts if part]
     if max_chars <= 0:
         return "\n".join(part for part in [*parts, *tail] if part)
@@ -1385,6 +1393,17 @@ def compose_limited_html(parts: list[str], tail_parts: list[str], max_chars: int
         return full
 
     limited: list[str] = []
+    if required:
+        # Preserve complete commentary and its source even under the raw HTML limit.
+        reserved = set(required)
+        remaining = max_chars - sum(len(part) + 1 for part in [*required, *tail])
+        for part in parts:
+            if part in reserved:
+                limited.append(part)
+            elif len(part) + 1 <= remaining:
+                limited.append(part)
+                remaining -= len(part) + 1
+        return "\n".join([*limited, *tail])
     for part in parts:
         candidate = "\n".join(item for item in [*limited, part, *tail] if item)
         if len(candidate) > max_chars:
@@ -1416,6 +1435,7 @@ def render_fitted_wechat_html(
     max_content_bytes: int,
     outer_title: str = "",
     translator_name: str = "",
+    complete_comments: bool = False,
 ) -> tuple[str, int, int, int]:
     image_limits = [len(uploaded_images)]
     # An article with admitted body art must not silently become contact-card
@@ -1465,11 +1485,12 @@ def render_fitted_wechat_html(
                 max_content_chars,
                 outer_title,
                 translator_name,
+                complete_comments,
             )
             last_content = content
             last_visible = visible_text_chars
             last_body_images = body_image_count
-            if content_within_limits(content, max_content_chars, max_content_bytes):
+            if visible_text_chars <= max_visible_chars and content_within_limits(content, max_content_chars, max_content_bytes):
                 return content, visible_text_chars, body_image_count, image_limit
 
     raise RuntimeError(
@@ -1494,6 +1515,7 @@ def markdown_to_wechat_html(
     max_chars: int,
     outer_title: str = "",
     translator_name: str = "",
+    complete_comments: bool = False,
 ) -> tuple[str, int, int]:
     markdown = clean_markdown(markdown)
     blocking_issues = [
@@ -1532,7 +1554,18 @@ def markdown_to_wechat_html(
     floating_image_index = 0
     selected_image_urls = [item["url"] for item in body_images if item.get("url")]
     selected_image_set = set(selected_image_urls)
-    body_budget = max_visible_chars
+    comment_blocks = {}
+    reserved_chars = 0
+    if complete_comments:
+        for line in markdown.splitlines():
+            if line.strip().startswith(">"):
+                quote = normalize_space(line.strip()[1:])
+                if is_explicit_portal_comment(quote):
+                    block = portal_comment_html(quote).replace("<section ", '<section data-kc-analysis="1" ', 1)
+                    visible = html.unescape(re.sub(r"<[^>]+>", "", block))
+                    reserved_chars += len(re.sub(r"\s+", "", visible))
+                    comment_blocks[quote] = block
+    body_budget = max(0, max_visible_chars - reserved_chars)
     placement_budget = min(body_budget, max(visible_char_count(clean_markdown(markdown)), 1)) if body_budget else 0
     text_used = 0
 
@@ -1616,7 +1649,7 @@ def markdown_to_wechat_html(
                 maybe_insert_floating_image()
             list_items = []
 
-    for raw in clean_markdown(markdown).splitlines():
+    for raw in markdown.splitlines():
         line = raw.strip()
         if not line:
             flush_paragraph()
@@ -1627,6 +1660,10 @@ def markdown_to_wechat_html(
             flush_paragraph()
             flush_list()
             quote = normalize_space(re.sub(r"^>\s?", "", line))
+            if quote in comment_blocks:
+                parts.append(comment_blocks[quote])
+                maybe_insert_floating_image()
+                continue
             quote = strip_mid_article_cta_sentences(quote)
             if should_skip_body_text(quote):
                 continue
@@ -1703,8 +1740,8 @@ def markdown_to_wechat_html(
         tail.append(source_report_footer_html(source_report_name))
     # Very end of the article: one fixed public information line.
     tail.append(after_image_note_html(DEFAULT_AFTER_IMAGE_NOTE))
-    content = compose_limited_html(parts, tail, max_chars)
-    total_visible = text_used
+    content = compose_limited_html(parts, tail, max_chars, comment_blocks.values())
+    total_visible = text_used + reserved_chars
     return content, total_visible, len(body_images)
 
 
@@ -2350,6 +2387,40 @@ def article_prose_text(content: Any) -> str:
     return visible_wechat_content_text(stripped)
 
 
+def commentary_readback(content, expected):
+    """Verify the complete new editorial block even when WeChat removes HTML attributes."""
+    sections = re.findall(r'<section\b[^>]*\bdata-kc-analysis="1"[^>]*>(.*?)</section>', expected, re.S)
+    if not sections:
+        return {}
+    compact = lambda text: re.sub(r"\s+", "", visible_wechat_content_text(text))
+    actual_text = compact(content)
+    actual_links = {}
+    class Anchors(HTMLParser):
+        label, target = None, None
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.label, self.target = [], dict(attrs).get("href")
+        def handle_data(self, data):
+            if self.label is not None:
+                self.label.append(data)
+        def handle_endtag(self, tag):
+            if tag == "a" and self.label is not None:
+                actual_links.setdefault(compact("".join(self.label)), []).append(self.target)
+                self.label = None
+    parser = Anchors()
+    parser.feed(content)
+    parser.close()
+    text_matches = all(compact(section) in actual_text for section in sections)
+    stripped, links_match = False, True
+    for section in sections:
+        for expected_href, label in re.findall(r'<a href="([^"]+)">([^<]+)</a>', section):
+            read_hrefs = actual_links.get(compact(label), [])
+            stripped |= not any(read_hrefs)
+            links_match &= all(not href or href == html.unescape(expected_href) for href in read_hrefs)
+    return {"commentary_text_matches": text_matches, "commentary_reference_matches": links_match,
+            "commentary_reference_href_stripped": stripped}
+
+
 def wechat_editorial_contract_check(
     article: dict[str, Any],
     expected_article: dict[str, Any] | None = None,
@@ -2377,6 +2448,7 @@ def wechat_editorial_contract_check(
         "editor_present": f"责编：{EDITOR_NAME}" in content_text,
         "layout_editor_present": f"排版：{LAYOUT_EDITOR_NAME}" in content_text,
     }
+    checks.update(commentary_readback(str(article.get("content") or ""), str((expected_article or {}).get("content") or "")))
     checks["matches"] = all(
         checks[key]
         for key in (
@@ -2387,7 +2459,7 @@ def wechat_editorial_contract_check(
             "editor_present",
             "layout_editor_present",
         )
-    )
+    ) and checks.get("commentary_text_matches", True) and checks.get("commentary_reference_matches", True)
     return checks
 
 
@@ -3030,10 +3102,10 @@ def translated_article_title_metadata(
     markdown: str | None = None,
     status: dict[str, Any] | list[Any] | None = None,
 ) -> dict[str, Any]:
-    if markdown is None:
-        markdown = (report_dir / "translated.md").read_text(encoding="utf-8", errors="ignore")
     if status is None:
         status = read_json(report_dir / "translation_status.json")
+    if markdown is None:
+        markdown = translated_wechat_markdown(report_dir, status)
     fallback_title = report_dir.name
     if isinstance(status, dict):
         fallback_title = str(status.get("title") or fallback_title)
@@ -3209,14 +3281,13 @@ def build_article(
     output_dir: Path,
     trailing_image_url: str,
 ) -> dict[str, Any]:
-    translated_path = report_dir / "translated.md"
+    status = read_json(report_dir / "translation_status.json")
     markdown, stock_changes = sanitize_wechat_stock_language(
-        translated_path.read_text(encoding="utf-8", errors="ignore"),
+        translated_wechat_markdown(report_dir, status),
         strict_h1_wording=False,
     )
     if stock_changes:
         log(f"Sanitized stock wording for {report_dir.name}: {len(stock_changes)} change(s).")
-    status = read_json(report_dir / "translation_status.json")
     title_metadata = translated_article_title_metadata(report_dir, markdown, status)
     institution_name = title_metadata["institution_name"]
     source_report_name = title_metadata["source_report_name"]
@@ -3302,6 +3373,7 @@ def build_article(
         args.max_content_bytes,
         wechat_title,
         translator_name,
+        complete_comments=bool(isinstance(status, dict) and status.get("wechat_edition_files")),
     )
     if not content_within_limits(content, args.max_content_chars, args.max_content_bytes):
         raise RuntimeError(
@@ -3332,7 +3404,7 @@ def build_article(
 
     return {
         "report_dir": str(report_dir),
-        "translated_markdown": str(translated_path),
+        "translated_markdown": str(report_dir / "translated.md"),
         "title": title,
         "wechat_title": wechat_title,
         "header_title": header_title,

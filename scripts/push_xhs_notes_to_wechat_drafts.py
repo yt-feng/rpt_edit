@@ -595,6 +595,7 @@ def build_article(
         args.max_content_chars,
         args.max_content_bytes,
         translator_name=translator_name,
+        complete_comments=bool(status.get("kc_commentary_edition")),
     )
     if not content_within_limits(content, args.max_content_chars, args.max_content_bytes):
         raise RuntimeError(

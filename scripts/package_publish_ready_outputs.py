@@ -37,6 +37,8 @@ RAW_DIR_PATTERNS = [
     re.compile(r"mineru.*raw|raw.*mineru", re.I),
 ]
 EXCLUDED_FILENAMES = {
+    "kc_editor_notes.md",
+    "kc_commentary.json",
     "source_mineru.md",
     "source_figure_map.json",
     "shard_run_summary.md",
