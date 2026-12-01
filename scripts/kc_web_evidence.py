@@ -357,7 +357,7 @@ def _publisher_get(url, remaining):
     command = ["curl", "--disable", "--silent", "--globoff", "--proto", "=https", "--include",
                "--suppress-connect-headers", "--connect-timeout", str(min(4, remaining)), "--max-time", str(remaining),
                "--max-filesize", str(HTML_LIMIT), "--header", "Accept: text/html,application/xhtml+xml",
-               "--header", "Accept-Encoding: identity", "--user-agent", "KCDesk-Research/1.0", "--", url]
+               "--header", "Accept-Encoding: identity", "--user-agent", "PublicResearchReader/1.0", "--", url]
     transport_env = {"path", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssl_cert_file",
                      "ssl_cert_dir", "curl_ca_bundle", "curl_ssl_backend"}
     env = {key: value for key, value in os.environ.items() if key.lower() in transport_env}
