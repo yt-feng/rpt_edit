@@ -35,7 +35,7 @@ class EditorialTests(unittest.TestCase):
         body = BODY + "\n> **KC评论：** 原来的评论。\n"
         (self.root / "kc_editor_notes.md").write_text("编辑认为两类企业的数据治理成本可能不同。")
         with patch.object(kc, "find_evidence", return_value=[EVIDENCE]) as fetch, \
-                patch.object(kc, "ask_json", side_effect=[PLAN, ANSWER]) as model:
+                patch.object(kc, "ask_json", side_effect=[PLAN, ANSWER, {"accepted": True}]) as model:
             output = kc.enrich_kc_commentary(body, **self.call)
             self.assertEqual(kc.enrich_kc_commentary(body, **self.call), output)
         self.assertIn(BODY.rstrip(), output)
@@ -43,7 +43,7 @@ class EditorialTests(unittest.TestCase):
         self.assertNotIn("原来的评论", output)
         self.assertIn(EVIDENCE["url"], output)
         self.assertEqual(fetch.call_args.args, ("enterprise AI skills",))
-        self.assertEqual(model.call_count, 2)
+        self.assertEqual(model.call_count, 3)
         audit = json.loads((self.root / "kc_commentary.json").read_text())
         self.assertEqual(audit["status"], "web_supported")
         self.assertTrue(audit["human_note_supplied"])
@@ -53,7 +53,7 @@ class EditorialTests(unittest.TestCase):
         answer = {k: v for k, v in ANSWER.items() if not k.endswith("_quote")}
         answer.update(adjacent_id=1, report_id=1, web_id=1)
         with patch.object(kc, "find_evidence", return_value=[EVIDENCE]), patch.object(kc, "ask_json",
-                 side_effect=[PLAN, answer]) as model:
+                 side_effect=[PLAN, answer, {"accepted": True}]) as model:
             output = kc.enrich_kc_commentary(BODY, **self.call)
         audit = json.loads((self.root / "kc_commentary.json").read_text())
         self.assertIn(EVIDENCE["url"], output)
@@ -70,6 +70,16 @@ class EditorialTests(unittest.TestCase):
         self.assertNotIn(EVIDENCE["publisher"], output)
         self.assertIn(SOURCE_ANSWER["test"], output)
         self.assertEqual(json.loads((self.root / "kc_commentary.json").read_text())["status"], "report_only")
+
+    def test_corrects_an_unsupported_inference_and_rechecks_it(self):
+        correction = {"accepted": False, "correction": "行业构成未经观察，需要用假设语气。"}
+        repaired = {**ANSWER, "interpretation": "如果同行业企业的落差较小，行业构成可能解释一部分规模差异。"}
+        with patch.object(kc, "find_evidence", return_value=[EVIDENCE]), patch.object(kc, "ask_json",
+                side_effect=[PLAN, ANSWER, correction, repaired, {"accepted": True}]) as model:
+            output = kc.enrich_kc_commentary(BODY, **self.call)
+        self.assertIn(repaired["interpretation"], output)
+        self.assertEqual([c.kwargs["label"] for c in model.call_args_list][-3:],
+                         ["kc_evidence_review", "kc_editorial_revision", "kc_evidence_review"])
 
     def test_preserves_existing_body_if_model_unavailable_or_historical(self):
         with patch.object(kc, "ask_json", side_effect=RuntimeError) as model:
