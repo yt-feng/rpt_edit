@@ -1,4 +1,5 @@
 """Exercise dated source generation, translation, WeChat selection and render limits."""
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -14,7 +15,7 @@ import sensitive_content_guard as guard
 import package_publish_ready_outputs as packaging
 import pdf_to_xhs_batch as daily
 import push_portal_translated_to_wechat_drafts as wechat
-from wechat_editorial_output import edition_for_report, translated_wechat_markdown
+from wechat_editorial_output import edition_for_report, original_report_url, original_report_urls, translated_wechat_markdown
 
 
 TITLE = "世界银行：企业出口产品交付周期出现变化"
@@ -37,6 +38,19 @@ class EditorialEditions(unittest.TestCase):
                 self.assertEqual(edition_for_report(self.root / "xhs_notes" / scope / "261201/shard_0/Report"),
                                  date(2026, 12, 2 if scope == "dropbox" else 1))
         self.assertIsNone(edition_for_report(self.root / "unrelated/261202/Report"))
+
+    def test_original_link_is_bound_to_pdf_name_and_bytes_or_ark_feed_metadata(self):
+        manifest = self.root / "manifest.json"
+        source = "https://www.oecd.org/en/publications/industrial-survey.html"
+        row = dict(local_filename="OECD_test.pdf", sha256="e" * 64, source_page_url=source)
+        status = dict(source_pdf="0005-OECD_test.pdf", original_pdf_sha256="e" * 64)
+        manifest.write_text(json.dumps({"downloaded": [row]}))
+        links = original_report_urls(manifest)
+        self.assertEqual(original_report_url(status, links), source)
+        self.assertEqual(original_report_url({**status, "original_pdf_sha256": "f" * 64}, links), "")
+        self.assertEqual(original_report_url({**status, "source_pdf": "wrong.pdf"}, links), "")
+        self.assertEqual(original_report_url(dict(source="ark_invest_feed", source_url="https://www.ark-invest.com/articles/a")),
+                         "https://www.ark-invest.com/articles/a")
 
     def test_full_source_and_pdf_retain_attribution_and_tables_while_upload_gets_bound_article(self):
         source = self.root / "xhs_notes/institutions/261202/WorldBank-report"
@@ -75,7 +89,7 @@ class EditorialEditions(unittest.TestCase):
             self.assertTrue(packaging.is_excluded_file(source / name, False))
 
     def test_daily_calls_after_title_before_binding_and_leaves_historical_input_alone(self):
-        args = SimpleNamespace(wechat_prompt_template="fixture.md", model="local-test", deepseek_base_url="https://api.deepseek.com")
+        args = SimpleNamespace(wechat_prompt_template="fixture.md", wechat_prompt_chars=12000, wechat_length=900, model="local-test", deepseek_base_url="https://api.deepseek.com")
         base = "# " + TITLE + "\n\n企业在样本港口测量了交付周期和数量变化。\n"
         for folder, calls in (("261130", 0), ("261201", 1)):
             report = self.root / "xhs_notes/dropbox" / folder / "shard_0/fixture"
@@ -83,15 +97,62 @@ class EditorialEditions(unittest.TestCase):
             (report / "source_mineru.md").write_text(ORIGINAL)
             status = {"source_pdf": "worldbank.pdf"}
             with patch.object(daily, "build_wechat_prompt", return_value="source prompt"), \
-                    patch.object(daily, "safe_generate_text", return_value=base), \
+                    patch.object(daily, "safe_generate_text", return_value=base + "\n> **KC评论：** 无根据的追加判断。\n") as generate, \
                     patch.object(daily, "wechat_title_from_filename", return_value=(TITLE, {"selected_title": TITLE})), \
                     patch.object(kc_commentary, "enrich_kc_commentary", return_value=base + COMMENT + REF) as enrich:
                 daily.generate_wechat_article(report, "worldbank.pdf", ORIGINAL, args, status)
             self.assertEqual(enrich.call_count, calls)
-            self.assertEqual("KC评论" in (report / "wechat_article.md").read_text(), bool(calls))
             if calls:
+                self.assertIn("币种、单位、分母", generate.call_args.args[0])
+                self.assertIn("只输出译摘", generate.call_args.kwargs["system_content"])
+                self.assertIn("原文译摘", enrich.call_args.args[0])
+                self.assertNotIn("无根据", enrich.call_args.args[0])
                 self.assertEqual(enrich.call_args.kwargs["edition_date"], date(2026, 12, 2))
                 self.assertIn("wechat_editorial_binding", status)
+                self.assertEqual(status["wechat_source_excerpt_edition"], "2026-12-02")
+                self.assertNotIn("kc_commentary_edition", status)
+            else:
+                self.assertEqual(generate.call_args.args[0], "source prompt")
+                self.assertNotIn("wechat_source_excerpt_edition", status)
+
+    def test_verified_reuse_requires_the_report_source_edition_and_accepted_commentary(self):
+        from wechat_editorial_output import completed_commentary
+        day = date(2026, 12, 2)
+        source = self.root / "xhs_notes/dropbox/261201/shard_0/report"
+        source.mkdir(parents=True)
+        (source / "source_mineru.md").write_text(ORIGINAL)
+        title = TITLE
+        body = "# " + title + "\n\n**世界银行原文译摘**　样本比较了货物运输和实际交付时间。\n"
+        corrected = body + "\n" + COMMENT + "\n"
+        digest = hashlib.sha256(corrected.encode()).hexdigest()
+        receipt = source / "kc_commentary.json"
+        st = source / "status.json"
+        engine = Mock(model_id="mock")
+        engine.translate_markdown.return_value = "# 调查\n\n源文提供了与交付日期相关的调查数据，各个港口之间仍有差异。\n"
+        args = SimpleNamespace(max_images_per_report=2, model="model", title_refine=False,
+                               deepseek_base_url="https://api.deepseek.com")
+        for variant in ("legacy_body", "failed", "accepted"):
+            with self.subTest(variant=variant):
+                meta = {"source_pdf": "test.pdf"}
+                if variant != "legacy_body":
+                    meta["wechat_source_excerpt_edition"] = day.isoformat()
+                if variant == "accepted":
+                    meta["kc_commentary_edition"] = day.isoformat()
+                st.write_text(json.dumps(meta))
+                receipt.write_text(json.dumps({"as_of": day.isoformat(), "status": "report_only" if variant == "accepted" else "original_comment_retained",
+                                               "output_sha256": digest}))
+                self.assertEqual(completed_commentary(source, corrected, day), variant == "accepted")
+                self.assertFalse(completed_commentary(source, corrected + "changed", day))
+                old = "# " + title + "\n\n无依据的旧编辑推断。\n" if variant == "legacy_body" else corrected if variant == "accepted" else body
+                bound = SimpleNamespace(title=title, decision={}, binding={}, model="model")
+                with patch.object(reports, "reusable_upstream_editorial", return_value=(old, bound)), \
+                        patch.object(reports, "offline_translator", return_value=engine), \
+                        patch.object(reports, "render_pdf"), \
+                        patch.object(kc_commentary, "enrich_kc_commentary", side_effect=lambda text, **kw: text + "\n" + COMMENT) as call:
+                    result = reports.process_report(source, self.root / "out", 1, args)
+                self.assertEqual(call.call_count, int(variant != "accepted"))
+                self.assertNotIn("无依据", translated_wechat_markdown(Path(result["output_dir"])))
+                self.assertIn("原文译摘", translated_wechat_markdown(Path(result["output_dir"])))
 
     def test_reference_keeps_official_title_and_private_human_notes_remain_untouched(self):
         citation = REF.replace("指标", "投资指标与金融市场")

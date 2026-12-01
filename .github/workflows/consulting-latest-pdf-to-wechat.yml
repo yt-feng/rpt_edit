@@ -241,6 +241,7 @@ jobs:
             rm -rf "portal_translated_reports/consulting/$DATE"
           fi
           python scripts/build_portal_translated_reports.py \
+            --source-manifest "_consulting_latest_pdfs/institution_run_manifest.json" \
             --dropbox-output-root "xhs_notes/consulting" \
             --date-folder "$DATE" \
             --output-root "portal_translated_reports/consulting" \

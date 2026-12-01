@@ -437,6 +437,7 @@ jobs:
             rm -rf "portal_translated_reports/institutions/$DATE"
           fi
           python scripts/build_portal_translated_reports.py \
+            --source-manifest "_institution_latest_pdfs/institution_run_manifest.json" \
             --dropbox-output-root "xhs_notes/institutions" \
             --date-folder "$DATE" \
             --output-root "portal_translated_reports/institutions" \

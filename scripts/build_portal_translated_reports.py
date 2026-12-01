@@ -27,7 +27,7 @@ from typing import Any
 import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
-from wechat_editorial_output import edition_for_report, write_wechat_edition
+from wechat_editorial_output import attributed_excerpt, edition_for_report, original_report_url, original_report_urls, write_wechat_edition
 from wechat_editorial_binding import BoundArticle, read_bound_article
 from wechat_account_routing import routing_source_name
 from report_extraction_source import has_extraction_source, resolve_extraction_source
@@ -1437,7 +1437,13 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     if full_translation:
         offline_translator(args, cache_root / "hymt")
         source_translation = translate_markdown(clean_md, args, preserve_source=True)
-        translated_md = reused[0] if reused else translated_excerpt(source_translation, figures, source_title)
+        original_status = report_dir / "status.json"
+        prior = json.loads(original_status.read_bytes()) if original_status.is_file() else {}
+        reuse_source_excerpt = bool(reused and prior.get("wechat_source_excerpt_edition") == edition.isoformat())
+        if reuse_source_excerpt:
+            translated_md = reused[0]
+        else:
+            translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
     elif reused:
         translated_md = reused[0]
         log("  Reused verified upstream WeChat body and title without another editorial request")
@@ -1494,9 +1500,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         if source_fallbacks:
             source_translation = "> 部分内容保留原文。\n\n" + source_translation
         translated_path.write_text(source_translation, encoding="utf-8")
-        prior_status = report_dir / "status.json"
-        reused_commentary = reused and prior_status.is_file() and (
-            json.loads(prior_status.read_bytes()).get("kc_commentary_edition") == edition.isoformat())
+        reused_commentary = reuse_source_excerpt and prior.get("kc_commentary_edition") == edition.isoformat()
         if not reused_commentary and not getattr(args, "offline_only", False):
             from kc_commentary import enrich_kc_commentary
             cache = cache_root / "editorial" / extraction.sha256 / "kc_commentary.json"
@@ -1505,7 +1509,8 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
                 shutil.copyfile(cache, receipt)
             translated_md = enrich_kc_commentary(translated_md, source_text=clean_md, source_title=source_title,
                 institution=institution_name or "", report_dir=report_dir, api_key=os.getenv("DEEPSEEK_API_KEY", ""),
-                base_url=args.deepseek_base_url, model=args.model, edition_date=edition)
+                base_url=args.deepseek_base_url, model=args.model, edition_date=edition,
+                source_url=original_report_url(prior, getattr(args, "original_urls", None)))
             if receipt.is_file():
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(receipt, cache)
@@ -1543,7 +1548,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     if full_translation:
         status.update(wechat_edition_files=wechat_binding, body_provider=offline_translation_provider(),
                       translation_model=offline_translator(args).model_id,
-                      wechat_body_provider="upstream-editorial-cache" if reused else "translated-source-excerpt")
+                      wechat_body_provider="upstream-editorial-cache" if reuse_source_excerpt else "translated-source-excerpt")
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**status, "output_dir": str(report_out_dir), "pdf_path": str(output_pdf)}
 
@@ -1557,6 +1562,7 @@ def main() -> int:
     parser.add_argument("--deepseek-base-url", default=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
     parser.add_argument("--max-reports", default="1")
     parser.add_argument("--report-offset", type=int, default=0)
+    parser.add_argument("--source-manifest", type=Path, help="Institution intake manifest used to identify the original publication")
     parser.add_argument("--report-plan", type=Path,
                         help="Private deterministic Dropbox report selection manifest")
     parser.add_argument("--translation-shard-index", type=int, default=0)
@@ -1578,6 +1584,7 @@ def main() -> int:
     parser.add_argument("--title-guard", action="store_true",
                         help="Audit and deterministically neutralize evaluative, military, or political WeChat titles without dropping reports.")
     args = parser.parse_args()
+    args.original_urls = original_report_urls(args.source_manifest)
 
     max_reports = parse_selection_limit(args.max_reports, "--max-reports")
     if args.report_offset < 0:
