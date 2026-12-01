@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import vm from "node:vm";
 
 const source = await readFile(new URL("../site_src/assets/app.js", import.meta.url), "utf8");
+const fxbaogaoModule = await readFile(new URL("../site_src/assets/fxbaogao-search.js", import.meta.url), "utf8");
 const remoteStart = source.indexOf("    const externalUrl = workerUrl;");
 const remoteEnd = source.indexOf("    let searchIndexPrunedText = false;", remoteStart);
 const inputStart = source.indexOf("    let localSearchTimer = 0;");
@@ -48,6 +49,11 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, control());
     return elements.get(id);
+  };
+  const insertions = [];
+  element("authoritySection").insertAdjacentHTML = (position, markup) => {
+    insertions.push({ position, markup });
+    for (const match of markup.matchAll(/id="([^"]+)"/g)) element(match[1]);
   };
   const requests = [];
   const events = [];
@@ -98,7 +104,9 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
     chartSearchSection: control(),
     chartSearchStatus: control(),
     hotReportSearchTimer: 0,
-    document: { getElementById: element },
+    document: { getElementById(id) {
+      return id.startsWith("fxbaogao") ? elements.get(id) || null : element(id);
+    } },
     window: {
       location: { search: query ? `?q=${encodeURIComponent(query)}` : "" },
       localStorage: {
@@ -129,7 +137,6 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
     publicMessageText: (text) => String(text || ""),
     localizedServiceMessage: (text) => String(text || ""),
     publicSearchItem: (item, source) => ({ ...item, source }),
-    escapeHtml: (text) => String(text || ""),
     thinkTankRow: (item) => `<a class="thinktank-row" data-id="${item.id}">${item.title}</a>`,
     externalSearchView: (items) => ({ items }),
     authoritySearchView: (items) => items,
@@ -143,21 +150,25 @@ function home({ query = "", scope = "all", ignoreAbort = false } = {}) {
     captureEarlyInput() {},
     ensureChartSearchIndex: () => chartIndex.promise,
   });
+  element("authoritySection").ownerDocument = context.document;
   // Execute the production request pipeline, actual initial scheduling, and
   // actual input/scope listeners; only unrelated catalog rendering is stubbed.
   vm.runInContext(`
     ${source.slice(source.indexOf("  const LAST_SEARCH_KEY ="), source.indexOf("  const HOT_REPORT_FIRST_PAGE_CACHE_KEY ="))}
+    ${functionSource("escapeHtml")}
+    ${fxbaogaoModule.replace("export function mountFxbaogao", "function mountFxbaogao")}
     ${functionSource("hotReportLocalStorage")}
     ${functionSource("searchResumeLocale")}
     ${functionSource("readLastSearch")}
     ${functionSource("initSearchResume")}
     let searchResume = null;
-    ${source.slice(remoteStart, remoteEnd)}
+    const fxbaogaoExports = { mountFxbaogao };
+    ${source.slice(remoteStart, remoteEnd).replace('import("/assets/fxbaogao-search.js?v=fxbaogao-1")', "Promise.resolve(fxbaogaoExports)")}
     ${source.slice(inputStart, inputEnd)}
     globalThis.sourceStates = remoteSourceStates;
   `, context);
   return {
-    element, requests, events, counts, input, scopeFilter, chartIndex,
+    element, insertions, requests, events, counts, input, scopeFilter, chartIndex,
     states: context.sourceStates,
     enter(value) { input.value = value; input.emit("input"); },
     tick(ms) {
@@ -196,7 +207,11 @@ test("typing searches all sources and clearing restores latest reports", async (
   await setImmediate();
   h.enter("energy");
   h.tick(480);
-  assert.equal(h.requests.filter((request) => request.url.searchParams.get("q") === "energy").length, 4);
+  await setImmediate();
+  assert.deepEqual(h.requests.filter((request) => request.url.searchParams.get("q") === "energy")
+    .map((request) => request.url.pathname).sort(), [
+    "/api/authority/search", "/api/external/search", "/api/fxbaogao/search", "/api/report-a/search", "/api/thinktank/search",
+  ]);
   h.thinktank("energy").reply({ items: [{ id: "thinktank:energy", title: "Energy results" }] });
   await setImmediate();
   assert.match(h.element("thinkTankResults").innerHTML, /Energy results/);
@@ -322,4 +337,68 @@ test("an unavailable source returned with HTTP 200 is a search error, while an H
   assert.equal(browse.counts.thinktank, 0);
   assert.equal(browse.events.length, 0);
   assert.equal(browse.states.size, 0);
+});
+
+test("FXBaogao mounts above authority and returns public report links for a shared search URL", async () => {
+  const query = "算力 & AI";
+  const h = home({ query });
+  assert.equal(h.insertions.length, 0, "blank homes and initial catalog loading should not need the new module");
+  h.tick(480);
+  await setImmediate();
+  assert.equal(h.insertions.length, 1);
+  assert.equal(h.insertions[0].position, "beforebegin");
+  assert.match(h.insertions[0].markup, /<h2 id="fxbaogaoTitle">发现报告<\/h2>/);
+  const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
+  assert.equal(request.url.searchParams.get("q"), query);
+  assert.equal(h.element("fxbaogaoSection").hidden, false);
+  assert.match(h.element("fxbaogaoStatus").textContent, /正在搜索/);
+  request.reply({
+    total: 274,
+    cache_status: "stale",
+    items: [
+      { title: "<算力>", org: "A&B", date: "2026-12-01", url: "https://www.fxbaogao.com/detail/123" },
+      { title: "Unexpected URL", url: "https://www.fxbaogao.com.example.org/detail/999" },
+    ],
+  });
+  await setImmediate();
+  assert.equal(h.counts.fxbaogao, 1);
+  assert.equal(h.element("fxbaogaoCount").textContent, "1 条");
+  assert.match(h.element("fxbaogaoResults").innerHTML, /href="https:\/\/www\.fxbaogao\.com\/detail\/123" target="_blank" rel="noopener noreferrer"/);
+  assert.match(h.element("fxbaogaoResults").innerHTML, /&lt;算力&gt;/);
+  assert.match(h.element("fxbaogaoResults").innerHTML, /A&amp;B · 2026-12-01/);
+  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /Unexpected URL/);
+  assert.match(h.element("fxbaogaoStatus").textContent, /缓存/);
+  const more = new URL(h.element("fxbaogaoMore").href);
+  assert.equal(more.origin + more.pathname, "https://www.fxbaogao.com/rp");
+  assert.equal(more.searchParams.get("keywords"), query);
+});
+
+test("FXBaogao ignores obsolete results and distinguishes empty hits from an unavailable source", async () => {
+  const h = home({ query: "old", ignoreAbort: true });
+  const currentRequest = () => h.requests.filter(({ url }) => url.pathname === "/api/fxbaogao/search").at(-1);
+  h.tick(480);
+  await setImmediate();
+  const oldRequest = currentRequest();
+  h.enter("new");
+  h.tick(480);
+  await setImmediate();
+  currentRequest().reply({ items: [] });
+  await setImmediate();
+  oldRequest.reply({ items: [{ title: "outdated", url: "https://www.fxbaogao.com/detail/123" }] });
+  await setImmediate();
+  assert.equal(h.counts.fxbaogao, 0);
+  assert.match(h.element("fxbaogaoResults").innerHTML, /暂无匹配结果/);
+  assert.doesNotMatch(h.element("fxbaogaoResults").innerHTML, /outdated/);
+  h.enter("offline");
+  h.tick(480);
+  await setImmediate();
+  currentRequest().reply({ cache_status: "miss", items: [] });
+  await setImmediate();
+  assert.equal(h.counts.fxbaogao, "error");
+  assert.match(h.element("fxbaogaoStatus").textContent, /暂不可用/);
+  assert.equal(h.element("fxbaogaoResults").innerHTML, "");
+  h.enter("");
+  assert.equal(h.element("fxbaogaoSection").hidden, true);
+  assert.equal(h.counts.fxbaogao, 0);
+  assert.equal(h.element("fxbaogaoResults").innerHTML, "");
 });

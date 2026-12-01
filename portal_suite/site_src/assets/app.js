@@ -8536,7 +8536,6 @@
       }
       return fullCatalogPromise;
     };
-    // Paint the preview and request hot reports before loading the large catalog.
     const initialCatalog = initialHomeCatalog(previewCatalog, deferLocalizedHomeCatalog);
     let catalog = initialCatalog.catalog;
     if (initialCatalog.needsSynchronousFullCatalog) catalog = await startFullCatalogLoad();
@@ -8592,6 +8591,7 @@
       thinktank: 0,
       external: 0,
       reportA: 0,
+      fxbaogao: 0,
       authority: 0,
     };
     const HOT_REPORT_PAGE_SIZE = 24;
@@ -9158,8 +9158,7 @@
       for (let index = 0; index < state.items.length; index += 1) {
         addCatalogDerivedItem(state, state.items[index]);
         if (index > 0 && index % 350 === 0) {
-          // Yield between bounded chunks so the full catalog upgrade cannot
-          // create a long task while a user is typing in the preview catalog.
+          // Yield so typing stays responsive during the catalog upgrade.
           await new Promise((resolve) => window.setTimeout(resolve, 0));
         }
       }
@@ -9337,9 +9336,7 @@
       const query = normalize(input.value);
       const rawQuery = input.value.trim();
       if (scopeFilter.value === "fulltext" && query && historyTextState === "loading" && searchTextById.size === 0) {
-        // Keep the previous catalog rows visible until the first bounded text
-        // shard is searchable. Replacing them with an empty result while the
-        // index is in flight makes a healthy load look like a failed search.
+        // Keep current results visible until the first text shard is searchable.
         results.classList.add("is-updating");
         results.setAttribute("aria-busy", "true");
         updateActiveFilters();
@@ -9553,9 +9550,7 @@
       });
     }
 
-    // --- 其他报告 integration ---------------------------------------------
-    // Live search and the latest think-tank reports use the Worker proxy.
-    // Rows open the same password-gated detail flow used by primary reports.
+    // Federated report search
     const externalUrl = workerUrl;
     const thinkTankSection = document.getElementById("thinkTankSection");
     const thinkTankResults = document.getElementById("thinkTankResults");
@@ -9570,6 +9565,7 @@
     const reportACount = document.getElementById("reportACount");
     const reportAStatus = document.getElementById("reportAStatus");
     const authoritySection = document.getElementById("authoritySection");
+    let fxbaogao;
     const authorityResults = document.getElementById("authorityResults");
     const authorityCount = document.getElementById("authorityCount");
     const authorityStatus = document.getElementById("authorityStatus");
@@ -9585,6 +9581,7 @@
       thinktank: 18_000,
       external: 16_000,
       reportA: 18_000,
+      fxbaogao: 18_000,
       authority: 18_000,
     };
     const remoteSourceStates = new Map();
@@ -9593,6 +9590,7 @@
       thinktank: "国际智库",
       external: "其他报告",
       reportA: "报告线索",
+      fxbaogao: "发现报告",
       authority: "高权报告",
     };
     const thinkTankItems = new Map();
@@ -9778,7 +9776,7 @@
     }
 
     function prepareRemoteSearch(query) {
-      for (const source of ["thinktank", "external", "reportA", "authority"]) {
+      for (const source of Object.keys(remoteSourceDeadlineMs)) {
         searchResultCounts[source] = query && externalUrl ? null : 0;
       }
       renderSearchRecommendations();
@@ -9794,6 +9792,7 @@
         thinktank: [thinkTankResults, thinkTankCount, setThinkTankStatus],
         external: [externalResults, externalCount, setExternalStatus],
         reportA: [reportAResults, reportACount, setReportAStatus],
+        fxbaogao: fxbaogao && fxbaogao.bindings,
         authority: [authorityResults, authorityCount, setAuthorityStatus],
       }[source] || null;
     }
@@ -10090,6 +10089,25 @@
       }
     }
 
+    async function runFxbaogaoSearch(query, signal, generation) {
+      if (!externalUrl || !authoritySection) return;
+      const isCurrent = () => generation === remoteSearchGeneration && query === input.value.trim() && !signal.aborted;
+      try {
+        const { mountFxbaogao } = await import("/assets/fxbaogao-search.js?v=fxbaogao-1");
+        if (!isCurrent()) return;
+        if (!fxbaogao) fxbaogao = mountFxbaogao(authoritySection, CONTENT_LOCALE, escapeHtml);
+        setRemoteSourceState("fxbaogao", "searching", query);
+        const count = await fxbaogao.search(externalUrl, query, signal, isCurrent);
+        if (!isCurrent()) return;
+        searchResultCounts.fxbaogao = count;
+        trackEvent(workerUrl, "search", { source: "fxbaogao", query, result_count: count });
+        setRemoteSourceState("fxbaogao", "done", query);
+        renderSearchRecommendations();
+      } catch (_error) {
+        if (isCurrent()) markRemoteSourceUnavailable("fxbaogao", query, generation, "搜索暂不可用。");
+      }
+    }
+
     async function runAuthoritySearch(query, signal, generation = remoteSearchGeneration) {
       if (!authoritySection || !authorityResults) return;
       if (!externalUrl || !query) {
@@ -10175,6 +10193,8 @@
       window.clearTimeout(externalTimer);
       const generation = ++remoteSearchGeneration;
       abortRemoteSearches();
+      if (fxbaogao) fxbaogao.reset();
+      searchResultCounts.fxbaogao = 0;
       const query = input.value.trim();
       if (scopeFilter.value === "charts" || !query) {
         hideThinkTankResults();
@@ -10190,7 +10210,7 @@
       }
       remoteSourceStates.clear();
       remoteSourceStates.set("catalog", fullCatalogReady ? "done" : "searching");
-      for (const source of ["thinktank", "external", "reportA", "authority"]) {
+      for (const source of Object.keys(remoteSourceDeadlineMs)) {
         remoteSourceStates.set(source, "waiting");
       }
       prepareRemoteSearch(query);
@@ -10201,10 +10221,11 @@
           runRemoteSearchWithDeadline("thinktank", query, generation, runThinkTankSearch),
           runRemoteSearchWithDeadline("external", query, generation, runExternalSearch),
           runRemoteSearchWithDeadline("reportA", query, generation, runReportASearch),
+          runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),
           runRemoteSearchWithDeadline("authority", query, generation, runAuthoritySearch),
         ]).then(() => {
           if (generation !== remoteSearchGeneration || query !== input.value.trim()) return;
-          for (const source of ["thinktank", "external", "reportA", "authority"]) {
+          for (const source of Object.keys(remoteSourceDeadlineMs)) {
             markRemoteSourceUnavailable(source, query, generation, "此来源未完成，可稍后重试。");
           }
         });
