@@ -226,6 +226,16 @@ no provider submissions, model calls, ledger/cache writes, article generation,
 draft updates or publication. A diagnostic result is not a production figure
 acceptance and cannot relax the original figure pixel/source checks.
 
+### Download the retained consulting or institution PDF translations
+
+For editions beginning December 2, 2026, the successful PDF archive step records a private R2 object key in the build job summary. Each archive covers the completed translations from one run attempt. With the existing R2 credentials, download it into a new local directory using the key from that summary.
+
+```bash
+python scripts/private_workflow_handoff.py download-dir --key "$TRANSLATED_PDF_ARCHIVE_KEY" --destination "$NEW_LOCAL_DIRECTORY"
+```
+
+Open `index.json` for the edition date, original and Chinese report titles, relative PDF paths and SHA-256 digests. These archives live under `_private-report-translations/<consulting|institutions>/<YYMMDD>/<run-id>/attempt-<number>/translated.tar.gz`. The temporary WeChat handoff has its own cleanup schedule.
+
 ## Institution source health and accepted backlog recovery
 
 The Institution fetcher reserves exit `2` for a completed discovery run that

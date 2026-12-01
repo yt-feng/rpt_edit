@@ -72,7 +72,7 @@ class EditorialEditions(unittest.TestCase):
         with patch.object(reports, "offline_translator", return_value=engine), \
                 patch.object(reports, "wechat_title_from_filename", return_value=(TITLE, {})), \
                 patch.object(kc_commentary, "enrich_kc_commentary", side_effect=enrich), \
-                patch.object(reports, "render_pdf") as render:
+                patch.object(reports, "render_pdf", side_effect=lambda md, figs, path, title: path.write_bytes(b"%PDF-test translation")) as render:
             result = reports.process_report(source, self.root / "outputs", 1, args)
         output = Path(result["output_dir"])
         for fact in ["Jane Smith", "| May | 12 |", "Working paper"]:
@@ -87,6 +87,57 @@ class EditorialEditions(unittest.TestCase):
             wechat.translated_article_title_metadata(output)
         for name in ("kc_editor_notes.md", "kc_commentary.json"):
             self.assertTrue(packaging.is_excluded_file(source / name, False))
+
+    def test_private_pdf_archive_survives_handoff_cleanup_with_exact_translated_bytes_and_titles(self):
+        from archive_institution_translations import retain_pdfs
+        from private_workflow_handoff import download_directory, upload_directory
+        from fitz import open as open_pdf
+        with open_pdf() as document:
+            document.new_page().insert_text((50, 50), "Translated PDF, May shipments: 12")
+            rendered = document.tobytes()
+        pdf_hash = hashlib.sha256(rendered).hexdigest()
+        name = "portal_translated_report_01.pdf"
+        for scope in ("consulting", "institutions"):
+            root = self.root / scope / "261202"
+            report = root / "01-report"
+            report.mkdir(parents=True)
+            pdf = report / name
+            pdf.write_bytes(rendered)
+            (report / "original.pdf").write_bytes(b"Original")
+            (report / "kc_editor_notes.md").write_text("private")
+            meta = dict(global_index=1, title=TITLE, source_title="Trade survey",
+                        pdf=name, translated_pdf_sha256=pdf_hash, wechat_edition_files={"translated.md": "b" * 64})
+            (report / "translation_status.json").write_text(json.dumps(meta))
+            (root / "translation_summary.json").write_text(json.dumps(dict(date_folder="261202", successful_count=1,
+                reports=[dict(meta, output_dir=str(report))])))
+            payload = self.root / "retained.tar.gz"
+            client = Mock()
+            def save(path, bucket, key, ExtraArgs):
+                payload.write_bytes(Path(path).read_bytes())
+                client.head_object.return_value = {"ContentLength": payload.stat().st_size, "Metadata": ExtraArgs["Metadata"]}
+            client.upload_file.side_effect = save
+            client.download_file.side_effect = lambda bucket, key, path: Path(path).write_bytes(payload.read_bytes())
+            def store(directory, key, **options):
+                self.assertTrue(options["include_translated_pdfs"])
+                upload_directory(directory, key, client=client, bucket="private-test", **options)
+            with patch("archive_institution_translations.upload_directory", side_effect=store):
+                key = retain_pdfs(root, "123", "2")
+                self.assertEqual(key, f"_private-report-translations/{scope}/261202/123/attempt-2/translated.tar.gz")
+                restored = self.root / "download"
+                download_directory(key, restored, client=client, bucket="private-test")
+                self.assertEqual({p.relative_to(restored).as_posix() for p in restored.rglob("*") if p.is_file()},
+                                 {"index.json", "01/translation_status.json", "01/" + name})
+                index = json.loads((restored / "index.json").read_bytes())
+                self.assertEqual(index["edition_date"], "2026-12-02")
+                item, = index["reports"]
+                self.assertEqual((item["title"], item["source_title"], item["sha256"]), (TITLE, "Trade survey", pdf_hash))
+                with open_pdf(restored / item["pdf"]) as decoded:
+                    self.assertIn("May shipments: 12", decoded[0].get_text())
+                pdf.write_bytes(b"replaced with another PDF")
+                with self.assertRaisesRegex(ValueError, "differs from translated renderer"):
+                    retain_pdfs(root, "123", "3")
+            with self.assertRaisesRegex(ValueError, "edition or run"):
+                retain_pdfs(root.with_name("261201"), "123", "1")
 
     def test_daily_calls_after_title_before_binding_and_leaves_historical_input_alone(self):
         args = SimpleNamespace(wechat_prompt_template="fixture.md", wechat_prompt_chars=12000, wechat_length=900, model="local-test", deepseek_base_url="https://api.deepseek.com")
@@ -149,7 +200,7 @@ class EditorialEditions(unittest.TestCase):
                 bound = SimpleNamespace(title=title, decision={}, binding={}, model="model")
                 with patch.object(reports, "reusable_upstream_editorial", return_value=(old, bound)), \
                         patch.object(reports, "offline_translator", return_value=engine), \
-                        patch.object(reports, "render_pdf"), \
+                        patch.object(reports, "render_pdf", side_effect=lambda md, figs, path, title: path.write_bytes(b"%PDF-test translation")), \
                         patch.object(kc_commentary, "enrich_kc_commentary", side_effect=lambda text, **kw: text + "\n" + COMMENT) as call:
                     result = reports.process_report(source, self.root / "out", 1, args)
                 self.assertEqual(call.call_count, int(variant != "accepted"))

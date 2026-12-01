@@ -1546,7 +1546,10 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         "stock_language_sanitized": stock_changes[:40] + title_stock_changes[:20] + stock_changes_after_title[:20],
     }
     if full_translation:
-        status.update(wechat_edition_files=wechat_binding, body_provider=offline_translation_provider(),
+        with output_pdf.open("rb") as pdf_file:
+            pdf_digest = hashlib.file_digest(pdf_file, "sha256").hexdigest()
+        status.update(wechat_edition_files=wechat_binding, translated_pdf_sha256=pdf_digest,
+                      body_provider=offline_translation_provider(),
                       translation_model=offline_translator(args).model_id,
                       wechat_body_provider="upstream-editorial-cache" if reuse_source_excerpt else "translated-source-excerpt")
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
