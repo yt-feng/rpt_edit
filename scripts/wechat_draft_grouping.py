@@ -2,10 +2,29 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 DEFAULT_ARTICLES_PER_DRAFT = 3
 MIN_DRAFTS_PER_ACCOUNT = 3
+EDITION_START = date(2026, 12, 2)
+EDITION_ARTICLES_PER_DRAFT = 8
+
+
+def exact_three_enabled(publication_date: date) -> bool:
+    return publication_date >= EDITION_START
+
+
+def exact_three_group_sizes(article_count: int) -> list[int]:
+    """Give each draft a lead and distribute the remainder into the last groups."""
+    if article_count < 0:
+        raise ValueError("Negative WeChat article count")
+    if article_count == 0:
+        return []
+    capacity_groups = (article_count + EDITION_ARTICLES_PER_DRAFT - 1) // EDITION_ARTICLES_PER_DRAFT
+    groups = max(min(3, article_count), capacity_groups)
+    size, extra = divmod(article_count, groups)
+    return [size] * (groups - extra) + [size + 1] * extra
 
 
 def draft_group_sizes(article_count: int, max_articles: int = DEFAULT_ARTICLES_PER_DRAFT) -> list[int]:
@@ -27,7 +46,8 @@ def balanced_draft_groups(articles: list, max_articles: int = DEFAULT_ARTICLES_P
     return groups
 
 
-def account_group_sizes(selected: list[Path], routes: dict, output_dir: Path, limit: int) -> dict:
+def account_group_sizes(selected: list[Path], routes: dict, output_dir: Path, limit: int,
+                        publication_date: date | None = None) -> dict:
     """Keep accepted group boundaries when resuming an existing source upload."""
     path = output_dir / "wechat_draft_summary.json"
     summary = json.loads(path.read_text()) if path.is_file() else {}
@@ -49,5 +69,10 @@ def account_group_sizes(selected: list[Path], routes: dict, output_dir: Path, li
             sizes.append(len(directories))
         if saved_names != names[:len(saved_names)]:
             raise ValueError("Existing draft groups differ from the selected source order")
+        if publication_date and exact_three_enabled(publication_date) and limit == DEFAULT_ARTICLES_PER_DRAFT:
+            planned = exact_three_group_sizes(len(names))
+            if sizes == planned[:len(sizes)]:
+                result[account] = planned
+                continue
         result[account] = sizes + draft_group_sizes(len(names) - len(saved_names), limit)
     return result

@@ -25,6 +25,10 @@ def parse_source_date(folder: str) -> date:
     return date.fromisoformat("20" + folder if len(folder) == 6 else folder)
 
 
+def wechat_publication_date(folder: str, scope: str | None) -> date:
+    return parse_source_date(folder) + timedelta(days=int(scope == "dropbox"))
+
+
 def route_start_date() -> date | None:
     value = os.environ.get("WECHAT_ROUTING_START_DATE", "").strip()
     return date.fromisoformat(value) if value else None
@@ -114,7 +118,7 @@ def plan_destinations(args, date_dir: Path, reports: list[Path]) -> tuple[
         raise ValueError("A stable WeChat routing scope is required")
     source_date = parse_source_date(date_dir.name)
     # The nightly Dropbox workflow publishes the previous report day's batch.
-    publication_date = source_date + timedelta(days=1 if scope == "dropbox" else 0)
+    publication_date = wechat_publication_date(date_dir.name, scope)
     if publication_date < start:
         return dict.fromkeys(reports), {None: primary}
 

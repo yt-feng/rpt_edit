@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -21,7 +21,9 @@ from private_workflow_handoff import build_r2_client, r2_bucket, download_direct
 from run_pdf_to_xhs_in_batches import unique_batch_name, slug
 from wechat_account_routing import read_routes, ROUTING_KEY, parse_source_date, route_start_date
 from wechat_accounts import ACCOUNT_NAMES
-from wechat_draft_grouping import DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT
+from wechat_draft_grouping import (
+    DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT, exact_three_enabled, exact_three_group_sizes,
+)
 
 
 class ProgressiveError(ValueError):
@@ -111,7 +113,9 @@ def load_plan(client, bucket, source_run_id, date_folder, source_execution_sha, 
     return plan
 
 
-def progressive_group_sizes(article_count, capacity, minimum_groups=0):
+def progressive_group_sizes(article_count, capacity, minimum_groups=0, *, exact_three=False):
+    if exact_three:
+        return exact_three_group_sizes(article_count)
     if not article_count:
         return []
     leads = min(MIN_DRAFTS_PER_ACCOUNT, article_count)
@@ -124,7 +128,7 @@ def progressive_group_sizes(article_count, capacity, minimum_groups=0):
     return small + large if small_first else large + small
 
 
-def balanced_route_reservation(client, bucket, route_ids, capacity):
+def balanced_route_reservation(client, bucket, route_ids, capacity, *, exact_three=False):
     """Reserve source routes and spread each account's articles across its drafts."""
     accounts = tuple(ACCOUNT_NAMES)
     for attempt in range(6):
@@ -149,7 +153,8 @@ def balanced_route_reservation(client, bucket, route_ids, capacity):
             quotas[account] += 1
         # Derive group counts from the final quotas. A retry that reads the
         # reserved routes before the plan was saved must recreate the same groups.
-        group_counts = {account: len(progressive_group_sizes(quotas[account], capacity)) for account in accounts}
+        group_counts = {account: len(progressive_group_sizes(quotas[account], capacity, exact_three=exact_three))
+                        for account in accounts}
         if capacity != DEFAULT_ARTICLES_PER_DRAFT:
             # Preserve the legacy global draft target for explicit group sizes.
             for _ in range(count - sum(group_counts.values())):
@@ -160,7 +165,7 @@ def balanced_route_reservation(client, bucket, route_ids, capacity):
         # need not wait for three accounts' interleaved reports to finish.
         unassigned = [source for source in route_ids if source not in assigned]
         remaining = {account: quotas[account] - existing[account] for account in accounts}
-        batches = {account: progressive_group_sizes(quotas[account], capacity, group_counts[account])
+        batches = {account: progressive_group_sizes(quotas[account], capacity, group_counts[account], exact_three=exact_three)
                    for account in accounts}
         offset = 0
         for index in range(max(map(len, batches.values()), default=0)):
@@ -197,13 +202,15 @@ def create_plan(manifest, source_run_id, date_folder, source_execution_sha, repo
     limit = len(rows) if str(max_articles).lower() == 'all' else min(len(rows), int(max_articles))
     require(0 <= limit <= len(rows) and reports_per_shard > 0 and 1 <= articles_per_draft <= 8, 'progressive_options_invalid')
     if existing is not None:
-        require(existing['reports_per_shard'] == reports_per_shard and existing['articles_per_draft'] == articles_per_draft
+        requested = existing.get('requested_articles_per_draft', existing['articles_per_draft'])
+        require(existing['reports_per_shard'] == reports_per_shard and requested == articles_per_draft
                 and existing['selection_limit'] == limit, 'progressive_options_changed')
         return existing
     sources = []
     start = route_start_date()
-    from datetime import timedelta
-    routed = start and parse_source_date(date_folder) + timedelta(days=1) >= start
+    publication_date = parse_source_date(date_folder) + timedelta(days=1)
+    routed = start and publication_date >= start
+    exact_three = routed and articles_per_draft == DEFAULT_ARTICLES_PER_DRAFT and exact_three_enabled(publication_date)
     require(not routed or os.environ.get('WECHAT_ROUTING_SCOPE') == 'dropbox', 'progressive_routing_scope_invalid')
     route_ids = []
     for index, row in enumerate(rows):
@@ -218,14 +225,15 @@ def create_plan(manifest, source_run_id, date_folder, source_execution_sha, repo
                         'report_relative': f'shard_{index // reports_per_shard}/{slug(staged)}',
                         'staged_name': staged, 'selected': index < limit, 'account': None})
     if routed:
-        assignments, group_counts = balanced_route_reservation(client, bucket, route_ids[:limit], articles_per_draft)
+        assignments, group_counts = balanced_route_reservation(client, bucket, route_ids[:limit], articles_per_draft,
+                                                              exact_three=exact_three)
         for row, route_id in zip(sources[:limit], route_ids[:limit]):
             row['account'] = assignments[route_id]
     groups = []
     for account in dict.fromkeys(row['account'] for row in sources[:limit]):
         source_ids = [row['source_id'] for row in sources[:limit] if row['account'] == account]
         if account is not None:
-            sizes = progressive_group_sizes(len(source_ids), articles_per_draft, group_counts[account])
+            sizes = progressive_group_sizes(len(source_ids), articles_per_draft, group_counts[account], exact_three=exact_three)
         else:
             sizes = [min(articles_per_draft, len(source_ids) - index) for index in range(0, len(source_ids), articles_per_draft)]
         offset = 0
@@ -239,6 +247,11 @@ def create_plan(manifest, source_run_id, date_folder, source_execution_sha, repo
     plan = {'schema_version': 1, 'source_run_id': str(source_run_id), 'source_execution_sha': source_execution_sha,
             'date_folder': date_folder, 'manifest_sha256': digest(raw), 'reports_per_shard': reports_per_shard,
             'articles_per_draft': articles_per_draft, 'selection_limit': limit, 'sources': sources, 'groups': groups}
+    if exact_three:
+        # Keep the dispatch input for retries and pass the frozen plan's actual
+        # group limit to the uploader, including groups of four to eight.
+        plan.update(requested_articles_per_draft=articles_per_draft,
+                    articles_per_draft=max((len(group['source_ids']) for group in groups), default=1))
     plan['plan_sha256'] = digest(encoded(plan))
     validate_plan(plan)
     key = progressive_prefix(source_run_id, date_folder) + '/plan.json'

@@ -1,5 +1,6 @@
 """Exercise balanced groups and interrupted replacement without losing source drafts."""
 import copy
+from datetime import date
 import io
 import json
 import os
@@ -12,7 +13,7 @@ from PIL import Image
 
 import regroup_wechat_drafts as regroup
 from push_portal_translated_to_wechat_drafts import WeChatError
-from wechat_draft_grouping import account_group_sizes, draft_group_sizes
+from wechat_draft_grouping import account_group_sizes, draft_group_sizes, exact_three_group_sizes
 
 
 def article(number, *, note=""):
@@ -23,6 +24,9 @@ def article(number, *, note=""):
 class Checkpoint:
     def __init__(self):
         self.saved = None
+
+    def load(self):
+        return copy.deepcopy(self.saved)
 
     def save(self, state):
         self.saved = copy.deepcopy(state)
@@ -97,6 +101,26 @@ class GroupingTests(unittest.TestCase):
                 self.assertLessEqual(max(sizes), 3)
                 self.assertLessEqual(max(sizes) - min(sizes), 1)
                 self.assertGreaterEqual(len(sizes), min(count, 3))
+
+    def test_december_cutover_changes_the_default_for_a_full_account(self):
+        from wechat_account_routing import wechat_publication_date
+        selected = [Path(f"report/{i}") for i in range(10)]
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            routes = dict.fromkeys(selected, "kc")
+            def sizes(day):
+                return account_group_sizes(selected, routes, output, 3, day)["kc"]
+            self.assertEqual(sizes(wechat_publication_date("261201", "institutions")), [3, 3, 2, 2])
+            self.assertEqual(sizes(wechat_publication_date("261201", "dropbox")), [3, 3, 4])
+            (output / "wechat_draft_summary.json").write_text(json.dumps({"drafts": [
+                {"account": "kc", "media_id": "accepted", "article_count": 3, "report_dirs": [str(p) for p in selected[:3]]}]}))
+            self.assertEqual(sizes(date(2026, 12, 2)), [3, 3, 4])
+        for n in range(100):
+            layout = exact_three_group_sizes(n)
+            self.assertEqual(sum(layout), n)
+            self.assertEqual(len(layout), max(min(n, 3), (n + 7) // 8))
+            if n:
+                self.assertLessEqual(max(layout) - min(layout), 1)
 
     def test_existing_accepted_group_boundaries_survive_the_new_default(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -320,6 +344,72 @@ class RegroupTests(unittest.TestCase):
         self.assertEqual(1, len(state["accounts"]["kc"]["unavailable"]))
         self.apply(state)
         self.assertEqual(2, sum(len(rows) for rows in self.api.drafts.values()))
+
+    def edition_setup(self, live):
+        self.receipts = []
+        self.checkpoints = {}
+        self.day = date(2026, 12, 2)
+        for (account, media), rows in live.items():
+            self.api.drafts[account, media] = copy.deepcopy(rows)
+            self.receipts.append(dict(account=account, media_id=media, articles=rows))
+
+    def edition(self, apply=True):
+        tokens = {row["account"]: row["account"] for row in self.receipts}
+        return regroup.reconcile_daily_edition(self.receipts, tokens, None, self.day, apply, 1,
+            lambda key: self.checkpoints.setdefault(key, Checkpoint()))
+
+    def test_edition_balances_all_accounts_then_recovers_an_external_merge_and_late_arrival(self):
+        items = [article(i) for i in range(10)]
+        self.edition_setup({("kc","a"):items[:1], ("kc","b"):items[1:3], ("kc","c"):items[3:],
+                            ("tt","d"):[article(f"tt-{i}") for i in range(5)],
+                            ("pankou","e"):[article(f"p-{i}") for i in range(3)]})
+        self.api.drafts["kc","yesterday"] = [article("prior")]
+        preview = self.edition(False)
+        expected = [[3,3,4], [1,2,2], [1,1,1]]
+        self.assertEqual([row["group_sizes"] for row in preview["accounts"]], expected)
+        self.assertEqual(self.api.adds, [])
+        self.assertEqual(self.api.deletes, [])
+        first = self.edition()
+        self.assertTrue(first["complete"])
+        self.assertEqual([row["group_sizes"] for row in first["accounts"]], expected)
+        writes = list(self.api.adds), list(self.api.deletes)
+        self.assertTrue(self.edition()["complete"])
+        self.assertEqual((self.api.adds, self.api.deletes), writes)
+        # A later edit combines the five TT articles under a previously unseen ID.
+        groups = [key for key in self.api.drafts if key[0] == "tt"]
+        self.api.drafts["tt","manual"] = [a for key in groups for a in self.api.drafts.pop(key)]
+        self.assertTrue(self.edition()["complete"])
+        self.assertNotIn(("tt","manual"), self.api.drafts)
+        self.assertEqual(self.api.drafts["kc","yesterday"], [article("prior")])
+        self.api.drafts["kc","institution"] = [article("late")]
+        self.receipts.append(dict(account="kc", media_id="institution", articles=[article("late")]))
+        final = self.edition()
+        self.assertTrue(final["complete"])
+        self.assertEqual(final["accounts"][0]["group_sizes"], [3,4,4])
+        self.assertEqual(sum(row["remaining_articles"] for row in final["accounts"]), 19)
+
+    def test_edition_resumes_uncertain_add_before_applying_expanded_receipts(self):
+        self.edition_setup({("kc","a"):[article(i) for i in range(7)]})
+        self.api.lose_add_ack = True
+        self.assertFalse(self.edition()["complete"])
+        self.assertEqual(len(self.api.adds), 1)
+        self.assertEqual(self.api.deletes, [])
+        self.api.drafts["kc","b"] = [article("late")]
+        self.receipts.append(dict(account="kc", media_id="b", articles=[article("late")]))
+        report = self.edition()
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["accounts"][0]["group_sizes"], [2,3,3])
+        self.assertEqual(sum(map(len, self.api.drafts.values())), 8)
+
+    def test_unknown_or_published_content_cannot_be_recreated_or_block_other_accounts(self):
+        self.edition_setup({("tt","a"):[article(i) for i in range(4)],
+                            ("kc","b"):[article(f"kc-{i}") for i in range(5)]})
+        del self.api.drafts["tt","a"]
+        report = self.edition()
+        self.assertFalse(report["complete"])
+        self.assertEqual([r["status"] for r in report["accounts"]], ["unverified", "complete"])
+        self.assertFalse(any(acct == "tt" for acct, media in self.api.adds))
+        self.assertEqual(sorted(len(v) for v in self.api.drafts.values()), [1,2,2])
 
     def test_lost_add_ack_resumes_from_exact_content_without_resubmitting(self):
         state = self.fixture({"kc": 8})

@@ -96,15 +96,21 @@ variable. The variable takes the first Beijing publication date in
 Earlier batches use their original single-account delivery path. Each
 successful delivery receipt records verified article counts by account.
 
-New account uploads use at most three articles per draft. Each account's
-eligible articles are divided into at least three nonempty drafts when it has
-three or more articles, with group sizes differing by at most one. An account
-with fewer than three articles gets one article per draft. For the default
-Dropbox Daily upload, the first three groups per account hold at most two
-articles each, including the lead. Later groups hold up to three. The
-progressive publisher reuses the original plan on retry and reports verified
-draft counts by account. Other account uploads retain accepted groups when
-splitting the remaining articles after an interruption.
+Starting with the Beijing publication date 2026-12-02, each account's normal
+edition uses three nonempty drafts and balances the article counts. Ten
+articles become 3/3/4, and five become 1/2/2. One or two articles each get
+their own draft. If one account has more than 24 articles, additional drafts
+keep all articles in the edition and keep each group within eight articles.
+
+The Daily publisher freezes its source plan for retries. The **Reconcile daily
+WeChat drafts** workflow then checks the actual drafts for the same publication
+day across Daily, Consulting, Institutions and ARK. It also runs after source
+completion and at scheduled Beijing morning checks. A new delivery or a later
+merge in the editor triggers the same grouping calculation. Already balanced
+drafts keep their IDs. A replacement uses the live articles, including their
+current covers, and is read back before its originals are removed. A missing
+article or an unrelated article in a mixed draft needs investigation on that
+account. Earlier editions retain their original grouping.
 
 The readback workflow can regroup a selected publication day's remaining
 receipt-bound drafts. It snapshots current draft content and editor changes
