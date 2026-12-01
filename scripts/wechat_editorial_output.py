@@ -117,7 +117,8 @@ def completed_commentary(directory: Path, article: str, edition: date) -> bool:
     except (ValueError, OSError):
         return False
     return (isinstance(saved, dict) and saved.get("status") in {"web_supported", "report_only"}
-            and saved.get("as_of") == edition.isoformat() and saved.get("output_sha256") == hashlib.sha256(article.encode()).hexdigest())
+            and saved.get("edition_date") == edition.isoformat()
+            and saved.get("output_sha256") == hashlib.sha256(article.encode()).hexdigest())
 
 
 def write_wechat_edition(directory: Path, article: str) -> dict:

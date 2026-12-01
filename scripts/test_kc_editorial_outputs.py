@@ -139,10 +139,12 @@ class EditorialEditions(unittest.TestCase):
                 if variant == "accepted":
                     meta["kc_commentary_edition"] = day.isoformat()
                 st.write_text(json.dumps(meta))
-                receipt.write_text(json.dumps({"as_of": day.isoformat(), "status": "report_only" if variant == "accepted" else "original_comment_retained",
+                receipt.write_text(json.dumps({"edition_date": day.isoformat(), "as_of": "2026-12-01",
+                                               "status": "report_only" if variant == "accepted" else "original_comment_retained",
                                                "output_sha256": digest}))
                 self.assertEqual(completed_commentary(source, corrected, day), variant == "accepted")
                 self.assertFalse(completed_commentary(source, corrected + "changed", day))
+                self.assertFalse(completed_commentary(source, corrected, date(2026, 12, 1)))
                 old = "# " + title + "\n\n无依据的旧编辑推断。\n" if variant == "legacy_body" else corrected if variant == "accepted" else body
                 bound = SimpleNamespace(title=title, decision={}, binding={}, model="model")
                 with patch.object(reports, "reusable_upstream_editorial", return_value=(old, bound)), \
