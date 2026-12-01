@@ -189,6 +189,7 @@ def transient_request_error(error: BaseException) -> bool:
 
 def read_r2_into(client: Any, bucket: str, key: str, *, maximum: int,
                  reset: Callable[[], None], write: Callable[[bytes], Any],
+                 validate_response: Callable[[dict[str, Any]], None] | None = None,
                  require_content_length: bool = False, **get_kwargs: Any) -> int:
     """Consume bounded chunks, resetting the sink before each body attempt.
 
@@ -204,6 +205,8 @@ def read_r2_into(client: Any, bucket: str, key: str, *, maximum: int,
             response = client.get_object(Bucket=bucket, Key=key, **get_kwargs)
             stream = response["Body"]
             try:
+                if validate_response is not None:
+                    validate_response(response)
                 declared = response.get("ContentLength")
                 if (declared is None and require_content_length) or (
                     declared is not None and (type(declared) is not int or declared < 0
@@ -245,8 +248,10 @@ def read_r2_into(client: Any, bucket: str, key: str, *, maximum: int,
 
 
 def read_r2_bytes(client: Any, bucket: str, key: str, *, maximum: int,
+                  validate_response: Callable[[dict[str, Any]], None] | None = None,
                   require_content_length: bool = False, **get_kwargs: Any) -> bytes:
     chunks: list[bytes] = []
     read_r2_into(client, bucket, key, maximum=maximum, reset=chunks.clear, write=chunks.append,
+                 validate_response=validate_response,
                  require_content_length=require_content_length, **get_kwargs)
     return b"".join(chunks)
