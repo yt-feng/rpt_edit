@@ -53,6 +53,17 @@ class WebEvidenceTests(unittest.TestCase):
             self.assertFalse(call.kwargs["allow_redirects"])
             self.assertEqual(call.kwargs["headers"]["Authorization"], "Bearer test-credential")
 
+    def test_keeps_later_qualification_and_deduplicates_source_heading(self):
+        closing = ("Overall, firms of a smaller size now report technology use at a higher rate "
+                   "than the middle group, qualifying the earlier estimates.")
+        source = {**PAGE, "title": PAGE["title"] + " - " + PAGE["title"],
+                  "content": PAGE["content"] + "\n\n" + closing}
+        self.client.post.side_effect = [response({"results": [result()]}), response(source)]
+        item = self.find()[0]
+        self.assertEqual(item["title"], PAGE["title"])
+        passage = evidence._relevant_passage(source["content"], PAGE["title"], {"technology", "use", "size"})
+        self.assertIn(closing, passage)
+
     def test_skips_unknown_hosts_authority_spoofs_future_dates_and_low_relevance(self):
         blocked = ["https://www.brookings.edu/articles/file", "https://www.wipo.int.attacker.example/paper",
                    "https://unverified.wipo.int/article", "https://user@www.wipo.int/article", "http://www.wipo.int/report",

@@ -227,6 +227,16 @@ def _relevant_passage(content, title, query_terms):
     if len(covered & query_terms) < min(2, len(query_terms)):
         return ""
     selected = {row[1] for row in strongest}
+    # Institutional studies often qualify earlier figures later in the paper.
+    # Keep the strongest qualifying paragraph and a relevant closing observation.
+    qualification = re.compile(r"\b(however|whereas|in contrast|overall|nevertheless|limitation)\b|但(?:是|仍)|不过", re.I)
+    for _, excerpt, _ in sorted(paragraphs, key=lambda row: row[0], reverse=True):
+        if qualification.search(excerpt):
+            selected.add(excerpt)
+            break
+    final_observation = next((row[1] for row in reversed(paragraphs) if row[0] >= min(2, len(query_terms))), None)
+    if final_observation:
+        selected.add(final_observation)
     return "\n[…]\n".join(dict.fromkeys(row[1] for row in paragraphs if row[1] in selected))
 
 
@@ -424,6 +434,9 @@ def _read_candidate(client, entry, api_key, as_of, excluded_title, excluded_url,
     if not isinstance(title, str) or not isinstance(content, str):
         return None
     title = clean_text(title, 250)
+    repeated = re.fullmatch(r"(.+?)\s+[-–—|]\s+\1", title, re.I)
+    if repeated:
+        title = repeated[1]
     required_terms = _terms(search_title)
     if not required_terms or len(required_terms & _terms(title)) < min(2, len(required_terms)):
         return None
