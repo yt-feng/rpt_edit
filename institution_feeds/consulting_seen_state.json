@@ -1484,6 +1484,34 @@
     "mckinsey:https://pages.mckinsey.com/rs/473-ZYE-522/images/2025-Q2_Semicon%20CaaS.pdf": {
       "first_seen": "2026-11-30",
       "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/agentic-ai-commercial-vehicle-sales": {
+      "first_seen": "2026-12-01",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-first-cios-lead-transformation": {
+      "first_seen": "2026-12-01",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/asia-pacific-energy-policy-shifts": {
+      "first_seen": "2026-12-01",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/manage-ai-costs-scale-economically": {
+      "first_seen": "2026-12-01",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/cios-ai-value-people-and-agents": {
+      "first_seen": "2026-12-01",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/humanitarian-ngos-response-funding-cuts": {
+      "first_seen": "2026-12-01",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/nordics-corporate-outlook-widening-gaps": {
+      "first_seen": "2026-12-01",
+      "status": "downloaded"
     }
   }
 }
