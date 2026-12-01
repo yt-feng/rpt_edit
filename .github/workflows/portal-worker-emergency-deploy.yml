@@ -116,6 +116,7 @@ jobs:
             scripts/wechat_article_quality.py
             scripts/wechat_draft_grouping.py
             scripts/wechat_editorial_binding.py
+            scripts/wechat_editorial_output.py
             scripts/wechat_image_quality.py
             scripts/wechat_title_optimizer.py
 

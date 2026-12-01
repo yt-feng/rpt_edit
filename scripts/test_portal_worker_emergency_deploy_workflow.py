@@ -208,7 +208,7 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
             "portal_discovery_quality", "deepseek_http", "deepseek_usage", "free_editorial_images",
             "institution_names", "sensitive_content_guard", "title_source_claim_support",
             "verify_existing_wechat_drafts", "wechat_account_routing", "wechat_accounts",
-            "wechat_article_quality", "wechat_draft_grouping", "wechat_editorial_binding",
+            "wechat_article_quality", "wechat_draft_grouping", "wechat_editorial_binding", "wechat_editorial_output",
             "wechat_image_quality", "wechat_title_optimizer",
         ))
         self.assertEqual(required - paths, set())
