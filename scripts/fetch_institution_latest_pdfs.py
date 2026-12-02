@@ -487,6 +487,11 @@ def short_hash(value: str) -> str:
     return hashlib.sha1(value.encode("utf-8")).hexdigest()[:8]
 
 
+def recovered_publication_key(institution: str, source_page: str, published: str, filename_hash: str) -> str:
+    identity = json.dumps([institution, source_page, published, filename_hash], ensure_ascii=False)
+    return "recovered-publication:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 def local_tag(tag: str) -> str:
     """Strip the XML namespace so RSS / RDF / Atom can share one parser."""
     return tag.rsplit("}", 1)[-1].lower() if "}" in tag else tag.lower()
@@ -2391,8 +2396,12 @@ def _main(imf_browser=None) -> int:
                 skipped.append({"institution": key, "source_url": item["source_url"], "reason": "outside_research_topics"})
                 continue
             dedup_key = f"{key}:{item['guid'] or item['source_url']}"
+            filename_hash = short_hash(dedup_key)
+            recovered_key = recovered_publication_key(key, item['source_url'], item['date'], filename_hash)
+            if recovered_key in seen_items and not force_reprocess:
+                continue
             known_title = item['title'] or item['guid'] or item['source_url']
-            held_name = f"{cfg['token']}_{slug(known_title)}_{short_hash(dedup_key)}.pdf"
+            held_name = f"{cfg['token']}_{slug(known_title)}_{filename_hash}.pdf"
             if matches_dependency_hold(held_versions, held_name, item):
                 if key == "imf" and pending:
                     pending.observe_hold(dedup_key)
