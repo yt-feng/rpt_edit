@@ -1,14 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2026/future-of-integrated-health-insurance": {
-      "first_seen": "2026-08-03",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/germany-investing-in-ai-second-mover-advantage": {
-      "first_seen": "2026-08-03",
-      "status": "downloaded"
-    },
     "bcg:https://www.bcg.com/publications/2025/preparing-for-petrochemical-consolidation": {
       "first_seen": "2026-08-04",
       "status": "downloaded"
@@ -1511,6 +1503,14 @@
     },
     "bcg:https://www.bcg.com/publications/2026/nordics-corporate-outlook-widening-gaps": {
       "first_seen": "2026-12-01",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/france-risque-informationnel-entreprises-peu-preparees": {
+      "first_seen": "2026-12-02",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/mine-closure-costs-miners-underestimate": {
+      "first_seen": "2026-12-02",
       "status": "downloaded"
     }
   }
