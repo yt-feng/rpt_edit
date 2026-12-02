@@ -200,6 +200,24 @@ class PresenceAuditTests(unittest.TestCase):
         for hidden in ('APPID', 'SECRET', 'TOKEN', 'PRIVATE_CREDENTIAL'):
             self.assertNotIn(hidden, json.dumps(report) + stdout.getvalue())
 
+    def test_published_permission_denial_keeps_draft_audit_usable(self):
+        drafts = [{**self.expected()[0], 'account': account} for account in ('kc', 'tt')]
+        denied = response({"errcode": 48001, "errmsg": "api unauthorized"})
+        for draft_page, exit_code in ((page([]), 0), (denied, 1)):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'presence.json'
+                with patch.object(audit, 'load_drafts', return_value=drafts), \
+                        patch.object(audit, 'account_credentials', return_value=('APPID', 'SECRET')), \
+                        patch.object(audit, 'get_stable_access_token', return_value='TOKEN'), \
+                        patch.object(audit, 'post_wechat_json', side_effect=[draft_page, denied, page([]), page([])]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    code = audit.main(['--artifact-root', tmp, '--output', str(output)])
+                report = json.loads(output.read_text())
+                self.assertEqual(code, exit_code)
+                self.assertFalse(report['ok'])
+                self.assertEqual(report['accounts']['kc']['inventories']['draft']['complete'], exit_code == 0)
+                self.assertEqual(report['accounts']['kc']['inventories']['published']['errors'][0]['errcode'], 48001)
+
     def test_routed_main_writes_account_scoped_report_and_workflow_supplies_all_credentials(self):
         drafts = [{**self.expected()[0], 'account': account} for account in ('kc', 'tt', 'pankou')]
         with tempfile.TemporaryDirectory() as tmp:

@@ -227,6 +227,17 @@ def audit_accounts(drafts, session, timeout, max_pages, page_size):
     }
 
 
+def draft_inventory_available(report: dict[str, Any]) -> bool:
+    inventories = report.get("inventories")
+    if not inventories or not inventories["draft"]["complete"]:
+        return False
+    published = inventories["published"]
+    return published["complete"] or (
+        published["stop_reason"] == "api_error"
+        and published["errors"] == [{"type": "WeChatError", "errcode": 48001}]
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact-root", required=True, type=Path)
@@ -251,7 +262,13 @@ def main(argv: list[str] | None = None) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: value for key, value in report.items() if key not in {"articles"}}, ensure_ascii=False))
-    return 0 if report["ok"] else 1
+    if report["ok"]:
+        return 0
+    scopes = report["accounts"].values() if "accounts" in report else [report]
+    if all(draft_inventory_available(scope) for scope in scopes):
+        print("Draft inventories were read. Published inventory access is restricted for at least one account.")
+        return 0
+    return 1
 
 
 if __name__ == "__main__":
