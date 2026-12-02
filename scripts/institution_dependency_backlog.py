@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
-from mineru_task_ledger import LedgerError, R2Store, encoded, digest, exact_json, schema_v1
+from mineru_task_ledger import LedgerError, R2Store, encoded, digest, exact_json, schema_v1, unsubmitted_institution_batch
 from mineru_completed_child_reuse import _controller, read_completed_batch
 from inspect_durable_mineru import failure_message_hash
 from mineru_result_cache import missing
@@ -245,8 +245,12 @@ def filter_sources(ledger, sources):
         root, _ = ledger._read_batch(claim['batch_key']); roots[root['key']] = root
     blocked = set()
     for key, root in roots.items():
-        checksum, _ = dependency(ledger, root, cache)
         previous = held.get(key)
+        if unsubmitted_institution_batch(root) and previous is None:
+            # There is no provider result to inspect before the submission.
+            # Ledger.run validates the complete reserved inventory and owns the POST.
+            continue
+        checksum, _ = dependency(ledger, root, cache)
         if previous and previous['status'] == 'dependency_hold' and previous['dependency_sha256'] == checksum:
             require(exact_json(previous['files'], root['files']), 'Institution held inventory changed')
             blocked.update(item['id'] for item in root['files']); continue
@@ -255,6 +259,35 @@ def filter_sources(ledger, sources):
             backlog.save(observed); blocked.update(item['id'] for item in root['files'])
     eligible = [(path, source) for path, source in sources if bindings[Path(path)]['id'] not in blocked]
     return eligible, len(sources)-len(eligible)
+
+
+def group_unsubmitted_sources(ledger, records, input_dir, original_names, batch_size):
+    """Keep each previously reserved batch intact when the intake order changes."""
+    input_dir = input_dir.resolve()
+    roots, reserved, ordinary = {}, {}, []
+    for record in records:
+        _, path = record
+        resolved = path.resolve()
+        require(not path.is_symlink() and input_dir in resolved.parents, 'PDF escapes frozen input directory')
+        name = original_names.get(str(resolved), resolved.relative_to(input_dir).as_posix())
+        binding = ledger.bind(resolved, name)
+        claim, _ = ledger.store.get('sources/'+binding['id'])
+        if claim is None:
+            ordinary.append(record)
+            continue
+        require(schema_v1(claim) and exact_json(claim.get('binding'), binding), 'Institution source claim mismatch')
+        key = claim.get('batch_key')
+        if key not in roots:
+            roots[key], _ = ledger._read_batch(key)
+        root = roots[key]
+        if unsubmitted_institution_batch(root):
+            reserved.setdefault(key, []).append(record)
+        else:
+            ordinary.append(record)
+    batches = []
+    for group in (*reserved.values(), ordinary):
+        batches.extend(group[start:start+batch_size] for start in range(0, len(group), batch_size))
+    return batches
 
 
 def hold_terminal_failure(ledger, sources):

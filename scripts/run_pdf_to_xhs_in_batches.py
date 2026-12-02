@@ -399,6 +399,8 @@ def main() -> int:
                         help="Shared wall-clock seconds for all batches and continuations (0 = existing unbounded wrapper behavior).")
     parser.add_argument("--institution-ocr-fallback", action="store_true",
                         help="Continue eligible institution or consulting sources with original PDF OCR.")
+    parser.add_argument("--exact-institution-inputs", action="store_true",
+                        help="Process an already restored Institution intake without adding other held originals.")
     parser.add_argument("--watermark", default="KC桌面")
     args = parser.parse_args()
     if args.institution_ocr_fallback:
@@ -417,13 +419,17 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     backlog_deferred = 0
     dependencies_enabled = os.environ.get('INSTITUTION_DEPENDENCY_BACKLOG') == '1'
-    if os.environ.get('INSTITUTION_DEPENDENCY_BACKLOG') == '1':
+    if args.exact_institution_inputs and not dependencies_enabled:
+        parser.error('--exact-institution-inputs requires the Institution dependency backlog')
+    if dependencies_enabled:
         if (args.shard_index != 0 or args.shard_count != 1 or args.max_reports_per_shard != 0
                 or args.max_total_reports != 0 or as_bool(args.skip_existing)):
             raise ValueError('Institution backlog requires complete unsharded selection and skip-existing=false')
         from institution_dependency_backlog import cli_ledger, resume
         ledger = cli_ledger(output_dir)
-        args._institution_source_names, acknowledgements, backlog_deferred = resume(ledger, input_dir)
+        args._institution_source_names, acknowledgements = {}, {}
+        if not args.exact_institution_inputs:
+            args._institution_source_names, acknowledgements, backlog_deferred = resume(ledger, input_dir)
         (output_dir/'institution-resume-context.json').write_text(json.dumps(acknowledgements))
     all_pdfs = find_pdfs(input_dir, output_dir)
     if not all_pdfs:
@@ -465,9 +471,12 @@ def main() -> int:
 
     summary: list[dict[str, Any]] = []
     failures = 0
-    for start in range(0, len(records), batch_size):
-        batch = records[start : start + batch_size]
-        batch_index = start // batch_size + 1
+    if dependencies_enabled:
+        from institution_dependency_backlog import group_unsubmitted_sources
+        batches = group_unsubmitted_sources(ledger, records, input_dir, args._institution_source_names, batch_size)
+    else:
+        batches = [records[start:start+batch_size] for start in range(0, len(records), batch_size)]
+    for batch_index, batch in enumerate(batches, 1):
         try:
             result = run_batch(batch_index, batch, args)
         except Exception as exc:

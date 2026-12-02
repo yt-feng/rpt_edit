@@ -1,8 +1,9 @@
 """Durable, source-bound MinerU tasks with bounded alternate-key recovery.
 
 Private R2 is used by production workflows. The local backend supports offline
-CLI use. Unknown submission outcomes and interrupted claims need investigation;
-no lease expiry authorizes another provider POST. Confirmed queue stalls may
+CLI use. Unknown submission outcomes need investigation; no lease expiry
+authorizes another provider POST. Complete Institution reservations can resume
+from before the submission intent. Confirmed queue stalls may
 reserve a distinct next-key task without changing the original source claim.
 """
 from __future__ import annotations
@@ -28,6 +29,14 @@ AUTH_REJECTION_CODES = {'A0211', 'A0202'}
 QUOTA_REJECTION_CODES = {'-60018', '-60019'}
 QUOTA_RETRY_SECONDS = 24 * 60 * 60
 REJECTED_STATES = {'auth_rejected', 'quota_rejected'}
+
+
+def unsubmitted_institution_batch(row):
+    # _create writes this exact row before any source claim or submission intent.
+    return (row.get('scope') == 'institution' and row.get('state') == 'claiming'
+            and row.get('batch_id') is None
+            and set(row) == {'schema', 'key', 'scope', 'endpoint', 'options',
+                             'token_identity', 'files', 'state', 'batch_id'})
 
 
 class LedgerError(RuntimeError):
@@ -583,7 +592,7 @@ class Ledger:
                 raise LedgerError('Source claim binding mismatch')
             groups.setdefault(reference['batch_key'], []).append(item)
         # Validate every existing task before any new provider mutation.
-        rejected_batches = []
+        unsubmitted_batches = []
         for key, requested in groups.items():
             batch, version = self._read_batch(key)
             bound = {item['id']: item for item in batch['files']}
@@ -593,7 +602,11 @@ class Ledger:
                 if ({item['id'] for item in requested} != set(bound)
                         or {item['id'] for item in items} != set(bound)):
                     raise LedgerError('Authentication-rejected batch requires only its complete original source inventory')
-                rejected_batches.append((batch, version))
+                unsubmitted_batches.append((batch, version))
+            elif unsubmitted_institution_batch(batch):
+                if {item['id'] for item in requested} != set(bound) or set(paths) != set(bound):
+                    raise LedgerError('Unsubmitted Institution batch requires its complete original source inventory')
+                unsubmitted_batches.append((batch, version))
             elif batch.get('state') not in {'accepted', 'uploaded', 'terminal'} or not batch.get('batch_id'):
                 raise LedgerError('Ambiguous existing task blocks new submissions')
             failover, _ = self.store.get('keyfailovers/' + key.split('/')[1])
@@ -602,10 +615,10 @@ class Ledger:
                     raise LedgerError('Key failover requires its complete original inventory')
                 from mineru_key_failover import KeyFailover
                 KeyFailover(self, batch, {item['id']: paths[item['id']] for item in batch['files']}).read()
-        if self.forbid_new_submissions and (fresh or rejected_batches):
+        if self.forbid_new_submissions and (fresh or unsubmitted_batches):
             raise LedgerError('Replay requires existing accepted source bindings; new submissions forbidden')
         deadline = self.clock() + timeout
-        for batch, version in rejected_batches:
+        for batch, version in unsubmitted_batches:
             self._submit_claimed(batch, version, paths, deadline)
         if fresh:
             groups[self._create(fresh, paths, deadline)] = fresh
