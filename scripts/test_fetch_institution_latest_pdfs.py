@@ -276,6 +276,20 @@ class BISRedesignTests(unittest.TestCase):
         self.assertEqual(manifest["source_checks"][0]["resolution_failure_count"], 1)
         self.assertEqual(manifest["skipped"][0]["reason"], "main_pdf_missing")
 
+    def test_a_recovered_publication_is_skipped_when_the_feed_only_exposes_its_guid(self) -> None:
+        now = fetcher.datetime.now(fetcher.timezone.utc)
+        guid = 'publisher-original-guid'
+        item = {'title': 'Previously restored report', 'source_url': self.REPORT_URL, 'guid': guid,
+                'date': now.isoformat(), 'pdf_candidates': [], 'scrape_url': self.REPORT_URL}
+        alias = fetcher.recovered_publication_key('bis', self.REPORT_URL, item['date'],
+                                                  fetcher.short_hash('bis:' + guid))
+        seen = {alias: {'status': 'downloaded', 'first_seen': now.date().isoformat()}}
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, manifest = self.run_bis_main(directory, [item], seen)
+        self.assertEqual(code, 0)
+        self.assertEqual(manifest['downloaded_count'], 0)
+        self.assertEqual(manifest['source_checks'][0]['resolution_failure_count'], 0)
+
     def test_existing_seen_identity_and_recency_still_skip_downloads(self) -> None:
         now = fetcher.datetime.now(fetcher.timezone.utc)
         guid = fetcher.bis_publication_guid(self.REPORT_URL)

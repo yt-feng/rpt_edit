@@ -57,6 +57,27 @@ class RestoreFailedIntakeTests(unittest.TestCase):
             'existing': {'status': 'downloaded'}, self.key: {'first_seen': '2026-12-01', 'status': 'downloaded'}})
         self.assertEqual(len((self.root / 'institution_pdf_archive.jsonl').read_text().splitlines()), 1)
 
+    def test_legacy_opaque_guid_preserves_original_bytes_and_future_deduplication(self):
+        feed_key = 'worldbank:document-guid-42'
+        source = 'http://documents.worldbank.org/curated/en/1234'
+        title = 'Archived report'
+        filename_hash = recovery.short_hash(feed_key)
+        token = recovery.INSTITUTIONS['worldbank']['token']
+        row = dict(self.row, institution='worldbank', source_page_url=source, title=title,
+                   local_filename=f'{token}_{recovery.slug(title)}_{filename_hash}.pdf',
+                   pdf_url='https://documents1.worldbank.org/report.pdf')
+        self.raw = json.dumps({'date': '261201', 'downloaded_count': 1, 'downloaded': [row]}).encode()
+        self.manifest.write_bytes(self.raw)
+        _, rows, _, seen_keys = self.read()
+        expected = recovery.recovered_publication_key('worldbank', source, row['published'], filename_hash)
+        self.assertEqual(seen_keys, {expected: row['local_filename']})
+        self.assertTrue(recovery.handoff_already_recorded(rows, seen_keys, {feed_key: {'status': 'downloaded'}}))
+        self.assertFalse(recovery.handoff_already_recorded(rows, seen_keys, {feed_key: {'status': 'pending'}}))
+        recovery.record_handoff(self.root, '261201', rows, seen_keys)
+        marker = json.loads((self.root / 'seen_state.json').read_text())['items']
+        self.assertTrue(recovery.handoff_already_recorded(rows, seen_keys, marker))
+        self.assertEqual(marker[expected]['status'], 'downloaded')
+
     def test_rejects_sources_that_already_reached_wechat(self):
         repo = 'owner/repo'
         run = {'id': 42, 'path': recovery.WORKFLOW, 'head_branch': 'main', 'status': 'completed',
@@ -73,6 +94,32 @@ class RestoreFailedIntakeTests(unittest.TestCase):
         jobs['jobs'][1]['conclusion'] = 'failure'
         with self.assertRaisesRegex(ValueError, 'did not fail before'):
             recovery.verify_failed_run(repo, '42', '261201', read)
+
+    def test_translation_timeout_can_reuse_the_intake_when_no_attempt_reached_handoff(self):
+        repo, name = 'owner/repo', 'institution-pdf-run-261201-42'
+        run = {'id': 42, 'path': recovery.WORKFLOW, 'head_branch': 'main', 'status': 'completed',
+               'conclusion': 'failure', 'run_attempt': 2, 'head_repository': {'full_name': repo}}
+        handoff_step = 'Upload translated reports to private R2 handoff'
+        earlier_handoff = {'name': handoff_step, 'conclusion': 'skipped'}
+        latest_handoff = dict(earlier_handoff)
+        upload = {'name': 'upload-wechat-drafts', 'conclusion': 'skipped'}
+        earlier = {'total_count': 2, 'jobs': [
+            {'name': 'fetch-and-build', 'steps': [earlier_handoff]}, dict(upload)]}
+        latest = {'total_count': 2, 'jobs': [
+            {'name': 'fetch-and-build', 'conclusion': 'failure', 'steps': [
+                {'name': 'Extract MinerU source and original images without paid copy', 'conclusion': 'success'},
+                {'name': 'Build Portal translated report PDFs', 'conclusion': 'failure'}, latest_handoff]}, upload]}
+        artifacts = {'total_count': 1, 'artifacts': [{'name': name, 'expired': False, 'size_in_bytes': 1000}]}
+        read = {f'actions/runs/42/artifacts?name={name}': artifacts, 'actions/runs/42': run,
+                'actions/runs/42/attempts/1/jobs?per_page=100': earlier,
+                'actions/runs/42/attempts/2/jobs?per_page=100': latest}.__getitem__
+        self.assertEqual(recovery.verify_failed_run(repo, '42', '261201', read), name)
+        for handoff in (earlier_handoff, latest_handoff):
+            with self.subTest(handoff=handoff):
+                handoff['conclusion'] = 'success'
+                with self.assertRaisesRegex(ValueError, 'handoff'):
+                    recovery.verify_failed_run(repo, '42', '261201', read)
+                handoff['conclusion'] = 'skipped'
 
 
 if __name__ == '__main__':

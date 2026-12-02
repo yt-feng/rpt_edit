@@ -97,7 +97,7 @@ concurrency:
 jobs:
   fetch-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.failed_source_replay != '' && 180 || 120 }}
     outputs:
       date_folder: ${{ steps.fetch.outputs.date_folder }}
       pdf_count: ${{ steps.extract.outputs.generated_report_count }}
@@ -461,7 +461,7 @@ jobs:
             --directory "$RUNNER_TEMP/report-translation-cache"
 
       - name: Build Portal translated report PDFs
-        timeout-minutes: 60
+        timeout-minutes: ${{ inputs.failed_source_replay != '' && 120 || 60 }}
         if: ${{ steps.extract.outputs.generated_report_count != '0' }}
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}

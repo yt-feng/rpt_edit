@@ -10,7 +10,9 @@ import re
 import subprocess
 import tempfile
 
-from fetch_institution_latest_pdfs import append_archive, bis_publication_guid, short_hash
+from fetch_institution_latest_pdfs import (
+    INSTITUTIONS, append_archive, bis_publication_guid, recovered_publication_key, short_hash, slug,
+)
 from institution_original_cache import MAX_TOTAL, OPTIONS, OriginalCache, validate_binding
 from mineru_task_ledger import digest, encoded
 from private_workflow_handoff import build_r2_client, r2_bucket
@@ -35,6 +37,11 @@ def selection(value):
     return run_id, date, checksum
 
 
+def step_conclusion(steps, name):
+    matches = [step.get('conclusion') for step in steps if step.get('name') == name]
+    return matches[0] if len(matches) == 1 else None
+
+
 def verify_failed_run(repo, run_id, date, api):
     run = api(f'actions/runs/{run_id}')
     require(run.get('id') == int(run_id) and run.get('path') == WORKFLOW
@@ -47,11 +54,25 @@ def verify_failed_run(repo, run_id, date, api):
     job_data = api(f'actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
     jobs = {job['name']: job for job in job_data['jobs']}
     build = jobs.get('fetch-and-build', {})
+    steps = build.get('steps', [])
+    extraction = step_conclusion(steps, 'Extract MinerU source and original images without paid copy')
+    translated = step_conclusion(steps, 'Build Portal translated report PDFs')
+    handoff_step = 'Upload translated reports to private R2 handoff'
+    failed_translation = (extraction == 'success' and translated in {'failure', 'timed_out'}
+                          and step_conclusion(steps, handoff_step) == 'skipped')
     require(len(jobs) == job_data['total_count'] and build.get('conclusion') == 'failure'
-            and any(step.get('name') == 'Extract MinerU source and original images without paid copy'
-                    and step.get('conclusion') == 'failure' for step in build.get('steps', []))
+            and (extraction == 'failure' or failed_translation)
             and jobs.get('upload-wechat-drafts', {}).get('conclusion') == 'skipped',
             'source run did not fail before the translated handoff')
+    if failed_translation:
+        for earlier in range(1, attempt):
+            data = api(f'actions/runs/{run_id}/attempts/{earlier}/jobs?per_page=100')
+            old_jobs = {job['name']: job for job in data['jobs']}
+            old_builder = old_jobs.get('fetch-and-build', {})
+            require(len(old_jobs) == data['total_count']
+                    and step_conclusion(old_builder.get('steps', []), handoff_step) == 'skipped'
+                    and old_jobs.get('upload-wechat-drafts', {}).get('conclusion') == 'skipped',
+                    'an earlier attempt may have reached the translated handoff')
     name = f'institution-pdf-run-{date}-{run_id}'
     artifacts = api(f'actions/runs/{run_id}/artifacts?name={name}')
     rows = artifacts.get('artifacts', [])
@@ -73,14 +94,25 @@ def read_manifest(path, date, checksum):
     bindings, seen_keys = {}, {}
     for row in rows:
         name, institution, source = row['local_filename'], row['institution'], row['source_page_url']
+        public_source = (source.startswith('https://') or
+                         (institution == 'worldbank' and source.startswith('http://documents.worldbank.org/')))
         require(Path(name).name == name and name not in bindings and row.get('date') == date
-                and re.fullmatch(r'[a-z][a-z0-9_-]*', institution) and source.startswith('https://')
+                and re.fullmatch(r'[a-z][a-z0-9_-]*', institution) and public_source
                 and isinstance(row.get('published'), str) and row['pdf_url'].startswith('https://'),
                 'invalid original publication record')
         guid = bis_publication_guid(source) if institution == 'bis' else source
         key = f'{institution}:{guid}'
-        require(key not in seen_keys and name.endswith(f'_{short_hash(key)}.pdf'),
-                'original feed identity unavailable')
+        if not name.endswith(f'_{short_hash(key)}.pdf'):
+            # Some accepted feed items used an opaque GUID absent from older manifests.
+            # Bind the replay to the authenticated filename and publication metadata.
+            suffix = re.search(r'_([a-f0-9]{8})\.pdf$', name)
+            config = INSTITUTIONS.get(institution)
+            title = row.get('title')
+            require(suffix and config and isinstance(title, str) and title
+                    and name == f"{config['token']}_{slug(title)}{suffix[0]}",
+                    'original feed identity unavailable')
+            key = recovered_publication_key(institution, source, row['published'], suffix[1])
+        require(key not in seen_keys, 'original feed identity unavailable')
         seen_keys[key] = name
         binding = dict(source=name, sha256=row['sha256'], size=row['bytes'], scope='institution',
                        endpoint='https://mineru.net', options=OPTIONS)
@@ -120,6 +152,16 @@ def identity(row):
     return tuple(row.get(field) for field in ('institution', 'source_page_url', 'published', 'sha256'))
 
 
+def handoff_already_recorded(rows, seen_keys, seen):
+    accepted = {key for key, item in seen.items() if item.get('status') == 'downloaded'}
+    if accepted.intersection(seen_keys):
+        return True
+    # An older entry may already have been marked by its original opaque GUID.
+    suffixes = {(key.split(':', 1)[0], short_hash(key)) for key in accepted}
+    return any((row['institution'], Path(row['local_filename']).stem.rsplit('_', 1)[-1]) in suffixes
+               for row in rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['restore', 'record'])
@@ -142,7 +184,7 @@ def main():
                        timeout=90, check=True)
         raw, rows, bindings, seen_keys = read_manifest(Path(directory) / output / MANIFEST, date, checksum)
     seen = json.loads((FEEDS / 'seen_state.json').read_bytes())['items']
-    require(not any(seen.get(key, {}).get('status') == 'downloaded' for key in seen_keys),
+    require(not handoff_already_recorded(rows, seen_keys, seen),
             'these sources overlap a previously handed-off intake')
     cache = OriginalCache.single_attempt(build_r2_client(), r2_bucket())
     restore(cache, output, raw, bindings)

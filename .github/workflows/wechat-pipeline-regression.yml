@@ -80,6 +80,7 @@ on:
       - "scripts/*institution_dependency_backlog*"
       - "scripts/test_institution_backlog_pipeline.py"
       - "scripts/*institution_latest*"
+      - "scripts/*restore_failed_institution_sources*"
       - "scripts/fixtures/institution_sources/**"
       - "scripts/*publish_static_slot*"
       - ".github/workflows/*wechat*"
@@ -169,6 +170,7 @@ on:
       - "scripts/*institution_dependency_backlog*"
       - "scripts/test_institution_backlog_pipeline.py"
       - "scripts/*institution_latest*"
+      - "scripts/*restore_failed_institution_sources*"
       - "institution_feeds/reviewed_originals/oecd-*-publisher-links.json"
       - "scripts/fixtures/institution_sources/**"
       - "scripts/*publish_static_slot*"
@@ -279,6 +281,7 @@ jobs:
           python scripts/test_xhs_delivery_completeness.py
           python scripts/test_check_portal_ops_alert_window.py
           python scripts/test_fetch_institution_latest_pdfs.py
+          python scripts/test_restore_failed_institution_sources.py
           python scripts/test_institution_pending_intake.py
           python scripts/test_institution_ocr_fallback.py
           python scripts/test_original_pdf_figures.py
