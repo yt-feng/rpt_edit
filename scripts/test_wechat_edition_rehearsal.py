@@ -85,7 +85,7 @@ class EditionRehearsal(unittest.TestCase):
             self.assertEqual(sorted(map(len, groups)), sizes)
             self.assertCountEqual([row for group in groups for row in group], self.expected[account])
 
-    def test_daily_then_late_consulting_and_think_tank_reports_are_reconciled_once_per_account(self):
+    def test_late_consulting_and_think_tank_reports_leave_ready_groups_intact(self):
         self.add_receipt_archive('101', 'xhs-notes', {'kc': 7, 'tt': 6, 'pankou': 5})
         preview = self.reconcile(False)
         self.assertEqual([sorted(row['group_sizes']) for row in preview['accounts']], [[2, 2, 3], [2, 2, 2], [1, 2, 2]])
@@ -94,10 +94,10 @@ class EditionRehearsal(unittest.TestCase):
 
         self.add_receipt_archive('102', 'consulting', {'kc': 2, 'tt': 1, 'pankou': 3})
         self.add_receipt_archive('103', 'institution', {'kc': 1, 'tt': 2, 'pankou': 3})
-        sizes = {'kc': [3, 3, 4], 'tt': [3, 3, 3], 'pankou': [3, 4, 4]}
+        sizes = {'kc': [1, 2, 2, 2, 3], 'tt': [1, 2, 2, 2, 2], 'pankou': [1, 2, 2, 3, 3]}
+        before_retry = (len(self.api.adds), len(self.api.deletes), self.store.counter)
         final = self.reconcile(True)
         self.check_live_edition(final, sizes)
-        before_retry = (len(self.api.adds), len(self.api.deletes), self.store.counter)
         self.check_live_edition(self.reconcile(True), sizes)
         self.assertEqual((len(self.api.adds), len(self.api.deletes), self.store.counter), before_retry)
         for row in final['accounts']:

@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import requests
@@ -27,7 +28,7 @@ from push_portal_translated_to_wechat_drafts import (
     visible_wechat_content_text, wechat_content_images, wechat_image_url_identity,
 )
 from repair_wechat_draft_images import (
-    MANAGED_IMG_RE, WECHAT_DRAFT_WRITABLE_FIELDS, read_complete_draft_catalog,
+    DraftCatalogError, MANAGED_IMG_RE, WECHAT_DRAFT_WRITABLE_FIELDS, read_complete_draft_catalog,
 )
 from verify_existing_wechat_drafts import load_drafts
 from wechat_account_routing import parse_source_date
@@ -39,6 +40,13 @@ from wechat_draft_grouping import (
 
 FIELDS = (*WECHAT_DRAFT_WRITABLE_FIELDS, "article_type", "show_cover_pic", "pic_crop_235_1", "pic_crop_1_1")
 MAX_STATE_BYTES = 16 * 1024 * 1024
+EDITOR_HOLD_REASONS = {
+    "current_edition_has_editor_created_draft",
+    "current_edition_has_edited_or_ambiguous_articles",
+    "editor_changed_current_draft",
+    "current_edition_articles_missing_from_drafts",
+    "scheduled_original_preserved",
+}
 
 
 def markup_difference(actual, expected):
@@ -335,13 +343,18 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout, 
 class EditionHeld(ValueError):
     """The editor owns the current layout or a scheduled original must be preserved."""
 
+    def __init__(self, reason, group_sizes=None):
+        super().__init__(reason)
+        self.group_sizes = group_sizes
 
-def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edition=False, trusted_groups=None):
+
+def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edition=False,
+             trusted_groups=None, catalogs=None):
     accounts = {}
     mismatches = {}
     for account in dict.fromkeys(draft_account(row) for row in drafts):
         token = tokens[account]
-        catalog = read_complete_draft_catalog(session, token, timeout)
+        catalog = catalogs[account] if catalogs is not None else read_complete_draft_catalog(session, token, timeout)
         live_ids = {row["media_id"] for row in catalog}
         originals = []
         covers = {}
@@ -608,6 +621,34 @@ def public_report(state, apply):
     }
 
 
+def read_edition_catalog(session, token, timeout):
+    try:
+        return read_complete_draft_catalog(session, token, timeout, request_attempts=2)
+    except DraftCatalogError as error:
+        if str(error) not in {"catalog_changed_during_scan", "catalog_incomplete_page"}:
+            raise
+    time.sleep(2)
+    return read_complete_draft_catalog(session, token, timeout, request_attempts=2)
+
+
+def edition_draft_sizes(catalog, trusted_groups):
+    """Count distinct live posts bound to accepted receipts for this edition."""
+    receipt_articles = {cover_independent_key(article, article_identity(article))
+                        for articles in trusted_groups.values() for article in articles}
+    leads = set()
+    sizes = []
+    for draft in catalog:
+        articles = draft_news_items(draft)
+        if draft["media_id"] not in trusted_groups and not any(
+                cover_independent_key(article, article_identity(article)) in receipt_articles for article in articles):
+            continue
+        lead = visible_wechat_content_text(articles[0]["content"])
+        if lead.strip() and lead not in leads:
+            leads.add(lead)
+            sizes.append(len(articles))
+    return sizes
+
+
 def reconcile_edition_account(drafts, account, tokens, session, day, apply, timeout, checkpoint_for):
     """Resume a partial write before incorporating late arrivals or later editor changes."""
     prefix = f"_workflow-state/wechat/daily-edition/{day}/{account}"
@@ -642,9 +683,27 @@ def reconcile_edition_account(drafts, account, tokens, session, day, apply, time
                                if group["status"] in {"verified", "accepted"} and
                                (group.get("created_by_edition") or group.get("retained_verified_group"))})
 
-    # Content alone identifies an article, not who owns a later editable draft.
-    accounts = snapshot(drafts, tokens, session, timeout, match_current=True, daily_edition=True,
-                        trusted_groups=trusted_groups)
+    catalog = read_edition_catalog(session, tokens[account], timeout)
+    sizes = edition_draft_sizes(catalog, trusted_groups)
+    if len(sizes) >= MIN_DRAFTS_PER_ACCOUNT:
+        return {"account": ACCOUNT_NAMES[account], "status": "complete" if apply else "planned",
+                "group_sizes": sizes, "remaining_articles": sum(sizes), "retained_layout": True,
+                "deleted_original_drafts": 0}
+
+    # Receipt content is sufficient for counting; writes still require ownership.
+    try:
+        accounts = snapshot(drafts, tokens, session, timeout, match_current=True, daily_edition=True,
+                            trusted_groups=trusted_groups, catalogs={account: catalog})
+    except EditionHeld as error:
+        raise EditionHeld(str(error), sizes) from None
+    except CohortMismatch as error:
+        evidence = error.evidence.get("unresolved_accounts", {}).get(ACCOUNT_NAMES[account], {})
+        if (type(evidence.get("expected")) is int and type(evidence.get("matched")) is int
+                and 0 <= evidence["matched"] < evidence["expected"] and evidence.get("duplicate") == 0
+                and evidence.get("mixed_group") is False and evidence.get("same_title_different_fields") == {}
+                and evidence.get("missing_live_covers") == []):
+            raise EditionHeld("current_edition_articles_missing_from_drafts", sizes) from None
+        raise
     target = accounts[account]
     for group in target["groups"]:
         if group["media_id"] in trusted_groups and group["status"] == "accepted":
@@ -671,14 +730,17 @@ def reconcile_edition_account(drafts, account, tokens, session, day, apply, time
 
 def reconcile_daily_edition(drafts, tokens, session, day, apply, timeout, checkpoint_for):
     report = {"publication_date": day.isoformat(), "applied": apply, "complete": False, "accounts": []}
-    failures = []
+    failed = False
     for account in dict.fromkeys(draft_account(draft) for draft in drafts):
         own = [draft for draft in drafts if draft_account(draft) == account]
         try:
             row = reconcile_edition_account(own, account, tokens, session, day, apply, timeout, checkpoint_for)
         except EditionHeld as error:
             row = {"account": ACCOUNT_NAMES[account], "status": "held_for_editor", "reason": str(error)}
-            failures.append(account)
+            if error.group_sizes is not None:
+                row["group_sizes"] = error.group_sizes
+                row["remaining_articles"] = sum(error.group_sizes)
+            failed |= str(error) not in EDITOR_HOLD_REASONS
         except Exception as error:
             row = {"account": ACCOUNT_NAMES[account], "status": "unverified", "error_type": type(error).__name__}
             if isinstance(error, (CohortMismatch, ContentMismatch)) or type(error) is ValueError:
@@ -687,11 +749,13 @@ def reconcile_daily_edition(drafts, tokens, session, day, apply, timeout, checkp
                 row["identity_checks"] = error.evidence
             if isinstance(error, WeChatError):
                 row["wechat_error_code"] = error.errcode
-            failures.append(account)
+            failed = True
         report["accounts"].append(row)
-    if failures:
+    if failed:
         report["error_type"] = "UnverifiedEdition"
-    report["complete"] = apply and bool(report["accounts"]) and not failures
+    report["complete"] = (apply and {row["account"] for row in report["accounts"]} == set(ACCOUNT_NAMES.values())
+                          and all(row["status"] == "complete" and len(row["group_sizes"]) >= MIN_DRAFTS_PER_ACCOUNT
+                                  for row in report["accounts"]))
     return report
 
 
@@ -778,7 +842,7 @@ def main(argv=None):
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False), flush=True)
-    return int("error_type" in report or (args.apply and not report["complete"]))
+    return int("error_type" in report or (args.apply and not args.daily_edition and not report["complete"]))
 
 
 if __name__ == "__main__":

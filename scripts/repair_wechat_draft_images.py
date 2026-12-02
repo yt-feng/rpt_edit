@@ -198,13 +198,13 @@ def verify_repair_readback(session, token, media_id, timeout, expected, *, proce
     return checks, articles
 
 
-def read_complete_draft_catalog(session, token, timeout):
+def read_complete_draft_catalog(session, token, timeout, *, request_attempts=1):
     """Read a bounded complete catalog; never infer uniqueness from a prefix."""
     rows = []; seen = set(); total = None
     while total is None or len(rows) < total:
         response = post_wechat_json(session,
             f'https://api.weixin.qq.com/cgi-bin/draft/batchget?access_token={token}',
-            {'offset':len(rows), 'count':20, 'no_content':0}, timeout, max_attempts=1)
+            {'offset':len(rows), 'count':20, 'no_content':0}, timeout, max_attempts=request_attempts)
         data = parse_wechat_json(response, 'draft/batchget receipt recovery')
         reported = data.get('total_count')
         if type(reported) is not int or reported < 0:

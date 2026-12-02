@@ -19,7 +19,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 import zipfile
 
-from wechat_draft_grouping import EDITION_START, exact_three_group_sizes
+from wechat_accounts import ACCOUNT_NAMES
+from wechat_draft_grouping import EDITION_START, MIN_DRAFTS_PER_ACCOUNT
 from wechat_account_routing import parse_source_date
 from wechat_attempt_history import GitHubHistory, require
 from wechat_regroup_receipts import DAILY_WORKFLOW, PRODUCERS, RECOVERY_WORKFLOW, bind_upload
@@ -220,18 +221,27 @@ def write_summary(report):
     if report.get("reason"):
         lines.append(report["reason"])
     elif report.get("accounts"):
-        lines += ["| 公众号 | 核对结果 | 已核对文章 | 当前各条篇数 |", "| --- | --- | ---: | --- |"]
+        lines += [f"| 公众号 | 已核验草稿（目标至少 {MIN_DRAFTS_PER_ACCOUNT} 条） | 每条篇数 | 核对结果 |",
+                  "| --- | ---: | --- | --- |"]
         for account in report["accounts"]:
+            draft_sizes = account.get("group_sizes")
+            sizes = " / ".join(map(str, draft_sizes)) if draft_sizes else "—"
+            count = str(len(draft_sizes)) if draft_sizes is not None else "—"
             if account.get("status") == "complete":
-                sizes = " / ".join(map(str, account["group_sizes"]))
-                lines.append(f"| {account['account']} | 已核对 | {account['remaining_articles']} | {sizes} |")
+                label = "已核对" if len(draft_sizes) >= MIN_DRAFTS_PER_ACCOUNT else "草稿数待补足"
             elif account.get("status") == "held_for_editor":
                 label = ("定时原稿已保留，副本状态需人工核对" if account.get("reason") == "scheduled_original_cleanup_unverified"
                          else "定时原稿已保留" if account.get("reason") == "scheduled_original_preserved"
+                         else "部分稿件已不在草稿箱，保留当前安排"
+                         if account.get("reason") == "current_edition_articles_missing_from_drafts"
                          else "保留编辑现状，等待人工核对")
-                lines.append(f"| {account['account']} | {label} | — | — |")
             else:
-                lines.append(f"| {account['account']} | 未通过核对 | — | — |")
+                label = "未通过核对"
+            lines.append(f"| {account['account']} | {count} | {sizes} | {label} |")
+        included = {account["account"] for account in report["accounts"]}
+        missing = [account for account in ACCOUNT_NAMES.values() if account not in included]
+        if missing:
+            lines.extend(["", "本次缺少可核对的来源回执 " + "、".join(missing)])
     elif "receipt_count" in report:
         lines.append(f"已验收 {report['receipt_count']} 份来源回执，共 {report['initially_verified_groups']} 条草稿、"
                      f"{report['articles']} 篇文章。")
@@ -285,11 +295,30 @@ def run(day, result_path, trigger=None, *, inspect_receipts=False):
         report = json.loads(result_path.read_bytes())
         write_summary({"publication_date": day.isoformat(), **report})
         completed.check_returncode()
-        require(report["complete"] is True and report["publication_date"] == day.isoformat()
-                and report["applied"] is True and report["accounts"], "edition_readback_incomplete")
-        for row in report["accounts"]:
-            require(row["status"] == "complete" and sorted(row["group_sizes"]) == exact_three_group_sizes(row["remaining_articles"]),
-                    "edition_readback_counts_mismatch")
+        verify_edition_report(report, day)
+
+
+def verify_edition_report(report, day):
+    require(report["publication_date"] == day.isoformat() and report["applied"] is True
+            and type(report["complete"]) is bool and report["accounts"] and "error_type" not in report,
+            "edition_readback_incomplete")
+    observed = set()
+    ready = set()
+    expected = set(ACCOUNT_NAMES.values())
+    for row in report["accounts"]:
+        account = row["account"]
+        require(account in expected and account not in observed, "edition_readback_account_mismatch")
+        observed.add(account)
+        require(row["status"] in {"complete", "held_for_editor"}, "edition_readback_account_failed")
+        sizes = row.get("group_sizes")
+        if sizes is None:
+            require(row["status"] == "held_for_editor", "edition_readback_counts_missing")
+            continue
+        require(isinstance(sizes, list) and all(type(size) is int and 1 <= size <= 9 for size in sizes)
+                and sum(sizes) == row["remaining_articles"], "edition_readback_counts_mismatch")
+        if row["status"] == "complete" and len(sizes) >= MIN_DRAFTS_PER_ACCOUNT:
+            ready.add(account)
+    require(report["complete"] == (ready == expected), "edition_readback_target_mismatch")
 
 
 if __name__ == "__main__":
