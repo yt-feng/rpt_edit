@@ -153,9 +153,23 @@ class DailyEdition(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": temp + "/summary"}):
             edition.write_summary(report)
             result = Path(temp, "summary").read_text()
-            self.assertIn("| KC桌面 | 已核对 | 6 | 2 / 2 / 2 |", result)
-            self.assertIn("| TT与老葛 | 未通过核对 | — | — |", result)
+            self.assertIn("| KC桌面 | 3 | 2 / 2 / 2 | 已核对 |", result)
+            self.assertIn("| TT与老葛 | — | — | 未通过核对 |", result)
 
+    def test_reconciliation_accepts_editor_holds_and_distinguishes_verified_minimum(self):
+        report = dict(publication_date=DAY.isoformat(), complete=False, applied=True, accounts=[
+            dict(account="KC桌面", remaining_articles=8, group_sizes=[1, 2, 5], status="complete"),
+            dict(account="TT与老葛", remaining_articles=4, group_sizes=[2, 2], status="held_for_editor"),
+            dict(account="盘口观市", remaining_articles=8, group_sizes=[2, 2, 2, 2], status="complete")])
+        edition.verify_edition_report(report, DAY)
+        report["complete"] = True
+        with self.assertRaisesRegex(ValueError, "edition_readback_target_mismatch"):
+            edition.verify_edition_report(report, DAY)
+        report["accounts"][1].update(status="complete", group_sizes=[1, 1, 2])
+        edition.verify_edition_report(report, DAY)
+        report["error_type"] = "UnverifiedEdition"
+        with self.assertRaisesRegex(ValueError, "edition_readback_incomplete"):
+            edition.verify_edition_report(report, DAY)
 
     def test_before_cutover_or_stale_day_apply_does_not_query_any_source(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(edition, "today", return_value=date(2026, 12, 1)), \

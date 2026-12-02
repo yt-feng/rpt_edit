@@ -40,7 +40,7 @@ class FakeWeChat:
         self.lose_delete_ack = False
         self.bad_readback = False
 
-    def catalog(self, _session, token, _timeout):
+    def catalog(self, _session, token, _timeout, *, request_attempts=1):
         return [{"media_id": media, "content": {"news_item": copy.deepcopy(rows)}}
                 for (account, media), rows in self.drafts.items() if account == token]
 
@@ -358,14 +358,14 @@ class RegroupTests(unittest.TestCase):
         return regroup.reconcile_daily_edition(self.receipts, tokens, None, self.day, apply, 1,
             lambda key: self.checkpoints.setdefault(key, Checkpoint()))
 
-    def test_edition_balances_intact_receipts_and_late_arrivals_while_holding_an_external_merge(self):
+    def test_edition_keeps_ready_groups_and_balances_accounts_below_minimum(self):
         items = [article(i) for i in range(10)]
         self.edition_setup({("kc","a"):items[:1], ("kc","b"):items[1:3], ("kc","c"):items[3:],
                             ("tt","d"):[article(f"tt-{i}") for i in range(5)],
                             ("pankou","e"):[article(f"p-{i}") for i in range(3)]})
         self.api.drafts["kc","yesterday"] = [article("prior")]
         preview = self.edition(False)
-        expected = [[3,3,4], [1,2,2], [1,1,1]]
+        expected = [[1,2,7], [1,2,2], [1,1,1]]
         self.assertEqual([row["group_sizes"] for row in preview["accounts"]], expected)
         self.assertEqual(self.api.adds, [])
         self.assertEqual(self.api.deletes, [])
@@ -381,6 +381,7 @@ class RegroupTests(unittest.TestCase):
         held = self.edition()
         self.assertFalse(held["complete"])
         self.assertEqual(held["accounts"][1]["status"], "held_for_editor")
+        self.assertNotIn("error_type", held)
         self.assertIn(("tt","manual"), self.api.drafts)
         self.assertEqual((self.api.adds, self.api.deletes), writes)
         self.assertEqual(self.api.drafts["kc","yesterday"], [article("prior")])
@@ -388,9 +389,10 @@ class RegroupTests(unittest.TestCase):
         self.receipts.append(dict(account="kc", media_id="institution", articles=[article("late")]))
         final = self.edition()
         self.assertFalse(final["complete"])
-        self.assertEqual(final["accounts"][0]["group_sizes"], [3,4,4])
+        self.assertEqual(final["accounts"][0]["group_sizes"], [1,2,7,1])
         self.assertEqual(final["accounts"][1]["status"], "held_for_editor")
-        self.assertEqual(sum(row.get("remaining_articles", 0) for row in final["accounts"]), 14)
+        self.assertEqual((self.api.adds, self.api.deletes), writes)
+        self.assertEqual(sum(row.get("remaining_articles", 0) for row in final["accounts"]), 19)
 
     def test_edition_does_not_claim_an_unacknowledged_add_even_with_expanded_receipts(self):
         self.edition_setup({("kc","a"):[article(i) for i in range(7)]})
@@ -407,7 +409,7 @@ class RegroupTests(unittest.TestCase):
         self.assertEqual(self.api.deletes, [])
         self.assertEqual(self.edition()["accounts"], report["accounts"])
 
-    def test_merged_or_edited_source_is_held_on_first_scan_without_adding_any_copy(self):
+    def test_editor_edits_keep_verified_posts_or_hold_without_writes(self):
         rows = [article(i) for i in range(5)]
         for change in ("merged", "new_id", "digest", "author", "cover", "prose"):
             with self.subTest(change=change):
@@ -423,9 +425,39 @@ class RegroupTests(unittest.TestCase):
                     self.api.drafts["kc","a"][0][field] = "editorial change"
                 live = copy.deepcopy(self.api.drafts)
                 for _ in range(2):
-                    self.assertEqual(self.edition()["accounts"][0]["status"], "held_for_editor")
+                    report = self.edition()
+                    row = report["accounts"][0]
+                    self.assertEqual(row["status"], "held_for_editor" if change == "merged" else "complete")
+                    self.assertEqual(len(row["group_sizes"]), 1 if change == "merged" else 3)
+                    self.assertNotIn("error_type", report)
                     self.assertEqual(self.api.drafts, live)
                     self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
+    def test_partial_draft_presence_preserves_current_layout_and_reports_live_count(self):
+        rows = [article(i) for i in range(6)]
+        self.edition_setup({("tt","a"):rows[:2], ("tt","b"):rows[2:4], ("tt","c"):rows[4:]})
+        self.api.drafts.pop(("tt", "c"))
+        self.api.drafts["tt", "copy"] = copy.deepcopy(rows[:2])
+        self.api.drafts["tt", "old"] = [article("yesterday")]
+        catalog = self.api.catalog(None, "tt", 1)
+        self.assertEqual(regroup.edition_draft_sizes(catalog, dict(a=rows[:2], b=rows[2:4], c=rows[4:])), [2, 2])
+        self.api.drafts.pop(("tt", "copy"))
+        report = self.edition()
+        self.assertFalse(report["complete"])
+        self.assertNotIn("error_type", report)
+        row = report["accounts"][0]
+        self.assertEqual(row["reason"], "current_edition_articles_missing_from_drafts")
+        self.assertEqual(row["group_sizes"], [2, 2])
+        self.assertEqual((self.api.adds, self.api.deletes), ([], []))
+
+    def test_recent_catalog_change_retries_the_read_once(self):
+        failure = regroup.DraftCatalogError("catalog_changed_during_scan")
+        with patch.object(regroup, "read_complete_draft_catalog", side_effect=[failure, []]) as read, \
+                patch.object(regroup.time, "sleep") as sleep:
+            self.assertEqual(regroup.read_edition_catalog(None, "kc", 1), [])
+        self.assertEqual(read.call_count, 2)
+        self.assertTrue(all(call.kwargs == {"request_attempts": 2} for call in read.call_args_list))
+        sleep.assert_called_once_with(2)
 
     def test_scheduled_original_rolls_back_only_own_acknowledged_copies_and_stays_held(self):
         rows = [article(i) for i in range(6)]
@@ -494,7 +526,8 @@ class RegroupTests(unittest.TestCase):
         del self.api.drafts["tt","a"]
         report = self.edition()
         self.assertFalse(report["complete"])
-        self.assertEqual([r["status"] for r in report["accounts"]], ["unverified", "complete"])
+        self.assertEqual([r["status"] for r in report["accounts"]], ["held_for_editor", "complete"])
+        self.assertNotIn("error_type", report)
         self.assertFalse(any(acct == "tt" for acct, media in self.api.adds))
         self.assertEqual(sorted(len(v) for v in self.api.drafts.values()), [1,2,2])
 
