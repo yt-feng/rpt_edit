@@ -1,1 +1,34 @@
-[]
+[
+  {
+    "archived_at": "2026-12-02T17:43:57.194000+00:00",
+    "date": "261203",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Risque informationnel : les entreprises encore trop peu préparées",
+    "published": "2026-12-02T05:50:07-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/france-risque-informationnel-entreprises-peu-preparees",
+    "pdf_url": "https://web-assets.bcg.com/49/e8/d87894f64b7f83b8d52a0044902a/risque-informationnel-les-entreprises-encore-trop-peu-preparees.pdf",
+    "local_filename": "BCG_Risque-informationnel-les-entreprises-encore-trop-peu-pr-par_9bc70015.pdf",
+    "bytes": 4374948,
+    "sha256": "9cd970717cb987f1661a0814098b5b6cd633f431bba02951bbd368dcb91217e8",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-02T17:43:58.928962+00:00",
+    "date": "261203",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "How Overlooking Mine Closure Threatens the Energy Transition",
+    "published": "2026-12-01T15:31:01-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/mine-closure-costs-miners-underestimate",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/mine-closure-costs-miners-underestimate.pdf",
+    "local_filename": "BCG_How-Overlooking-Mine-Closure-Threatens-the-Energy-Transition_2737b9fe.pdf",
+    "bytes": 3292614,
+    "sha256": "3e46a03e903cfae4c1471b9c4f7a1c3ca4576b34136584e6eb44d6d45a878b9d",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  }
+]
