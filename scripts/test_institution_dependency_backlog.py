@@ -77,6 +77,21 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(b.filter_sources(self.ledger, self.inputs+[(path, 'fresh.pdf')]), ([(path, 'fresh.pdf')], 3))
         self.assertEqual(self.provider.polls, [])
 
+    def test_unsubmitted_root_is_kept_together_without_provider_reads(self):
+        root, version = self.ledger._read_batch(self.root_key)
+        root = {field: root[field] for field in (
+            'schema', 'key', 'scope', 'endpoint', 'options', 'token_identity', 'files')}
+        self.store.put(self.root_key, dict(root, state='claiming', batch_id=None), version)
+        self.provider.polls.clear()
+        fresh = self.folder / 'fresh.pdf'
+        fresh.write_bytes(b'%PDF-fresh')
+        sources = [self.inputs[0], (fresh, fresh.name), *self.inputs[1:]]
+        records = [(index, source[0]) for index, source in enumerate(sources, 1)]
+        self.assertEqual(b.group_unsubmitted_sources(self.ledger, records, self.folder, {}, 5),
+                         [[records[0], *records[2:]], [records[1]]])
+        self.assertEqual(b.filter_sources(self.ledger, self.inputs), (self.inputs, 0))
+        self.assertEqual(self.provider.polls, [])
+
     def test_unknown_error_or_pending_or_truncated_full_inventory_never_becomes_hold(self):
         for plan in (['done','pending','failed'], ['done'], ['done','failed','failed']):
             with self.subTest(plan=plan):

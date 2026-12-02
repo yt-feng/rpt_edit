@@ -73,6 +73,47 @@ class LedgerTests(unittest.TestCase):
     def rewrite_batch(self, change):
         path = next((self.root / 'ledger/batches').glob('*.json'))
         value = json.loads(path.read_text()); change(value); path.write_bytes(m.encoded(value))
+
+    def reserve_institution_sources(self, state='claiming'):
+        ledger = self.ledger(scope='institution')
+        items = [ledger.bind(*source) for source in self.inputs[:3]]
+        row = {'schema': 1, 'key': 'batches/' + 'a' * 32, 'scope': ledger.scope,
+               'endpoint': ledger.endpoint, 'options': ledger.options,
+               'token_identity': next(iter(ledger.tokens)), 'files': items,
+               'state': state, 'batch_id': None}
+        if state == 'submitting':
+            row['submission_attempt'] = 'b' * 32
+        self.store.put(row['key'], row)
+        for item in items:
+            self.store.put('sources/'+item['id'], {'schema': 1, 'binding': item, 'batch_key': row['key']})
+        return row
+
+    def test_complete_unsubmitted_institution_reservation_is_reused_once(self):
+        row = self.reserve_institution_sources()
+        self.provider.mode = 'done'
+        for expected_posts in (1, 0):
+            _, summary = self.run_task(self.inputs[:3], scope='institution')
+            self.assertEqual(summary['batch_keys'], [row['key']])
+            self.assertEqual(summary['provider_posts'], expected_posts)
+            self.assertTrue(summary['ready_for_generation'])
+        self.assertEqual(len(self.provider.posts), 1)
+
+    def test_institution_reservation_requires_only_its_full_exact_inventory(self):
+        self.reserve_institution_sources()
+        for sources in (self.inputs[:2], self.inputs[:4]):
+            with self.assertRaisesRegex(m.LedgerError, 'complete original source inventory'):
+                self.run_task(sources, scope='institution')
+        with self.assertRaisesRegex(m.LedgerError, 'new submissions forbidden'):
+            self.run_task(self.inputs[:3], scope='institution', forbid_new_submissions=True)
+        self.assertEqual(self.provider.posts, [])
+
+    def test_institution_submission_intent_remains_ambiguous(self):
+        row = self.reserve_institution_sources(state='submitting')
+        with self.assertRaisesRegex(m.LedgerError, 'Ambiguous existing task'):
+            self.run_task(self.inputs[:3], scope='institution')
+        self.assertEqual(self.store.get(row['key'])[0], row)
+        self.assertEqual(self.provider.posts, [])
+
     def test_replay_missing_or_changed_source_stops_before_any_new_claim_or_post(self):
         self.run_task(self.inputs[:2])
         before = {str(p.relative_to(self.root)): p.read_bytes() for p in (self.root/'ledger').rglob('*.json')}
