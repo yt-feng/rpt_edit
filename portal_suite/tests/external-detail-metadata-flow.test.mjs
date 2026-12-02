@@ -315,7 +315,7 @@ test("a failed canonical lookup says the application was not sent and never fake
 
 const fReportModule = await readFile(new URL("../site_src/assets/fxbaogao-search.js", import.meta.url), "utf8");
 
-function fReportRuntime(item, { token = "member", delayDetail = false, ...options } = {}) {
+function fReportRuntime(item, { token = "member", delayDetail = false, originalUrl, ...options } = {}) {
   const h = createRuntime(item, options);
   const panel = { innerHTML: "", replaceChildren() { this.innerHTML = ""; } };
   h.elements.set("externalDetail", panel);
@@ -333,7 +333,9 @@ function fReportRuntime(item, { token = "member", delayDetail = false, ...option
       requestStarted();
       await new Promise((resolve) => { release = resolve; });
     }
-    return baseFetch(url, options);
+    const response = await baseFetch(url, options);
+    if (!url.includes("/fxbaogao/detail") || originalUrl === undefined) return response;
+    return { ...response, async json() { return { ...await response.json(), original_url: originalUrl }; } };
   };
   Object.assign(h.context, {
     AbortController,
@@ -419,4 +421,22 @@ test("unavailable metadata is omitted and guest or superseded detail requests ca
   await missing.open();
   assert.match(missing.panel.innerHTML, /未找到报告/);
   assert.doesNotMatch(missing.panel.innerHTML, /reportRequestForm/);
+});
+
+test("the private F detail displays only the canonical original link supplied by the server", async () => {
+  const item = { id: "123", title: "资料标题" };
+  const originalUrl = "https://www.fxbaogao.com/detail/123";
+  const admin = fReportRuntime(item, { originalUrl, token: "admin" });
+  await admin.open();
+  assert.match(admin.panel.innerHTML, /原始链接/);
+  assert.match(admin.panel.innerHTML, /href="https:\/\/www\.fxbaogao\.com\/detail\/123" target="_blank" rel="noopener noreferrer"/);
+  assert.match(admin.panel.innerHTML, /reportRequestForm/);
+  await admin.signOut();
+  assert.doesNotMatch(admin.panel.innerHTML, /原始链接|fxbaogao\.com/);
+
+  for (const invalidUrl of ["https://third.example/detail/123", "https://www.fxbaogao.com/detail/456", "javascript:alert(1)"]) {
+    const invalid = fReportRuntime(item, { originalUrl: invalidUrl });
+    await invalid.open();
+    assert.doesNotMatch(invalid.panel.innerHTML, /原始链接|externalAdminSource/);
+  }
 });

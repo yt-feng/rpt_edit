@@ -5,6 +5,7 @@ import worker from "../../workers/portal-suite-worker/src/index.js";
 
 const PILOT = { id: "pilot-1", username: "pilot-reader", email: "pilot@example.invalid" };
 const OTHER = { id: "other-2", username: "other-reader", email: "other@example.invalid" };
+const ADMIN = { id: "admin-3", username: "admin-a", email: "admin-a@users.portal.example.invalid" };
 const TEST_SECRET = "synthetic-f-report-account-secret";
 
 function token(user) {
@@ -17,7 +18,7 @@ function token(user) {
 
 function fixture() {
   const objects = new Map();
-  for (const user of [PILOT, OTHER]) {
+  for (const user of [PILOT, OTHER, ADMIN]) {
     objects.set(`_account/users/username/${user.username}`, JSON.stringify(user));
   }
   return {
@@ -130,6 +131,40 @@ test("detail distinguishes missing metadata from upstream failure and ignores un
   assert.equal((await detail()).status, 404);
   reply = { code: 1, data: {} };
   assert.equal((await detail()).status, 503);
+});
+
+test("the canonical original link belongs only to the configured administrator's private detail response", async (t) => {
+  const env = fixture();
+  env.F_REPORT_PILOT_USERNAME = ADMIN.username;
+  const detailPath = "fxbaogao/detail?id=5914581";
+  const originalUrl = "https://www.fxbaogao.com/detail/5914581";
+  const upstream = t.mock.method(globalThis, "fetch", async () => Response.json({
+    code: 0, data: { count: 1, dataList: [{ docId: 5914581, title: "Report title" }] },
+  }));
+  const response = await call(detailPath, env, token(ADMIN));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  const data = await response.json();
+  assert.equal(data.original_url, originalUrl);
+  assert.equal(data.item.original_url, undefined);
+
+  for (const [bearer, status] of [[null, 401], [token(PILOT), 403]]) {
+    const denied = await call(detailPath, env, bearer);
+    assert.equal(denied.status, status);
+    assert.doesNotMatch(await denied.text(), /original_url|fxbaogao\.com/);
+  }
+
+  env.F_REPORT_PILOT_USERNAME = PILOT.username;
+  const ordinaryPilot = await call(detailPath, env, token(PILOT));
+  assert.equal(ordinaryPilot.status, 200);
+  assert.deepEqual(await ordinaryPilot.json(), { item: data.item });
+  assert.equal((await call(detailPath, env, token(ADMIN))).status, 403);
+  assert.equal(upstream.mock.callCount(), 1, "the same cached metadata never contains the administrator's link");
+
+  env.F_REPORT_PILOT_USERNAME = ADMIN.username;
+  const results = await (await search("Report title", 1, env, token(ADMIN))).json();
+  assert.equal(results.items[0].url, "/doc.html?source=fxbaogao&id=5914581");
+  assert.doesNotMatch(JSON.stringify(results), /original_url|fxbaogao\.com/);
 });
 
 test("a legitimate empty result is distinct from an upstream failure", async (t) => {
