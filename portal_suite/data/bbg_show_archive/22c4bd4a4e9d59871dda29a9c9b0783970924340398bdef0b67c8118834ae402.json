@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "22c4bd4a4e9d59871dda29a9c9b0783970924340398bdef0b67c8118834ae402",
+  "slug": "bbg-20261202-22c4bd4a4e9d5987",
+  "date": "2026-12-02",
+  "title": "10的25次方门槛：萨克斯说并不高，小实验室被卡在哪？",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-01/sacks-questions-anthropic-s-approach-to-ai-safety-video",
+  "start": 0.0,
+  "end": 90.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 4.32,
+      "en": "And Thropic is calling for tougher safeguards as AI advances.",
+      "zh": "随着AI发展，Anthropic呼吁加强保障措施。"
+    },
+    {
+      "start": 4.32,
+      "end": 15.84,
+      "en": "In an essay Monday, and Thropic CEO, Dario Amode, said the firm was delaying pre-training of its latest models by six weeks, called for government powers to halt development",
+      "zh": "在周一的一篇文章中，Anthropic CEO Dario Amodei表示，公司将最新模型的预训练推迟六周，并呼吁政府有权停止开发"
+    },
+    {
+      "start": 15.84,
+      "end": 26.0,
+      "en": "and back tougher export controls on chips. Joining us to discuss that is David Sachs, co-chair of the President's Council of Advisors on Science and Technology and also the founder",
+      "zh": "并支持对芯片实施更严格的出口管制。与我们讨论的是萨克斯，总统科技顾问委员会联合主席，也是创始人"
+    },
+    {
+      "start": 26.0,
+      "end": 37.04,
+      "en": "of Craft Ventures, who posted a response to the essay on X. And David, I appreciate your time this morning and the fullness of your response. And at the end of your post, you talked",
+      "zh": "of Craft Ventures，他在X上发帖回应了这篇文章。David，感谢你今早抽出时间，也感谢你详尽的回应。在你的帖子结尾，你谈到了"
+    },
+    {
+      "start": 37.04,
+      "end": 46.0,
+      "en": "about regulatory capture. Could we start there? Why you believe this is evidence of of anthropic advocating for regulatory capture?",
+      "zh": "监管俘获。我们能从这里开始吗？为什么你认为这是Anthropic倡导监管俘获的证据？"
+    },
+    {
+      "start": 47.28,
+      "end": 59.28,
+      "en": "Well, thanks for having me here. So, you know, anthropic does have a history here of lobbying very aggressively for regulatory frameworks that would benefit itself as a very large company,",
+      "zh": "嗯，感谢邀请。Anthropic确实有历史，积极游说有利于自身的监管框架，作为一家大型公司，"
+    },
+    {
+      "start": 59.28,
+      "end": 66.24,
+      "en": "as a multi-trillion dollar frontier lab at the expense of smaller labs and startups.",
+      "zh": "作为一家数万亿美元的前沿实验室，牺牲较小实验室和初创公司的利益。"
+    },
+    {
+      "start": 66.24,
+      "end": 77.76,
+      "en": "And I think you see that here in this essay that Dario just penned. He says in here that the AI regulation that we have supported this, I'm quoting him, applies entirely or disproportionately",
+      "zh": "我认为你在这篇Dario刚写的文章中看到了这一点。他在这里说，我们支持的AI监管，我引用他的话，完全或不成比例地"
+    },
+    {
+      "start": 77.76,
+      "end": 89.04,
+      "en": "to frontier companies. But that's not true. If you look at the sample legislation that is own lobbyists have been circulating on Capitol Hill, it defines frontier models as models that have",
+      "zh": "适用于前沿公司。但这不是真的。如果你看看他自己的游说者在国会山流传的样本立法，它将前沿模型定义为"
+    },
+    {
+      "start": 89.04,
+      "end": 90.0,
+      "en": "been trained on 10 to the 25th flops. Now, that sounds like a big number. It's not. That was the",
+      "zh": "训练量达到10的25次方flops的模型。现在，这听起来像一个大数字。但并不是。那是"
+    }
+  ]
+}

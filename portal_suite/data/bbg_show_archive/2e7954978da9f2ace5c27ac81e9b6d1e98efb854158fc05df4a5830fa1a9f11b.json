@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "2e7954978da9f2ace5c27ac81e9b6d1e98efb854158fc05df4a5830fa1a9f11b",
+  "slug": "bbg-20261202-2e7954978da9f2ac",
+  "date": "2026-12-02",
+  "title": "黄仁勋称未卖受限芯片：云漏洞却还在，第三国转运怎么堵？",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-01/nvidia-vp-said-to-have-affair-with-huang-is-on-leave-video",
+  "start": 0.0,
+  "end": 79.72,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 7.92,
+      "en": "Bloomberg's Ed Ludlow, of course, the host of Bloomberg Tech, got on an airplane and flew all the way across the country for this moment because it's that important.",
+      "zh": "彭博的Ed Ludlow，彭博科技节目主持人，专程飞越全国赶来，因为此事至关重要。"
+    },
+    {
+      "start": 7.92,
+      "end": 15.8,
+      "en": "And it's important to us to have you here, Ed. Thank you. Were you struck by the definitive nature of the statements in these prepared remarks from Jensen Wang?",
+      "zh": "你能来对我们很重要，Ed。谢谢。黄仁勋事先准备的声明中那些确定性表述，是否让你印象深刻？"
+    },
+    {
+      "start": 15.8,
+      "end": 23.64,
+      "en": "Yeah, I mean, what Kayleigh captured is that from Congress's perspective, the question is about compliance with export controls,",
+      "zh": "是的，Kayleigh提到的是，从国会角度看，问题在于出口管制的合规性，"
+    },
+    {
+      "start": 23.64,
+      "end": 30.56,
+      "en": "but also on a policy like how broad or narrow export control should be for NVIDIA's technology.",
+      "zh": "但也涉及政策层面，即对英伟达技术的出口管制应有多宽或多窄。"
+    },
+    {
+      "start": 30.56,
+      "end": 38.48,
+      "en": "In the prepared remarks, Jensen Wang, point number one, NVIDIA has complied with all the applicable export control national security laws.",
+      "zh": "在事先准备的声明中，黄仁勋第一点指出，英伟达遵守了所有适用的出口管制国家安全法律。"
+    },
+    {
+      "start": 38.48,
+      "end": 41.88,
+      "en": "But let point number one, in any definitive. Pretty definitive.",
+      "zh": "但第一点，无论如何都是确定性的。相当确定。"
+    },
+    {
+      "start": 41.88,
+      "end": 50.92,
+      "en": "And also that this idea that the comments departments move quite quickly to plug a loophole, which we call the Cloud Loophole, a restricted entity",
+      "zh": "还有一点，商务部迅速行动填补漏洞，即所谓的云漏洞，受限实体"
+    },
+    {
+      "start": 50.92,
+      "end": 59.0,
+      "en": "or a Chinese entity that is banned from accessing NVIDIA's technology might have been able to do so through a third country, Southeast Asia, through cloud access.",
+      "zh": "或被禁止获取英伟达技术的中国实体，可能通过第三国、东南亚或云访问方式获取。"
+    },
+    {
+      "start": 59.0,
+      "end": 67.96,
+      "en": "And then there is the Bloomberg reporting on, as an example, mega speed, data center companies that are alleged to have diverted physically",
+      "zh": "还有彭博社报道的例子，如超大规模数据中心公司被指控实际转移"
+    },
+    {
+      "start": 67.96,
+      "end": 76.72,
+      "en": "those chips to men and China. But let number two is NVIDIA has not sold restricted chips to any customer, it believes was diverting or would divert chips to China.",
+      "zh": "那些芯片到中国。但第二点指出，英伟达未向任何其认为正在或将会向中国转移芯片的客户出售受限芯片。"
+    },
+    {
+      "start": 76.72,
+      "end": 79.72,
+      "en": "So those headlines came out.",
+      "zh": "这些消息已经传出来了。"
+    }
+  ]
+}

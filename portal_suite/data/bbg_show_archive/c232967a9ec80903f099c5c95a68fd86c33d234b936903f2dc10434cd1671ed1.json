@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "c232967a9ec80903f099c5c95a68fd86c33d234b936903f2dc10434cd1671ed1",
+  "slug": "bbg-20261202-c232967a9ec80903",
+  "date": "2026-12-02",
+  "title": "AWS CEO谈自研AI芯片与开放模型",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-01/aws-ceo-garman-on-amazon-ergo-faster-ai-chip-outages-video",
+  "start": 0.0,
+  "end": 90.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 5.92,
+      "en": "I'm Tyler Kendall here in Las Vegas and pleased to say I am joined now by the AWS CEO MacGarmin Matt.",
+      "zh": "我是Tyler Kendall，在拉斯维加斯为您报道，很高兴AWS CEO Matt Garman现在加入我们。"
+    },
+    {
+      "start": 5.92,
+      "end": 15.52,
+      "en": "Thank you so much for joining us here on Bloomberg on a day where you have had a flurry of announcements, including Amazon, announcing a new open-weight model, Amazon Airgo.",
+      "zh": "感谢您接受彭博采访，今天您发布了一系列消息，包括亚马逊推出新的开放权重模型Amazon Airgo。"
+    },
+    {
+      "start": 15.52,
+      "end": 20.16,
+      "en": "Let's just get a lay of the land to lose the customer for this. What's the demand for this?",
+      "zh": "我们先了解一下基本情况，客户对它的需求如何？"
+    },
+    {
+      "start": 20.16,
+      "end": 31.2,
+      "en": "Sure. Thank you for coming here to read about. We appreciate you being here. Yeah, we talked to customers all the time and they're very interested in particularly having open-weight models and so Airgo is a new open-weight model,",
+      "zh": "谢谢邀请。我们经常与客户交流，他们对开放权重模型特别感兴趣，Airgo就是新的开放权重模型，"
+    },
+    {
+      "start": 31.2,
+      "end": 35.84,
+      "en": "such as the most powerful open-weight model available for customers for real workloads today.",
+      "zh": "是目前客户可用于实际工作负载的最强大开放权重模型。"
+    },
+    {
+      "start": 35.84,
+      "end": 42.4,
+      "en": "And part of what customers want is when you go talk to companies, they like to take their own data and be able to control a model.",
+      "zh": "客户的部分需求是，与企业沟通时，他们希望使用自己的数据并能控制模型。"
+    },
+    {
+      "start": 42.4,
+      "end": 51.04,
+      "en": "They like to post train it and tune it with their own data so that it works great for their own use case. And this one thinks that customers really love about using open-weight models",
+      "zh": "他们希望用自有数据对模型进行后训练和调优，使其适合自身用例。客户非常喜欢使用开放权重模型，"
+    },
+    {
+      "start": 51.04,
+      "end": 56.0,
+      "en": "and they love to have the most powerful models available, particularly from the US company.",
+      "zh": "并且喜欢使用最强大的模型，尤其是来自美国公司的模型。"
+    },
+    {
+      "start": 56.56,
+      "end": 63.84,
+      "en": "And that's what they get with Airgo today and we're really excited to get into customers where they can either customize themselves or use it in Amazon bedrock.",
+      "zh": "这就是他们今天使用Airgo获得的能力，我们非常期待客户可以自行定制或在Amazon Bedrock中使用。"
+    },
+    {
+      "start": 63.84,
+      "end": 70.0,
+      "en": "So you see demand for open-weight, but you host both closed proprietary models as well.",
+      "zh": "所以您看到了开放权重模型的需求，但您也托管封闭专有模型。"
+    },
+    {
+      "start": 70.0,
+      "end": 80.56,
+      "en": "But is this where you see the customer going? We think they're both. We actually think that there's going to be a ton of of workloads that want to use the proprietary frontier models from our partners like",
+      "zh": "但您认为客户会往这个方向走吗？我们认为两者皆是。实际上，我们认为会有大量工作负载希望使用我们合作伙伴的专有前沿模型，比如"
+    },
+    {
+      "start": 80.56,
+      "end": 89.44,
+      "en": "Anthropic and OpenAI and we're really excited about that and that business is growing like crazy and we see more and more customers who also want to supplement what they do with the",
+      "zh": "Anthropic和OpenAI，我们对此非常兴奋，该业务增长迅猛，我们看到越来越多客户也希望用强大的开放权重模型来补充他们使用的前沿模型，这些模型成本更低、性能更快，"
+    },
+    {
+      "start": 89.44,
+      "end": 90.0,
+      "en": "frontier models with a powerful open-weight model that is lower cost, faster performance and",
+      "zh": "前沿模型搭配一个强大的开放权重模型，成本更低、性能更快，"
+    }
+  ]
+}
