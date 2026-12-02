@@ -198,6 +198,36 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(self.wake(github, submit)['state'], 'dispatched')
         self.assertEqual(submitted, [DAY])
 
+    def test_exact_dispatch_receipt_is_used_before_list_indexing(self):
+        github = GitHub()
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps({'workflow_run_id': 2}))
+        with patch.object(wakeup.subprocess, 'run', return_value=result) as command:
+            self.assertEqual(self.wake(github, wakeup.dispatch), {
+                'state': 'dispatched', 'date_folder': DAY, 'pdf_count': 52, 'run_id': 2,
+            })
+        command.assert_called_once()
+        self.assertEqual(json.loads(command.call_args.kwargs['input']), {
+            'ref': 'main', 'inputs': {'dropbox_date_folder': DAY}, 'return_run_details': True,
+        })
+        self.assertEqual(github.rows, [])
+
+    def test_accepted_dispatch_is_read_back_after_the_old_deadline(self):
+        github, submissions, delays = GitHub(), [], []
+
+        def submit(api, day):
+            submissions.append(day)
+            return True
+
+        def wait(delay):
+            delays.append(delay)
+            if sum(delays) > 6:
+                github.rows.append(run(2, status='queued', conclusion=None))
+
+        result = wakeup.wake(github, NOW, source_reader=self.source, submit=submit, sleep=wait)
+        self.assertEqual(result['run_id'], 2)
+        self.assertEqual(submissions, [DAY])
+        self.assertEqual(delays, [3, 8])
+
     def test_unresolved_post_is_not_repeated(self):
         submitted = []
         with self.assertRaisesRegex(ValueError, 'daily_dispatch_outcome_unknown'):
@@ -467,12 +497,11 @@ class WorkflowTests(unittest.TestCase):
         wake = yaml.safe_load((root / wakeup.WAKEUP).read_text())
         self.assertEqual(wake['jobs']['wake']['permissions']['actions'], 'write')
         self.assertIn("github.event_name != 'pull_request'", wake['jobs']['wake']['if'])
-        with patch.object(wakeup.subprocess, 'run') as command:
-            command.return_value.returncode = 0
-            self.assertTrue(wakeup.dispatch(GitHub(), DAY))
-        import json
+        result = subprocess.CompletedProcess([], 0, stdout='')
+        with patch.object(wakeup.subprocess, 'run', return_value=result) as command:
+            self.assertIs(wakeup.dispatch(GitHub(), DAY), True)
         self.assertEqual(json.loads(command.call_args.kwargs['input']),
-                         {'ref': 'main', 'inputs': {'dropbox_date_folder': DAY}})
+                         {'ref': 'main', 'inputs': {'dropbox_date_folder': DAY}, 'return_run_details': True})
         self.assertEqual(command.call_count, 1)
 
 
