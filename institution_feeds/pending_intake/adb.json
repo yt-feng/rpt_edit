@@ -1,8 +1,16 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-02T00:00:00+08:00",
+  "retry_at": "2026-12-04T00:00:00+08:00",
   "items": {
+    "1193351": {
+      "source_url": "https://www.adb.org/publications/empowering-women-transformative-energy-viet-nam",
+      "published": "2026-11-27",
+      "title": "Empowering Women Through Transformative Energy Approaches in Viet Nam",
+      "observed_at": "2026-12-01T03:46:14.742771+00:00",
+      "since_days": 7,
+      "run_id": "46570690227"
+    },
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
       "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
@@ -51,13 +59,21 @@
       "since_days": 7,
       "run_id": "46346923380"
     },
-    "1193351": {
-      "source_url": "https://www.adb.org/publications/empowering-women-transformative-energy-viet-nam",
-      "published": "2026-11-27",
-      "title": "Empowering Women Through Transformative Energy Approaches in Viet Nam",
-      "observed_at": "2026-12-01T03:46:14.742771+00:00",
+    "1193691": {
+      "source_url": "https://www.adb.org/publications/sustainability-oriented-user-innovation-prc",
+      "published": "2026-12-02",
+      "title": "Openness for Sustainability-Oriented User Innovation: Evidence from Pollution-Intensive Firms in the People’s Republic of China",
+      "observed_at": "2026-12-02T17:11:50.062014+00:00",
       "since_days": 7,
-      "run_id": "46570690227"
+      "run_id": "46932023919"
+    },
+    "1193751": {
+      "source_url": "https://www.adb.org/adbi/publications/comparative-investigation-of-access-to-opportunities-using-the-bus-and-rail-system-in-bangkok",
+      "published": "2026-12-01",
+      "title": "Comparative Investigation of Access to Opportunities Using the Bus and Rail System in Bangkok",
+      "observed_at": "2026-12-02T17:11:50.062014+00:00",
+      "since_days": 7,
+      "run_id": "46932023919"
     }
   }
 }
