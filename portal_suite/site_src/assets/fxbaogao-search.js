@@ -153,7 +153,7 @@ export async function initFReportDetail(id, {
         return;
       }
       if (!response.ok) throw new Error("Detail unavailable");
-      const { item } = await response.json();
+      const { item, original_url: originalUrl } = await response.json();
       if (!isCurrent()) return;
       if (!item?.title || String(item.id) !== id) throw new Error("Invalid report");
       const report = { ...item, id, source: "fxbaogao", institution: publisherLabel(item.institution, "F 报告") };
@@ -164,6 +164,11 @@ export async function initFReportDetail(id, {
         ["作者", report.author || (Array.isArray(report.authors) ? report.authors.join("、") : "")],
         ["页数", pages > 0 ? `${pages} 页` : ""], ["文件大小", size > 0 ? formatSize(size) : ""],
       ];
+      const originalLink = originalUrl === `https://www.fxbaogao.com/detail/${id}` ? `
+        <div id="externalAdminSource">
+          <span>原始链接</span>
+          <a style="overflow-wrap:anywhere" href="${originalUrl}" target="_blank" rel="noopener noreferrer">${originalUrl}</a>
+        </div>` : "";
       const noteField = `
         <label class="report-request-email-label" for="reportRequestNote">
           <span>申请备注（选填）</span>
@@ -173,6 +178,7 @@ export async function initFReportDetail(id, {
       panel.innerHTML = `
         <h1 class="detail-title">${escapeHtml(report.title)}</h1>
         <div class="detail-grid">${fields.filter(([, value]) => value).map(([label, value]) => field(label, value)).join("")}</div>
+        ${originalLink}
         ${report.summary ? `<section><h2>摘要</h2><p class="hot-report-description">${escapeHtml(report.summary)}</p></section>` : ""}
         <section class="unlock-box authority-contact-box">
           <h3>申请获取报告</h3>

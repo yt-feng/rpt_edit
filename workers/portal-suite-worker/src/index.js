@@ -27477,18 +27477,18 @@ function cleanFxbaogaoId(value) {
   return /^[1-9]\d{0,15}$/.test(id) ? id : "";
 }
 
-async function fxbaogaoAccessDenied(request, env) {
+async function fxbaogaoAccess(request, env) {
   let user;
   try {
     user = await currentUserFromRequest(env, request);
   } catch (error) {
     const status = accessErrorStatus(error);
-    return jsonResponse(request, env, status, { error: "Search access unavailable." });
+    return { denied: jsonResponse(request, env, status, { error: "Search access unavailable." }) };
   }
   if (!fReportPilotEnabled(env, user)) {
-    return jsonResponse(request, env, 403, { error: "Search access unavailable." });
+    return { denied: jsonResponse(request, env, 403, { error: "Search access unavailable." }) };
   }
-  return null;
+  return { user };
 }
 
 async function fetchFxbaogaoRows(params) {
@@ -27507,7 +27507,7 @@ async function fetchFxbaogaoRows(params) {
 }
 
 async function handleFxbaogaoSearch(request, env) {
-  const denied = await fxbaogaoAccessDenied(request, env);
+  const { denied } = await fxbaogaoAccess(request, env);
   if (denied) return denied;
   const url = new URL(request.url);
   const query = compactSearchQuery(url.searchParams.get("q"));
@@ -27577,11 +27577,16 @@ async function loadFxbaogaoReport(env, value) {
 }
 
 async function handleFxbaogaoDetail(request, env) {
-  const denied = await fxbaogaoAccessDenied(request, env);
+  const { user, denied } = await fxbaogaoAccess(request, env);
   if (denied) return denied;
   try {
     const item = await loadFxbaogaoReport(env, new URL(request.url).searchParams.get("id"));
-    return privateJsonResponse(request, env, 200, { item });
+    const detail = { item };
+    // The administrator link belongs to this response alone, outside the shared metadata cache.
+    if (isSuperAccount(user)) {
+      detail.original_url = `https://www.fxbaogao.com/detail/${item.id}`;
+    }
+    return privateJsonResponse(request, env, 200, detail);
   } catch (error) {
     return privateJsonResponse(request, env, error.status || 503, { error: error.message });
   }
