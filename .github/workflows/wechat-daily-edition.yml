@@ -75,6 +75,8 @@ jobs:
   reconcile:
     needs: check-event
     if: needs.check-event.outputs.reconcile == 'true'
+    # The producers verify delivery before this optional regrouping runs.
+    continue-on-error: true
     # Serialize actual draft writes with interactive regroup and other edition runs.
     concurrency:
       group: wechat-draft-readback
@@ -120,3 +122,7 @@ jobs:
           path: _edition_result/summary.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Record incomplete optional reconciliation
+        if: ${{ failure() }}
+        run: |
+          printf '\n可选草稿整理未完成。详细原因见此任务日志和已保存的核对结果。草稿交付以来源工作流的微信回执为准。\n' >> "$GITHUB_STEP_SUMMARY"
