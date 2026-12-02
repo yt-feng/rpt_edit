@@ -479,6 +479,27 @@ class SourceAuthenticationTests(unittest.TestCase):
         self.assertEqual(discovered, plan)
         inspect.assert_called_once()
 
+    def test_source_gate_readback_can_settle_after_the_producer_starts_delivery(self):
+        config, env, _, _, handoff_jobs, api, jobs = self.cache_recovery_metadata()
+        pending = copy.deepcopy(handoff_jobs)
+        pending['jobs'][0]['steps'][-1].update(status='in_progress', conclusion=None)
+        original_jobs = jobs('owner/repo', config['SOURCE_RUN_ID'], 1)
+        with patch.object(delivery, 'api', side_effect=api), patch.object(
+                delivery, 'jobs', side_effect=[original_jobs, pending, handoff_jobs]) as read, patch.object(
+                delivery.time, 'sleep') as wait:
+            self.assertEqual(delivery.authenticated_context(config, env), ('a' * 40, 'b' * 40))
+        wait.assert_called_once_with(3)
+        self.assertEqual(read.call_count, 3)
+
+    def test_source_commit_mismatch_fails_without_retry(self):
+        config, env, _, _, handoff_jobs, api, jobs = self.cache_recovery_metadata()
+        handoff_jobs['jobs'][0]['head_sha'] = 'c' * 40
+        with patch.object(delivery, 'api', side_effect=api), patch.object(delivery, 'jobs', side_effect=jobs), \
+                patch.object(delivery.time, 'sleep') as wait:
+            with self.assertRaisesRegex(delivery.DeliveryError, 'source_job_run_or_sha_mismatch'):
+                delivery.authenticated_context(config, env)
+        wait.assert_not_called()
+
     def test_missing_or_unreadable_progressive_state_never_authorizes_legacy_failed_upload(self):
         store = Store()
         self.assertIsNone(delivery.optional_progressive_plan(store, 'private', config(), 'a' * 40))
