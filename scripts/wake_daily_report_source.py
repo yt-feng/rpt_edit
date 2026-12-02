@@ -284,15 +284,22 @@ def selected_manifest_date(github, run_id):
         return days.pop()
 
 
-def dispatch(github, day):
+def dispatch(github, day) -> int | bool:
     # A lost acknowledgement is inspected by wake(); never retry this POST.
     result = subprocess.run(
         ['gh', 'api', f'repos/{github.repository}/actions/workflows/{WORKFLOW.rsplit("/", 1)[-1]}/dispatches',
          '--method', 'POST', '--input', '-'],
-        input=json.dumps({'ref': 'main', 'inputs': {'dropbox_date_folder': day}}),
+        input=json.dumps({'ref': 'main', 'inputs': {'dropbox_date_folder': day}, 'return_run_details': True}),
         text=True, capture_output=True, timeout=35, check=False,
     )
-    return result.returncode == 0
+    if result.returncode != 0:
+        return False
+    try:
+        reply = json.loads(result.stdout or '')
+    except ValueError:
+        return True
+    run_id = reply.get('workflow_run_id') if isinstance(reply, dict) else None
+    return run_id if type(run_id) is int and run_id > 0 else True
 
 
 def wake(github, now, *, receipt=None, source_reader=read_source, submit=dispatch, sleep=time.sleep):
@@ -329,16 +336,20 @@ def wake(github, now, *, receipt=None, source_reader=read_source, submit=dispatc
         acknowledged = submit(github, day)
     except (OSError, subprocess.TimeoutExpired):
         acknowledged = False
-    for attempt in range(3):
+    dispatched = {'state': 'dispatched', 'date_folder': day, 'pdf_count': source['pdf_count'], **proof}
+    if type(acknowledged) is int:
+        require(acknowledged > 0 and acknowledged not in previous, 'daily_dispatch_identity_invalid')
+        return {**dispatched, 'run_id': acknowledged}
+    # GitHub can accept the request before a new run appears in the list.
+    for delay in (0, 3, 8, 15, 30):
+        if delay:
+            sleep(delay)
         observed = runs(github, since=since, sleep=sleep)
         accepted = [run for run in observed if run['id'] not in previous
                     and run.get('display_title') == title_for(day)]
         require(len(accepted) <= 1, 'daily_dispatch_identity_ambiguous')
         if accepted:
-            return {'state': 'dispatched', 'date_folder': day, 'pdf_count': source['pdf_count'],
-                    'run_id': accepted[0]['id'], **proof}
-        if attempt < 2:
-            sleep(3)
+            return {**dispatched, 'run_id': accepted[0]['id']}
     raise ValueError('daily_dispatch_readback_pending' if acknowledged else 'daily_dispatch_outcome_unknown')
 
 
