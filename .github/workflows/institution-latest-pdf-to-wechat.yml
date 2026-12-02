@@ -106,6 +106,13 @@ jobs:
       source_health_failed_institutions: ${{ steps.fetch.outputs.source_health_failed_institutions }}
       source_health_alert_institutions: ${{ steps.fetch.outputs.source_health_alert_institutions }}
     steps:
+      - name: Initialize DeepSeek usage ledger
+        shell: bash
+        run: |
+          usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
+          usage_dir="$(cd "$usage_dir" && pwd -P)"
+          echo "DEEPSEEK_USAGE_DIR=$usage_dir" >> "$GITHUB_ENV"
+
       - name: Validate exact intake recovery options
         if: >-
           ${{ inputs.failed_source_replay != '' &&
@@ -116,12 +123,6 @@ jobs:
           echo "::error::An exact failed intake recovery requires the complete batch and draft delivery."
           exit 1
 
-      - name: Initialize DeepSeek usage ledger
-        shell: bash
-        run: |
-          usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
-          usage_dir="$(cd "$usage_dir" && pwd -P)"
-          echo "DEEPSEEK_USAGE_DIR=$usage_dir" >> "$GITHUB_ENV"
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
