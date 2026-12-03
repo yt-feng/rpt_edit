@@ -22,7 +22,7 @@ import zipfile
 from wechat_accounts import ACCOUNT_NAMES
 from wechat_draft_grouping import EDITION_START, MIN_DRAFTS_PER_ACCOUNT
 from wechat_account_routing import parse_source_date
-from wechat_attempt_history import GitHubHistory, require
+from wechat_attempt_history import GitHubHistory, HistoryError, require
 from wechat_regroup_receipts import DAILY_WORKFLOW, PRODUCERS, RECOVERY_WORKFLOW, bind_upload
 
 
@@ -33,6 +33,12 @@ RECOVERY = re.compile(r"recovered-wechat-drafts-([1-9][0-9]*)-attempt-([1-9][0-9
 RECOVERY_TITLE = re.compile(r"Recover (?:consulting|institution) ([0-9]{6}) from [1-9][0-9]*")
 WAKEUP_WORKFLOW = ".github/workflows/daily-report-source-wakeup.yml"
 DAILY_PREFIXES = {"xhs-notes", "portal-translated"}
+
+
+class PendingEditionReceipts(HistoryError):
+    def __init__(self, run_id):
+        super().__init__("edition_source_has_partial_draft_receipts")
+        self.run_id = run_id
 
 
 def today():
@@ -211,7 +217,10 @@ def select_receipts(repository, day, workspace, by_run, *, make_history, downloa
         require(observed == day, "edition_receipt_source_date_mismatch")
         if summary.get("dry_run") is True or summary.get("publish") is True or not summary.get("drafts"):
             continue
-        require(summary.get("status") == "verified", "edition_source_has_partial_draft_receipts")
+        status = summary.get("status")
+        if status == "in_progress":
+            raise PendingEditionReceipts(run_id)
+        require(status == "verified", "edition_source_has_partial_draft_receipts")
         selected.append(binding)
     return sorted(selected, key=lambda row: (row["workflow"] != DAILY_WORKFLOW, int(row["run_id"])))
 
@@ -254,8 +263,8 @@ def write_summary(report):
 
 def run(day, result_path, trigger=None, *, inspect_receipts=False):
     result_path.parent.mkdir(parents=True, exist_ok=True)
-    def skip(reason):
-        result = {"publication_date": day.isoformat(), "applied": False, "reason": reason}
+    def skip(reason, **details):
+        result = {"publication_date": day.isoformat(), "applied": False, "reason": reason, **details}
         result_path.write_text(json.dumps(result, ensure_ascii=False))
         write_summary(result)
 
@@ -268,8 +277,14 @@ def run(day, result_path, trigger=None, *, inspect_receipts=False):
         return skip("触发任务没有本刊期的已上传草稿。")
     with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as temp:
         workspace = Path(temp)
-        receipts = select_receipts(repository, day, workspace, by_run,
-                                   make_history=lambda i: GitHubHistory(repository, i, token))
+        try:
+            receipts = select_receipts(repository, day, workspace, by_run,
+                                       make_history=lambda i: GitHubHistory(repository, i, token))
+        except PendingEditionReceipts as pending:
+            if inspect_receipts:
+                raise
+            return skip("来源批次的草稿回执尚未齐全，本次暂缓重排。",
+                        reason_code="source_receipts_pending", source_run_id=pending.run_id)
         if not receipts or (trigger and not any(row["run_id"] == trigger for row in receipts)):
             return skip("本次没有需要核对的当期草稿。")
         if inspect_receipts:
