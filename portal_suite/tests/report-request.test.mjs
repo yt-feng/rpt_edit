@@ -630,32 +630,34 @@ test("successful report requests deduplicate for 24 hours", async () => {
   assert.equal(sends, 1);
 });
 
-test("F report applications require the verified pilot before fetching metadata or reserving a request", async () => {
+test("F report applications require an active account before fetching metadata or reserving a request", async () => {
   const bucket = new MemoryR2();
-  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: "pilot-reader" };
-  const other = { id: "other-user", username: "other-reader", email: "other@example.net" };
-  await bucket.put(`_account/users/username/${other.username}`, JSON.stringify(other));
-  const token = await accountToken(env.MASTER_KEY, other);
+  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2" };
+  const user = { id: "disabled-user", username: "disabled-reader", email: "disabled@example.net" };
+  await bucket.put(`_account/users/username/${user.username}`, JSON.stringify(user));
+  await bucket.put(`_account/user-state/id/${user.id}`, JSON.stringify({ user_id: user.id, email: user.email, disabled: true }));
+  const token = await accountToken(env.MASTER_KEY, user);
   const body = requestBody({ source: "fxbaogao", report_id: "1234567" });
   let outbound = 0;
   await withMockFetch(async () => { outbound++; throw new Error("unexpected request"); }, async () => {
     assert.equal((await postReportRequest(env, body)).response.status, 401);
-    assert.equal((await postReportRequest(env, body, { headers: { Authorization: `Bearer ${token}` } })).response.status, 403);
+    assert.equal((await postReportRequest(env, body, { headers: { Authorization: "Bearer invalid" } })).response.status, 401);
+    assert.equal((await postReportRequest(env, body, { headers: { Authorization: `Bearer ${token}` } })).response.status, 401);
   });
   assert.equal(outbound, 0);
   assert.equal(bucket.jsonRows("_report-requests/").length, 0);
 });
 
-test("F report applications use the canonical report, deduplicate and reach the admin queue", async () => {
+test("ordinary users can apply for F reports and their canonical requests reach the admin queue once", async () => {
   const bucket = new MemoryR2();
-  const pilot = { id: "pilot-id", username: "pilot-reader", email: "pilot@example.net" };
+  const member = { id: "member-id", username: "member-reader", email: "member@example.net" };
   const admin = { id: "admin-id", username: "admin-a", email: "admin-a@users.portal.example.invalid" };
-  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: pilot.username };
-  for (const user of [pilot, admin]) {
+  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: admin.username };
+  for (const user of [member, admin]) {
     await bucket.put(`_account/users/username/${user.username}`, JSON.stringify(user));
   }
   await bucket.put("_report-requests/v1/admin-index.json", JSON.stringify({ version: 1, migration_complete: true, items: [] }));
-  const headers = { Authorization: `Bearer ${await accountToken(env.MASTER_KEY, pilot)}` };
+  const headers = { Authorization: `Bearer ${await accountToken(env.MASTER_KEY, member)}` };
   const body = requestBody({ source: "fxbaogao", report_id: "1234567", title: "Client title", note: "请发 <PDF> 版" });
   const deliveries = [];
   await withMockFetch(async (url, init) => {
@@ -686,8 +688,31 @@ test("F report applications use the canonical report, deduplicate and reach the 
   assert.equal(items.length, 1);
   assert.deepEqual(
     [items[0].source, items[0].report_id, items[0].title, items[0].institution, items[0].requester_email, items[0].target_verified],
-    ["fxbaogao", body.report_id, "Canonical report", "Example Bank", pilot.email, true],
+    ["fxbaogao", body.report_id, "Canonical report", "Example Bank", member.email, true],
   );
+});
+
+test("F report applications from legacy accounts accept a reply address in place of a generated email", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), ACCOUNT_STORE_MODE: "r2" };
+  const member = {
+    id: "legacy-id", username: "legacy-reader",
+    email: "legacy-reader@users.portal.example.invalid", email_is_generated: true,
+  };
+  await bucket.put(`_account/users/username/${member.username}`, JSON.stringify(member));
+  const headers = { Authorization: `Bearer ${await accountToken(env.MASTER_KEY, member)}` };
+  const body = requestBody({ source: "fxbaogao", report_id: "1234567" });
+  await withMockFetch(async (url) => {
+    if (String(url).startsWith("https://api.fxbaogao.com/")) {
+      return Response.json({ code: 0, data: { dataList: [{ docId: 1234567, title: "Canonical report" }] } });
+    }
+    assert.equal(url, "https://api.brevo.com/v3/smtp/email");
+    return brevoSuccess();
+  }, async () => {
+    assert.equal((await postReportRequest(env, { ...body, requester_email: member.email }, { headers })).response.status, 400);
+    assert.equal((await postReportRequest(env, body, { headers })).response.status, 202);
+  });
+  assert.equal(bucket.jsonRows("_report-requests/v1/items/")[0].value.requester_email, body.requester_email);
 });
 
 test("report request applies a rolling per-email limit", async () => {

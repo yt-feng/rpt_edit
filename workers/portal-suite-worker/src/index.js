@@ -2886,15 +2886,13 @@ async function siteUserPasswordMatches(env, user, password) {
   );
 }
 
-function fReportPilotEnabled(env, user) {
-  const pilot = cleanEnv(env.F_REPORT_PILOT_USERNAME).toLowerCase();
-  return USERNAME_PATTERN.test(pilot) && !accountDisabled(user) && normalizeUsername(user?.username) === pilot;
+function canSeeFReportOriginalLink(env, user) {
+  const owner = normalizeUsername(cleanEnv(env.F_REPORT_PILOT_USERNAME));
+  return Boolean(owner) && isSuperAccount(user) && normalizeUsername(user.username) === owner;
 }
 
-function publicSessionUser(env, user) {
-  const account = publicUser(user);
-  if (fReportPilotEnabled(env, user)) account.features = { f_report_search: true };
-  return account;
+function publicSessionUser(user) {
+  return { ...publicUser(user), features: { f_report_search: true } };
 }
 
 async function authSuccessResponse(request, env, status, user, extra = {}) {
@@ -2905,7 +2903,7 @@ async function authSuccessResponse(request, env, status, user, extra = {}) {
   }
   return jsonResponse(request, env, status, {
     token: await createUserToken(env, merged),
-    user: publicSessionUser(env, merged),
+    user: publicSessionUser(merged),
     ...extra,
   });
 }
@@ -5043,7 +5041,7 @@ async function handleAuth(request, env) {
       const user = await currentUserFromRequest(env, request);
       return jsonResponse(request, env, 200, {
         token: await createUserToken(env, user),
-        user: publicSessionUser(env, user),
+        user: publicSessionUser(user),
       });
     } catch (error) {
       return jsonResponse(request, env, 401, { detail: error.message || "Please log in." });
@@ -20195,14 +20193,17 @@ async function handleReportRequest(request, env) {
     }
   }
   const rawSource = cleanReportRequestText(payload.source, 100).toLowerCase();
-  if (rawSource === "fxbaogao" && !fReportPilotEnabled(env, user)) {
-    return privateJsonResponse(request, env, user ? 403 : 401, { ok: false, detail: "当前账号无法申请此报告。" });
+  const isFReport = rawSource === "fxbaogao";
+  if (isFReport && !user) {
+    return privateJsonResponse(request, env, 401, { ok: false, detail: "请登录后申请获取报告。" });
   }
   const accountEmail = normalizeEmail(user && user.email);
-  const requesterEmail = accountEmail && !isGeneratedEmail(accountEmail)
+  const canUseAccountEmail = accountEmail && !isGeneratedEmail(accountEmail)
+    && (!isFReport || (!user.email_is_generated && publicAccountEmail(accountEmail)));
+  const requesterEmail = canUseAccountEmail
     ? accountEmail
     : normalizeEmail(payload.requester_email);
-  if (!requesterEmail) {
+  if (!requesterEmail || (isFReport && (isGeneratedEmail(requesterEmail) || requesterEmail === PUBLIC_REDACTED_ACCOUNT_EMAIL))) {
     return privateJsonResponse(request, env, 400, { ok: false, detail: "请填写有效邮箱。" });
   }
   const submittedTitle = cleanPublicReportText(payload.title, 240);
@@ -20211,7 +20212,7 @@ async function handleReportRequest(request, env) {
     ? cleanContactReportOriginId(contactSource, payload.report_id)
     : cleanReportRequestText(payload.report_id, 180);
   let canonicalTarget = null;
-  if (rawSource === "fxbaogao") {
+  if (isFReport) {
     if (!cleanFxbaogaoId(reportId)) {
       return privateJsonResponse(request, env, 400, { ok: false, detail: "报告编号无效。" });
     }
@@ -20253,7 +20254,7 @@ async function handleReportRequest(request, env) {
     report_id: reportId,
     title,
     source: contactSource || rawSource,
-    ...(rawSource === "fxbaogao" ? { note: cleanReportRequestText(payload.note, 500) } : {}),
+    ...(isFReport ? { note: cleanReportRequestText(payload.note, 500) } : {}),
     institution: canonicalTarget
       ? cleanPublicReportText(canonicalTarget.institution, 180)
       : cleanPublicReportText(payload.institution, 180),
@@ -27478,17 +27479,12 @@ function cleanFxbaogaoId(value) {
 }
 
 async function fxbaogaoAccess(request, env) {
-  let user;
   try {
-    user = await currentUserFromRequest(env, request);
+    return { user: await currentUserFromRequest(env, request) };
   } catch (error) {
     const status = accessErrorStatus(error);
     return { denied: jsonResponse(request, env, status, { error: "Search access unavailable." }) };
   }
-  if (!fReportPilotEnabled(env, user)) {
-    return { denied: jsonResponse(request, env, 403, { error: "Search access unavailable." }) };
-  }
-  return { user };
 }
 
 async function fetchFxbaogaoRows(params) {
@@ -27583,7 +27579,7 @@ async function handleFxbaogaoDetail(request, env) {
     const item = await loadFxbaogaoReport(env, new URL(request.url).searchParams.get("id"));
     const detail = { item };
     // The administrator link belongs to this response alone, outside the shared metadata cache.
-    if (isSuperAccount(user)) {
+    if (canSeeFReportOriginalLink(env, user)) {
       detail.original_url = `https://www.fxbaogao.com/detail/${item.id}`;
     }
     return privateJsonResponse(request, env, 200, detail);

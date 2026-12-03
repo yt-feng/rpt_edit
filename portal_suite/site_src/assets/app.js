@@ -12783,8 +12783,8 @@
   }
 
   function reportRequestMarkup(item, noteField = "") {
-    const session = loadAuthSession();
-    const defaultEmail = session && session.user ? String(session.user.email || "").trim() : "";
+    const user = loadAuthSession()?.user;
+    const defaultEmail = item.source === "fxbaogao" && user?.email_is_generated ? "" : String(user?.email || "").trim();
     const accountEmail = Boolean(defaultEmail);
     return `
       <form class="report-request-form" id="reportRequestForm">

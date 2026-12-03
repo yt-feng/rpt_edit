@@ -3,7 +3,7 @@ import test from "node:test";
 import { createHash, createHmac } from "node:crypto";
 import worker from "../../workers/portal-suite-worker/src/index.js";
 
-const PILOT = { id: "pilot-1", username: "pilot-reader", email: "pilot@example.invalid" };
+const MEMBER = { id: "member-1", username: "member-reader", email: "member@example.invalid" };
 const OTHER = { id: "other-2", username: "other-reader", email: "other@example.invalid" };
 const ADMIN = { id: "admin-3", username: "admin-a", email: "admin-a@users.portal.example.invalid" };
 const TEST_SECRET = "synthetic-f-report-account-secret";
@@ -18,11 +18,11 @@ function token(user) {
 
 function fixture() {
   const objects = new Map();
-  for (const user of [PILOT, OTHER, ADMIN]) {
+  for (const user of [MEMBER, OTHER, ADMIN]) {
     objects.set(`_account/users/username/${user.username}`, JSON.stringify(user));
   }
   return {
-    AUTH_SECRET: TEST_SECRET, ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: PILOT.username,
+    AUTH_SECRET: TEST_SECRET, ACCOUNT_STORE_MODE: "r2", F_REPORT_PILOT_USERNAME: ADMIN.username,
     REPORT_BUCKET: {
       get: async (key) => objects.has(key) ? { text: async () => objects.get(key) } : null,
       put: async (key, value) => objects.set(key, value),
@@ -35,12 +35,12 @@ function call(path, env, bearer) {
   return worker.fetch(new Request(`https://portal.example.test/api/${path}`, { headers }), env, {});
 }
 
-function search(query, page = 1, env = fixture(), bearer = token(PILOT)) {
+function search(query, page = 1, env = fixture(), bearer = token(MEMBER)) {
   const params = new URLSearchParams({ q: query, page: String(page) });
   return call(`fxbaogao/search?${params}`, env, bearer);
 }
 
-test("the pilot searches public report metadata and unauthorized callers cannot read its cached result", async (t) => {
+test("ordinary signed-in accounts can search and only see internal results, including from the cache", async (t) => {
   const upstream = t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(url, "https://api.fxbaogao.com/mofoun/report/searchReport/searchNoAuth");
     assert.equal(init.method, "POST");
@@ -58,14 +58,16 @@ test("the pilot searches public report metadata and unauthorized callers cannot 
   }]);
   assert.equal(first.total, 1);
   assert.equal(first.has_more, false);
-  assert.equal((await (await search("储能", 1, env)).json()).cache_status, "fresh");
-  for (const [bearer, expected] of [[null, 401], ["invalid", 401], [token(OTHER), 403]]) {
+  const cached = await (await search("储能", 1, env, token(OTHER))).json();
+  assert.equal(cached.cache_status, "fresh");
+  assert.deepEqual(cached.items, first.items);
+  for (const bearer of [null, "invalid"]) {
     const denied = await search("储能", 1, env, bearer);
-    assert.equal(denied.status, expected);
+    assert.equal(denied.status, 401);
     assert.equal((await denied.json()).items, undefined);
   }
   env.F_REPORT_PILOT_USERNAME = "";
-  assert.equal((await search("储能", 1, env)).status, 403);
+  assert.equal((await search("储能", 1, env)).status, 200);
   assert.equal(upstream.mock.callCount(), 1);
 });
 
@@ -106,26 +108,26 @@ test("a direct detail visit resolves the exact catalogue ID, returns metadata, a
       pdfPath: "https://upstream.invalid/file.pdf", fileUrl: "https://upstream.invalid/visible", paragraphObjs: [{ content: "raw" }],
     }] } });
   });
-  const first = await call(path, env, token(PILOT));
+  const first = await call(path, env, token(MEMBER));
   assert.equal(first.status, 200);
   assert.match(first.headers.get("cache-control"), /no-store/);
   const expected = { id: "5914581", title: "储能行业2027年度策略", institution: "国金证券", date: "2026-11-23",
     industry: "电气设备", page_count: 34, size_bytes: null, authors: [], author: "", summary: "" };
   assert.deepEqual(await first.json(), { item: expected });
-  assert.deepEqual(await (await call(path, env, token(PILOT))).json(), { item: expected });
-  for (const [bearer, status] of [[null, 401], ["invalid", 401], [token(OTHER), 403]]) {
+  assert.deepEqual(await (await call(path, env, token(OTHER))).json(), { item: expected });
+  for (const bearer of [null, "invalid"]) {
     const denied = await call(path, env, bearer);
-    assert.equal(denied.status, status);
+    assert.equal(denied.status, 401);
     assert.equal((await denied.json()).item, undefined);
   }
-  assert.equal((await call("fxbaogao/detail?id=001", env, token(PILOT))).status, 400);
+  assert.equal((await call("fxbaogao/detail?id=001", env, token(MEMBER))).status, 400);
   assert.equal(upstream.mock.callCount(), 1);
 });
 
 test("detail distinguishes missing metadata from upstream failure and ignores unrelated catalogue hits", async (t) => {
   let reply = { code: 0, data: { count: 0, dataList: null } };
   t.mock.method(globalThis, "fetch", async () => Response.json(reply));
-  const detail = () => call("fxbaogao/detail?id=5914581", fixture(), token(PILOT));
+  const detail = () => call("fxbaogao/detail?id=5914581", fixture(), token(MEMBER));
   assert.equal((await detail()).status, 404);
   reply = { code: 0, data: { dataList: [{ docId: 456, title: "Unrelated" }] } };
   assert.equal((await detail()).status, 404);
@@ -135,7 +137,6 @@ test("detail distinguishes missing metadata from upstream failure and ignores un
 
 test("the canonical original link belongs only to the configured administrator's private detail response", async (t) => {
   const env = fixture();
-  env.F_REPORT_PILOT_USERNAME = ADMIN.username;
   const detailPath = "fxbaogao/detail?id=5914581";
   const originalUrl = "https://www.fxbaogao.com/detail/5914581";
   const upstream = t.mock.method(globalThis, "fetch", async () => Response.json({
@@ -148,17 +149,19 @@ test("the canonical original link belongs only to the configured administrator's
   assert.equal(data.original_url, originalUrl);
   assert.equal(data.item.original_url, undefined);
 
-  for (const [bearer, status] of [[null, 401], [token(PILOT), 403]]) {
-    const denied = await call(detailPath, env, bearer);
-    assert.equal(denied.status, status);
-    assert.doesNotMatch(await denied.text(), /original_url|fxbaogao\.com/);
-  }
+  const denied = await call(detailPath, env, null);
+  assert.equal(denied.status, 401);
+  assert.doesNotMatch(await denied.text(), /original_url|fxbaogao\.com/);
+  const ordinaryReader = await call(detailPath, env, token(MEMBER));
+  assert.equal(ordinaryReader.status, 200);
+  assert.deepEqual(await ordinaryReader.json(), { item: data.item });
 
-  env.F_REPORT_PILOT_USERNAME = PILOT.username;
-  const ordinaryPilot = await call(detailPath, env, token(PILOT));
-  assert.equal(ordinaryPilot.status, 200);
-  assert.deepEqual(await ordinaryPilot.json(), { item: data.item });
-  assert.equal((await call(detailPath, env, token(ADMIN))).status, 403);
+  env.F_REPORT_PILOT_USERNAME = MEMBER.username;
+  for (const user of [MEMBER, ADMIN]) {
+    const otherSession = await call(detailPath, env, token(user));
+    assert.equal(otherSession.status, 200);
+    assert.deepEqual(await otherSession.json(), { item: data.item });
+  }
   assert.equal(upstream.mock.callCount(), 1, "the same cached metadata never contains the administrator's link");
 
   env.F_REPORT_PILOT_USERNAME = ADMIN.username;
@@ -178,14 +181,15 @@ test("a legitimate empty result is distinct from an upstream failure", async (t)
   }
 });
 
-test("only the enabled pilot's verified session advertises the private search", async () => {
+test("verified sessions advertise F search and disabled accounts cannot use it", async () => {
   const env = fixture();
-  for (const user of [PILOT, OTHER]) {
+  for (const user of [MEMBER, OTHER, ADMIN]) {
     const response = await call("auth", env, token(user));
     assert.equal(response.status, 200);
     const account = (await response.json()).user;
-    assert.equal(account.features?.f_report_search === true, user === PILOT);
+    assert.equal(account.features?.f_report_search, true);
   }
-  await env.REPORT_BUCKET.put(`_account/user-state/id/${PILOT.id}`, JSON.stringify({ user_id: PILOT.id, email: PILOT.email, disabled: true }));
+  assert.equal((await call("auth", env, null)).status, 401);
+  await env.REPORT_BUCKET.put(`_account/user-state/id/${MEMBER.id}`, JSON.stringify({ user_id: MEMBER.id, email: MEMBER.email, disabled: true }));
   assert.equal((await search("", 1, env)).status, 403);
 });

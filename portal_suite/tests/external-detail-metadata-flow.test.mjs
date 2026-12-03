@@ -315,7 +315,9 @@ test("a failed canonical lookup says the application was not sent and never fake
 
 const fReportModule = await readFile(new URL("../site_src/assets/fxbaogao-search.js", import.meta.url), "utf8");
 
-function fReportRuntime(item, { token = "member", delayDetail = false, originalUrl, ...options } = {}) {
+function fReportRuntime(item, {
+  token = "member", account = { email: "reader@example.com" }, delayDetail = false, originalUrl, ...options
+} = {}) {
   const h = createRuntime(item, options);
   const panel = { innerHTML: "", replaceChildren() { this.innerHTML = ""; } };
   h.elements.set("externalDetail", panel);
@@ -335,14 +337,15 @@ function fReportRuntime(item, { token = "member", delayDetail = false, originalU
     }
     const response = await baseFetch(url, options);
     if (!url.includes("/fxbaogao/detail") || originalUrl === undefined) return response;
-    return { ...response, async json() { return { ...await response.json(), original_url: originalUrl }; } };
+    const link = typeof originalUrl === "function" ? originalUrl(options.headers.Authorization) : originalUrl;
+    return { ...response, async json() { return { ...await response.json(), original_url: link }; } };
   };
   Object.assign(h.context, {
     AbortController,
     loadOptionalJson: async () => ({}),
     workerBaseUrl: () => "/api",
     initAccountGate() {}, initAdminGate() {}, initNewsfeedNav() {},
-    loadAuthSession: () => token ? { token, user: { email: "reader@example.com" } } : null,
+    loadAuthSession: () => token ? { token, user: account } : null,
     fReportToken: () => token || "",
     watchFReportSession(_url, fn) { notify = fn; },
     waitForAuthSessionRefresh: async () => {},
@@ -363,13 +366,15 @@ function fReportRuntime(item, { token = "member", delayDetail = false, originalU
   `, h.context);
   return { ...h, panel, open: () => h.context.initExternalDetail(), requested, finish: () => release(),
     signOut() { token = null; return notify(); },
+    switchAccount(nextToken) { token = nextToken; return notify(); },
   };
 }
 
-test("shared F report detail uses authorized metadata and submits the existing download application", async () => {
+test("the ordinary F report detail uses authorized metadata and only offers the download application", async () => {
   const h = fReportRuntime({
     id: "123", title: "储能<趋势>", institution: "发现报告", industry: "能源", authors: ["张三", "李四"],
     date: "2026-12-01", page_count: 14, size_bytes: 20480, summary: "<script>报告摘要",
+    original_url: "https://www.fxbaogao.com/detail/123", pdf_url: "https://third.example/report.pdf",
   });
   await h.open();
   assert.equal(h.calls[0].url, "/api/fxbaogao/detail?id=123");
@@ -381,7 +386,7 @@ test("shared F report detail uses authorized metadata and submits the existing d
   assert.match(h.panel.innerHTML, /&lt;script&gt;报告摘要/);
   assert.match(h.panel.innerHTML, /reportRequestForm/);
   assert.match(h.panel.innerHTML, /<textarea id="reportRequestNote"[^>]+maxlength="500"/);
-  assert.doesNotMatch(h.panel.innerHTML, /Untrusted|发现报告|www\.fxbaogao\.com/);
+  assert.doesNotMatch(h.panel.innerHTML, /Untrusted|发现报告|原始链接|www\.fxbaogao\.com|report\.pdf/);
   await h.elements.get("reportRequestForm").submit();
   assert.equal(h.calls[1].url, "/api/report-request");
   const body = JSON.parse(h.calls[1].init.body);
@@ -426,17 +431,36 @@ test("unavailable metadata is omitted and guest or superseded detail requests ca
 test("the private F detail displays only the canonical original link supplied by the server", async () => {
   const item = { id: "123", title: "资料标题" };
   const originalUrl = "https://www.fxbaogao.com/detail/123";
-  const admin = fReportRuntime(item, { originalUrl, token: "admin" });
+  const admin = fReportRuntime(item, {
+    originalUrl: (authorization) => authorization === "Bearer admin" ? originalUrl : undefined,
+    token: "admin",
+  });
   await admin.open();
   assert.match(admin.panel.innerHTML, /原始链接/);
   assert.match(admin.panel.innerHTML, /href="https:\/\/www\.fxbaogao\.com\/detail\/123" target="_blank" rel="noopener noreferrer"/);
   assert.match(admin.panel.innerHTML, /reportRequestForm/);
-  await admin.signOut();
+
+  const switched = admin.switchAccount("member");
+  assert.doesNotMatch(admin.panel.innerHTML, /原始链接|fxbaogao\.com/);
+  await switched;
+  assert.match(admin.panel.innerHTML, /reportRequestForm/);
   assert.doesNotMatch(admin.panel.innerHTML, /原始链接|fxbaogao\.com/);
 
-  for (const invalidUrl of ["https://third.example/detail/123", "https://www.fxbaogao.com/detail/456", "javascript:alert(1)"]) {
+  for (const invalidUrl of [
+    "https://third.example/detail/123?token=private", "https://www.fxbaogao.com/detail/456",
+    "https://user:pass@third.example/detail/123", "javascript:alert(1)",
+  ]) {
     const invalid = fReportRuntime(item, { originalUrl: invalidUrl });
     await invalid.open();
     assert.doesNotMatch(invalid.panel.innerHTML, /原始链接|externalAdminSource/);
   }
+});
+
+test("F report applications leave the reply email editable for accounts with a generated address", async () => {
+  const legacy = fReportRuntime({ id: "123", title: "资料标题" }, {
+    account: { email: "user@users.portal.example.invalid", email_is_generated: true },
+  });
+  await legacy.open();
+  assert.match(legacy.panel.innerHTML, /name="requester_email"[^>]*value=""/);
+  assert.doesNotMatch(legacy.panel.innerHTML, /用户邮箱|账号邮箱|users\.portal\.example\.invalid|readonly/);
 });
