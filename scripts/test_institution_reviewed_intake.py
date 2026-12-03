@@ -153,7 +153,7 @@ class ReviewedIntakeTests(unittest.TestCase):
             self.assertIn(setting, fetch)
         self.assertIn('REVIEWED_ORIGINALS_MANIFEST: ${{ steps.reviewed_originals.outputs.manifest_path }}', fetch)
         self.assertNotIn('continue-on-error', fetch)
-        self.assertIn("needs.fetch-and-build.outputs.source_health == 'degraded'", WORKFLOW)
+        self.assertIn("needs.prepare-institution.outputs.source_health == 'degraded'", WORKFLOW)
 
     def test_all_workflow_run_blocks_have_valid_bash_syntax(self):
         blocks = re.findall(r'^([ ]+)run: \|\n((?:(?:\1  .*|[ ]*)\n)*)', WORKFLOW, re.M)

@@ -1570,6 +1570,7 @@ def main() -> int:
     parser.add_argument("--source-manifest", type=Path, help="Institution intake manifest used to identify the original publication")
     parser.add_argument("--report-plan", type=Path,
                         help="Private deterministic Dropbox report selection manifest")
+    parser.add_argument("--institution-report-plan", type=Path, help="Frozen Institution report selection")
     parser.add_argument("--translation-shard-index", type=int, default=0)
     parser.add_argument("--max-seconds", type=int, default=0,
                         help="Soft processing budget; retain partial segment checkpoints on expiry")
@@ -1639,11 +1640,13 @@ def main() -> int:
             raise RuntimeError(f"All reports under {date_dir} were excluded by --exclude-institutions={args.exclude_institutions}")
 
     plan = None
-    if args.report_plan:
+    if args.report_plan or args.institution_report_plan:
         from portal_translation_shards import load_plan, selected_reports
         if args.report_offset or args.include_institutions or args.exclude_institutions:
             raise ValueError("Report-plan selection cannot be combined with offset/institution filters")
-        plan = load_plan(args.report_plan)
+        if args.report_plan and args.institution_report_plan:
+            raise ValueError("Select one report plan")
+        plan = load_plan(args.institution_report_plan or args.report_plan, institution=bool(args.institution_report_plan))
         selected_entries = selected_reports(plan, args.translation_shard_index, date_dir)
         selected = [directory for _, directory in selected_entries]
     elif max_reports is None:

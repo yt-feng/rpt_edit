@@ -55,22 +55,31 @@ def verify_failed_run(repo, run_id, date, api):
     jobs = {job['name']: job for job in job_data['jobs']}
     build = jobs.get('fetch-and-build', {})
     steps = build.get('steps', [])
-    extraction = step_conclusion(steps, 'Extract MinerU source and original images without paid copy')
+    prepare = jobs.get('prepare-institution', build)
+    extraction = step_conclusion(prepare.get('steps', []), 'Extract MinerU source and original images without paid copy')
     translated = step_conclusion(steps, 'Build Portal translated report PDFs')
     handoff_step = 'Upload translated reports to private R2 handoff'
     failed_translation = (extraction == 'success' and translated in {'failure', 'timed_out'}
                           and step_conclusion(steps, handoff_step) == 'skipped')
-    require(len(jobs) == job_data['total_count'] and build.get('conclusion') == 'failure'
-            and (extraction == 'failure' or failed_translation)
+    # A matrix failure skips final assembly entirely. A stock rerun can reuse
+    # its completed siblings; exact replay is also safe before any handoff.
+    split_before_handoff = ('prepare-institution' in jobs and build.get('conclusion') == 'skipped'
+                            and (extraction == 'failure' or (extraction == 'success' and any(
+                                name.startswith('translate-institution-report (') and job.get('conclusion') in {'failure', 'timed_out'}
+                                for name, job in jobs.items()))))
+    require(len(jobs) == job_data['total_count']
+            and ((build.get('conclusion') == 'failure' and (extraction == 'failure' or failed_translation))
+                 or split_before_handoff)
             and jobs.get('upload-wechat-drafts', {}).get('conclusion') == 'skipped',
             'source run did not fail before the translated handoff')
-    if failed_translation:
+    if failed_translation or split_before_handoff:
         for earlier in range(1, attempt):
             data = api(f'actions/runs/{run_id}/attempts/{earlier}/jobs?per_page=100')
             old_jobs = {job['name']: job for job in data['jobs']}
             old_builder = old_jobs.get('fetch-and-build', {})
             require(len(old_jobs) == data['total_count']
-                    and step_conclusion(old_builder.get('steps', []), handoff_step) == 'skipped'
+                    and (step_conclusion(old_builder.get('steps', []), handoff_step) == 'skipped'
+                         or ('prepare-institution' in old_jobs and old_builder.get('conclusion') == 'skipped'))
                     and old_jobs.get('upload-wechat-drafts', {}).get('conclusion') == 'skipped',
                     'an earlier attempt may have reached the translated handoff')
     name = f'institution-pdf-run-{date}-{run_id}'

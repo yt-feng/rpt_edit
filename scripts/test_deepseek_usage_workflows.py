@@ -33,7 +33,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_CONSUMERS = {
     ("ark-invest-feed-to-wechat.yml", "fetch-and-build"),
     ("consulting-latest-pdf-to-wechat.yml", "fetch-and-build"),
-    ("institution-latest-pdf-to-wechat.yml", "fetch-and-build"),
+    ("institution-latest-pdf-to-wechat.yml", "prepare-institution"),
+    ("institution-latest-pdf-to-wechat.yml", "translate-institution-report"),
     ("market-views-latex-pdf.yml", "build-market-views-pdf"),
     ("portal-translated-reports-test.yml", "build-portal-translated-reports"),
     ("dropbox-latest-pdf-to-xhs-sharded.yml", "select-macro-reports"),

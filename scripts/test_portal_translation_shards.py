@@ -84,6 +84,32 @@ class TranslationShardTests(unittest.TestCase):
         self.assertEqual(indices, list(range(1, 79)))
         self.assertEqual(plan, shards.create_plan(self.date))
 
+    def test_institution_batch_keeps_every_global_index_and_original_source_path(self):
+        import institution_translation_jobs as institution
+        for n in range(1, 14):
+            report = self.date / f'{n:04d}-ADB-fixture'
+            report.mkdir()
+            (report / 'source_mineru.md').write_text(f'Public source fixture {n}')
+        with mock.patch.object(institution, 'upload_directory') as upload:
+            indices = institution.stage(self.date, 'private/run/date', self.root, 13, 'all', 'adb')
+            self.assertEqual(indices, list(range(13)))
+            self.assertEqual(upload.call_count, 14)
+            for limit, included in [('1', 'all'), ('all', 'bis')]:
+                with self.assertRaisesRegex(ValueError, 'selection'):
+                    institution.stage(self.date, 'private/run/date', self.root, 13, limit, included)
+            self.assertEqual(upload.call_count, 14)
+        plan = shards.load_plan(self.root / 'plan.json', institution=True)
+        with self.assertRaisesRegex(ValueError, 'schema'):
+            shards.load_plan(self.root / 'plan.json')
+        merged = shards.merge_shards(plan, self.outputs(plan), self.root)
+        self.assertEqual([item['global_index'] for item in merged['reports']], list(range(1, 14)))
+        for worker, row in enumerate(merged['reports']):
+            [(index, source)] = shards.selected_reports(plan, worker, self.date)
+            self.assertEqual(row['source_report_dir'], str(source))
+            self.assertEqual(row['global_index'], index)
+            self.assertTrue(str(row['output_dir']).startswith('portal_translated_reports/institutions/'))
+            self.assertTrue((self.root / row['pdf_path']).is_file())
+
     def test_global_limit_applies_before_partition(self):
         self.sources(12)
         plan = shards.create_plan(self.date, '7')
