@@ -23,7 +23,8 @@ permissions:
   checks: read
 
 concurrency:
-  group: report-pdf-${{ inputs.continue_replay_run_id && 'continue' || 'replay' }}-${{ inputs.source_run_id }}
+  # Plan creation stays serialized by source. Continuations only write individual reports.
+  group: report-pdf-${{ inputs.continue_replay_run_id && github.run_id || 'replay' }}-${{ inputs.source_run_id }}
   queue: max
   cancel-in-progress: false
 
@@ -79,6 +80,11 @@ jobs:
     needs: validate-plan
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # Overlapping requests wait here and recheck the completed slot after acquiring the lock.
+    concurrency:
+      group: report-pdf-writer-${{ needs.validate-plan.outputs.plan_sha256 }}-${{ inputs.continue_replay_run_id && 'report' || 'shard' }}-${{ matrix.shard_index }}
+      queue: max
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       max-parallel: 8

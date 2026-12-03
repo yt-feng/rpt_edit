@@ -357,6 +357,9 @@ class ReplayTests(unittest.TestCase):
 
     def test_workflow_has_no_wechat_or_source_regeneration_and_preserves_checkpoints(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/replay-report-translation-shards.yml").read_text()
+        self.assertIn("inputs.continue_replay_run_id && github.run_id || 'replay'", workflow)
+        self.assertIn("report-pdf-writer-${{ needs.validate-plan.outputs.plan_sha256 }}-"
+                      "${{ inputs.continue_replay_run_id && 'report' || 'shard' }}-${{ matrix.shard_index }}", workflow)
         self.assertIn("--offline-only", workflow)
         self.assertIn("--report-plan", workflow)
         self.assertIn("--translation-shard-index", workflow)
