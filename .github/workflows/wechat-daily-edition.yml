@@ -96,6 +96,8 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt "boto3>=1.37.32,<2"
       - name: Reconcile authenticated current-day drafts and read back their contents
+        id: reconcile-drafts
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ needs.check-event.outputs.trigger }}
@@ -123,6 +125,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Record incomplete optional reconciliation
-        if: ${{ failure() }}
+        if: ${{ failure() || steps.reconcile-drafts.outcome == 'failure' }}
         run: |
           printf '\n可选草稿整理未完成。详细原因见此任务日志和已保存的核对结果。草稿交付以来源工作流的微信回执为准。\n' >> "$GITHUB_STEP_SUMMARY"

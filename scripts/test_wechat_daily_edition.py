@@ -180,6 +180,42 @@ class DailyEdition(unittest.TestCase):
                 self.assertFalse(json.loads(target.read_bytes())["applied"])
             api.assert_not_called()
 
+    def test_progressive_receipt_defers_regroup_without_certifying_delivery(self):
+        row = artifact("xhs-notes-wechat-drafts-261201-731-attempt-1", 731, 221)
+        source = {"id": 731, "head_repository": {"full_name": REPO}, "repository": {"full_name": REPO},
+                  "head_branch": "main", "event": "schedule", "path": edition.DAILY_WORKFLOW}
+        binding = {"run_id": "731", "workflow": edition.DAILY_WORKFLOW, "day_offset": 1}
+        receipt = {"date_folder": "261201", "status": "in_progress", "dry_run": False,
+                   "publish": False, "drafts": [{"status": "verified"}]}
+        select = edition.select_receipts
+
+        def select_with_receipt(*args, **kwargs):
+            return select(*args, **kwargs, download=lambda *_: receipt)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO, "GH_TOKEN": "test-token",
+                                        "GITHUB_STEP_SUMMARY": tmp + "/step-summary"}), \
+                patch.object(edition, "today", return_value=DAY), \
+                patch.object(edition, "recent_artifacts", return_value=[row]), \
+                patch.object(edition, "GitHubHistory") as history, \
+                patch.object(edition, "bind_upload", return_value=binding), \
+                patch.object(edition, "select_receipts", side_effect=select_with_receipt), \
+                patch.object(edition.subprocess, "run") as regroup:
+            history.return_value.get.return_value = source
+            result = Path(tmp, "result.json")
+            edition.run(DAY, result, "731")
+            report = json.loads(result.read_bytes())
+            self.assertFalse(report["applied"])
+            self.assertEqual(report["reason_code"], "source_receipts_pending")
+            self.assertEqual(report["source_run_id"], "731")
+            self.assertIn("暂缓重排", Path(tmp, "step-summary").read_text())
+            with self.assertRaises(edition.PendingEditionReceipts):
+                edition.run(DAY, Path(tmp, "preview.json"), inspect_receipts=True)
+            receipt["status"] = "verification_failed"
+            with self.assertRaisesRegex(ValueError, "edition_source_has_partial_draft_receipts"):
+                edition.run(DAY, Path(tmp, "failure.json"), "731")
+            regroup.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
