@@ -888,7 +888,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
         # sources, article bodies and draft receipts remain in private storage.
         for upload in text.split('uses: actions/upload-artifact@v4')[1:]:
             block = upload.split('\n      - ', 1)[0]
-            self.assertRegex(block, r'path: .*\b(?:recovered-publication-request|publication-state|recovered-wechat-delivery)\.json')
+            self.assertRegex(block, r'path: .*\b(?:pdf-source|recovered-publication-request|publication-state|recovered-wechat-delivery)\.json')
             self.assertNotIn('DELIVERY_WORKSPACE', block)
         self.assertLess(text.index('validate-delivery --workspace'), text.index('Update and commit'))
 
@@ -962,6 +962,13 @@ class PrivateRoundTripTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             outputs = delivery.save_generation(self.workspace, self.store, 'private', complete=True)
         self.assertEqual(outputs['article_count'], 7)  # Translation/chart handoff remains complete.
+        source = delivery.read_json(self.workspace / 'pdf-source.json')
+        self.assertEqual(set(source), {'schema_version', 'source_run_id', 'date_folder', 'manifest_sha256',
+                                       'source_report_count', 'context_sha256', 'article_receipt_sha256'})
+        self.assertEqual(source['source_report_count'], 7)
+        self.assertEqual(source['manifest_sha256'], outputs['manifest_sha256'])
+        self.assertEqual(source['article_receipt_sha256'], delivery.digest(
+            (self.workspace / 'checkpoint' / 'articles' / delivery.ARTICLE_RECEIPT).read_bytes()))
         environment = {'DELIVERY_MANIFEST_SHA256': outputs['manifest_sha256'],
                        'DELIVERY_CONTEXT_SHA256': outputs['context_sha256']}
         consumer = self.harness.root / 'policy-dispatch'

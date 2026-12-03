@@ -1470,7 +1470,14 @@ jobs:
 
   plan-portal-translated-reports:
     needs: [resolve-inputs, select-macro-reports, process-shard, source-outcome, deliver-recovered-report-articles]
-    if: ${{ !cancelled() && ((needs.process-shard.result == 'success' && needs.source-outcome.outputs.primary_ready == 'true') || needs.deliver-recovered-report-articles.result == 'success') && needs.resolve-inputs.outputs.translated_report_count != '0' }}
+    # A completed archive can still feed PDFs if later article delivery or publication fails.
+    if: >-
+      ${{ !cancelled() && needs.resolve-inputs.outputs.translated_report_count != '0' &&
+          ((needs.process-shard.result == 'success' && needs.source-outcome.outputs.primary_ready == 'true') ||
+           (needs.deliver-recovered-report-articles.outputs.article_handoff_prefix != '' &&
+            needs.deliver-recovered-report-articles.outputs.manifest_sha256 != '' &&
+            needs.deliver-recovered-report-articles.outputs.article_count != '' &&
+            needs.deliver-recovered-report-articles.outputs.article_count == needs.select-macro-reports.outputs.selected_count)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -1497,11 +1504,11 @@ jobs:
         id: sources
         env:
           RECOVERED_PREFIX: ${{ needs.deliver-recovered-report-articles.outputs.article_handoff_prefix }}
-          RECOVERED_RESULT: ${{ needs.deliver-recovered-report-articles.result }}
+          PRIMARY_READY: ${{ needs.source-outcome.outputs.primary_ready }}
         run: |
           SOURCE_PREFIX="$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}"
           EXPECTED_SHARDS="${{ needs.select-macro-reports.outputs.effective_shard_count }}"
-          if [ "$RECOVERED_RESULT" = success ]; then
+          if [ "$PRIMARY_READY" != true ]; then
             test -n "$RECOVERED_PREFIX"
             SOURCE_PREFIX="$RECOVERED_PREFIX"
             EXPECTED_SHARDS=1

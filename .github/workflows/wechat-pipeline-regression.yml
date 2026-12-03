@@ -36,6 +36,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/test_resume_recovered_daily_pdfs.py"
+      - "scripts/resume_recovered_daily_pdfs.py"
       - "scripts/*continue_recovered_report_pdfs*"
       - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
@@ -88,6 +90,7 @@ on:
       - "scripts/*restore_failed_institution_sources*"
       - "scripts/fixtures/institution_sources/**"
       - "scripts/*publish_static_slot*"
+      - ".github/workflows/resume-recovered-daily-pdfs.yml"
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
@@ -132,6 +135,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/test_resume_recovered_daily_pdfs.py"
+      - "scripts/resume_recovered_daily_pdfs.py"
       - "scripts/*continue_recovered_report_pdfs*"
       - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
@@ -185,6 +190,7 @@ on:
       - "institution_feeds/reviewed_originals/oecd-*-publisher-links.json"
       - "scripts/fixtures/institution_sources/**"
       - "scripts/*publish_static_slot*"
+      - ".github/workflows/resume-recovered-daily-pdfs.yml"
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
@@ -324,6 +330,7 @@ jobs:
           python scripts/test_portal_translation_shards.py
           python scripts/test_resume_interrupted_pdf_workers.py
           python scripts/test_replay_report_translation_shards.py
+          python scripts/test_resume_recovered_daily_pdfs.py
           python scripts/test_merge_continued_report_pdfs.py
           python scripts/test_continue_recovered_report_pdfs.py
           python scripts/test_private_workflow_handoff.py

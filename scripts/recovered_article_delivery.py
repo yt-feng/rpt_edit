@@ -481,6 +481,12 @@ def save_generation(workspace, client, bucket, complete=False):
     upload_directory(checkpoint, prefix + '/generation.tar.gz', client=client, bucket=bucket)
     if complete:
         upload_directory(checkpoint / 'articles', prefix + '/articles/shard_0.tar.gz', client=client, bucket=bucket)
+        # Save only provenance after the complete, validated archive is durable.
+        write_json(workspace / 'pdf-source.json', {
+            'source_run_id': context['source_run_id'], 'date_folder': context['date_folder'],
+            'manifest_sha256': context['manifest_sha256'], 'source_report_count': receipt['report_count'],
+            **delivery_identity(context, checkpoint / 'articles'),
+        })
         return {'article_handoff_prefix': prefix + '/articles', 'article_count': receipt['report_count'],
                 'context_sha256': digest(encode(context)), 'manifest_sha256': context['manifest_sha256']}
     return {}

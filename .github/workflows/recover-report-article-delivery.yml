@@ -213,6 +213,17 @@ jobs:
         id: complete
         if: ${{ steps.reuse.outputs.reuse != 'true' }}
         run: python scripts/recovered_article_delivery.py complete-generation --workspace "$DELIVERY_WORKSPACE"
+      - name: Stage only the verified source identity outside the private workspace
+        if: steps.complete.outcome == 'success'
+        run: cp "$DELIVERY_WORKSPACE/pdf-source.json" "$RUNNER_TEMP/pdf-source.json"
+      - name: Preserve verified PDF source identity before independent article delivery
+        if: steps.complete.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovered-pdf-source-${{ inputs.source_run_id }}-${{ inputs.date_folder }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pdf-source.json
+          if-no-files-found: error
+          retention-days: 30
 
   deliver:
     needs: [generate]
