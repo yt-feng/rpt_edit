@@ -44,8 +44,8 @@ function control(value = "") {
   };
 }
 
-const pilotSession = { token: "pilot-token", user: { id: "pilot", features: { f_report_search: true } } };
-const otherSession = { token: "other-token", user: { id: "other", username: "twotigers", role: "super" } };
+const memberSession = { token: "member-token", user: { id: "member", features: { f_report_search: true } } };
+const sessionWithoutFeature = { token: "other-token", user: { id: "other", role: "super" } };
 
 function home({ query = "", scope = "all", ignoreAbort = false, session, verified = true } = {}) {
   const elements = new Map();
@@ -368,7 +368,7 @@ test("an unavailable source returned with HTTP 200 is a search error, while an H
 
 test("F Reports mounts above authority and returns internal detail links for a shared search URL", async () => {
   const query = "算力 & AI";
-  const h = home({ query, session: pilotSession });
+  const h = home({ query, session: memberSession });
   assert.equal(h.insertions.length, 0, "blank homes and initial catalog loading should not need the new module");
   h.tick(480);
   await setImmediate();
@@ -377,7 +377,7 @@ test("F Reports mounts above authority and returns internal detail links for a s
   assert.match(h.insertions[0].markup, /<h2 id="fxbaogaoTitle">F 报告<\/h2>/);
   const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
   assert.equal(request.url.searchParams.get("q"), query);
-  assert.equal(request.headers.Authorization, "Bearer pilot-token");
+  assert.equal(request.headers.Authorization, "Bearer member-token");
   assert.equal(h.element("fxbaogaoSection").hidden, false);
   assert.equal(h.element("fxbaogaoStatus").textContent, "正在搜索 F 报告…");
   assert.match(h.element("searchSourceProgressItems").innerHTML, />F 报告 搜索中</);
@@ -403,7 +403,7 @@ test("F Reports mounts above authority and returns internal detail links for a s
 });
 
 test("FXBaogao ignores obsolete results and distinguishes empty hits from an unavailable source", async () => {
-  const h = home({ query: "old", ignoreAbort: true, session: pilotSession });
+  const h = home({ query: "old", ignoreAbort: true, session: memberSession });
   const currentRequest = () => h.requests.filter(({ url }) => url.pathname === "/api/fxbaogao/search").at(-1);
   h.tick(480);
   await setImmediate();
@@ -432,8 +432,8 @@ test("FXBaogao ignores obsolete results and distinguishes empty hits from an una
   assert.equal(h.element("fxbaogaoResults").innerHTML, "");
 });
 
-test("F Reports is absent for guests, ordinary accounts and an unverified local capability", async () => {
-  for (const identity of [{}, { session: otherSession }, { session: pilotSession, verified: false }]) {
+test("F Reports is absent for guests and sessions without a verified feature", async () => {
+  for (const identity of [{}, { session: sessionWithoutFeature }, { session: memberSession, verified: false }]) {
     const h = home({ query: "energy", ...identity });
     h.tick(480);
     await setImmediate();
@@ -449,15 +449,15 @@ test("F Reports is absent for guests, ordinary accounts and an unverified local 
 test("F Reports follows verified sign-in and clears immediately across logout or account switches", async () => {
   for (const change of [
     (h) => h.signOut(),
-    (h) => h.signIn(otherSession),
-    (h) => h.changeTabSession(otherSession),
+    (h) => h.signIn(sessionWithoutFeature),
+    (h) => h.changeTabSession(sessionWithoutFeature),
   ]) {
     const h = home({ query: "energy", ignoreAbort: true });
-    h.signIn(pilotSession);
+    h.signIn(memberSession);
     h.tick(480);
     await setImmediate();
     const request = h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search");
-    assert.equal(request.headers.Authorization, "Bearer pilot-token");
+    assert.equal(request.headers.Authorization, "Bearer member-token");
     await change(h);
     assert.equal(request.signal.aborted, true);
     request.reply({ items: [{ title: "Private result", url: "https://www.fxbaogao.com/detail/123" }] });
@@ -472,7 +472,7 @@ test("F Reports follows verified sign-in and clears immediately across logout or
 
 test("denial from the Worker hides F Reports without a public error chip", async () => {
   for (const status of [401, 403]) {
-    const h = home({ query: "energy", session: pilotSession });
+    const h = home({ query: "energy", session: memberSession });
     h.tick(480);
     await setImmediate();
     h.requests.find(({ url }) => url.pathname === "/api/fxbaogao/search").reply({}, status);

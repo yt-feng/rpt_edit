@@ -21,6 +21,17 @@ function validId(id) {
   return /^[1-9]\d{0,15}$/.test(id);
 }
 
+function originalReportUrl(value, id) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return "";
+    return url.pathname.endsWith(`/${id}`) ? url.href : "";
+  } catch (_error) {
+    return "";
+  }
+}
+
 function publisherLabel(value, label) {
   const name = String(value || "").trim();
   return /^(?:发现报告|發現報告|(?:www\.)?fxbaogao(?:\.com)?)$/i.test(name) ? label : name;
@@ -164,10 +175,11 @@ export async function initFReportDetail(id, {
         ["作者", report.author || (Array.isArray(report.authors) ? report.authors.join("、") : "")],
         ["页数", pages > 0 ? `${pages} 页` : ""], ["文件大小", size > 0 ? formatSize(size) : ""],
       ];
-      const originalLink = originalUrl === `https://www.fxbaogao.com/detail/${id}` ? `
+      const originalHref = escapeHtml(originalReportUrl(originalUrl, id));
+      const originalLink = originalHref ? `
         <div id="externalAdminSource">
           <span>原始链接</span>
-          <a style="overflow-wrap:anywhere" href="${originalUrl}" target="_blank" rel="noopener noreferrer">${originalUrl}</a>
+          <a style="overflow-wrap:anywhere" href="${originalHref}" target="_blank" rel="noopener noreferrer">${originalHref}</a>
         </div>` : "";
       const noteField = `
         <label class="report-request-email-label" for="reportRequestNote">
