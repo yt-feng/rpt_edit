@@ -363,11 +363,11 @@ set -e
         notification = workflow.split("\n  notify-failure:\n", 1)[1]
         self.assertIn("source_health == 'degraded'", source_job)
         self.assertIn('if [ -n "$ALERT_SOURCES" ]; then', source_job)
-        self.assertIn("needs.fetch-and-build.outputs.source_health_alert_institutions", source_job)
+        self.assertIn("needs.prepare-institution.outputs.source_health_alert_institutions", source_job)
         self.assertIn('retry_args+=(--retry-state institution_feeds/source_retry_state.json)', workflow)
         self.assertIn("needs: fetch-and-build\n", upload_job)
         self.assertNotIn("source-health", upload_job)
-        self.assertIn("needs: [fetch-and-build, source-health, upload-wechat-drafts, cleanup-private-handoff]", notification)
+        self.assertIn("needs: [prepare-institution, translate-institution-report, fetch-and-build, source-health, upload-wechat-drafts, cleanup-private-handoff]", notification)
         self.assertIn('institution_fetch_status=("${PIPESTATUS[@]}")\n          set -e', workflow)
         self.assertNotIn("continue-on-error", workflow.split("      - name: Fetch latest institution PDFs\n", 1)[1].split("      - name: Extract MinerU", 1)[0])
 

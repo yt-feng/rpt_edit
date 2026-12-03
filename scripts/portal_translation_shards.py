@@ -39,7 +39,7 @@ def source_prefix_identity(prefix: str, date: str) -> tuple[str, str | None]:
 
 
 def create_plan(date_dir: Path, max_reports: str = "all", reports_per_shard: int = 5,
-                source_prefix: str = "") -> dict:
+                source_prefix: str = "", *, institution: bool = False) -> dict:
     from build_portal_translated_reports import find_report_dirs, parse_selection_limit
 
     if not 1 <= reports_per_shard <= 8:
@@ -52,12 +52,15 @@ def create_plan(date_dir: Path, max_reports: str = "all", reports_per_shard: int
     records = []
     for index, directory in enumerate(selected, 1):
         relative = directory.relative_to(date_dir).as_posix()
-        if not re.fullmatch(r"shard_\d+/[^/]+", relative):
+        if institution:
+            if directory.parent != date_dir or not re.fullmatch(r"[0-9]{4}-.+", relative):
+                raise ValueError("Unexpected Institution report directory")
+        elif not re.fullmatch(r"shard_\d+/[^/]+", relative):
             raise ValueError("Dropbox translation plans require shard_<index>/<report> inputs")
         records.append({"global_index": index, "relative_dir": relative,
                         **resolve_extraction_source(directory).identity()})
     plan = {
-        "schema_version": 2, "date_folder": date_dir.name, "source_count": len(available),
+        "schema_version": 4 if institution else 2, "date_folder": date_dir.name, "source_count": len(available),
         "max_reports": "all" if limit is None else limit, "selected_count": len(selected),
         "reports_per_shard": reports_per_shard, "shard_count": math.ceil(len(selected) / reports_per_shard),
         "reports": records,
@@ -69,11 +72,11 @@ def create_plan(date_dir: Path, max_reports: str = "all", reports_per_shard: int
     return plan
 
 
-def load_plan(path: Path) -> dict:
+def load_plan(path: Path, *, institution: bool = False) -> dict:
     plan = json.loads(path.read_text(encoding="utf-8"))
     stored_digest = plan.get("plan_sha256")
     actual = hashlib.sha256(json.dumps({key: value for key, value in plan.items() if key != "plan_sha256"}, sort_keys=True).encode()).hexdigest()
-    if stored_digest != actual or plan.get("schema_version") not in {1, 2, 3}:
+    if stored_digest != actual or plan.get("schema_version") not in ({4} if institution else {1, 2, 3}):
         raise ValueError("Translation plan checksum or schema mismatch")
     if plan["schema_version"] == 3:
         source_prefix_identity(plan.get("source_prefix"), plan["date_folder"])
@@ -88,7 +91,10 @@ def load_plan(path: Path) -> dict:
         raise ValueError("Translation plan repeats a source report")
     for item in reports:
         relative = PurePosixPath(item["relative_dir"])
-        if len(relative.parts) != 2 or ".." in relative.parts or not re.fullmatch(r"shard_\d+", relative.parts[0]):
+        if institution:
+            if len(relative.parts) != 1 or not re.fullmatch(r"[0-9]{4}-.+", str(relative)):
+                raise ValueError("Unsafe Institution source report path in translation plan")
+        elif len(relative.parts) != 2 or ".." in relative.parts or not re.fullmatch(r"shard_\d+", relative.parts[0]):
             raise ValueError("Unsafe source report path in translation plan")
         if not isinstance(item.get("source_sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", item["source_sha256"]):
             raise ValueError("Invalid translation source hash")
@@ -172,6 +178,7 @@ def download_results(plan: dict, prefix: str, destination: Path) -> None:
 
 def merge_shards(plan: dict, shard_root: Path, output_root: Path) -> dict:
     date = plan["date_folder"]
+    output_folder = "portal_translated_reports/institutions" if plan["schema_version"] == 4 else "portal_translated_reports"
     expected = {record["global_index"]: record for record in plan["reports"]}
     merged = []
     seen = set()
@@ -214,15 +221,15 @@ def merge_shards(plan: dict, shard_root: Path, output_root: Path) -> dict:
             if (status.get("pdf") != pdf_name or not (directory / "translated.md").is_file()
                     or not (directory / pdf_name).is_file() or (directory / pdf_name).stat().st_size <= 1024):
                 raise ValueError(f"Missing completed translation/PDF for global report {index}")
-            destination = output_root / "portal_translated_reports" / date / name
+            destination = output_root / output_folder / date / name
             copies.append((directory, destination))
-            merged.append({**report, "output_dir": f"portal_translated_reports/{date}/{name}",
-                           "pdf_path": f"portal_translated_reports/{date}/{name}/{pdf_name}"})
+            merged.append({**report, "output_dir": f"{output_folder}/{date}/{name}",
+                           "pdf_path": f"{output_folder}/{date}/{name}/{pdf_name}"})
         logs.append((source_root / "translation_shard_logs" / f"shard_{shard_index}.log", shard_index))
     if seen != set(expected):
         raise ValueError("Translated shard union does not contain every selected report")
     # Validate all shards first. Never publish an apparently successful subset.
-    date_root = output_root / "portal_translated_reports" / date
+    date_root = output_root / output_folder / date
     if date_root.exists():
         shutil.rmtree(date_root)
     for source, destination in copies:
