@@ -32,6 +32,7 @@ on:
       - "scripts/*generation_cost_controls*"
       - "scripts/*generation_checkpoint*"
       - "scripts/*portal_translation_shards*"
+      - "scripts/*resume_interrupted_pdf_workers*"
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
@@ -90,6 +91,7 @@ on:
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
+      - ".github/workflows/resume-interrupted-pdf-workers.yml"
       - ".github/workflows/daily-bilingual-podcast-videos.yml"
       - ".github/workflows/portal-chart-historical-backfill.yml"
       - ".github/actions/restore-wechat-diagnostics/**"
@@ -126,6 +128,7 @@ on:
       - "scripts/*generation_cost_controls*"
       - "scripts/*generation_checkpoint*"
       - "scripts/*portal_translation_shards*"
+      - "scripts/*resume_interrupted_pdf_workers*"
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
@@ -185,6 +188,7 @@ on:
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
+      - ".github/workflows/resume-interrupted-pdf-workers.yml"
       - ".github/workflows/daily-bilingual-podcast-videos.yml"
       - ".github/workflows/portal-chart-historical-backfill.yml"
       - ".github/actions/restore-wechat-diagnostics/**"
@@ -318,6 +322,7 @@ jobs:
           python scripts/test_chart_search_index.py
           python scripts/test_private_generation_checkpoint.py
           python scripts/test_portal_translation_shards.py
+          python scripts/test_resume_interrupted_pdf_workers.py
           python scripts/test_replay_report_translation_shards.py
           python scripts/test_merge_continued_report_pdfs.py
           python scripts/test_continue_recovered_report_pdfs.py
