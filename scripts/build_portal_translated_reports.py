@@ -1694,6 +1694,8 @@ def main() -> int:
                     )
             summary.append(process_report(report_dir, out_dir, idx, args))
         except TranslationDeadline:
+            if plan and os.environ.get("GITHUB_ACTIONS") == "true":
+                print("::error::PDF translation time budget exhausted", flush=True)
             log("Translation processing budget exhausted; retaining completed segment checkpoints for rerun")
             failures.append({"source_report_dir": str(report_dir), "error": "translation_time_budget_exhausted"})
             break

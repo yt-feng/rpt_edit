@@ -71,6 +71,14 @@ class TranslationShardTests(unittest.TestCase):
             (logs / f'shard_{shard_index}.log').write_text(f'private log {shard_index}\n')
         return source_root
 
+    def test_individual_workers_respect_selection_and_matrix_limit(self):
+        self.sources(257)
+        small = shards.create_plan(self.date, "61", reports_per_shard=None)
+        self.assertEqual((small["reports_per_shard"], small["shard_count"]), (1, 61))
+        large = shards.create_plan(self.date, reports_per_shard=None)
+        self.assertEqual((large["reports_per_shard"], large["shard_count"]), (2, 129))
+        self.assertEqual(shards.shard_records(large, 128)[0]["global_index"], 257)
+
     def test_78_reports_have_complete_disjoint_stable_global_coverage(self):
         self.sources(78)
         plan = shards.create_plan(self.date)
@@ -355,6 +363,9 @@ class TranslationShardTests(unittest.TestCase):
         self.assertIn('max-parallel: 8', worker)
         self.assertIn('fail-fast: false', worker)
         self.assertIn('--max-seconds 16500', worker)
+        self.assertIn('--individual-workers', workflow)
+        self.assertIn('private_translation_checkpoint.py render', worker)
+        self.assertIn("REPORT_REUSE_RETAINED_LINES: '1'", worker)
         self.assertIn('--include-translated-pdfs', worker)
         self.assertIn('always() && steps.translation_checkpoint.outcome', worker)
         self.assertIn('audit-suffix: -shard-${{ matrix.translation_shard_index }}', worker)

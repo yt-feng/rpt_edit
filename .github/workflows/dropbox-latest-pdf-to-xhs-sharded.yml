@@ -1518,7 +1518,7 @@ jobs:
             --date-dir "xhs_notes/dropbox/${{ needs.select-macro-reports.outputs.latest_folder }}" \
             --max-reports "${{ needs.resolve-inputs.outputs.translated_report_count }}" \
             --source-prefix "${{ steps.sources.outputs.source_prefix }}" \
-            --reports-per-shard 5 --output "$RUNNER_TEMP/translation-plan/plan.json"
+            --individual-workers --output "$RUNNER_TEMP/translation-plan/plan.json"
           python scripts/private_workflow_handoff.py upload-dir \
             --source "$RUNNER_TEMP/translation-plan" \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}/translation-plan.tar.gz"
@@ -1569,7 +1569,7 @@ jobs:
         continue-on-error: true
         run: |
           bash scripts/install_runner_apt_packages.sh fonts-noto-cjk
-      - name: Set up free local translation models
+      - name: Prepare checkpointed PDF worker
         uses: ./.github/actions/setup-offline-translation
         with:
           targets: zh,en
@@ -1586,9 +1586,14 @@ jobs:
           python scripts/private_translation_checkpoint.py restore \
             --scope "$TRANSLATION_CHECKPOINT_SCOPE" --date-folder "${{ needs.select-macro-reports.outputs.latest_folder }}" \
             --directory "$RUNNER_TEMP/report-translation-cache"
-      - name: Build at most five reports with fixed global indices
+      - name: Render planned reports with fixed global indices
         timeout-minutes: 300
         env:
+          REPORT_REUSE_RETAINED_LINES: '1'
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-article
           DEEPSEEK_API_KEY_BACKUP: ''
@@ -1596,7 +1601,9 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/translation-output/translation_shard_logs"
-          python scripts/build_portal_translated_reports.py \
+          python scripts/private_translation_checkpoint.py render \
+            --scope "$TRANSLATION_CHECKPOINT_SCOPE" --date-folder "${{ needs.select-macro-reports.outputs.latest_folder }}" \
+            --directory "$REPORT_TRANSLATION_CACHE_DIR" --render-args \
             --dropbox-output-root xhs_notes/dropbox \
             --date-folder "${{ needs.select-macro-reports.outputs.latest_folder }}" \
             --output-root "$RUNNER_TEMP/translation-output/portal_translated_reports" \
