@@ -35,6 +35,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/*continue_recovered_report_pdfs*"
+      - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
       - "scripts/*market_views*"
       - "scripts/*daily_market_source_status*"
@@ -127,6 +129,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/*continue_recovered_report_pdfs*"
+      - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
       - "scripts/*market_views*"
       - "scripts/*daily_market_source_status*"
@@ -315,6 +319,8 @@ jobs:
           python scripts/test_private_generation_checkpoint.py
           python scripts/test_portal_translation_shards.py
           python scripts/test_replay_report_translation_shards.py
+          python scripts/test_merge_continued_report_pdfs.py
+          python scripts/test_continue_recovered_report_pdfs.py
           python scripts/test_private_workflow_handoff.py
           python scripts/test_archive_market_views_originals.py
           python scripts/test_recover_private_wechat_handoff.py

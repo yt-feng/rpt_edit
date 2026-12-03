@@ -41,12 +41,17 @@ def save(directory: Path, key: str) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("restore", "save"))
+    parser.add_argument("--seed-scope", default="", help="Require the original group checkpoint on first report resume")
     parser.add_argument("--scope", required=True)
     parser.add_argument("--date-folder", required=True)
     parser.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
-    action = restore if args.command == "restore" else save
-    action(args.directory, checkpoint_key(args.scope, args.date_folder))
+    key = checkpoint_key(args.scope, args.date_folder)
+    if args.command == "restore":
+        if not restore(args.directory, key) and args.seed_scope:
+            download_directory(checkpoint_key(args.seed_scope, args.date_folder), args.directory)
+    else:
+        save(args.directory, key)
     return 0
 
 

@@ -12,6 +12,8 @@ on:
         required: true
       failed_shards:
         description: "All failed translation shard indices (e.g. 0,4). Leave blank for a skipped plan."
+      continue_replay_run_id:
+        description: "Original recovered PDF replay. Continue only its stopped groups listed in failed_shards, one report per job."
       article_recovery_run_id:
         description: "Successful standalone article recovery run if the original PDF plan was skipped"
 
@@ -20,11 +22,13 @@ permissions:
   actions: read
 
 concurrency:
-  group: report-pdf-replay-${{ inputs.source_run_id }}
+  group: report-pdf-${{ inputs.continue_replay_run_id && 'continue' || 'replay' }}-${{ inputs.source_run_id }}
+  queue: max
   cancel-in-progress: false
 
 env:
   SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+  CONTINUE_REPLAY_RUN_ID: ${{ inputs.continue_replay_run_id }}
   ARTICLE_RECOVERY_RUN_ID: ${{ inputs.article_recovery_run_id }}
   DATE_FOLDER: ${{ inputs.date_folder }}
   FAILED_SHARDS: ${{ inputs.failed_shards }}
@@ -119,21 +123,27 @@ jobs:
         if: steps.sources.outputs.complete != 'true'
         run: |
           echo "REPORT_TRANSLATION_CACHE_DIR=$RUNNER_TEMP/report-translation-cache" >> "$GITHUB_ENV"
-          python scripts/private_translation_checkpoint.py restore \
+          python scripts/private_translation_checkpoint.py restore --seed-scope "${SEED_CHECKPOINT_SCOPE:-}" \
             --scope "$TRANSLATION_CHECKPOINT_SCOPE" --date-folder "$DATE_FOLDER" \
             --directory "$RUNNER_TEMP/report-translation-cache"
       - name: Render failed PDF shard using original global indices
         if: steps.sources.outputs.complete != 'true'
         timeout-minutes: 300
+        env:
+          REPORT_REUSE_RETAINED_LINES: ${{ inputs.continue_replay_run_id && '1' || '0' }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/translation-output/translation_shard_logs"
-          python scripts/build_portal_translated_reports.py \
+          REPORT_ARGS=()
+          if [ -n "${REPORT_GLOBAL_INDEX:-}" ]; then
+            REPORT_ARGS+=(--report-global-index "$REPORT_GLOBAL_INDEX")
+          fi
+          python scripts/build_portal_translated_reports.py "${REPORT_ARGS[@]}" \
             --dropbox-output-root xhs_notes/dropbox --date-folder "$DATE_FOLDER" \
             --output-root "$RUNNER_TEMP/translation-output/portal_translated_reports" \
             --max-reports all --report-plan "$RUNNER_TEMP/translation-plan/plan.json" \
-            --translation-shard-index "$SHARD_INDEX" --max-seconds 16500 \
-            --offline-only --title-guard 2>&1 | tee "$RUNNER_TEMP/translation-output/translation_shard_logs/shard_$SHARD_INDEX.log"
+            --translation-shard-index "$RENDER_SHARD_INDEX" --max-seconds 16500 \
+            --offline-only --title-guard 2>&1 | tee "$RUNNER_TEMP/translation-output/translation_shard_logs/shard_$RENDER_SHARD_INDEX.log"
       - name: Preserve completed translation segments even on failure
         if: ${{ always() && steps.translation_checkpoint.outcome == 'success' }}
         run: |
@@ -165,18 +175,21 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install boto3
       - name: Merge and verify the complete original report selection
+        id: merge
         run: |
           python scripts/replay_report_translation_shards.py merge \
             --source-run-id "$SOURCE_RUN_ID" --date-folder "$DATE_FOLDER" \
             --failed-shards "$FAILED_SHARDS" --plan-dir "$RUNNER_TEMP/translation-plan" \
             --plan-sha256 "$PLAN_SHA256" --output-root .
-          echo "Verified all ${{ needs.validate-plan.outputs.selected_count }} original reports" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload complete recovered PDF artifact
+        if: steps.merge.outputs.complete == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: portal-translated-reports-${{ inputs.date_folder }}-${{ github.run_id }}
           path: |
             portal_translated_reports/${{ inputs.date_folder }}
+            !**/kc_editor_notes.md
+            !**/kc_commentary.json
             portal_translated_reports_progress.log
           if-no-files-found: error
           overwrite: true

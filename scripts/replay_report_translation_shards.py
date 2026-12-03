@@ -164,8 +164,12 @@ def validate_recovered_sources(plan: dict, prefix: str, run: dict, date_root: Pa
         shards.selected_reports(plan, index, date_root)
 
 
-def validate_result(plan: dict, index: int, root: Path) -> None:
+def validate_result(plan: dict, index: int, root: Path, global_index: int | None = None) -> None:
     records = shards.shard_records(plan, index)
+    if global_index is not None:
+        records = [record for record in records if record["global_index"] == global_index]
+        if len(records) != 1:
+            raise ValueError("Requested report does not belong to this PDF shard")
     date_root = root / "portal_translated_reports" / plan["date_folder"]
     summary = json.loads((date_root / f"translation_shard_{index}.json").read_text(encoding="utf-8"))
     expected = {record["global_index"]: record for record in records}
@@ -199,7 +203,8 @@ def validate_result(plan: dict, index: int, root: Path) -> None:
             raise ValueError("Legacy recovered PDF extraction identity changed")
 
 
-def restore_completed_slot(plan: dict, index: int, prefix: str, destination: Path, *, client=None, bucket=None) -> bool:
+def restore_completed_slot(plan: dict, index: int, prefix: str, destination: Path, *, client=None, bucket=None,
+                           global_index: int | None = None) -> bool:
     client, bucket = client or build_r2_client(), bucket or r2_bucket()
     key = f"{prefix}/translated_{index}.tar.gz"
     try:
@@ -210,7 +215,7 @@ def restore_completed_slot(plan: dict, index: int, prefix: str, destination: Pat
             return False
         raise
     download_directory(key, destination, client=client, bucket=bucket)
-    validate_result(plan, index, destination)
+    validate_result(plan, index, destination, global_index)
     print(f"Preserving previously completed PDF shard {index}")
     return True
 
@@ -236,6 +241,24 @@ class Replay:
 def replay_inputs(args):
     repository = os.environ["GITHUB_REPOSITORY"]
     recovery_id = os.environ.get("ARTICLE_RECOVERY_RUN_ID", "")
+    continuation = os.environ.get("CONTINUE_REPLAY_RUN_ID", "")
+    if continuation:
+        if not re.fullmatch(r'[1-9][0-9]*', recovery_id):
+            raise ValueError("Continuation requires the matching article recovery")
+        original_prefix, indices = coordinates(args.source_run_id, args.date_folder, args.failed_shards)
+        prefix = original_prefix + "/article-recovery-" + recovery_id
+        download_directory(prefix + "/translation-plan.tar.gz", args.plan_dir)
+        plan = shards.load_plan(args.plan_dir / "plan.json")
+        if plan["date_folder"] != args.date_folder:
+            raise ValueError("Original PDF plan date changed")
+        if args.command == "prepare":
+            from continue_recovered_report_pdfs import verified_reports
+            requested = verified_reports(repository, continuation, args.source_run_id, recovery_id, plan, indices)
+        else:
+            if args.plan_sha256 != plan["plan_sha256"]:
+                raise ValueError("Original PDF plan changed after validation")
+            requested = [row["global_index"] for index in indices for row in shards.shard_records(plan, index)]
+        return Replay(plan, prefix, requested, article_receipt=plan["article_receipt_sha256"])
     if recovery_id:
         if args.failed_shards or not re.fullmatch(r'[1-9][0-9]*', recovery_id):
             raise ValueError("Specify one successful article recovery or the failed shard indices")
@@ -278,19 +301,26 @@ def main() -> int:
     args = parser.parse_args()
     replay = replay_inputs(args)
     plan, prefix, requested = replay.plan, replay.prefix, replay.requested
-    if args.command in {"materialize", "publish"} and args.shard_index not in requested:
-        raise ValueError("The requested shard is outside the verified recovery")
+    continuation = bool(os.environ.get("CONTINUE_REPLAY_RUN_ID"))
+    index, report = args.shard_index, None
+    if args.command in {"materialize", "publish"}:
+        if index not in requested:
+            raise ValueError("The requested work is outside the verified recovery")
+        if continuation:
+            report = index
+            index = (report - 1) // plan["reports_per_shard"]
+            prefix = f"{prefix}/by-report/{report}"
     if args.command == "prepare":
         source_prefix = replay.source_prefix(args.source_prefix)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"shard_indices={json.dumps(requested)}\nplan_sha256={plan['plan_sha256']}\nselected_count={plan['selected_count']}\n")
             output.write(f"source_prefix={source_prefix}\n")
     elif args.command == "materialize":
-        complete = restore_completed_slot(plan, args.shard_index, prefix, args.output_root)
+        complete = restore_completed_slot(plan, index, prefix, args.output_root, global_index=report)
         if not complete:
             date_root = Path("xhs_notes/dropbox") / args.date_folder
             source_prefix = replay.source_prefix(args.source_prefix)
-            shards.materialize(plan, args.shard_index, source_prefix, date_root)
+            shards.materialize(plan, index, source_prefix, date_root)
             if replay.article_receipt:
                 from recover_report_articles import RECEIPT, validate_articles
                 root = date_root / "shard_0"
@@ -302,19 +332,37 @@ def main() -> int:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"complete={str(complete).lower()}\n")
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-            output.write(f"TRANSLATION_CHECKPOINT_SCOPE={shards.checkpoint_scope(plan, args.shard_index)}\n")
+            scope = shards.checkpoint_scope(plan, index)
+            output.write(f"RENDER_SHARD_INDEX={index}\n")
+            if report is not None:
+                output.write(f"REPORT_GLOBAL_INDEX={report}\n")
+                output.write(f"SEED_CHECKPOINT_SCOPE={scope}\n")
+                scope = f"pdf-{plan['plan_sha256'][:32]}-report-{report}"
+            output.write(f"TRANSLATION_CHECKPOINT_SCOPE={scope}\n")
     elif args.command == "publish":
-        validate_result(plan, args.shard_index, args.output_root)
+        validate_result(plan, index, args.output_root, report)
         # Another attempt may already have completed this slot. Never replace it.
         with tempfile.TemporaryDirectory(prefix="verified-pdf-slot-") as temporary:
-            if restore_completed_slot(plan, args.shard_index, prefix, Path(temporary)):
+            if restore_completed_slot(plan, index, prefix, Path(temporary), global_index=report):
                 return 0
-        upload_directory(args.output_root, f"{prefix}/translated_{args.shard_index}.tar.gz", include_translated_pdfs=True)
+        upload_directory(args.output_root, f"{prefix}/translated_{index}.tar.gz", include_translated_pdfs=True)
     else:
-        with tempfile.TemporaryDirectory(prefix="recovered-pdf-shards-") as temporary:
-            shards.download_results(plan, prefix, Path(temporary))
-            summary = shards.merge_shards(plan, Path(temporary), args.output_root)
+        if continuation:
+            from merge_continued_report_pdfs import merge_available
+            summary = merge_available(plan, prefix, args.output_root)
+            if summary is None:
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+                    output.write("The requested reports are saved privately. Other original PDF groups remain outstanding.\n")
+                return 0
+        else:
+            with tempfile.TemporaryDirectory(prefix="recovered-pdf-shards-") as temporary:
+                shards.download_results(plan, prefix, Path(temporary))
+                summary = shards.merge_shards(plan, Path(temporary), args.output_root)
         print(f"Verified all {summary['successful_count']} originally selected translated PDFs")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+            output.write(f"Verified all {summary['successful_count']} originally selected translated PDFs.\n")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write("complete=true\n")
     return 0
 
 

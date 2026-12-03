@@ -307,6 +307,24 @@ class TranslationShardTests(unittest.TestCase):
         self.assertEqual(summary['successful_count'], 1)
         self.assertFalse((output / '260919/translation_summary.json').exists())
 
+    def test_single_report_resume_stays_inside_its_frozen_group(self):
+        self.sources(7)
+        plan_path = self.save_plan(shards.create_plan(self.date))
+        output = self.root / 'rendered'
+        argv = ['build', '--dropbox-output-root', str(self.date.parent), '--date-folder', '260919',
+                '--output-root', str(output), '--max-reports', 'all', '--report-plan', str(plan_path),
+                '--translation-shard-index', '1', '--report-global-index', '7']
+        with mock.patch('sys.argv', argv), mock.patch.object(reports, 'process_report', return_value={'global_index': 7}) as process:
+            self.assertEqual(reports.main(), 0)
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[2], 7)
+            argv[-1] = '5'
+            with self.assertRaisesRegex(ValueError, 'does not belong'):
+                reports.main()
+            process.assert_called_once()
+        summary = json.loads((output / '260919/translation_shard_1.json').read_text())
+        self.assertEqual(summary['reports'], [{'global_index': 7}])
+
     def test_soft_deadline_exits_with_retained_completed_report_summary(self):
         self.sources(5)
         plan_path = self.save_plan(shards.create_plan(self.date))
