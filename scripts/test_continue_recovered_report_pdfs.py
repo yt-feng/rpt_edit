@@ -42,13 +42,30 @@ class ContinueTests(unittest.TestCase):
             return resume.verified_reports('example/repo', '33', '11', '22', self.plan, [1])
 
     def test_only_expands_the_requested_stopped_group(self):
-        self.assertEqual(self.requested(), [6, 7])
+        self.assertEqual(self.requested(), ([6, 7], []))
         self.job['status'] = 'in_progress'
         with self.assertRaisesRegex(ValueError, 'finished failed'):
             self.requested()
         self.job.update(status='completed', conclusion='success')
         with self.assertRaisesRegex(ValueError, 'finished failed'):
             self.requested()
+
+    def test_lost_runner_requires_official_annotation_and_verified_sibling(self):
+        lost = {**self.job, 'name': 'replay-shard (0)', 'id': 301, 'steps': [
+            {'name': 'Restore original shard translation checkpoint', 'conclusion': 'success'},
+            {'name': 'Render failed PDF shard using original global indices', 'started_at': '2026-01-01T00:00:00Z'},
+        ]}
+        run = self.github.api.return_value
+        annotations = [{'annotation_level': 'failure', 'message': 'The hosted runner lost communication with the server.'}]
+        self.github.api.side_effect = lambda path: annotations if 'annotations' in path else run
+        with patch.object(resume, 'GitHub', return_value=self.github), patch.object(resume, 'attempt_jobs', return_value=[lost, self.job]):
+            args = ('example/repo', '33', '11', '22', self.plan)
+            self.assertEqual(resume.verified_reports(*args, [0, 1]), (list(range(1, 8)), [0]))
+            with self.assertRaisesRegex(ValueError, 'sibling'):
+                resume.verified_reports(*args, [0])
+            annotations.clear()
+            with self.assertRaisesRegex(ValueError, 'no confirmed'):
+                resume.verified_reports(*args, [0, 1])
 
     def test_changed_plan_or_unconfirmed_upload_stops_continuation(self):
         for old, new in (('files=12', 'files=0'), ('ARTICLE_RECOVERY_RUN_ID: 22', 'ARTICLE_RECOVERY_RUN_ID: 23'),

@@ -20,6 +20,7 @@ def verified_reports(repository, replay_id, daily_id, recovery_id, plan, indices
         raise ValueError('The source must be the original recovered-article PDF replay on main')
     jobs = attempt_jobs(github, replay_id, 1)
     reports = []
+    disconnected = []
     for index in indices:
         matches = [job for job in jobs if job.get('name') == f'replay-shard ({index})']
         if (len(matches) != 1 or matches[0].get('run_id') != run['id']
@@ -30,7 +31,17 @@ def verified_reports(repository, replay_id, daily_id, recovery_id, plan, indices
         steps = {step['name']: step.get('conclusion') for step in job['steps']}
         if (steps.get('Render failed PDF shard using original global indices') not in {'failure', 'timed_out'}
                 or steps.get('Preserve completed translation segments even on failure') != 'success'):
-            raise ValueError(f'Group {index} has no confirmed checkpoint step after rendering stopped')
+            annotations = github.api(f"check-runs/{job['id']}/annotations")
+            lost = any(row.get('annotation_level') == 'failure' and
+                       str(row.get('message', '')).startswith('The hosted runner lost communication with the server.')
+                       for row in annotations)
+            started = any(step['name'] == 'Render failed PDF shard using original global indices'
+                          and step.get('started_at') for step in job['steps'])
+            if not lost or not started or steps.get('Restore original shard translation checkpoint') != 'success':
+                raise ValueError(f'Group {index} has no confirmed checkpoint or runner disconnect')
+            disconnected.append(index)
+            reports.extend(record['global_index'] for record in shard_records(plan, index))
+            continue
         log = github.raw(f"actions/jobs/{job['id']}/logs", 16 * 1024 * 1024).decode()
         scope = checkpoint_scope(plan, index)
         expected = {'SOURCE_RUN_ID': daily_id, 'ARTICLE_RECOVERY_RUN_ID': recovery_id,
@@ -46,4 +57,8 @@ def verified_reports(repository, replay_id, daily_id, recovery_id, plan, indices
                          + r', files=[1-9][0-9]*, bytes=[1-9][0-9]*\s*$', log, re.M):
             raise ValueError(f'No verified private checkpoint upload for group {index}')
         reports.extend(record['global_index'] for record in shard_records(plan, index))
-    return reports
+    # A disconnected runner may have no log archive. At least one sibling of
+    # the same first attempt must independently bind this exact plan and receipt.
+    if len(disconnected) == len(indices):
+        raise ValueError('Include a checkpointed sibling to verify the disconnected group’s frozen plan')
+    return reports, disconnected

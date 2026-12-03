@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 from private_workflow_handoff import download_directory, upload_directory
 
@@ -38,9 +40,24 @@ def save(directory: Path, key: str) -> bool:
     return True
 
 
+def render_with_checkpoints(directory, key, command):
+    """Bound lost work on a disconnected runner. Final save remains mandatory in Actions."""
+    with subprocess.Popen(command) as render:
+        while True:
+            try:
+                return render.wait(timeout=900)
+            except subprocess.TimeoutExpired:
+                try:
+                    save(directory, key)
+                except Exception as error:
+                    print(f"::warning::Periodic translation checkpoint failed ({type(error).__name__})", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("restore", "save"))
+    parser.add_argument("command", choices=("restore", "save", "render"))
+    parser.add_argument("--optional-seed", action="store_true")
+    parser.add_argument("--render-args", nargs=argparse.REMAINDER)
     parser.add_argument("--seed-scope", default="", help="Require the original group checkpoint on first report resume")
     parser.add_argument("--scope", required=True)
     parser.add_argument("--date-folder", required=True)
@@ -49,7 +66,16 @@ def main() -> int:
     key = checkpoint_key(args.scope, args.date_folder)
     if args.command == "restore":
         if not restore(args.directory, key) and args.seed_scope:
-            download_directory(checkpoint_key(args.seed_scope, args.date_folder), args.directory)
+            seed_key = checkpoint_key(args.seed_scope, args.date_folder)
+            if args.optional_seed:
+                restore(args.directory, seed_key)
+            else:
+                download_directory(seed_key, args.directory)
+    elif args.command == "render":
+        if not args.render_args:
+            parser.error("render requires --render-args")
+        command = [sys.executable, str(Path(__file__).with_name("build_portal_translated_reports.py")), *args.render_args]
+        return render_with_checkpoints(args.directory, key, command)
     else:
         save(args.directory, key)
     return 0

@@ -228,6 +228,7 @@ class Replay:
     run: dict | None = None
     jobs: dict | None = None
     article_receipt: str | None = None
+    disconnected: tuple[int, ...] = ()
 
     def source_prefix(self, expected):
         if self.article_receipt:
@@ -253,12 +254,14 @@ def replay_inputs(args):
             raise ValueError("Original PDF plan date changed")
         if args.command == "prepare":
             from continue_recovered_report_pdfs import verified_reports
-            requested = verified_reports(repository, continuation, args.source_run_id, recovery_id, plan, indices)
+            requested, disconnected = verified_reports(repository, continuation, args.source_run_id, recovery_id, plan, indices)
         else:
             if args.plan_sha256 != plan["plan_sha256"]:
                 raise ValueError("Original PDF plan changed after validation")
+            disconnected = json.loads(os.environ.get("DISCONNECTED_GROUPS") or "[]")
             requested = [row["global_index"] for index in indices for row in shards.shard_records(plan, index)]
-        return Replay(plan, prefix, requested, article_receipt=plan["article_receipt_sha256"])
+        return Replay(plan, prefix, requested, article_receipt=plan["article_receipt_sha256"],
+                      disconnected=tuple(disconnected))
     if recovery_id:
         if args.failed_shards or not re.fullmatch(r'[1-9][0-9]*', recovery_id):
             raise ValueError("Specify one successful article recovery or the failed shard indices")
@@ -315,6 +318,7 @@ def main() -> int:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"shard_indices={json.dumps(requested)}\nplan_sha256={plan['plan_sha256']}\nselected_count={plan['selected_count']}\n")
             output.write(f"source_prefix={source_prefix}\n")
+            output.write(f"disconnected={json.dumps(replay.disconnected)}\n")
     elif args.command == "materialize":
         complete = restore_completed_slot(plan, index, prefix, args.output_root, global_index=report)
         if not complete:
@@ -337,6 +341,8 @@ def main() -> int:
             if report is not None:
                 output.write(f"REPORT_GLOBAL_INDEX={report}\n")
                 output.write(f"SEED_CHECKPOINT_SCOPE={scope}\n")
+                if index in replay.disconnected:
+                    output.write("OPTIONAL_SEED=1\n")
                 scope = f"pdf-{plan['plan_sha256'][:32]}-report-{report}"
             output.write(f"TRANSLATION_CHECKPOINT_SCOPE={scope}\n")
     elif args.command == "publish":
