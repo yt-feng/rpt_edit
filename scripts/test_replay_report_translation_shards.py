@@ -306,6 +306,55 @@ class ReplayTests(unittest.TestCase):
             keys.assert_not_called()
             request.assert_not_called()
 
+    def test_skipped_daily_plan_preserves_the_original_requested_limit(self):
+        from recovered_daily_translation_plan import original_limit
+        daily = {'id': 123, 'head_sha': 'a' * 40}
+        jobs = [{'name': name, 'id': index, 'run_id': 123, 'head_sha': daily['head_sha'],
+                 'status': 'completed', 'conclusion': 'failure' if name == 'validate-report-delivery' else 'skipped'}
+                for index, name in enumerate(('plan-portal-translated-reports', 'translate-report-shard',
+                                              'build-portal-translated-reports', 'validate-report-delivery'), 1)]
+        github = Mock()
+        with patch('recovered_daily_translation_plan.attempt_jobs', return_value=jobs):
+            for value in ('2', 'all'):
+                github.raw.return_value = f'2026-12-03T00:00:00Z   TRANSLATION_COUNT: {value}\n'.encode()
+                self.assertEqual(original_limit(github, daily), value)
+            github.raw.return_value = b'2026-12-03T00:00:00Z   TRANSLATION_COUNT: 0\n'
+            with self.assertRaisesRegex(ValueError, 'count'):
+                original_limit(github, daily)
+            jobs.append({**jobs[1], 'name': 'translate-report-shard (0)'})
+            with self.assertRaisesRegex(ValueError, 'already ran'):
+                original_limit(github, daily)
+
+    def test_skipped_plan_uses_separate_slots_and_checks_its_frozen_hash(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            plan = plan_fixture(2)
+            plan.pop("plan_sha256")
+            plan.update(schema_version=3, source_prefix='_private-workflow-handoff/xhs-recovery/123/260920/'
+                        + 'a'*64 + '/articles', article_receipt_sha256='b'*64)
+            for row in plan['reports']:
+                row.update(source_method='mineru', source_markdown='source_mineru.md', source_provenance_sha256=None)
+            plan['plan_sha256'] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+            args = argparse.Namespace(source_run_id='123', date_folder='260920', failed_shards='', command='prepare',
+                                      plan_sha256='', plan_dir=directory)
+            with patch.dict(replay.os.environ, ARTICLE_RECOVERY_RUN_ID='456', GITHUB_REPOSITORY='example/repo'), \
+                    patch('recovered_daily_translation_plan.plan_from_delivery', return_value=plan) as prepare, \
+                    patch.object(replay, 'upload_directory') as upload, patch.object(replay, 'download_directory'):
+                result = replay.replay_inputs(args)
+                prepare.assert_called_once_with('example/repo', '123', '456', '260920')
+                self.assertEqual(result.requested, [0])
+                self.assertEqual(result.article_receipt, 'b'*64)
+                upload.assert_called_once_with(directory, '_private-workflow-handoff/xhs/123/260920/article-recovery-456/translation-plan.tar.gz')
+                args.command = 'merge'
+                args.plan_sha256 = '0'*64
+                with self.assertRaisesRegex(ValueError, 'changed'):
+                    replay.replay_inputs(args)
+                args.plan_sha256 = plan['plan_sha256']
+                self.assertEqual(replay.replay_inputs(args).plan, plan)
+                args.failed_shards = '0'
+                with self.assertRaisesRegex(ValueError, 'Specify one'):
+                    replay.replay_inputs(args)
+
     def test_workflow_has_no_wechat_or_source_regeneration_and_preserves_checkpoints(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/replay-report-translation-shards.yml").read_text()
         self.assertIn("--offline-only", workflow)
