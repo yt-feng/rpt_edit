@@ -34,7 +34,7 @@ class ResumeTests(unittest.TestCase):
             return dict(self.live)
         if "/annotations?" in path:
             return [dict(annotation_level="failure", message=msg) for msg in self.errors]
-        page = int(path.split("page=")[-1])
+        page = int(path.split("&page=")[-1]) if "&page=" in path else 1
         return dict(total_count=len(self.jobs), jobs=self.jobs[(page - 1)*100:page*100])
 
     def test_timeout_with_blocked_delivery_reads_all_pages_and_confirms_lost_response(self):

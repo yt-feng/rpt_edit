@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
 
+from github_latest_jobs import IncompleteJobs, latest_jobs
 from market_views_source_readiness import SOURCE_GATES, SOURCE_KIND_GATES, SourceReadinessError, require_source_readiness, wait_for_source_readiness
 from market_views_publication import OCR_CACHE_RECOVERY_WORKFLOW
 
@@ -221,7 +222,7 @@ class ReadinessTests(unittest.TestCase):
                 with self.assertRaisesRegex(SourceReadinessError, '^invalid_source_producer$'):
                     require_source_readiness({**producer, key: value}, jobs)
 
-    def test_complete_latest_page_is_required_and_large_runs_fail_closed(self):
+    def test_complete_latest_inventory_is_required_across_matrix_pages(self):
         producer, jobs = evidence()
         for count in (2, 101, -1, True, '1', None):
             with self.subTest(count=count):
@@ -233,8 +234,14 @@ class ReadinessTests(unittest.TestCase):
         self.assertTrue(require_source_readiness(producer, full)['ready'])
         full['jobs'].append({'id': 90000, 'name': 'unrelated extra'})
         full['total_count'] = 101
-        with self.assertRaises(SourceReadinessError):
-            require_source_readiness(producer, full)
+        rows = full['jobs'][1:] + full['jobs'][:1]
+        first = dict(total_count=101, jobs=rows[:100])
+        get = Mock(side_effect=[first, dict(total_count=101, jobs=rows[100:])])
+        self.assertTrue(require_source_readiness(producer, latest_jobs(get, 'run'))['ready'])
+        self.assertEqual(get.call_args.args[0], 'run/jobs?filter=latest&per_page=100&page=2')
+        for last in (dict(total_count=102, jobs=rows[100:]), dict(total_count=101, jobs=rows[:1])):
+            with self.assertRaises(IncompleteJobs):
+                latest_jobs(Mock(side_effect=[first, last]), 'run')
 
     def test_duplicate_job_ids_invalid_steps_and_unstarted_jobs_are_rejected(self):
         producer, baseline = evidence()
@@ -294,7 +301,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertIn('/jobs?filter=latest&per_page=100', block)
         self.assertNotIn('--paginate', block)
         self.assertIn('require_source_readiness(producer, source_jobs)', block)
-        self.assertIn('source_jobs = json.loads(jobs_result.stdout)', block)
+        self.assertIn('source_jobs = latest_jobs(get_jobs,', block)
         self.assertLess(block.index('require_source_readiness(producer, source_jobs)'),
                         block.index("'scripts/extract_native_market_sources.py', 'validate'"))
         self.assertLess(resolve, build)

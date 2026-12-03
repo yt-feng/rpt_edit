@@ -26,6 +26,7 @@ jobs:
           sparse-checkout: |
             scripts/resume_interrupted_pdf_workers.py
             scripts/recover_neutral_runner_loss.py
+            scripts/github_latest_jobs.py
           sparse-checkout-cone-mode: false
       - name: Confirm interruption and resume the original PDF jobs
         env:

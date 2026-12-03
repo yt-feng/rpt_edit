@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from github_latest_jobs import latest_jobs
 from daily_market_source_status import verify_frozen_daily
 from extract_native_market_sources import read_manifest, _original_inventory
 
@@ -20,7 +21,7 @@ def verify_origin(run_id, date, repository, *, get=None):
         def get(path):
             return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{path}'], text=True))
     run = get(f'actions/runs/{run_id}')
-    jobs = get(f'actions/runs/{run_id}/jobs?filter=latest&per_page=100')
+    jobs = latest_jobs(get, f'actions/runs/{run_id}')
     return verify_frozen_daily(run, jobs, run_id, repository)
 
 

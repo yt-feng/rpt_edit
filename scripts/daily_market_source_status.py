@@ -226,7 +226,8 @@ def verify_frozen_daily(run, jobs_page, run_id, repository):
             or not re.fullmatch('[a-f0-9]{40}', run.get('head_sha', ''))):
         raise ValueError('Frozen original producer is not an exact completed main Daily')
     jobs = jobs_page.get('jobs', [])
-    if jobs_page.get('total_count') != len(jobs) or len(jobs) > 100:
+    from github_latest_jobs import MAX_JOBS
+    if jobs_page.get('total_count') != len(jobs) or len(jobs) > MAX_JOBS:
         raise ValueError('Frozen producer job inventory is incomplete')
     matches = [job for job in jobs if job.get('name') == 'select-macro-reports']
     if len(matches) != 1:

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+from github_latest_jobs import latest_jobs
 from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, require
 
 
@@ -17,24 +18,6 @@ WORKERS = {
              "Preserve completed translation segments even on failure"),
 }
 BUDGET = "PDF translation time budget exhausted"
-
-
-def latest_jobs(github, run):
-    # A partial rerun retains successful siblings from earlier attempts.
-    jobs = []
-    total = None
-    for page in range(1, 11):
-        data = github.api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100&page={page}")
-        if total is None:
-            total = data["total_count"]
-        require(total == data["total_count"], "job inventory changed")
-        jobs.extend(data["jobs"])
-        if len(jobs) >= total:
-            break
-    require(len(jobs) == total == len({job["id"] for job in jobs}), "incomplete job inventory")
-    require(all(job["run_id"] == run["id"] and job["head_sha"] == run["head_sha"]
-                and job["status"] == "completed" for job in jobs), "unexpected job identity or state")
-    return jobs
 
 
 def interrupted(github, run, job):
@@ -72,7 +55,10 @@ def recover(github, event):
 
     if not current():
         return "Attempt already changed"
-    jobs = latest_jobs(github, event)
+    jobs = latest_jobs(github.api, path)["jobs"]
+    require(len(jobs) == len({job["id"] for job in jobs})
+            and all(job["run_id"] == event["id"] and job["head_sha"] == event["head_sha"]
+                    and job["status"] == "completed" for job in jobs), "unexpected job identity or state")
     blocked = {"build-portal-translated-reports", "push-portal-translated-wechat-drafts",
                "publish-customer-content", "merge-all-pdfs"}
     if any(job["name"].split(" / ")[0] in blocked and job["conclusion"] != "skipped" for job in jobs):
