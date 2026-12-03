@@ -347,25 +347,12 @@ def authenticated_context(config, env, *, client=None, bucket=None, progressive=
         expected_workflow = (DAILY if config['SOURCE_HANDOFF_RUN_ID'] == config['SOURCE_RUN_ID']
                              else OCR_CACHE_RECOVERY_WORKFLOW)
         require(handoff.get('path') == expected_workflow, 'ocr_pages_handoff_workflow_invalid')
-    from market_views_source_readiness import SourceReadinessError, require_source_readiness
-    retryable_gates = {
-        'daily_pages_recovery_job_missing_or_ambiguous', 'daily_pages_recovery_not_failed',
-        'daily_pages_prior_gate_invalid', 'missing_or_ambiguous_source_job',
-        'source_job_not_started', 'missing_or_ambiguous_source_gate', 'source_gate_not_successful',
-    }
-    readback_delays = (0, 3, 8, 15)
-    for delay in readback_delays:
-        if delay:
-            time.sleep(delay)
-        try:
-            require_source_readiness(handoff, jobs(repository, config['SOURCE_HANDOFF_RUN_ID']),
-                                     source_kind=config['SOURCE_KIND'])
-        except SourceReadinessError as error:
-            # A downstream job can start before GitHub updates its source step inventory.
-            if str(error) not in retryable_gates or delay == readback_delays[-1]:
-                raise DeliveryError(str(error)) from None
-        else:
-            break
+    from market_views_source_readiness import SourceReadinessError, wait_for_source_readiness
+    try:
+        wait_for_source_readiness(handoff, lambda: jobs(repository, config['SOURCE_HANDOFF_RUN_ID']),
+                                  source_kind=config['SOURCE_KIND'])
+    except SourceReadinessError as error:
+        raise DeliveryError(str(error)) from None
     return original_sha, handoff['head_sha']
 
 

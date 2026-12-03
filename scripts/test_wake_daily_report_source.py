@@ -280,7 +280,14 @@ class WakeTests(unittest.TestCase):
         with patch.object(github, 'api', return_value={'total_count': 1, 'workflow_runs': []}) as api:
             with self.assertRaisesRegex(ValueError, 'daily_run_inventory_incomplete'):
                 self.wake(github)
-            self.assertEqual(api.call_count, 3)
+            self.assertEqual(api.call_count, 5)
+
+    def test_active_run_becomes_visible_after_three_inconsistent_inventories(self):
+        github = GitHub()
+        incomplete = {'total_count': 1, 'workflow_runs': []}
+        complete = {'total_count': 1, 'workflow_runs': [run(status='in_progress')]}
+        with patch.object(github, 'api', side_effect=[incomplete] * 3 + [complete]):
+            self.assertEqual(self.wake(github)['state'], 'daily_active')
 
     def test_recent_run_inventory_spans_pages_and_finds_previously_attempted_batch(self):
         github = GitHub([run(index, day='261108') for index in range(1, 102)] + [run(102)])
@@ -318,7 +325,7 @@ class WakeTests(unittest.TestCase):
             return result
         with patch.object(github, 'api', side_effect=request), self.assertRaisesRegex(ValueError, 'daily_run_inventory_incomplete'):
             self.wake(github)
-        self.assertEqual(sum('created=' in path for path in github.calls), 6)
+        self.assertEqual(sum('created=' in path for path in github.calls), 10)
 
     def test_active_shortcut_retains_repository_workflow_and_status_validation(self):
         for mutation, reason in (({'path': '.github/workflows/foreign.yml'}, 'identity'),

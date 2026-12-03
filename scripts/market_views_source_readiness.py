@@ -6,6 +6,7 @@ page. This module performs no network requests and reads no source contents.
 from __future__ import annotations
 
 import re
+import time
 from market_views_publication import OCR_CACHE_RECOVERY_WORKFLOW
 
 MAX_JOBS = 100
@@ -189,3 +190,20 @@ def require_source_readiness(producer, jobs_page, *, source_kind=None):
     return {'ready': True, 'source_kind': source_kind, 'producer_run_id': run_id, 'execution_sha': sha,
             'source_job_id': source_job['id'], 'source_job_name': job_name,
             'completed_source_gates': list(step_names)}
+
+
+def wait_for_source_readiness(producer, read_jobs, *, source_kind, delays=(3, 8, 15)):
+    """Re-read GitHub's job inventory while recently completed steps propagate."""
+    retryable = {
+        'daily_pages_recovery_job_missing_or_ambiguous', 'daily_pages_recovery_not_failed',
+        'daily_pages_prior_gate_invalid', 'missing_or_ambiguous_source_job',
+        'source_job_not_started', 'missing_or_ambiguous_source_gate', 'source_gate_not_successful',
+    }
+    for attempt, delay in enumerate((0, *delays)):
+        if delay:
+            time.sleep(delay)
+        try:
+            return require_source_readiness(producer, read_jobs(), source_kind=source_kind)
+        except SourceReadinessError as error:
+            if str(error) not in retryable or attempt == len(delays):
+                raise

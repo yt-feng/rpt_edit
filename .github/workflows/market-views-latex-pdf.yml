@@ -350,17 +350,18 @@ jobs:
           import json, os, shutil, subprocess, sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          from market_views_source_readiness import require_source_readiness
+          from market_views_source_readiness import wait_for_source_readiness
           from market_views_publication import validate_ocr_synthesis_receipt
           run, date = os.environ['SOURCE_HANDOFF_RUN_ID'], os.environ['EXPECTED_BANK_DATE']
           def get(suffix):
               return json.loads(subprocess.check_output(['gh', 'api', f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}{suffix}"], timeout=40))
-          producer, jobs = get(''), get('/jobs?filter=latest&per_page=100')
+          producer = get('')
           if (str(producer.get('id')) != run
                   or producer.get('repository', {}).get('full_name') != os.environ['GITHUB_REPOSITORY']
                   or producer.get('head_repository', {}).get('full_name') != os.environ['GITHUB_REPOSITORY']):
               raise SystemExit('OCR producer repository differs')
-          require_source_readiness(producer, jobs, source_kind='ocr-synthesis')
+          wait_for_source_readiness(producer, lambda: get('/jobs?filter=latest&per_page=100'),
+                                    source_kind='ocr-synthesis', delays=(5, 15, 30, 60, 90))
           root = Path('xhs_notes/dropbox') / date / 'shard_0'
           receipt = validate_ocr_synthesis_receipt(root, date_folder=date,
               expected_reports=int(os.environ['EXPECTED_ARTICLES']), source_run_id=run,
