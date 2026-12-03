@@ -1,24 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-04T00:00:00+08:00",
+  "retry_at": "2026-12-05T00:00:00+08:00",
   "items": {
-    "1193351": {
-      "source_url": "https://www.adb.org/publications/empowering-women-transformative-energy-viet-nam",
-      "published": "2026-11-27",
-      "title": "Empowering Women Through Transformative Energy Approaches in Viet Nam",
-      "observed_at": "2026-12-01T03:46:14.742771+00:00",
-      "since_days": 7,
-      "run_id": "46570690227"
-    },
-    "1192461": {
-      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
-      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
-      "published": "2026-11-24",
-      "observed_at": "2026-11-30T03:27:26.381065+00:00",
-      "since_days": 7,
-      "run_id": "46346923380"
-    },
     "1192451": {
       "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
       "title": "Asia Bond Monitor – November 2026",
@@ -51,6 +35,22 @@
       "since_days": 7,
       "run_id": "46346923380"
     },
+    "1193351": {
+      "source_url": "https://www.adb.org/publications/empowering-women-transformative-energy-viet-nam",
+      "published": "2026-11-27",
+      "title": "Empowering Women Through Transformative Energy Approaches in Viet Nam",
+      "observed_at": "2026-12-01T03:46:14.742771+00:00",
+      "since_days": 7,
+      "run_id": "46570690227"
+    },
+    "1192461": {
+      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
+      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
+      "published": "2026-11-24",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
     "1193276": {
       "source_url": "https://www.adb.org/adbi/publications/sailing-towards-sustainability-the-promise-of-blue-bonds",
       "title": "Sailing Towards Sustainability: The Promise of Blue Bonds",
@@ -74,6 +74,22 @@
       "observed_at": "2026-12-02T17:11:50.062014+00:00",
       "since_days": 7,
       "run_id": "46932023919"
+    },
+    "1193706": {
+      "source_url": "https://www.adb.org/publications/quantifying-trade-impact-sps-tbts",
+      "published": "2026-12-03",
+      "title": "Quantifying the Trade Impact of SPS and TBTs with Product-Level Structural Gravity",
+      "observed_at": "2026-12-03T21:17:42.317314+00:00",
+      "since_days": 7,
+      "run_id": "47204824798"
+    },
+    "1194381": {
+      "source_url": "https://www.adb.org/publications/enhancing-deposit-savings-insurance-fund-tajikistan",
+      "published": "2026-12-03",
+      "title": "Enhancing the Deposit and Savings Insurance Fund of Tajikistan",
+      "observed_at": "2026-12-03T21:17:42.317314+00:00",
+      "since_days": 7,
+      "run_id": "47204824798"
     }
   }
 }
