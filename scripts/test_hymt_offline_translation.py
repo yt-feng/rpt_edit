@@ -881,6 +881,94 @@ class HyMTTests(unittest.TestCase):
         with self.assertRaises(h.OfflineTranslationValidationError):
             translator.translate_markdown(source, 'zh', 'en')
 
+    @mock.patch.dict(os.environ, {'REPORT_REUSE_RETAINED_LINES': '1'})
+    def test_report_resume_replays_exact_retained_line_and_diagnostics(self):
+        bad_line = '> - Revenue grew 12.5%.\r\n'
+        source = '# Heading\r\n\r\n' + bad_line
+        translator = self.retrying_translator(lambda text, attempt: '标题' if text == 'Heading' else '错误译文125%。')
+        events = []
+        expected = '# 标题\r\n\r\n' + bad_line
+        self.assertEqual(translator.translate_markdown(source, 'zh', 'en', source_fallback=events.append), expected)
+        self.assertEqual(len(self.engine.calls), 4)
+        self.assertEqual(len(events), 1)
+        marker, = (Path(self.directory.name) / 'retained-lines').rglob('*.json')
+        self.assertNotIn('错误译文', marker.read_text())
+        self.assertNotIn('translation', json.loads(marker.read_text()))
+        resumed = h.OfflineTranslator(cache_dir=self.directory.name, engine_factory=lambda *_: self.engine)
+        self.assertEqual(resumed.translate_markdown(source, 'zh', 'en', source_fallback=events.append), expected)
+        self.assertEqual(events[0], events[1])
+        self.assertEqual(events[1]['line'], 3)
+        self.assertEqual(len(self.engine.calls), 4)
+        self.assertEqual(resumed.stats['retained_line_hits'], 1)
+        self.assertEqual(resumed.stats['cache_hits'], 1)
+        with self.assertRaisesRegex(OSError, 'receipt'):
+            resumed.translate_markdown(source, 'zh', 'en', source_fallback=mock.Mock(side_effect=OSError('receipt')))
+        with self.assertRaises(h.OfflineTranslationValidationError):
+            resumed.translate_markdown(source, 'zh', 'en')
+        self.assertEqual(len(self.engine.calls), 7)
+        with mock.patch.dict(os.environ, {'REPORT_REUSE_RETAINED_LINES': '0'}):
+            resumed.translate_markdown(source, 'zh', 'en', source_fallback=events.append)
+        self.assertEqual(len(self.engine.calls), 10)
+
+    @mock.patch.dict(os.environ, {'REPORT_REUSE_RETAINED_LINES': '1'})
+    def test_retained_line_is_bound_to_document_model_policy_and_languages(self):
+        source = 'Revenue grew 12.5%.\n'
+        translator = self.translator(lambda _: '')
+        events = []
+        def render(text=source, target='zh', language='en'):
+            return translator.translate_markdown(text, target, language, source_fallback=events.append)
+        render()
+        render()
+        self.assertEqual(len(self.engine.calls), 1)
+        render(source + '\n')
+        render(source.replace('12.5', '12.6'))
+        render(target='fr')
+        render(language=None)
+        for option, value in [('model_id', 'changed'), ('validation_attempts', 1),
+                              ('quantity_policy', 'advisory'), ('_english_editorial', True),
+                              ('_materialized_validator', mock.Mock()), ('_diagnostic_callback', mock.Mock())]:
+            with mock.patch.object(translator, option, value):
+                render()
+        with mock.patch.object(h, 'file_sha256', return_value='updated-validation-code'):
+            render()
+        self.assertEqual(len(self.engine.calls), 12)
+
+    @mock.patch.dict(os.environ, {'REPORT_REUSE_RETAINED_LINES': '1'})
+    def test_corrupt_retained_checkpoint_is_ignored_and_repaired(self):
+        source = 'Revenue grew 12.5%.\n'
+        translator = self.translator(lambda _: '收入增长125%。')
+        events = []
+        def render():
+            return translator.translate_markdown(source, source_fallback=events.append)
+        render()
+        marker, = (Path(self.directory.name) / 'retained-lines').rglob('*.json')
+        saved = json.loads(marker.read_text())
+        for damaged in ('{', '[]', json.dumps(dict(saved, reason='wrong')), json.dumps(dict(saved, line=2))):
+            marker.write_text(damaged)
+            render()
+            self.assertEqual(json.loads(marker.read_text()), saved)
+        render()
+        self.assertEqual(len(self.engine.calls), 5)
+        self.assertTrue(all(event == events[0] for event in events))
+
+    @mock.patch.dict(os.environ, {'REPORT_REUSE_RETAINED_LINES': '1'})
+    def test_retained_context_limit_replays_without_caching_transient_errors(self):
+        translator = self.translator(lambda _: '翻译')
+        events = []
+        source = 'word ' * 500
+        with self.assertRaises(OSError):
+            translator.translate_markdown(source, source_fallback=mock.Mock(side_effect=OSError('receipt')))
+        self.assertFalse(list(Path(self.directory.name).rglob('*.json')))
+        self.assertEqual(translator.translate_markdown(source, source_fallback=events.append), source)
+        with mock.patch.object(translator, 'translate', side_effect=AssertionError('already retained')):
+            self.assertEqual(translator.translate_markdown(source, source_fallback=events.append), source)
+        self.assertEqual(events[0], events[1])
+        with mock.patch.object(translator, 'translate', side_effect=h.OfflineTranslationError('request timeout')):
+            with self.assertRaisesRegex(h.OfflineTranslationError, 'timeout'):
+                translator.translate_markdown('New sentence.', source_fallback=events.append)
+        self.assertEqual(len(list(Path(self.directory.name).rglob('*.json'))), 1)
+        self.assertEqual(len(events), 2)
+
     def test_markdown_fallback_does_not_swallow_runtime_transport_or_programming_errors(self):
         for error in (h.OfflineTranslationError('Missing model provenance'),
                       h.OfflineTranslationError('request timeout', code='offline-request-timeout'),

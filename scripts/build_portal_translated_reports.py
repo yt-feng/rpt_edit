@@ -1572,6 +1572,7 @@ def main() -> int:
                         help="Private deterministic Dropbox report selection manifest")
     parser.add_argument("--institution-report-plan", type=Path, help="Frozen Institution report selection")
     parser.add_argument("--translation-shard-index", type=int, default=0)
+    parser.add_argument("--report-global-index", type=int, help="Resume one report in its original Daily PDF shard")
     parser.add_argument("--max-seconds", type=int, default=0,
                         help="Soft processing budget; retain partial segment checkpoints on expiry")
     parser.add_argument("--offline-only", action="store_true",
@@ -1640,6 +1641,8 @@ def main() -> int:
             raise RuntimeError(f"All reports under {date_dir} were excluded by --exclude-institutions={args.exclude_institutions}")
 
     plan = None
+    if args.report_global_index is not None and not args.report_plan:
+        raise ValueError("A single report index requires the original Daily plan")
     if args.report_plan or args.institution_report_plan:
         from portal_translation_shards import load_plan, selected_reports
         if args.report_offset or args.include_institutions or args.exclude_institutions:
@@ -1648,6 +1651,10 @@ def main() -> int:
             raise ValueError("Select one report plan")
         plan = load_plan(args.institution_report_plan or args.report_plan, institution=bool(args.institution_report_plan))
         selected_entries = selected_reports(plan, args.translation_shard_index, date_dir)
+        if args.report_global_index is not None:
+            selected_entries = [entry for entry in selected_entries if entry[0] == args.report_global_index]
+            if len(selected_entries) != 1:
+                raise ValueError("Report index does not belong to the requested PDF shard")
         selected = [directory for _, directory in selected_entries]
     elif max_reports is None:
         selected = all_reports[args.report_offset :]

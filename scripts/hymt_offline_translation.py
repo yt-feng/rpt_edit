@@ -176,6 +176,26 @@ def atomic_json(path: Path, value: object) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _checkpoint_digest(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+def _retained_reason(path: Path, event: dict) -> str | None:
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    reason = record.get('reason')
+    if not isinstance(reason, str) or not reason:
+        return None
+    expected = {**event, 'context': path.parent.name, 'reason': reason}
+    if record != {**expected, 'checksum': _checkpoint_digest(expected)}:
+        return None
+    return reason
+
+
 def normalize_language(language: str) -> str:
     value = str(language).strip().lower().replace('_', '-')
     # Traditional Chinese must retain a distinct target/cache namespace.
@@ -797,8 +817,26 @@ class HyMTOfflineTranslator:
         return ''.join(self._translate_part(piece, target, None, optional_placeholders=data_placeholders)
                        for piece in split_sentences(text))
 
+    def _retained_directory(self, markdown: str, target: str, source: str | None) -> Path | None:
+        # A retained line cannot be revalidated like an accepted translation.
+        # Revisit it whenever the pinned model, validation code or input changes.
+        if (os.environ.get('REPORT_REUSE_RETAINED_LINES') != '1'
+                or self._materialized_validator is not None or self._diagnostic_callback is not None):
+            return None
+        policy_files = (Path(__file__), Path(__file__).with_name('financial_quantity_integrity.py'),
+                        Path(__file__).with_name('compare_hymt_translation.py'))
+        context = {
+            'policy': [file_sha256(path) for path in policy_files],
+            'provider': PROVIDER, 'model': self.model_id, 'source': source, 'target': target,
+            'attempts': self.validation_attempts, 'quantity_policy': self.quantity_policy,
+            'english_editorial': self._english_editorial,
+            'document_sha256': hashlib.sha256(markdown.encode()).hexdigest(),
+        }
+        return self.cache_dir / 'retained-lines' / _checkpoint_digest(context)
+
     def translate_markdown(self, markdown: str, target: str = 'zh', source: str | None = None,
                            *, source_fallback: Callable[[dict], None] | None = None) -> str:
+        retained = self._retained_directory(markdown, target, source) if source_fallback is not None else None
         result, fence, raw_end = [], None, None
         for line_number, line in enumerate(markdown.splitlines(keepends=True), start=1):
             marker = re.match(r'^\s*(`{3,}|~{3,})', line)
@@ -824,6 +862,15 @@ class HyMTOfflineTranslator:
                 result.append(line)
                 continue
             prefix = re.match(r'^(?:\s*>\s*)*(?:\s{0,3}#{1,6}\s+|\s*[-+*]\s+(?:\[[ xX]\]\s+)?|\s*\d+[.)]\s+)?', line).group()
+            if retained is not None:
+                checkpoint = retained / f'{line_number}.json'
+                event = {'line': line_number, 'source_sha256': hashlib.sha256(line.encode()).hexdigest()}
+                reason = _retained_reason(checkpoint, event)
+                if reason is not None:
+                    source_fallback({**event, 'reason': reason})
+                    self.stats['retained_line_hits'] = self.stats.get('retained_line_hits', 0) + 1
+                    result.append(line)
+                    continue
             try:
                 translated = prefix + self.translate(line[len(prefix):], target, source)
             except OfflineTranslationError as error:
@@ -839,8 +886,14 @@ class HyMTOfflineTranslator:
                 # Preserve the complete source unit, including its exact
                 # prefix, links, figures and line ending. Invalid model output
                 # was never checkpointed by _translate_part.
-                source_fallback({'line': line_number, 'source_sha256': hashlib.sha256(line.encode()).hexdigest(),
-                                 'reason': str(error)})
+                event = {'line': line_number, 'source_sha256': hashlib.sha256(line.encode()).hexdigest(),
+                         'reason': str(error)}
+                source_fallback(dict(event))
+                if retained is not None:
+                    # Persist only after the caller has recorded the fallback.
+                    # The original line always comes from the current document.
+                    record = {**event, 'context': retained.name}
+                    atomic_json(checkpoint, {**record, 'checksum': _checkpoint_digest(record)})
                 translated = line
             result.append(translated)
         return ''.join(result)
