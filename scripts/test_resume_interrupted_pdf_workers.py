@@ -25,13 +25,16 @@ class ResumeTests(unittest.TestCase):
                            dict(name=render, started_at="now", conclusion="failure"),
                            dict(name=save, conclusion="success")])
 
-    def api(self, path, method="GET"):
+    def api(self, path, method="GET", *, raw=False):
         if method == "POST":
             self.posts.append(path)
             self.live["run_attempt"] += 1
             raise resume.RecoveryError("rerun_response_unknown")
         if path.endswith("/42"):
             return dict(self.live)
+        if path.endswith("/logs"):
+            self.assertTrue(raw)
+            return self.log
         if "/annotations?" in path:
             return [dict(annotation_level="failure", message=msg) for msg in self.errors]
         page = int(path.split("&page=")[-1]) if "&page=" in path else 1
@@ -59,6 +62,24 @@ class ResumeTests(unittest.TestCase):
         self.jobs[0]["steps"][-1]["conclusion"] = "failure"
         resume.recover(self.github, self.event)
         self.assertFalse(self.posts)
+
+    def test_long_report_continues_only_with_growth_in_the_same_saved_checkpoint(self):
+        key = "_workflow-cache/report-translation/v1/pdf-abc-report-23/261202.tar.gz"
+        restored = f"2026-12-03T14:41:00Z Downloaded private handoff: key={key}, files=2309, destination=tmp\n"
+        saved = f"2026-12-03T19:15:54Z Uploaded private handoff: key={key}, files=2986, bytes=50000\n"
+        self.event["run_attempt"] = self.live["run_attempt"] = 3
+        for self.log in ("", saved, restored, restored + saved.replace("abc", "xyz"),
+                         restored + saved + saved.replace("2986", "2309")):
+            resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        self.log = restored + saved.replace("2986", "2969") + saved
+        self.assertIn("attempt 4", resume.recover(self.github, self.event))
+        self.assertEqual(len(self.posts), 1)
+
+    def test_long_report_stops_at_attempt_limit_even_with_an_interruption(self):
+        self.event["run_attempt"] = self.live["run_attempt"] = resume.MAX_ATTEMPTS
+        resume.recover(self.github, self.event)
+        self.github.api.assert_not_called()
 
     def test_stale_untrusted_or_exhausted_events_and_started_publish_are_ignored(self):
         for change in (dict(run_attempt=3), dict(head_repository={"full_name": "other/repo"}),

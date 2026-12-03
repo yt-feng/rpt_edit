@@ -18,6 +18,23 @@ WORKERS = {
              "Preserve completed translation segments even on failure"),
 }
 BUDGET = "PDF translation time budget exhausted"
+MAX_ATTEMPTS = 8
+CHECKPOINT = re.compile(
+    r"^\S+Z (Downloaded|Uploaded) private handoff: "
+    r"key=(_workflow-cache/report-translation/v1/[a-z0-9-]+/\d{6,8}\.tar\.gz), files=(\d+),",
+    re.MULTILINE,
+)
+
+
+def checkpoint_advanced(log):
+    """Compare the restored archive with its last save, ignoring periodic snapshots."""
+    records = CHECKPOINT.findall(log)
+    if len(records) < 2:
+        return False
+    action, key, initial = records[0]
+    if action != "Downloaded" or any(op != "Uploaded" or target != key for op, target, _ in records[1:]):
+        return False
+    return int(records[-1][2]) > int(initial)
 
 
 def interrupted(github, run, job):
@@ -34,15 +51,22 @@ def interrupted(github, run, job):
     annotations = github.api(f"check-runs/{match[1]}/annotations?per_page=100")
     errors = [item["message"] for item in annotations if item["annotation_level"] == "failure"]
     if any(message.startswith(RUNNER_LOSS) for message in errors):
-        return steps[render].get("conclusion") != "success"
-    return (BUDGET in errors and steps[render].get("conclusion") == "failure"
-            and steps.get(save, {}).get("conclusion") == "success")
+        return run["run_attempt"] <= 2 and steps[render].get("conclusion") != "success"
+    if (BUDGET not in errors or steps[render].get("conclusion") != "failure"
+            or steps.get(save, {}).get("conclusion") != "success"):
+        return False
+    if run["run_attempt"] <= 2:
+        return True
+    log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
+    advanced = checkpoint_advanced(log)
+    print(f"{job['name']} checkpoint advanced: {advanced}")
+    return advanced
 
 
 def recover(github, event):
     if (event["path"] not in WORKERS or event["head_branch"] != "main"
             or event["event"] != "workflow_dispatch" or event["conclusion"] != "failure"
-            or not 1 <= event["run_attempt"] <= 2
+            or not 1 <= event["run_attempt"] < MAX_ATTEMPTS
             or any((event.get(key) or {}).get("full_name") != github.repository
                    for key in ("repository", "head_repository"))):
         return "Outside automatic PDF recovery"
