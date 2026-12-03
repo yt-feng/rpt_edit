@@ -3,9 +3,10 @@
 import copy
 import re
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 
-from market_views_source_readiness import SOURCE_GATES, SOURCE_KIND_GATES, SourceReadinessError, require_source_readiness
+from market_views_source_readiness import SOURCE_GATES, SOURCE_KIND_GATES, SourceReadinessError, require_source_readiness, wait_for_source_readiness
 from market_views_publication import OCR_CACHE_RECOVERY_WORKFLOW
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / '.github/workflows'
@@ -55,6 +56,25 @@ class ReadinessTests(unittest.TestCase):
                     changed['jobs'][0]['steps'][index]['conclusion'] = conclusion
                     with self.subTest(kind=kind, index=index, conclusion=conclusion), self.assertRaises(SourceReadinessError):
                         require_source_readiness(producer, changed, source_kind=kind)
+
+    def test_pdf_waits_for_exact_ocr_steps_and_still_rejects_unverified_sources(self):
+        producer, ready = self.kind_evidence(DAILY, 'ocr-synthesis')
+        stale = copy.deepcopy(ready)
+        stale['jobs'][0]['steps'][-1].update(status='in_progress', conclusion=None)
+        read = Mock(side_effect=[stale, ready])
+        with patch('market_views_source_readiness.time.sleep') as sleep:
+            result = wait_for_source_readiness(producer, read, source_kind='ocr-synthesis', delays=(5,))
+            self.assertEqual(result['producer_run_id'], producer['id'])
+            sleep.assert_called_once_with(5)
+        with patch('market_views_source_readiness.time.sleep'), self.assertRaisesRegex(
+                SourceReadinessError, 'source_gate_not_successful'):
+            wait_for_source_readiness(producer, lambda: stale, source_kind='ocr-synthesis', delays=(5,))
+        wrong_sha = copy.deepcopy(ready)
+        wrong_sha['jobs'][0]['head_sha'] = 'e' * 40
+        with patch('market_views_source_readiness.time.sleep') as sleep, self.assertRaisesRegex(
+                SourceReadinessError, 'source_job_run_or_sha_mismatch'):
+            wait_for_source_readiness(producer, lambda: wrong_sha, source_kind='ocr-synthesis')
+        sleep.assert_not_called()
 
     def test_cache_recovery_only_admits_exact_manual_main_producer_and_both_completed_gates(self):
         producer, jobs = self.kind_evidence(OCR_CACHE_RECOVERY_WORKFLOW, 'ocr-synthesis')

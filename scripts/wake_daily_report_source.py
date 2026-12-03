@@ -138,7 +138,9 @@ def runs(github, *, status=None, since=None, active_only=False, sleep=time.sleep
     if since:
         query['created'] = '>=' + since
     reason = 'daily_run_inventory_incomplete'
-    for attempt in range(3):
+    for delay in (0, 3, 8, 15, 30):
+        if delay:
+            sleep(delay)
         rows, seen, total = [], set(), None
         for page in range(1, 11):
             result = github.api('actions/workflows/' + WORKFLOW.rsplit('/', 1)[-1]
@@ -168,8 +170,6 @@ def runs(github, *, status=None, since=None, active_only=False, sleep=time.sleep
             rows.extend(chunk)
             if len(rows) == total:
                 return rows
-        if attempt < 2:
-            sleep((1, 3)[attempt])
     raise ValueError(reason)
 
 

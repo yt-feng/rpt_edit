@@ -42,7 +42,7 @@ class GitHub:
                 time.sleep((1, 3)[attempt])
         raise FollowupError('GitHub read did not complete after bounded retries')
 
-    def dispatch(self, path: str, payload: dict[str, Any]) -> None:
+    def dispatch(self, path: str, payload: dict[str, Any]) -> int | None:
         # A timeout or nonzero exit can occur after GitHub accepted the request.
         # The caller reads back before reporting; this mutation is sent once.
         try:
@@ -51,6 +51,12 @@ class GitHub:
         except subprocess.TimeoutExpired as error:
             raise FollowupError('Dispatch outcome is unknown') from error
         require(result.returncode == 0, 'Dispatch did not acknowledge success')
+        try:
+            receipt = json.loads(result.stdout)
+        except ValueError:
+            return None
+        run_id = receipt.get('workflow_run_id') if isinstance(receipt, dict) else None
+        return run_id if type(run_id) is int and run_id > 0 else None
 
 
 def workflow_runs(api: Any, repository: str, **filters: Any) -> list[dict[str, Any]]:
@@ -121,14 +127,17 @@ def ensure_followup(api: Any, repository: str, source_run_id: int, source_attemp
         return {'state': 'coalesced', 'run_id': row['id'], 'source_run_id': source_run_id}
     previous_ids = {row['id'] for row in before}
     try:
-        api.dispatch(f'repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', {
+        run_id = api.dispatch(f'repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', {
+            'return_run_details': True,
             'ref': 'main', 'inputs': {'operation': 'migrate', 'translation_scope': 'incremental',
                                     'publication_mode': 'locales', 'locale_followup_source': source_key},
         })
     except Exception:
         # Never repeat a potentially accepted POST. Read back the exact intent.
-        pass
-    for delay in (0, 2, 5, 10):
+        run_id = None
+    if type(run_id) is int and run_id > 0 and run_id != source_run_id and run_id not in previous_ids:
+        return {'state': 'accepted', 'run_id': run_id, 'source_run_id': source_run_id}
+    for delay in (0, 3, 8, 15, 30):
         if delay:
             sleep(delay)
         matches = [row for row in locale_runs(workflow_runs(api, repository, event='workflow_dispatch',

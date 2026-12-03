@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import copy
 import unittest
+from unittest.mock import patch
+from subprocess import CompletedProcess
 
 import dispatch_neutral_locale_followup as followup
 
@@ -29,6 +31,7 @@ class FakeGitHub:
         self.posts = []
         self.reads = []
         self.post_error = None
+        self.receipt = None
 
     def get(self, path):
         self.reads.append(path)
@@ -53,6 +56,7 @@ class FakeGitHub:
         self.posts.append((path, payload))
         if self.post_error:
             raise self.post_error
+        return self.receipt
 
 
 class FollowupTests(unittest.TestCase):
@@ -82,10 +86,24 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(self.ensure(api)['state'], 'accepted')
         self.assertEqual(len(api.posts), 1)
         self.assertEqual(api.posts[0][1], {
+            'return_run_details': True,
             'ref': 'main', 'inputs': {'operation': 'migrate', 'translation_scope': 'incremental',
                                     'publication_mode': 'locales', 'locale_followup_source': '11:1'},
         })
         self.assertIn('/git/ref/heads/main', '\n'.join(api.reads))
+
+    def test_dispatch_receipt_identifies_run_before_it_is_listed(self):
+        api = FakeGitHub([[]])
+        api.receipt = 42
+        self.assertEqual(self.ensure(api), {'state': 'accepted', 'run_id': 42, 'source_run_id': 11})
+        self.assertEqual(len(api.posts), 1)
+
+    def test_parse_github_dispatch_responses(self):
+        for body, expected in [('{"workflow_run_id":42}', 42), ('', None), ('{}', None),
+                               ('{"workflow_run_id":true}', None)]:
+            result = CompletedProcess([], 0, stdout=body, stderr='')
+            with self.subTest(body=body), patch.object(followup.subprocess, 'run', return_value=result):
+                self.assertEqual(followup.GitHub().dispatch('endpoint', {}), expected)
 
     def test_timed_out_dispatch_is_read_back_without_a_second_post(self):
         api = FakeGitHub([[], [], [run()]])
@@ -99,7 +117,7 @@ class FollowupTests(unittest.TestCase):
         with self.assertRaisesRegex(followup.FollowupError, 'not confirmed'):
             self.ensure(api)
         self.assertEqual(len(api.posts), 1)
-        self.assertEqual(sum('/runs?' in path for path in api.reads), 6)
+        self.assertEqual(sum('/runs?' in path for path in api.reads), 7)
 
     def test_source_marker_is_idempotent_across_main_head_changes(self):
         api = FakeGitHub([[run(head=SOURCE_HEAD, status='completed', conclusion='success')]])
