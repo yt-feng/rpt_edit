@@ -1,6 +1,6 @@
 {
   "feed_url": "https://www.ark-invest.com/feed",
-  "date_folder": "261124",
+  "date_folder": "261204",
   "since_days": 1,
   "max_pub_age_days": 120,
   "include_types": [
@@ -9,24 +9,24 @@
     "newsletters",
     "white papers"
   ],
-  "feed_item_count": 1426,
+  "feed_item_count": 1430,
   "selected_count": 1,
   "written": [
     {
       "source": "ark_invest_feed",
       "institution_name": "木头姐ARK",
-      "title": "#535: Anthropic’s Record IPO Highlights The Economics Of Frontier AI, & More",
-      "type": "Newsletters",
-      "category": "Newsletters",
-      "source_url": "https://www.ark-invest.com/newsletters/issue-535",
-      "guid": "https://www.ark-invest.com/newsletters/issue-535",
-      "pub_date": "Mon, 23 Nov 2026 22:30:00 GMT",
-      "updated": "2026-11-24T03:38:36.262+00:00",
-      "event_datetime": "2026-11-24T03:38:36.262000+00:00",
-      "feed_key": "ac8f891dabce4885",
+      "title": "Breaking The Copper Wall",
+      "type": "Articles",
+      "category": "Analyst Research",
+      "source_url": "https://www.ark-invest.com/articles/analyst-research/breaking-the-copper-wall",
+      "guid": "https://www.ark-invest.com/articles/analyst-research/breaking-the-copper-wall",
+      "pub_date": "Thu, 03 Dec 2026 21:01:00 GMT",
+      "updated": "0001-01-01T05:00:00.000+00:00",
+      "event_datetime": "2026-12-03T21:01:00+00:00",
+      "feed_key": "36930579bd439c81",
       "source_mineru": "source_mineru.md",
       "note": "note.md",
-      "output_dir": "xhs_notes/ark/261124/0001-ARK_535-Anthropic-s-Record-IPO-Highlights-The-Economics-Of-Frontier-AI-More_ac8f891dabce4885"
+      "output_dir": "xhs_notes/ark/261204/0001-ARK_Breaking-The-Copper-Wall_36930579bd439c81"
     }
   ],
   "status": "ok"
