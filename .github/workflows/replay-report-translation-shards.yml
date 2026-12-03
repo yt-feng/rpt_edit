@@ -1,5 +1,5 @@
 name: Replay failed report PDF translations
-run-name: Replay PDF shards ${{ inputs.failed_shards }} for ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
+run-name: Replay PDF shards ${{ inputs.failed_shards || 'from recovered articles' }} for ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
 
 on:
   workflow_dispatch:
@@ -11,8 +11,9 @@ on:
         description: "Exact Dropbox date folder stored in the original private plan"
         required: true
       failed_shards:
-        description: "All failed translation shard indices, comma separated (for example 0,4)"
-        required: true
+        description: "All failed translation shard indices (e.g. 0,4). Leave blank for a skipped plan."
+      article_recovery_run_id:
+        description: "Successful standalone article recovery run if the original PDF plan was skipped"
 
 permissions:
   contents: read
@@ -24,6 +25,7 @@ concurrency:
 
 env:
   SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+  ARTICLE_RECOVERY_RUN_ID: ${{ inputs.article_recovery_run_id }}
   DATE_FOLDER: ${{ inputs.date_folder }}
   FAILED_SHARDS: ${{ inputs.failed_shards }}
   GH_TOKEN: ${{ github.token }}
@@ -41,7 +43,7 @@ jobs:
   validate-plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       shard_indices: ${{ steps.plan.outputs.shard_indices }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
@@ -56,7 +58,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install boto3
-      - name: Verify completed failed jobs and exact original plan
+      - name: Install recovered source validation dependencies
+        if: inputs.article_recovery_run_id != ''
+        run: python -m pip install -r requirements.txt reportlab
+      - name: Verify original PDF request and source plan
         id: plan
         run: |
           python scripts/replay_report_translation_shards.py prepare \

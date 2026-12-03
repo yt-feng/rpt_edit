@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import os
@@ -60,7 +61,7 @@ def validate_source(run: dict, jobs: dict, repository: str, run_id: str, request
     return matrix
 
 
-def validate_plan(plan: dict, date: str, matrix: dict[int, dict], expected_hash: str = "") -> None:
+def validate_plan(plan: dict, date: str, matrix, expected_hash: str = "") -> None:
     if plan["date_folder"] != date or set(matrix) != set(range(plan["shard_count"])):
         raise ValueError("Original plan date or shard inventory differs from source workflow")
     if expected_hash and plan["plan_sha256"] != expected_hash:
@@ -214,6 +215,55 @@ def restore_completed_slot(plan: dict, index: int, prefix: str, destination: Pat
     return True
 
 
+@dataclass
+class Replay:
+    plan: dict
+    prefix: str
+    requested: list[int]
+    run: dict | None = None
+    jobs: dict | None = None
+    article_receipt: str | None = None
+
+    def source_prefix(self, expected):
+        if self.article_receipt:
+            prefix = self.plan["source_prefix"]
+            if expected and prefix != expected:
+                raise ValueError("Recovered sources changed after PDF planning")
+            return prefix
+        return resolve_source_prefix(self.plan, self.prefix, self.run, self.jobs, expected)
+
+
+def replay_inputs(args):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    recovery_id = os.environ.get("ARTICLE_RECOVERY_RUN_ID", "")
+    if recovery_id:
+        if args.failed_shards or not re.fullmatch(r'[1-9][0-9]*', recovery_id):
+            raise ValueError("Specify one successful article recovery or the failed shard indices")
+        original_prefix, _ = coordinates(args.source_run_id, args.date_folder, "0")
+        prefix = original_prefix + "/article-recovery-" + recovery_id
+        if args.command == "prepare":
+            from recovered_daily_translation_plan import plan_from_delivery
+            plan = plan_from_delivery(repository, args.source_run_id, recovery_id, args.date_folder)
+            shards.write_json(args.plan_dir / "plan.json", plan)
+            upload_directory(args.plan_dir, prefix + "/translation-plan.tar.gz")
+        else:
+            if not re.fullmatch(r'[a-f0-9]{64}', args.plan_sha256):
+                raise ValueError("The prepared plan checksum is required")
+            download_directory(prefix + "/translation-plan.tar.gz", args.plan_dir)
+            plan = shards.load_plan(args.plan_dir / "plan.json")
+        requested = list(range(plan["shard_count"]))
+        validate_plan(plan, args.date_folder, requested, args.plan_sha256)
+        return Replay(plan, prefix, requested, article_receipt=plan["article_receipt_sha256"])
+
+    prefix, requested = coordinates(args.source_run_id, args.date_folder, args.failed_shards)
+    run, jobs = fetch_source_metadata(repository, args.source_run_id, os.environ.get("GH_TOKEN", ""))
+    matrix = validate_source(run, jobs, repository, args.source_run_id, requested)
+    download_directory(prefix + "/translation-plan.tar.gz", args.plan_dir)
+    plan = shards.load_plan(args.plan_dir / "plan.json")
+    validate_plan(plan, args.date_folder, matrix, args.plan_sha256)
+    return Replay(plan, prefix, requested, run, jobs)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("prepare", "materialize", "publish", "merge"))
@@ -226,27 +276,29 @@ def main() -> int:
     parser.add_argument("--shard-index", type=int)
     parser.add_argument("--output-root", type=Path, required=True)
     args = parser.parse_args()
-    prefix, requested = coordinates(args.source_run_id, args.date_folder, args.failed_shards)
-    repository = os.environ["GITHUB_REPOSITORY"]
-    run, jobs = fetch_source_metadata(repository, args.source_run_id, os.environ.get("GH_TOKEN", ""))
-    matrix = validate_source(run, jobs, repository, args.source_run_id, requested)
+    replay = replay_inputs(args)
+    plan, prefix, requested = replay.plan, replay.prefix, replay.requested
     if args.command in {"materialize", "publish"} and args.shard_index not in requested:
-        raise ValueError("Only an explicitly requested failed shard may be replayed")
-    download_directory(prefix + "/translation-plan.tar.gz", args.plan_dir)
-    plan = shards.load_plan(args.plan_dir / "plan.json")
-    validate_plan(plan, args.date_folder, matrix, args.plan_sha256)
+        raise ValueError("The requested shard is outside the verified recovery")
     if args.command == "prepare":
-        source_prefix = resolve_source_prefix(plan, prefix, run, jobs, args.source_prefix)
+        source_prefix = replay.source_prefix(args.source_prefix)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"shard_indices={json.dumps(requested)}\nplan_sha256={plan['plan_sha256']}\nselected_count={plan['selected_count']}\n")
             output.write(f"source_prefix={source_prefix}\n")
     elif args.command == "materialize":
         complete = restore_completed_slot(plan, args.shard_index, prefix, args.output_root)
         if not complete:
-            source_prefix = resolve_source_prefix(plan, prefix, run, jobs, args.source_prefix)
             date_root = Path("xhs_notes/dropbox") / args.date_folder
+            source_prefix = replay.source_prefix(args.source_prefix)
             shards.materialize(plan, args.shard_index, source_prefix, date_root)
-            validate_recovered_sources(plan, source_prefix, run, date_root)
+            if replay.article_receipt:
+                from recover_report_articles import RECEIPT, validate_articles
+                root = date_root / "shard_0"
+                if shards.digest(root / RECEIPT) != replay.article_receipt:
+                    raise ValueError("Materialized articles differ from the original delivery")
+                validate_articles(root, plan["source_count"], plan["date_folder"])
+            else:
+                validate_recovered_sources(plan, source_prefix, replay.run, date_root)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"complete={str(complete).lower()}\n")
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
