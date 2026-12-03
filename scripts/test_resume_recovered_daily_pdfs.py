@@ -69,6 +69,12 @@ class RecoveryTests(unittest.TestCase):
         self.artifact['workflow_run']['id'] = 123
         self.assertIn('Confirmed', relay.resume(self.github, '123'))
 
+    def test_eight_digit_daily_folder_is_preserved(self):
+        self.artifact['name'] = 'recovered-pdf-source-123-20261202-1'
+        self.run['display_title'] = 'Recover report articles 20261202 from Daily 123'
+        self.receipt['date_folder'] = '20261202'
+        self.assertEqual(plans.generation_receipt(self.github, self.run)['date_folder'], '20261202')
+
     def test_zero_partial_or_already_started_never_dispatch(self):
         self.artifacts.clear()
         relay.resume(self.github, '456')

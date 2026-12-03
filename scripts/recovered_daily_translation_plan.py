@@ -151,7 +151,7 @@ def generation_receipt(github, run):
         raise ValueError('Expected a trusted completed Daily or article recovery')
     matches = []
     for row in inventory(github, f"actions/runs/{run['id']}/artifacts?", 'artifacts'):
-        match = re.fullmatch(r'recovered-pdf-source-([1-9][0-9]*)-([0-9]{6})-([1-9][0-9]*)', row['name'])
+        match = re.fullmatch(r'recovered-pdf-source-([1-9][0-9]*)-([0-9]{6}|[0-9]{8})-([1-9][0-9]*)', row['name'])
         if match:
             matches.append((int(match[3]), match[1], match[2], row))
     if not matches:
