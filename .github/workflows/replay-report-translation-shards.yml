@@ -115,7 +115,7 @@ jobs:
         continue-on-error: true
         run: |
           bash scripts/install_runner_apt_packages.sh fonts-noto-cjk
-      - name: Set up free local translation models
+      - name: Prepare checkpointed PDF worker
         if: steps.sources.outputs.complete != 'true'
         uses: ./.github/actions/setup-offline-translation
         with:
@@ -135,7 +135,7 @@ jobs:
         if: steps.sources.outputs.complete != 'true'
         timeout-minutes: 300
         env:
-          REPORT_REUSE_RETAINED_LINES: ${{ inputs.continue_replay_run_id && '1' || '0' }}
+          REPORT_REUSE_RETAINED_LINES: '1'
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/translation-output/translation_shard_logs"

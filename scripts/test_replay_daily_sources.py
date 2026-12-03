@@ -58,6 +58,8 @@ class FrozenSourcesTests(unittest.TestCase):
         called = []
         def get(path):
             called.append(path)
+            if '/jobs?' in path:
+                return {'total_count': 0, 'jobs': []}
             return {'id': 123, 'head_branch': 'feature', 'head_sha': 'a'*40}
         with self.assertRaisesRegex(ValueError, 'completed main Daily'):
             verify_origin('123', '261004', 'owner/repo', get=get)

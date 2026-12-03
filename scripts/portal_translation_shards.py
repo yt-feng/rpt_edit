@@ -38,17 +38,20 @@ def source_prefix_identity(prefix: str, date: str) -> tuple[str, str | None]:
     return match[1], match[2]
 
 
-def create_plan(date_dir: Path, max_reports: str = "all", reports_per_shard: int = 5,
+def create_plan(date_dir: Path, max_reports: str = "all", reports_per_shard: int | None = 5,
                 source_prefix: str = "", *, institution: bool = False) -> dict:
     from build_portal_translated_reports import find_report_dirs, parse_selection_limit
 
-    if not 1 <= reports_per_shard <= 8:
-        raise ValueError("Translation shards must contain between 1 and 8 reports")
     available = find_report_dirs(date_dir)
     limit = parse_selection_limit(max_reports, "--max-reports")
     selected = available if limit is None else available[:limit]
     if not selected:
         raise ValueError("No reports available for the translation plan")
+    if reports_per_shard is None:
+        # Isolate long reports while staying within the Actions matrix limit.
+        reports_per_shard = math.ceil(len(selected) / 256)
+    if not 1 <= reports_per_shard <= 8:
+        raise ValueError("Translation shards must contain between 1 and 8 reports")
     records = []
     for index, directory in enumerate(selected, 1):
         relative = directory.relative_to(date_dir).as_posix()
@@ -257,7 +260,9 @@ def main() -> int:
     plan_cmd = subparsers.add_parser("plan")
     plan_cmd.add_argument("--date-dir", type=Path, required=True)
     plan_cmd.add_argument("--max-reports", default="all")
-    plan_cmd.add_argument("--reports-per-shard", type=int, default=5)
+    sizing = plan_cmd.add_mutually_exclusive_group()
+    sizing.add_argument("--reports-per-shard", type=int, default=5)
+    sizing.add_argument("--individual-workers", dest="reports_per_shard", action="store_const", const=None)
     plan_cmd.add_argument("--source-prefix", required=True)
     plan_cmd.add_argument("--output", type=Path, required=True)
     worker = subparsers.add_parser("materialize")

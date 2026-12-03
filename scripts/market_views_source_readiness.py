@@ -1,15 +1,15 @@
 """Offline verification of native PDF and exact legacy Daily source producers.
 
 Inputs are captured GitHub run metadata and one complete `filter=latest` jobs
-page. This module performs no network requests and reads no source contents.
+inventory. This module performs no network requests and reads no source contents.
 """
 from __future__ import annotations
 
 import re
 import time
+from github_latest_jobs import IncompleteJobs, MAX_JOBS
 from market_views_publication import OCR_CACHE_RECOVERY_WORKFLOW
 
-MAX_JOBS = 100
 SOURCE_GATES = {
     '.github/workflows/market-views-legacy-recovery.yml': (
         'recover',
@@ -204,6 +204,9 @@ def wait_for_source_readiness(producer, read_jobs, *, source_kind, delays=(3, 8,
             time.sleep(delay)
         try:
             return require_source_readiness(producer, read_jobs(), source_kind=source_kind)
+        except IncompleteJobs:
+            if attempt == len(delays):
+                raise
         except SourceReadinessError as error:
             if str(error) not in retryable or attempt == len(delays):
                 raise
