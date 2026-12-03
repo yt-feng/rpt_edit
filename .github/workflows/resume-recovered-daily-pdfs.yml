@@ -1,0 +1,44 @@
+name: Resume missing Daily PDFs after article recovery
+
+on:
+  workflow_run:
+    workflows:
+      - Daily report articles and translations
+      - Recover report article delivery
+      - Recover historical OCR sources from verified cache only
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write
+
+# Different recovery workflows can finish for the same original Daily.
+concurrency:
+  group: resume-recovered-daily-pdfs
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  resume:
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name != 'Daily report articles and translations'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt boto3 reportlab
+      - name: Check the original request and dispatch only a missing PDF plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_ID: ${{ github.event.workflow_run.id }}
+        run: python scripts/resume_recovered_daily_pdfs.py "$RECOVERY_ID"

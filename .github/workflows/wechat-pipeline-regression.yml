@@ -35,6 +35,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/test_resume_recovered_daily_pdfs.py"
+      - "scripts/resume_recovered_daily_pdfs.py"
       - "scripts/*continue_recovered_report_pdfs*"
       - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
@@ -90,6 +92,7 @@ on:
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
+      - ".github/workflows/resume-recovered-daily-pdfs.yml"
       - ".github/workflows/daily-bilingual-podcast-videos.yml"
       - ".github/workflows/portal-chart-historical-backfill.yml"
       - ".github/actions/restore-wechat-diagnostics/**"
@@ -129,6 +132,8 @@ on:
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
       - "scripts/recovered_daily_translation_plan.py"
+      - "scripts/test_resume_recovered_daily_pdfs.py"
+      - "scripts/resume_recovered_daily_pdfs.py"
       - "scripts/*continue_recovered_report_pdfs*"
       - "scripts/*merge_continued_report_pdfs*"
       - "scripts/*private_workflow_handoff*"
@@ -185,6 +190,7 @@ on:
       - ".github/workflows/*wechat*"
       - ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
       - ".github/workflows/replay-report-translation-shards.yml"
+      - ".github/workflows/resume-recovered-daily-pdfs.yml"
       - ".github/workflows/daily-bilingual-podcast-videos.yml"
       - ".github/workflows/portal-chart-historical-backfill.yml"
       - ".github/actions/restore-wechat-diagnostics/**"
@@ -319,6 +325,7 @@ jobs:
           python scripts/test_private_generation_checkpoint.py
           python scripts/test_portal_translation_shards.py
           python scripts/test_replay_report_translation_shards.py
+          python scripts/test_resume_recovered_daily_pdfs.py
           python scripts/test_merge_continued_report_pdfs.py
           python scripts/test_continue_recovered_report_pdfs.py
           python scripts/test_private_workflow_handoff.py

@@ -82,7 +82,7 @@ def job(path, name):
 
 def gate(block, results, *, selected="64", cancelled=False, plan=None, primary_ready=None, provider_only="false",
          steps=None, prior_steps_success=True, chart_enabled="true", recovery_kind="mineru-recovery",
-         recovery_outputs=None, primary_reused="false"):
+         recovery_outputs=None, primary_reused="false", handoff=None):
     expression = re.search(r"(?s)\bif:.*?\$\{\{(.*?)\}\}", block).group(1)
     # GitHub adds success() when an expression has no explicit status function.
     # A continue-on-error step has failure outcome but successful conclusion;
@@ -102,6 +102,11 @@ def gate(block, results, *, selected="64", cancelled=False, plan=None, primary_r
     expression = expression.replace("needs.source-outcome.outputs.primary_ready", repr(primary_ready))
     expression = expression.replace("needs.source-outcome.outputs.provider_only", repr(provider_only))
     expression = expression.replace("needs.deliver-recovered-report-articles.outputs.primary_reused", repr(primary_reused))
+    if handoff is None:
+        handoff = ({'article_handoff_prefix': 'verified', 'manifest_sha256': 'a'*64, 'article_count': selected}
+                   if results.get('deliver-recovered-report-articles') == 'success' else {})
+    expression = re.sub(r"needs\.deliver-recovered-report-articles\.outputs\.(\w+)",
+                        lambda m: repr(handoff.get(m[1], '')), expression)
     expression = expression.replace("needs.recover-market-sources.outputs.source_kind", repr(recovery_kind))
     expression = re.sub(r"needs\.recover-market-sources\.outputs\.(\w+)",
                         lambda m: repr({'article_source_ready': 'true', **(recovery_outputs or {})}.get(m[1], '')), expression)
@@ -283,6 +288,13 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         for outcome in ('success', 'failure', 'cancelled', 'skipped'):
             restored = {**results, 'deliver-recovered-report-articles': outcome}
             self.assertEqual(gate(planner, restored, primary_ready='false'), outcome == 'success')
+        restored = {**results, 'deliver-recovered-report-articles': 'failure'}
+        complete = dict(article_handoff_prefix='verified', manifest_sha256='a'*64, article_count='64')
+        self.assertTrue(gate(planner, restored, primary_ready='false', handoff=complete))
+        for change in (dict(article_count='63'), dict(manifest_sha256=''), dict(article_handoff_prefix='')):
+            self.assertFalse(gate(planner, restored, primary_ready='false', handoff={**complete, **change}))
+        self.assertFalse(gate(planner, restored, primary_ready='false', handoff=complete,
+                              plan={'translated_report_count': '0'}))
         self.assertNotIn('push-xhs-notes-wechat-drafts', re.search(r'needs: \[(.*?)\]', delivery)[1])
         self.assertIn('wait_for_primary_upload: true', delivery)
         self.assertIn('needs.deliver-recovered-report-articles.outputs.article_handoff_prefix', planner)

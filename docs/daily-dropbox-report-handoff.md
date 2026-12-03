@@ -181,3 +181,26 @@ November 25, 8 hours 23 minutes after its configured time. Its runner started
 three seconds later. The downstream clock had been checking Dropbox overnight
 and only had the previous source batch. The independent clock now checks the
 upstream start as well as the downstream handoff.
+
+## PDF planning after article recovery
+
+Daily can plan translations from a verified complete article archive even if
+a later draft or publication step fails. Article delivery, publication and
+cleanup still have their own checks. Partial OCR and partial article checkpoints
+do not qualify.
+
+After a Daily, standalone article recovery or cached OCR recovery finishes on
+main, `resume-recovered-daily-pdfs.yml` checks for a generation receipt. It
+starts a PDF replay only for a single-attempt failed Daily whose original PDF
+plan and workers were skipped. The selected source count and requested limit
+come from that Daily. An existing replay for the batch suppresses another
+dispatch, including when the replay is still queued or needs repair.
+
+The replay verifies the private archive against the receipt before starting
+workers. New receipts use individual workers within the Actions matrix limit.
+Previously frozen plans keep their original indices. Older standalone runs
+without a generation receipt still support manual replay with a matching
+successful delivery receipt. Automatic recovery does not scan old batches.
+
+Download the verified PDF artifact from the replay run. This path does not
+resend drafts or change the original Daily conclusion.
