@@ -1,50 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2025/preparing-for-petrochemical-consolidation": {
-      "first_seen": "2026-08-04",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/the-artificial-intelligence-first-finance-function": {
-      "first_seen": "2026-08-04",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2024/the-ev-opportunity-for-fuel-retailers": {
-      "first_seen": "2026-08-04",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2025/service-stations-should-up-their-convenience-game": {
-      "first_seen": "2026-08-04",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2025/future-of-refiners-dictated-by-costs-and-margins": {
-      "first_seen": "2026-08-04",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/the-road-ahead-for-fleet-service-providers": {
-      "first_seen": "2026-08-04",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/infrastructure-investments-in-an-uncertain-world": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/why-automakers-need-better-partnerships": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/india-eight-questions-on-ecl-readiness": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/entrepreneurial-ecosystems-city-by-city": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-ceos-thrive-after-the-corner-office": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
     "bcg:https://www.bcg.com/publications/2026/how-ceos-avoid-ai-vendor-lock-in-risk": {
       "first_seen": "2026-08-07",
       "status": "downloaded"
@@ -1511,6 +1467,22 @@
     },
     "bcg:https://www.bcg.com/publications/2026/mine-closure-costs-miners-underestimate": {
       "first_seen": "2026-12-02",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-car-buying-buyer-frustration": {
+      "first_seen": "2026-12-04",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/how-emerging-market-banks-finance-resilience": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-retail-banking-customer-behavior": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/autonomous-operations-cut-oil-gas-costs": {
+      "first_seen": "2026-12-04",
       "status": "downloaded"
     }
   }
