@@ -1,0 +1,69 @@
+name: Export available report PDFs
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Original Daily run ID
+        required: true
+      date_folder:
+        description: Original date folder
+        required: true
+      article_recovery_run_id:
+        description: Article recovery run ID
+        required: true
+      plan_sha256:
+        description: Exact original translation plan SHA-256
+        required: true
+      recipient_certificate:
+        description: Public X.509 encryption certificate in PEM format
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install boto3
+      - name: Check recipient certificate
+        env:
+          RECIPIENT: ${{ inputs.recipient_certificate }}
+        run: |
+          printf '%s\n' "$RECIPIENT" | openssl x509 -out "$RUNNER_TEMP/recipient.pem"
+      - name: Read verified reports without starting translation or publishing
+        env:
+          SOURCE: ${{ inputs.source_run_id }}
+          DATE_FOLDER: ${{ inputs.date_folder }}
+          RECOVERY: ${{ inputs.article_recovery_run_id }}
+          PLAN: ${{ inputs.plan_sha256 }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: |
+          python scripts/export_available_report_pdfs.py --source-run-id "$SOURCE" \
+            --date-folder "$DATE_FOLDER" --article-recovery-run-id "$RECOVERY" \
+            --plan-sha256 "$PLAN" --output-root "$RUNNER_TEMP/available"
+      - name: Encrypt the snapshot before uploading
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import shutil; shutil.make_archive('available', 'zip', 'available')"
+          sha256sum available.zip
+          openssl cms -encrypt -binary -aes256 -stream -outform DER \
+            -in available.zip -out available.cms recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: available-pdfs-${{ github.run_id }}
+          path: ${{ runner.temp }}/available.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
