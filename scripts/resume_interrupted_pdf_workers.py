@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import time
 
-from github_latest_jobs import latest_jobs
+from github_latest_jobs import IncompleteJobs, jobs_from_checks, latest_jobs
 from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, require
 
 
@@ -52,12 +52,19 @@ def interrupted(github, run, job):
     errors = [item["message"] for item in annotations if item["annotation_level"] == "failure"]
     if any(message.startswith(RUNNER_LOSS) for message in errors):
         return run["run_attempt"] <= 2 and steps[render].get("conclusion") != "success"
-    if (BUDGET not in errors or steps[render].get("conclusion") != "failure"
-            or steps.get(save, {}).get("conclusion") != "success"):
+    rendered = steps[render].get("conclusion")
+    saved = steps.get(save, {}).get("conclusion")
+    if BUDGET not in errors or rendered not in (None, "failure") or saved not in (None, "success"):
         return False
-    if run["run_attempt"] <= 2:
+    if rendered == "failure" and saved == "success" and run["run_attempt"] <= 2:
         return True
     log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
+    if rendered is None or saved is None:
+        # GitHub can finalize the check while its last step conclusions remain null.
+        # A periodic upload before the deadline cannot prove the final save.
+        _, marker, after = log.rpartition(BUDGET)
+        if not marker or not CHECKPOINT.search(after):
+            return False
     advanced = checkpoint_advanced(log)
     print(f"{job['name']} checkpoint advanced: {advanced}")
     return advanced
@@ -79,7 +86,13 @@ def recover(github, event):
 
     if not current():
         return "Attempt already changed"
-    jobs = latest_jobs(github.api, path)["jobs"]
+    try:
+        jobs = latest_jobs(github.api, path)["jobs"]
+    except (RecoveryError, IncompleteJobs):
+        print("Reading the original check suite and individual failed jobs")
+        prefix = WORKERS[event["path"]][0] + " ("
+        jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
+                                job["conclusion"] == "failure" and job["name"].startswith(prefix))
     require(len(jobs) == len({job["id"] for job in jobs})
             and all(job["run_id"] == event["id"] and job["head_sha"] == event["head_sha"]
                     and job["status"] == "completed" for job in jobs), "unexpected job identity or state")

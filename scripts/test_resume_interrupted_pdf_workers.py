@@ -55,6 +55,33 @@ class ResumeTests(unittest.TestCase):
         resume.recover(self.github, self.event)
         self.assertEqual(self.posts, ["actions/jobs/8/rerun"])
 
+    def test_unavailable_job_list_uses_same_suite_and_verified_job_details(self):
+        self.live["check_suite_id"] = 17
+        job = self.jobs[0]
+        check = dict(job, app={"slug": "github-actions"}, check_suite={"id": 17},
+                     details_url="https://github.com/example/reports/actions/runs/42/job/8")
+
+        def api(path, method="GET"):
+            if "/jobs?" in path:
+                raise resume.RecoveryError("github_read_failed")
+            if path.startswith("check-suites/17/"):
+                return dict(total_count=1, check_runs=[check])
+            if path == "actions/jobs/8":
+                return dict(job)
+            return self.api(path, method)
+
+        self.github.api.side_effect = api
+        for field, wrong in (("details_url", "other"), ("head_sha", "other"),
+                             ("check_suite", {"id": 18}), ("name", "translate-report-shard (4)")):
+            original = check[field]
+            check[field] = wrong
+            with self.assertRaises(resume.IncompleteJobs):
+                resume.recover(self.github, self.event)
+            check[field] = original
+        self.assertFalse(self.posts)
+        resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
     def test_no_retry_for_application_failure_or_unconfirmed_checkpoint(self):
         self.errors = ["translation failed validation"]
         resume.recover(self.github, self.event)
@@ -80,6 +107,19 @@ class ResumeTests(unittest.TestCase):
         self.event["run_attempt"] = self.live["run_attempt"] = resume.MAX_ATTEMPTS
         resume.recover(self.github, self.event)
         self.github.api.assert_not_called()
+
+    def test_missing_step_conclusions_require_growth_and_a_post_timeout_save(self):
+        for step in self.jobs[0]["steps"][1:]:
+            step["conclusion"] = None
+        key = "_workflow-cache/report-translation/v1/pdf-long/261202.tar.gz"
+        restored = f"2026-12-03T10:00:00Z Downloaded private handoff: key={key}, files=12, destination=tmp\n"
+        saved = f"2026-12-03T14:35:00Z Uploaded private handoff: key={key}, files=40, bytes=10000\n"
+        self.log = restored + saved + resume.BUDGET
+        resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        self.log += "\n" + saved
+        resume.recover(self.github, self.event)
+        self.assertEqual(len(self.posts), 1)
 
     def test_stale_untrusted_or_exhausted_events_and_started_publish_are_ignored(self):
         for change in (dict(run_attempt=3), dict(head_repository={"full_name": "other/repo"}),
