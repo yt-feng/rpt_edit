@@ -35,14 +35,28 @@ class GitHub:
     def __init__(self, repository, *, sleep=time.sleep):
         require(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository), 'invalid_repository')
         self.repository, self.sleep = repository, sleep
+        self._log_flags = None
+
+    def job_log_flags(self):
+        # Recent gh versions reject ANSI in captured job logs by default.
+        # Only use the option for internal log parsing, never display the bytes.
+        if self._log_flags is None:
+            help_result = subprocess.run(['gh', 'api', '--help'], capture_output=True, timeout=10)
+            require(help_result.returncode == 0 and 0 < len(help_result.stdout) <= 128 * 1024,
+                    'github_cli_help_invalid')
+            flag = '--allow-escape-sequences'
+            self._log_flags = [flag] if flag.encode() in help_result.stdout else []
+        return self._log_flags
 
     def api(self, suffix, method='GET', *, raw=False):
         require(method in {'GET', 'POST'} and not suffix.startswith('/'), 'invalid_api_request')
         attempts = 3 if method == 'GET' else 1
         for attempt in range(attempts):
             try:
+                job_log = method == 'GET' and raw and re.fullmatch(r'actions/jobs/[1-9][0-9]*/logs', suffix)
+                flags = self.job_log_flags() if job_log else []
                 result = subprocess.run(
-                    ['gh', 'api', f'repos/{self.repository}/{suffix}', '--method', method],
+                    ['gh', 'api', f'repos/{self.repository}/{suffix}', '--method', method, *flags],
                     capture_output=True, check=False, timeout=35,
                 )
                 if result.returncode == 0:
