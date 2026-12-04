@@ -1484,6 +1484,18 @@
     "bcg:https://www.bcg.com/publications/2026/autonomous-operations-cut-oil-gas-costs": {
       "first_seen": "2026-12-04",
       "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/global-talent-mobility-how-cities-rank": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/how-ai-governance-speeds-up-ai-maturity": {
+      "first_seen": "2026-12-04",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/agentic-ai-factory-relocation-decisions": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
     }
   }
 }
