@@ -1395,19 +1395,13 @@ def translated_excerpt(markdown: str, figures: list[dict], title: str) -> str:
     return insert_article_tokens("# " + title + "\n\n" + "\n\n".join(blocks), tokens)
 
 
-def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.Namespace) -> dict[str, Any]:
-    extraction = resolve_extraction_source(report_dir)
-    source_title = report_title(report_dir)
-    report_out_dir = out_dir / f"{index:02d}-{slug(report_dir.name)}"
-    report_out_dir.mkdir(parents=True, exist_ok=True)
-    args._translation_source_fallbacks = []
-    args._translation_diagnostics_path = report_out_dir / 'translation_fallbacks.json'
-    from offline_translation import atomic_json
-    atomic_json(args._translation_diagnostics_path, {'untranslated_unit_count': 0, 'fallbacks': []})
-    log(f"Processing report {index}: {source_title}")
+DEFAULT_MAX_IMAGES_PER_REPORT = 28
 
+
+def prepare_report_document(report_dir: Path, report_out_dir: Path, source_path: Path, source_title: str,
+                            max_images: int = DEFAULT_MAX_IMAGES_PER_REPORT):
+    """Use identical source text, figure tokens and edition rules in prefill and final rendering."""
     source_preview = ""
-    source_path = extraction.path
     if source_path.exists():
         source_preview = source_path.read_text(encoding="utf-8", errors="ignore")[:1600]
     institution_name = infer_institution_name(report_dir.name, source_title, source_preview)
@@ -1423,9 +1417,26 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     clean_md, figures = prepare_clean_markdown(
         report_dir,
         report_out_dir,
-        args.max_images_per_report,
+        max_images,
         strict_chart_images=article_style,
         **({"preserve_source": True} if full_translation else {}),
+    )
+    return clean_md, figures, institution_name, article_style, edition, full_translation
+
+
+def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.Namespace) -> dict[str, Any]:
+    extraction = resolve_extraction_source(report_dir)
+    source_title = report_title(report_dir)
+    report_out_dir = out_dir / f"{index:02d}-{slug(report_dir.name)}"
+    report_out_dir.mkdir(parents=True, exist_ok=True)
+    args._translation_source_fallbacks = []
+    args._translation_diagnostics_path = report_out_dir / 'translation_fallbacks.json'
+    from offline_translation import atomic_json
+    atomic_json(args._translation_diagnostics_path, {'untranslated_unit_count': 0, 'fallbacks': []})
+    log(f"Processing report {index}: {source_title}")
+
+    clean_md, figures, institution_name, article_style, edition, full_translation = prepare_report_document(
+        report_dir, report_out_dir, extraction.path, source_title, args.max_images_per_report,
     )
     (report_out_dir / "source_clean.md").write_text(clean_md, encoding="utf-8")
     (report_out_dir / "figure_manifest.json").write_text(json.dumps(figures, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1578,7 +1589,7 @@ def main() -> int:
     parser.add_argument("--offline-only", action="store_true",
                         help="Reject all paid editorial calls; reuse bound articles or translate locally")
     parser.add_argument("--chunk-chars", type=int, default=7200)
-    parser.add_argument("--max-images-per-report", type=int, default=28)
+    parser.add_argument("--max-images-per-report", type=int, default=DEFAULT_MAX_IMAGES_PER_REPORT)
     parser.add_argument("--deepseek-timeout", type=int, default=300)
     parser.add_argument("--deepseek-retries", type=int, default=3)
     parser.add_argument("--exclude-institutions", default="",

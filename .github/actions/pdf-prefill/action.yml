@@ -1,0 +1,28 @@
+name: Translate one part of a long report
+description: Populate private translation checkpoints without rendering or publishing a PDF
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: pip
+    - name: Restore verified source and part checkpoint
+      id: restore
+      shell: bash
+      run: |
+        python -m pip install -r requirements.txt reportlab 'boto3>=1.36'
+        export REPORT_TRANSLATION_CACHE_DIR="$RUNNER_TEMP/part-cache"
+        echo "REPORT_TRANSLATION_CACHE_DIR=$REPORT_TRANSLATION_CACHE_DIR" >> "$GITHUB_ENV"
+        python scripts/plan_pdf_prefill.py restore --plan "$RUNNER_TEMP/plan.json" \
+          --date-dir "$RUNNER_TEMP/$PDF_DATE" --plan-sha256 "$PDF_PLAN" --report "$PDF_REPORT"
+        python scripts/pdf_cloud_worker.py restore
+    - uses: ./.github/actions/setup-offline-translation
+      if: steps.restore.outputs.complete != 'true'
+      with:
+        targets: zh,en
+        persist-audit: 'false'
+    - name: Translate assigned lines and save private results
+      if: steps.restore.outputs.complete != 'true'
+      shell: bash
+      run: python scripts/pdf_cloud_worker.py translate

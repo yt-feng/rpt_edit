@@ -1479,8 +1479,11 @@ jobs:
             needs.deliver-recovered-report-articles.outputs.article_count != '' &&
             needs.deliver-recovered-report-articles.outputs.article_count == needs.select-macro-reports.outputs.selected_count)) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     outputs:
+      prefill_matrix: ${{ steps.parts.outputs.prefill_matrix }}
+      prefill_counts: ${{ steps.parts.outputs.prefill_counts }}
+      prefill_plan: ${{ steps.parts.outputs.plan_sha256 }}
       shard_indices: ${{ steps.plan.outputs.shard_indices }}
       shard_count: ${{ steps.plan.outputs.shard_count }}
       selected_count: ${{ steps.plan.outputs.selected_count }}
@@ -1499,7 +1502,7 @@ jobs:
           python-version: '3.11'
           cache: pip
       - name: Install planning dependencies
-        run: python -m pip install -r requirements.txt boto3
+        run: python -m pip install -r requirements.txt reportlab 'boto3>=1.36'
       - name: Download generated shards from private R2
         id: sources
         env:
@@ -1529,10 +1532,45 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir \
             --source "$RUNNER_TEMP/translation-plan" \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}/translation-plan.tar.gz"
+      - name: Split long reports before starting PDF workers
+        id: parts
+        run: |
+          python scripts/plan_pdf_prefill.py plan --plan "$RUNNER_TEMP/translation-plan/plan.json" \
+            --date-dir "xhs_notes/dropbox/${{ needs.select-macro-reports.outputs.latest_folder }}"
+
+  prefill-pdf:
+    name: prefill-pdf (${{ matrix.report }}, ${{ matrix.part }}, ${{ matrix.parts }})
+    needs: [plan-portal-translated-reports, select-macro-reports]
+    if: ${{ !cancelled() && needs.plan-portal-translated-reports.result == 'success' && needs.plan-portal-translated-reports.outputs.prefill_counts != '{}' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.plan-portal-translated-reports.outputs.prefill_matrix) }}
+    concurrency:
+      group: pdf-part-${{ needs.plan-portal-translated-reports.outputs.prefill_plan }}-${{ matrix.report }}-${{ matrix.parts }}-${{ matrix.part }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+      PDF_PLAN: ${{ needs.plan-portal-translated-reports.outputs.prefill_plan }}
+      PDF_DATE: ${{ needs.select-macro-reports.outputs.latest_folder }}
+      PDF_REPORT: ${{ matrix.report }}
+      PDF_PART: ${{ matrix.part }}
+      PDF_PARTS: ${{ matrix.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pdf-prefill
 
   translate-report-shard:
-    needs: [resolve-inputs, select-macro-reports, process-shard, plan-portal-translated-reports]
-    if: ${{ !cancelled() && needs.plan-portal-translated-reports.result == 'success' }}
+    needs: [resolve-inputs, select-macro-reports, process-shard, plan-portal-translated-reports, prefill-pdf]
+    if: ${{ !cancelled() && needs.plan-portal-translated-reports.result == 'success' && (needs.prefill-pdf.result == 'success' || (needs.prefill-pdf.result == 'skipped' && needs.plan-portal-translated-reports.outputs.prefill_counts == '{}')) }}
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -1593,6 +1631,16 @@ jobs:
           python scripts/private_translation_checkpoint.py restore \
             --scope "$TRANSLATION_CHECKPOINT_SCOPE" --date-folder "${{ needs.select-macro-reports.outputs.latest_folder }}" \
             --directory "$RUNNER_TEMP/report-translation-cache"
+      - name: Merge verified long-report translation parts
+        if: ${{ needs.plan-portal-translated-reports.outputs.prefill_counts != '{}' }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          PDF_COUNTS: ${{ needs.plan-portal-translated-reports.outputs.prefill_counts }}
+          RENDER_SHARD_INDEX: ${{ matrix.translation_shard_index }}
+        run: python scripts/pdf_cloud_worker.py merge
       - name: Render planned reports with fixed global indices
         timeout-minutes: 300
         env:
@@ -2022,6 +2070,7 @@ jobs:
       - trigger-chart-search-index
       - push-xhs-notes-wechat-drafts
       - plan-portal-translated-reports
+      - prefill-pdf
       - translate-report-shard
       - build-portal-translated-reports
       - push-portal-translated-wechat-drafts
@@ -2073,6 +2122,7 @@ jobs:
       - trigger-chart-search-index
       - push-xhs-notes-wechat-drafts
       - plan-portal-translated-reports
+      - prefill-pdf
       - translate-report-shard
       - build-portal-translated-reports
       - push-portal-translated-wechat-drafts
@@ -2104,6 +2154,7 @@ jobs:
         chart_search=${{ needs.trigger-chart-search-index.result }},
         wechat=${{ needs.push-xhs-notes-wechat-drafts.result }},
         translation_plan=${{ needs.plan-portal-translated-reports.result }},
+        translation_parts=${{ needs.prefill-pdf.result }},
         translation_shards=${{ needs.translate-report-shard.result }},
         translated=${{ needs.build-portal-translated-reports.result }},
         translated_wechat=${{ needs.push-portal-translated-wechat-drafts.result }},
