@@ -1,9 +1,11 @@
 """Resume interrupted PDF workers on their original commit and private plan."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
 import time
+from zoneinfo import ZoneInfo
 
 from github_latest_jobs import IncompleteJobs, jobs_from_checks, latest_jobs
 from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, require
@@ -11,9 +13,13 @@ from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, requ
 
 DAILY = ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
 REPLAY = ".github/workflows/replay-report-translation-shards.yml"
+CONSULTING = ".github/workflows/consulting-latest-pdf-to-wechat.yml"
+CONSULTING_JOB = "fetch-and-build"
+CONSULTING_RENDER = "Build Portal translated report PDFs"
+SAVE_TRANSLATIONS = "Save completed private report translations even on failure"
 WORKERS = {
     DAILY: ("translate-report-shard", "Render planned reports with fixed global indices",
-            "Save completed private report translations even on failure"),
+            SAVE_TRANSLATIONS),
     REPLAY: ("replay-shard", "Render failed PDF shard using original global indices",
              "Preserve completed translation segments even on failure"),
 }
@@ -22,6 +28,10 @@ MAX_ATTEMPTS = 8
 CHECKPOINT = re.compile(
     r"^\S+Z (Downloaded|Uploaded) private handoff: "
     r"key=(_workflow-cache/report-translation/v1/[a-z0-9-]+/\d{6,8}\.tar\.gz), files=(\d+),",
+    re.MULTILINE,
+)
+CONSULTING_TIMEOUT = re.compile(
+    rf"^\S+Z ##\[error\]The action '{re.escape(CONSULTING_RENDER)}' has timed out after [1-9]\d* minutes\.$",
     re.MULTILINE,
 )
 
@@ -70,10 +80,28 @@ def interrupted(github, run, job):
     return advanced
 
 
+def interrupted_consulting(github, job):
+    steps = {step["name"]: step.get("conclusion") for step in job["steps"]}
+    if (steps.get(CONSULTING_RENDER) != "failure" or steps.get(SAVE_TRANSLATIONS) != "success"
+            or steps.get("Upload translated reports to private R2 handoff") == "success"):
+        return False
+    log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
+    timeout = CONSULTING_TIMEOUT.search(log)
+    if not timeout:
+        return False
+    date_folder = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%y%m%d")
+    key = f"_workflow-cache/report-translation/v1/consulting/{date_folder}.tar.gz"
+    return any(action == "Uploaded" and target == key and int(files) > 0
+               for action, target, files in CHECKPOINT.findall(log[timeout.end():]))
+
+
 def recover(github, event):
-    if (event["path"] not in WORKERS or event["head_branch"] != "main"
-            or event["event"] != "workflow_dispatch" or event["conclusion"] != "failure"
-            or not 1 <= event["run_attempt"] < MAX_ATTEMPTS
+    consulting = event["path"] == CONSULTING
+    event_kind = "schedule" if consulting else "workflow_dispatch"
+    attempt_limit = 2 if consulting else MAX_ATTEMPTS
+    if (event["path"] not in {*WORKERS, CONSULTING} or event["head_branch"] != "main"
+            or event["event"] != event_kind or event["conclusion"] != "failure"
+            or not 1 <= event["run_attempt"] < attempt_limit
             or any((event.get(key) or {}).get("full_name") != github.repository
                    for key in ("repository", "head_repository"))):
         return "Outside automatic PDF recovery"
@@ -90,7 +118,7 @@ def recover(github, event):
         jobs = latest_jobs(github.api, path)["jobs"]
     except (RecoveryError, IncompleteJobs):
         print("Reading the original check suite and individual failed jobs")
-        prefix = WORKERS[event["path"]][0] + " ("
+        prefix = CONSULTING_JOB if consulting else WORKERS[event["path"]][0] + " ("
         jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
                                 job["conclusion"] == "failure" and job["name"].startswith(prefix))
     require(len(jobs) == len({job["id"] for job in jobs})
@@ -101,7 +129,13 @@ def recover(github, event):
     if any(job["name"].split(" / ")[0] in blocked and job["conclusion"] != "skipped" for job in jobs):
         return "Downstream work already started"
     failed = [job for job in jobs if job["conclusion"] not in {"success", "skipped"}]
-    workers = [job for job in failed if job["conclusion"] == "failure" and interrupted(github, event, job)]
+    if consulting:
+        if [job["conclusion"] for job in jobs if job["name"] == "upload-wechat-drafts"] != ["skipped"]:
+            return "Consulting upload was not skipped"
+        workers = [job for job in failed if job["name"] == CONSULTING_JOB and job["conclusion"] == "failure"
+                   and interrupted_consulting(github, job)]
+    else:
+        workers = [job for job in failed if job["conclusion"] == "failure" and interrupted(github, event, job)]
     if not workers:
         return "No interrupted PDF workers"
     # Never replay unrelated extraction, publishing or delivery failures.
@@ -110,6 +144,10 @@ def recover(github, event):
         endpoint = path + "/rerun-failed-jobs"
     else:
         endpoint = f"actions/jobs/{workers[0]['id']}/rerun"
+    if consulting:
+        newest = github.api("actions/workflows/consulting-latest-pdf-to-wechat.yml/runs?branch=main&per_page=1")
+        if [run["id"] for run in newest["workflow_runs"]] != [event["id"]]:
+            return "Consulting run is no longer the latest"
     if not current():
         return "Attempt already changed"
     try:

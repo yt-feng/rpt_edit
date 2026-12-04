@@ -291,7 +291,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: consulting-pdf-run-${{ steps.fetch.outputs.date_folder }}-${{ github.run_id }}
+          name: consulting-pdf-run-${{ steps.fetch.outputs.date_folder }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             _consulting_latest_pdfs/institution_run_manifest.json
             consulting_fetch_progress.log
