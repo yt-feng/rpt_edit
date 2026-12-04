@@ -165,6 +165,29 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(recovery.RecoveryError, 'oversized'):
                 client.api('actions/jobs/903/logs', raw=True)
 
+    def test_log_option_is_detected_once_and_only_applies_to_captured_job_logs(self):
+        flag = '--allow-escape-sequences'
+        for supported in (True, False):
+            with self.subTest(supported=supported):
+                client = recovery.GitHub(REPOSITORY)
+                def reply(args, **kwargs):
+                    self.assertTrue(kwargs['capture_output'])
+                    if args == ['gh', 'api', '--help']:
+                        data = flag.encode() if supported else b'Usage: gh api'
+                    elif args[2].endswith('/logs'):
+                        self.assertEqual(flag in args, supported)
+                        data = b'\x1b[36mstep\x1b[0m'
+                    else:
+                        self.assertNotIn(flag, args)
+                        data = b'{}'
+                    return SimpleNamespace(returncode=0, stdout=data, stderr=b'')
+                with patch.object(recovery.subprocess, 'run', side_effect=reply) as run:
+                    for job in (903, 904):
+                        self.assertIn('step', client.api(f'actions/jobs/{job}/logs', raw=True))
+                    client.api('actions/runs/122')
+                    client.api('actions/runs/122/rerun-failed-jobs', 'POST')
+                    self.assertEqual(run.call_count, 5)
+
     def test_exact_runner_loss_reruns_once_and_verifies_attempt(self):
         github = FakeGitHub()
         result = github.execute()
