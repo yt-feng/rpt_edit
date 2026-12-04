@@ -108,6 +108,19 @@ class ResumeTests(unittest.TestCase):
         resume.recover(self.github, self.event)
         self.github.api.assert_not_called()
 
+    def test_missing_step_conclusions_require_growth_and_a_post_timeout_save(self):
+        for step in self.jobs[0]["steps"][1:]:
+            step["conclusion"] = None
+        key = "_workflow-cache/report-translation/v1/pdf-long/261202.tar.gz"
+        restored = f"2026-12-03T10:00:00Z Downloaded private handoff: key={key}, files=12, destination=tmp\n"
+        saved = f"2026-12-03T14:35:00Z Uploaded private handoff: key={key}, files=40, bytes=10000\n"
+        self.log = restored + saved + resume.BUDGET
+        resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        self.log += "\n" + saved
+        resume.recover(self.github, self.event)
+        self.assertEqual(len(self.posts), 1)
+
     def test_stale_untrusted_or_exhausted_events_and_started_publish_are_ignored(self):
         for change in (dict(run_attempt=3), dict(head_repository={"full_name": "other/repo"}),
                        dict(head_sha="old"), dict(head_branch="other"), dict(conclusion="cancelled")):

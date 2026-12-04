@@ -52,12 +52,19 @@ def interrupted(github, run, job):
     errors = [item["message"] for item in annotations if item["annotation_level"] == "failure"]
     if any(message.startswith(RUNNER_LOSS) for message in errors):
         return run["run_attempt"] <= 2 and steps[render].get("conclusion") != "success"
-    if (BUDGET not in errors or steps[render].get("conclusion") != "failure"
-            or steps.get(save, {}).get("conclusion") != "success"):
+    rendered = steps[render].get("conclusion")
+    saved = steps.get(save, {}).get("conclusion")
+    if BUDGET not in errors or rendered not in (None, "failure") or saved not in (None, "success"):
         return False
-    if run["run_attempt"] <= 2:
+    if rendered == "failure" and saved == "success" and run["run_attempt"] <= 2:
         return True
     log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
+    if rendered is None or saved is None:
+        # GitHub can finalize the check while its last step conclusions remain null.
+        # A periodic upload before the deadline cannot prove the final save.
+        _, marker, after = log.rpartition(BUDGET)
+        if not marker or not CHECKPOINT.search(after):
+            return False
     advanced = checkpoint_advanced(log)
     print(f"{job['name']} checkpoint advanced: {advanced}")
     return advanced
