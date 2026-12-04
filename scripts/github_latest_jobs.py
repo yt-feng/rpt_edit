@@ -27,3 +27,40 @@ def latest_jobs(get, run_path):
                     raise IncompleteJobs("Invalid or repeated job across GitHub pages")
             return {"total_count": total, "jobs": rows}
     raise IncompleteJobs("GitHub job inventory exceeded the page limit")
+
+
+def jobs_from_checks(github, run, *, hydrate):
+    """Reconstruct the same run inventory when GitHub cannot list Actions jobs."""
+    def require(valid, message):
+        if not valid:
+            raise IncompleteJobs(message)
+
+    suite = run["check_suite_id"]
+    base = f"check-suites/{suite}/check-runs?filter=latest&per_page=100"
+    checks = []
+    total = None
+    for page in range(1, 11):
+        result = github.api(f"{base}&page={page}")
+        total = result["total_count"] if total is None else total
+        require(total == result["total_count"] and len(result["check_runs"]) == min(100, total - len(checks)),
+                "incomplete check inventory")
+        checks.extend(result["check_runs"])
+        if len(checks) == total:
+            break
+    require(checks and len(checks) == total, "incomplete check inventory")
+    jobs = []
+    for check in checks:
+        job_id = check["id"]
+        url = f"https://github.com/{github.repository}/actions/runs/{run['id']}/job/{job_id}"
+        require(check["app"]["slug"] == "github-actions" and check["details_url"] == url
+                and check["check_suite"]["id"] == suite and check["head_sha"] == run["head_sha"],
+                "unexpected source check")
+        job = dict(id=job_id, name=check["name"], status=check["status"], conclusion=check["conclusion"],
+                   run_id=run["id"], head_sha=check["head_sha"])
+        if hydrate(job):
+            detail = github.api(f"actions/jobs/{job_id}")
+            require(all(detail.get(key) == value for key, value in job.items()), "job and check disagree")
+            job = detail
+        jobs.append(job)
+    require(len({job["id"] for job in jobs}) == total, "duplicate check")
+    return jobs

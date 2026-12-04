@@ -55,6 +55,33 @@ class ResumeTests(unittest.TestCase):
         resume.recover(self.github, self.event)
         self.assertEqual(self.posts, ["actions/jobs/8/rerun"])
 
+    def test_unavailable_job_list_uses_same_suite_and_verified_job_details(self):
+        self.live["check_suite_id"] = 17
+        job = self.jobs[0]
+        check = dict(job, app={"slug": "github-actions"}, check_suite={"id": 17},
+                     details_url="https://github.com/example/reports/actions/runs/42/job/8")
+
+        def api(path, method="GET"):
+            if "/jobs?" in path:
+                raise resume.RecoveryError("github_read_failed")
+            if path.startswith("check-suites/17/"):
+                return dict(total_count=1, check_runs=[check])
+            if path == "actions/jobs/8":
+                return dict(job)
+            return self.api(path, method)
+
+        self.github.api.side_effect = api
+        for field, wrong in (("details_url", "other"), ("head_sha", "other"),
+                             ("check_suite", {"id": 18}), ("name", "translate-report-shard (4)")):
+            original = check[field]
+            check[field] = wrong
+            with self.assertRaises(resume.IncompleteJobs):
+                resume.recover(self.github, self.event)
+            check[field] = original
+        self.assertFalse(self.posts)
+        resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
     def test_no_retry_for_application_failure_or_unconfirmed_checkpoint(self):
         self.errors = ["translation failed validation"]
         resume.recover(self.github, self.event)

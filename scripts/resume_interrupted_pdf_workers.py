@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import time
 
-from github_latest_jobs import latest_jobs
+from github_latest_jobs import IncompleteJobs, jobs_from_checks, latest_jobs
 from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, require
 
 
@@ -79,7 +79,13 @@ def recover(github, event):
 
     if not current():
         return "Attempt already changed"
-    jobs = latest_jobs(github.api, path)["jobs"]
+    try:
+        jobs = latest_jobs(github.api, path)["jobs"]
+    except (RecoveryError, IncompleteJobs):
+        print("Reading the original check suite and individual failed jobs")
+        prefix = WORKERS[event["path"]][0] + " ("
+        jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
+                                job["conclusion"] == "failure" and job["name"].startswith(prefix))
     require(len(jobs) == len({job["id"] for job in jobs})
             and all(job["run_id"] == event["id"] and job["head_sha"] == event["head_sha"]
                     and job["status"] == "completed" for job in jobs), "unexpected job identity or state")
