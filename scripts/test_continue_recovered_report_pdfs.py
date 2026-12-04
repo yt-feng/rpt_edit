@@ -50,6 +50,36 @@ class ContinueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'finished failed'):
             self.requested()
 
+    def test_unavailable_jobs_list_uses_bound_checks_and_still_requires_original_upload(self):
+        run = self.github.api.return_value
+        run['check_suite_id'] = 123
+        self.job['run_attempt'] = 1
+        self.github.repository = 'example/repo'
+        check = {**self.job, 'app': {'slug': 'github-actions'}, 'check_suite': {'id': 123},
+                 'details_url': 'https://github.com/example/repo/actions/runs/33/job/300'}
+        responses = {
+            'actions/runs/33': run,
+            'check-suites/123/check-runs?filter=latest&per_page=100&page=1': {
+                'total_count': 1, 'check_runs': [check],
+            },
+            'actions/jobs/300': self.job,
+        }
+        self.github.api.side_effect = responses.__getitem__
+        args = ('example/repo', '33', '11', '22', self.plan, [1])
+        with patch.object(resume, 'GitHub', return_value=self.github), patch.object(resume, 'attempt_jobs') as jobs:
+            jobs.side_effect = resume.ExpansionError('recovered_github_json_invalid')
+            self.assertEqual(resume.verified_reports(*args), ([6, 7], []))
+            self.job['run_attempt'] = 2
+            with self.assertRaisesRegex(ValueError, 'attempt'):
+                resume.verified_reports(*args)
+            self.job['run_attempt'] = 1
+            self.github.raw.return_value = self.log.replace('files=12', 'files=0').encode()
+            with self.assertRaisesRegex(ValueError, 'upload'):
+                resume.verified_reports(*args)
+            jobs.side_effect = resume.ExpansionError('recovered_jobs_incomplete')
+            with self.assertRaisesRegex(resume.ExpansionError, 'incomplete'):
+                resume.verified_reports(*args)
+
     def test_lost_runner_requires_official_annotation_and_verified_sibling(self):
         lost = {**self.job, 'name': 'replay-shard (0)', 'id': 301, 'steps': [
             {'name': 'Restore original shard translation checkpoint', 'conclusion': 'success'},
