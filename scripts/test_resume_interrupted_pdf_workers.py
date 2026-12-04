@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import resume_interrupted_pdf_workers as resume
 
@@ -15,6 +15,7 @@ class ResumeTests(unittest.TestCase):
         self.errors = [resume.BUDGET]
         self.posts = []
         self.jobs = [self.worker(resume.DAILY)]
+        self.consulting_latest = {"workflow_runs": [{"id": 42}]}
         self.github.api.side_effect = self.api
 
     def worker(self, workflow):
@@ -32,6 +33,8 @@ class ResumeTests(unittest.TestCase):
             raise resume.RecoveryError("rerun_response_unknown")
         if path.endswith("/42"):
             return dict(self.live)
+        if path.startswith("actions/workflows/consulting-latest-pdf-to-wechat.yml/runs?"):
+            return self.consulting_latest
         if path.endswith("/logs"):
             self.assertTrue(raw)
             return self.log
@@ -126,6 +129,50 @@ class ResumeTests(unittest.TestCase):
                        dict(head_sha="old"), dict(head_branch="other"), dict(conclusion="cancelled")):
             resume.recover(self.github, dict(self.event, **change))
         self.jobs.append(dict(self.jobs[0], id=9, name="publish-customer-content / publish", conclusion="success"))
+        resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+
+    def consulting_fixture(self):
+        changes = dict(path=resume.CONSULTING, event="schedule")
+        self.event.update(changes)
+        self.live.update(changes)
+        build, = self.jobs
+        build.update(name=resume.CONSULTING_JOB, steps=[
+            {"name": resume.CONSULTING_RENDER, "conclusion": "failure"},
+            {"name": resume.SAVE_TRANSLATIONS, "conclusion": "success"},
+            {"name": "Upload translated reports to private R2 handoff", "conclusion": "skipped"},
+        ])
+        self.jobs.append(dict(build, id=9, name="upload-wechat-drafts", conclusion="skipped", steps=[]))
+        self.timeout = ("2026-12-03T23:10:15Z ##[error]The action 'Build Portal translated report PDFs' "
+                        "has timed out after 60 minutes.\n")
+        self.saved = ("2026-12-03T23:10:16Z Uploaded private handoff: "
+                      "key=_workflow-cache/report-translation/v1/consulting/261204.tar.gz, files=351, bytes=99674\n")
+
+    @patch.object(resume, "datetime")
+    def test_scheduled_consulting_timeout_retries_after_same_day_save(self, clock):
+        self.consulting_fixture()
+        clock.now.return_value.strftime.return_value = "261204"
+        self.log = self.timeout + self.saved
+        self.assertIn("attempt 2", resume.recover(self.github, self.event))
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
+    @patch.object(resume, "datetime")
+    def test_consulting_recovery_requires_post_timeout_checkpoint_and_skipped_upload(self, clock):
+        self.consulting_fixture()
+        clock.now.return_value.strftime.return_value = "261204"
+        for log in (self.saved, self.saved + self.timeout, self.timeout + self.saved.replace("261204", "261203"),
+                    self.timeout + self.saved.replace("files=351", "files=0")):
+            self.log = log
+            resume.recover(self.github, self.event)
+        self.log = self.timeout + self.saved
+        resume.recover(self.github, dict(self.event, event="workflow_dispatch"))
+        resume.recover(self.github, dict(self.event, run_attempt=2))
+        upload = self.jobs.pop()
+        resume.recover(self.github, self.event)
+        self.jobs.append(dict(upload, conclusion="success"))
+        resume.recover(self.github, self.event)
+        self.jobs[-1] = upload
+        self.consulting_latest = {"workflow_runs": [{"id": 43}]}
         resume.recover(self.github, self.event)
         self.assertFalse(self.posts)
 
