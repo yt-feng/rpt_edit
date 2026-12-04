@@ -1,6 +1,8 @@
 """Resume only stopped PDF groups whose original segment checkpoint was saved."""
 import re
 
+from github_latest_jobs import jobs_from_checks
+from portal_extended_locales import ExpansionError
 from portal_extended_recovered_admission import GitHub, attempt_jobs
 from portal_translation_shards import checkpoint_scope, shard_records
 from private_translation_checkpoint import checkpoint_key
@@ -18,7 +20,19 @@ def verified_reports(repository, replay_id, daily_id, recovery_id, plan, indices
             or run.get('display_title') != f'Replay PDF shards from recovered articles for {date} from {daily_id}'
             or any((run.get(key) or {}).get('full_name') != repository for key in ('repository', 'head_repository'))):
         raise ValueError('The source must be the original recovered-article PDF replay on main')
-    jobs = attempt_jobs(github, replay_id, 1)
+    try:
+        jobs = attempt_jobs(github, replay_id, 1)
+    except ExpansionError as error:
+        if str(error) not in {'recovered_github_json_invalid', 'recovered_github_read_failed'}:
+            raise
+        # The checks endpoint reports the latest attempt. Bind it back to the
+        # original attempt before using the same step, receipt and log checks.
+        names = {f'replay-shard ({index})' for index in indices}
+        jobs = jobs_from_checks(github, run, hydrate=lambda job: job['name'] in names)
+        current = github.api(f'actions/runs/{replay_id}')
+        if (current.get('run_attempt') != 1 or current.get('check_suite_id') != run['check_suite_id']
+                or any(job.get('run_attempt') != 1 for job in jobs if job['name'] in names)):
+            raise ValueError('The original PDF replay attempt changed during verification')
     reports = []
     disconnected = []
     for index in indices:
