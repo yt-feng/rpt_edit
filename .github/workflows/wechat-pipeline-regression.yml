@@ -32,6 +32,12 @@ on:
       - "scripts/*generation_cost_controls*"
       - "scripts/*generation_checkpoint*"
       - "scripts/*portal_translation_shards*"
+      - "scripts/*pdf*prefill*"
+      - "scripts/*pdf_part_cache*"
+      - "scripts/*pdf_cloud_worker*"
+      - "scripts/*export_available_report_pdfs*"
+      - ".github/actions/pdf-prefill/action.yml"
+      - ".github/workflows/export-available-report-pdfs.yml"
       - "scripts/*resume_interrupted_pdf_workers*"
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
@@ -131,6 +137,12 @@ on:
       - "scripts/*generation_cost_controls*"
       - "scripts/*generation_checkpoint*"
       - "scripts/*portal_translation_shards*"
+      - "scripts/*pdf*prefill*"
+      - "scripts/*pdf_part_cache*"
+      - "scripts/*pdf_cloud_worker*"
+      - "scripts/*export_available_report_pdfs*"
+      - ".github/actions/pdf-prefill/action.yml"
+      - ".github/workflows/export-available-report-pdfs.yml"
       - "scripts/*resume_interrupted_pdf_workers*"
       - "scripts/institution_translation_jobs.py"
       - "scripts/*replay_report_translation_shards*"
@@ -328,6 +340,7 @@ jobs:
           python scripts/test_chart_search_index.py
           python scripts/test_private_generation_checkpoint.py
           python scripts/test_portal_translation_shards.py
+          (cd scripts && python -m unittest test_plan_pdf_prefill test_pdf_line_prefill test_pdf_part_cache test_pdf_cloud_worker test_export_available_report_pdfs)
           python scripts/test_resume_interrupted_pdf_workers.py
           python scripts/test_replay_report_translation_shards.py
           python scripts/test_resume_recovered_daily_pdfs.py
