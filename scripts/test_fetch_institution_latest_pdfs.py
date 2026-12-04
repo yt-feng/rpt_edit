@@ -115,7 +115,7 @@ class RecentPublicationTests(unittest.TestCase):
 
     def test_recorded_links_are_unique_official_and_exclude_joint_editions(self):
         rows = json.loads(fetcher.OECD_LINKS_PATH.read_text())
-        self.assertEqual(len(rows), 28)
+        self.assertEqual(len(rows), 39)
         self.assertEqual(len({row["doi"] for row in rows}), len(rows))
         self.assertFalse({"10.1787/48512df1-en", "10.1787/64707ff8-en"} & {row["doi"] for row in rows})
         for row in rows:
