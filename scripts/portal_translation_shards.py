@@ -126,23 +126,24 @@ def shard_records(plan: dict, shard_index: int) -> list[dict]:
     return plan["reports"][first:first + plan["reports_per_shard"]]
 
 
-def selected_reports(plan: dict, shard_index: int, date_dir: Path) -> list[tuple[int, Path]]:
+def selected_report(plan: dict, record: dict, date_dir: Path) -> tuple[int, Path]:
     if date_dir.name != plan["date_folder"]:
         raise ValueError("Translation plan date does not match the source directory")
-    selected = []
-    for record in shard_records(plan, shard_index):
-        directory = date_dir / record["relative_dir"]
-        if not directory.resolve().is_relative_to(date_dir.resolve()):
-            raise ValueError("Source report escapes the planned date directory")
-        extraction = resolve_extraction_source(directory)
-        if plan["schema_version"] == 1:
-            matches = extraction.method == "mineru" and extraction.sha256 == record["source_sha256"]
-        else:
-            matches = all(record.get(key) == value for key, value in extraction.identity().items())
-        if not matches:
-            raise ValueError(f"Source changed after planning: global index {record['global_index']}")
-        selected.append((record["global_index"], directory))
-    return selected
+    directory = date_dir / record["relative_dir"]
+    if not directory.resolve().is_relative_to(date_dir.resolve()):
+        raise ValueError("Source report escapes the planned date directory")
+    extraction = resolve_extraction_source(directory)
+    if plan["schema_version"] == 1:
+        matches = extraction.method == "mineru" and extraction.sha256 == record["source_sha256"]
+    else:
+        matches = all(record.get(key) == value for key, value in extraction.identity().items())
+    if not matches:
+        raise ValueError(f"Source changed after planning: global index {record['global_index']}")
+    return record["global_index"], directory
+
+
+def selected_reports(plan: dict, shard_index: int, date_dir: Path) -> list[tuple[int, Path]]:
+    return [selected_report(plan, record, date_dir) for record in shard_records(plan, shard_index)]
 
 
 def checkpoint_scope(plan: dict, shard_index: int) -> str:

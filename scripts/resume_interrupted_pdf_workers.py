@@ -47,6 +47,27 @@ def checkpoint_advanced(log):
     return int(records[-1][2]) > int(initial)
 
 
+def failure_annotations(github, job):
+    match = re.fullmatch(r"https://api.github.com/repos/" + re.escape(github.repository)
+                         + r"/check-runs/([1-9]\d*)", job["check_run_url"])
+    require(match, "unexpected check URL")
+    annotations = github.api(f"check-runs/{match[1]}/annotations?per_page=100")
+    return [item["message"] for item in annotations if item["annotation_level"] == "failure"]
+
+
+def prefill_candidate(job):
+    match = re.fullmatch(r"prefill-pdf \([1-9][0-9]*, (0|[1-9][0-9]*), ([1-9][0-9]*)\)", job["name"])
+    return (match is not None and int(match[1]) < int(match[2]) <= 256
+            and job["conclusion"] in {"failure", "timed_out"})
+
+
+def interrupted_prefill(github, job):
+    # A provider timeout is explicit. Ordinary failures need GitHub's runner
+    # loss annotation, never a similar string printed by the translation code.
+    return job["conclusion"] == "timed_out" or any(
+        message.startswith(RUNNER_LOSS) for message in failure_annotations(github, job))
+
+
 def interrupted(github, run, job):
     name, render, save = WORKERS[run["path"]]
     if not re.fullmatch(re.escape(name) + r" \(\d+\)", job["name"]):
@@ -55,11 +76,7 @@ def interrupted(github, run, job):
     if (steps.get("Prepare checkpointed PDF worker", {}).get("conclusion") != "success"
             or not steps.get(render, {}).get("started_at")):
         return False
-    match = re.fullmatch(r"https://api.github.com/repos/" + re.escape(github.repository)
-                         + r"/check-runs/([1-9]\d*)", job["check_run_url"])
-    require(match, "unexpected check URL")
-    annotations = github.api(f"check-runs/{match[1]}/annotations?per_page=100")
-    errors = [item["message"] for item in annotations if item["annotation_level"] == "failure"]
+    errors = failure_annotations(github, job)
     if any(message.startswith(RUNNER_LOSS) for message in errors):
         return run["run_attempt"] <= 2 and steps[render].get("conclusion") != "success"
     rendered = steps[render].get("conclusion")
@@ -99,8 +116,10 @@ def recover(github, event):
     consulting = event["path"] == CONSULTING
     event_kind = "schedule" if consulting else "workflow_dispatch"
     attempt_limit = 2 if consulting else MAX_ATTEMPTS
+    prefill_allowed = event["path"] in WORKERS and 1 <= event.get("run_attempt", 0) <= 2
+    conclusions = {"failure", "timed_out"} if prefill_allowed else {"failure"}
     if (event["path"] not in {*WORKERS, CONSULTING} or event["head_branch"] != "main"
-            or event["event"] != event_kind or event["conclusion"] != "failure"
+            or event["event"] != event_kind or event["conclusion"] not in conclusions
             or not 1 <= event["run_attempt"] < attempt_limit
             or any((event.get(key) or {}).get("full_name") != github.repository
                    for key in ("repository", "head_repository"))):
@@ -120,7 +139,8 @@ def recover(github, event):
         print("Reading the original check suite and individual failed jobs")
         prefix = CONSULTING_JOB if consulting else WORKERS[event["path"]][0] + " ("
         jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
-                                job["conclusion"] == "failure" and job["name"].startswith(prefix))
+                                (job["conclusion"] == "failure" and job["name"].startswith(prefix))
+                                or (prefill_allowed and prefill_candidate(job)))
     require(len(jobs) == len({job["id"] for job in jobs})
             and all(job["run_id"] == event["id"] and job["head_sha"] == event["head_sha"]
                     and job["status"] == "completed" for job in jobs), "unexpected job identity or state")
@@ -135,7 +155,15 @@ def recover(github, event):
         workers = [job for job in failed if job["name"] == CONSULTING_JOB and job["conclusion"] == "failure"
                    and interrupted_consulting(github, job)]
     else:
-        workers = [job for job in failed if job["conclusion"] == "failure" and interrupted(github, event, job)]
+        render_name = WORKERS[event["path"]][0]
+        render_started = any(job["name"].split(" (", 1)[0] == render_name
+                             and job["conclusion"] != "skipped" for job in jobs)
+        if prefill_allowed and not render_started:
+            workers = [job for job in failed if prefill_candidate(job) and interrupted_prefill(github, job)]
+        elif event["conclusion"] == "failure":
+            workers = [job for job in failed if job["conclusion"] == "failure" and interrupted(github, event, job)]
+        else:
+            workers = []
     if not workers:
         return "No interrupted PDF workers"
     # Never replay unrelated extraction, publishing or delivery failures.

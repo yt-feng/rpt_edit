@@ -132,6 +132,75 @@ class ResumeTests(unittest.TestCase):
         resume.recover(self.github, self.event)
         self.assertFalse(self.posts)
 
+    def test_prefill_runner_loss_and_timeout_only_retry_twice(self):
+        self.jobs[0].update(name="prefill-pdf (23, 0, 16)", steps=[])
+        self.jobs.append(dict(self.jobs[0], id=9, name="translate-report-shard", conclusion="skipped"))
+        self.errors = [resume.RUNNER_LOSS]
+        self.assertIn("attempt 2", resume.recover(self.github, self.event))
+        self.event.update(self.live)
+        self.jobs[0]["conclusion"] = "timed_out"
+        self.assertIn("attempt 3", resume.recover(self.github, self.event))
+        self.event.update(self.live)
+        resume.recover(self.github, self.event)
+        self.jobs[0]["conclusion"] = "failure"
+        resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"] * 2)
+
+    def test_prefill_workflow_timeout_never_retries_unrelated_jobs(self):
+        self.event.update(path=resume.REPLAY, conclusion="timed_out")
+        self.live.update(self.event)
+        self.jobs[0].update(name="prefill-pdf (23, 1, 2)", conclusion="timed_out")
+        self.jobs.append(dict(self.jobs[0], id=9, name="other", conclusion="failure"))
+        resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/jobs/8/rerun"])
+
+    def test_prefill_ignores_application_errors_invalid_names_and_started_render(self):
+        name = "prefill-pdf (23, 1, 2)"
+        self.jobs[0].update(name=name, steps=[])
+        for self.errors in (["Translation validation failed"], [resume.BUDGET], ["timed_out"]):
+            resume.recover(self.github, self.event)
+        self.errors = [resume.RUNNER_LOSS]
+        for malformed in ("prefill-pdf (23)", "prefill-pdf (0, 1, 2)", "prefill-pdf (23, 2, 2)",
+                          "prefill-pdf (23, 1, 2) / other"):
+            self.jobs[0]["name"] = malformed
+            resume.recover(self.github, self.event)
+        self.jobs[0].update(name=name, conclusion="cancelled")
+        resume.recover(self.github, self.event)
+        self.jobs[0]["conclusion"] = "failure"
+        for downstream in ("translate-report-shard (22)", "build-portal-translated-reports", "merge-all-pdfs"):
+            self.jobs.append(dict(self.jobs[0], id=9, name=downstream, conclusion="success"))
+            resume.recover(self.github, self.event)
+            self.jobs.pop()
+        self.assertFalse(self.posts)
+
+    def test_prefill_checks_fallback_hydrates_and_rejects_mismatched_detail(self):
+        self.live["check_suite_id"] = 17
+        job = self.jobs[0]
+        job.update(name="prefill-pdf (23, 1, 2)", steps=[])
+        self.errors = [resume.RUNNER_LOSS]
+        check = dict(job, app={"slug": "github-actions"}, check_suite={"id": 17},
+                     details_url="https://github.com/example/reports/actions/runs/42/job/8")
+
+        def api(path, method="GET"):
+            if "/jobs?" in path:
+                raise resume.RecoveryError("github_read_failed")
+            if path.startswith("check-suites/17/"):
+                return dict(total_count=1, check_runs=[check])
+            if path == "actions/jobs/8":
+                return dict(job)
+            return self.api(path, method)
+
+        self.github.api.side_effect = api
+        for conclusion in ("timed_out", "failure"):
+            check["conclusion"] = conclusion
+            job["conclusion"] = "success"
+            with self.assertRaises(resume.IncompleteJobs):
+                resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        job["conclusion"] = "failure"
+        resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
     def consulting_fixture(self):
         changes = dict(path=resume.CONSULTING, event="schedule")
         self.event.update(changes)

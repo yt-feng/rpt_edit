@@ -49,8 +49,11 @@ jobs:
   validate-plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     outputs:
+      prefill_matrix: ${{ steps.parts.outputs.prefill_matrix }}
+      prefill_counts: ${{ steps.parts.outputs.prefill_counts }}
+      prefill_plan: ${{ steps.parts.outputs.plan_sha256 }}
       shard_indices: ${{ steps.plan.outputs.shard_indices }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
       selected_count: ${{ steps.plan.outputs.selected_count }}
@@ -64,10 +67,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install boto3
-      - name: Install recovered source validation dependencies
-        if: inputs.article_recovery_run_id != ''
-        run: python -m pip install -r requirements.txt reportlab
+      - run: python -m pip install -r requirements.txt reportlab 'boto3>=1.36'
       - name: Verify original PDF request and source plan
         id: plan
         run: |
@@ -75,9 +75,50 @@ jobs:
             --source-run-id "$SOURCE_RUN_ID" --date-folder "$DATE_FOLDER" \
             --failed-shards "$FAILED_SHARDS" --plan-dir "$RUNNER_TEMP/translation-plan" \
             --output-root "$RUNNER_TEMP/translation-output"
+      - name: Split long reports before starting PDF workers
+        id: parts
+        env:
+          INDICES: ${{ steps.plan.outputs.shard_indices }}
+          SOURCES: ${{ steps.plan.outputs.source_prefix }}
+        run: |
+          prefix="_private-workflow-handoff/xhs/$SOURCE_RUN_ID/$DATE_FOLDER"
+          if [ -n "$ARTICLE_RECOVERY_RUN_ID" ]; then prefix="$prefix/article-recovery-$ARTICLE_RECOVERY_RUN_ID"; fi
+          flags=()
+          if [ -n "$CONTINUE_REPLAY_RUN_ID" ]; then flags+=(--by-report); fi
+          python scripts/plan_pdf_prefill.py plan --plan "$RUNNER_TEMP/translation-plan/plan.json" \
+            --source-prefix "$SOURCES" --result-prefix "$prefix" --indices "$INDICES" "${flags[@]}"
+
+  prefill-pdf:
+    name: prefill-pdf (${{ matrix.report }}, ${{ matrix.part }}, ${{ matrix.parts }})
+    needs: [validate-plan]
+    if: ${{ !cancelled() && needs.validate-plan.result == 'success' && needs.validate-plan.outputs.prefill_counts != '{}' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.validate-plan.outputs.prefill_matrix) }}
+    concurrency:
+      group: pdf-part-${{ needs.validate-plan.outputs.prefill_plan }}-${{ matrix.report }}-${{ matrix.parts }}-${{ matrix.part }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      PDF_PLAN: ${{ needs.validate-plan.outputs.prefill_plan }}
+      PDF_DATE: ${{ inputs.date_folder }}
+      PDF_REPORT: ${{ matrix.report }}
+      PDF_PART: ${{ matrix.part }}
+      PDF_PARTS: ${{ matrix.parts }}
+      PDF_BY_REPORT: ${{ inputs.continue_replay_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: ./.github/actions/pdf-prefill
 
   replay-shard:
-    needs: validate-plan
+    needs: [validate-plan, prefill-pdf]
+    if: ${{ !cancelled() && needs.validate-plan.result == 'success' && (needs.prefill-pdf.result == 'success' || (needs.prefill-pdf.result == 'skipped' && needs.validate-plan.outputs.prefill_counts == '{}')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     # Overlapping requests wait here and recheck the completed slot after acquiring the lock.
@@ -137,6 +178,11 @@ jobs:
           python scripts/private_translation_checkpoint.py restore "${SEED_ARGS[@]}" --seed-scope "${SEED_CHECKPOINT_SCOPE:-}" \
             --scope "$TRANSLATION_CHECKPOINT_SCOPE" --date-folder "$DATE_FOLDER" \
             --directory "$RUNNER_TEMP/report-translation-cache"
+      - name: Merge verified long-report translation parts
+        if: ${{ steps.sources.outputs.complete != 'true' && needs.validate-plan.outputs.prefill_counts != '{}' }}
+        env:
+          PDF_COUNTS: ${{ needs.validate-plan.outputs.prefill_counts }}
+        run: python scripts/pdf_cloud_worker.py merge
       - name: Render failed PDF shard using original global indices
         if: steps.sources.outputs.complete != 'true'
         timeout-minutes: 300
@@ -174,6 +220,7 @@ jobs:
 
   merge-all-pdfs:
     needs: [validate-plan, replay-shard]
+    if: ${{ !cancelled() && needs.validate-plan.result == 'success' && needs.replay-shard.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
