@@ -833,10 +833,6 @@
       "first_seen": "2026-08-07",
       "status": "downloaded"
     },
-    "worldbank:099742208042637761": {
-      "first_seen": "2026-08-05",
-      "status": "downloaded"
-    },
     "bis:https://www.bis.org/publ/bisbull131.htm": {
       "first_seen": "2026-08-07",
       "status": "downloaded"
@@ -4272,6 +4268,78 @@
     "ecb:ecb-wp-3302": {
       "first_seen": "2026-12-03",
       "status": "too_old"
+    },
+    "worldbank:099252112032640083": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "worldbank:099159312032631569": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "worldbank:099230512032625389": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/model-rules-for-reporting-by-digital-platforms-2026-update_f91f6d6e-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/evidence-review-of-why-competition-matters_b476b4d2-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/international-development-co-operation-outlook_84c05bf5-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/accession-review-of-peru-in-the-field-of-consumer-policy_6517b2da-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/making-sick-leave-work_8284ad10-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-employment-impact-of-ai_2d7de510-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/quantum-science-and-technology-ecosystems_6257198f-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/analysis-of-retail-communication-pricing-in-jersey_52eac5da-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-impact-on-consumer-health-and-safety-of-digital-technology-in-consumer-products_1ccae697-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-case-for-measuring-the-impact-of-artificial-intelligence-in-government_6d9fd0b9-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/annual-survey-of-financial-incentives-for-retirement-savings-2026_b9941194-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/approaches-to-measuring-the-impact-of-artificial-intelligence-in-government_ce9b3ad9-en.html": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/global-trade-update-december-2026": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/handbook-statistics-2026": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/comesa-investment-report-2026": {
+      "first_seen": "2026-12-04",
+      "status": "downloaded"
     }
   }
 }
