@@ -16,6 +16,7 @@ import time
 import requests
 
 from push_portal_translated_to_wechat_drafts import (
+    wechat_media_contract_check, wechat_editorial_contract_check,
     draft_news_items,
     get_draft,
     get_stable_access_token,
@@ -163,9 +164,11 @@ def prepare_plan(session, tokens, sources, report):
         expected_counts = Counter(identity(article) for article, _, _ in originals)
         candidates = defaultdict(list)
         groups = {}
+        catalog = []
         for group in read_complete_draft_catalog(session, token, TIMEOUT, request_attempts=2):
             for index, article in enumerate(draft_news_items(group)):
                 key = identity(article)
+                catalog.append((key, article))
                 if key in wanted:
                     candidates[key].append((group["media_id"], index))
         for article, header, title in originals:
@@ -173,6 +176,20 @@ def prepare_plan(session, tokens, sources, report):
             matches = candidates[key]
             row = {"account": account, "reviewed_title": title, "status": "no_unique_live_match"}
             report["articles"].append(row)
+            row["comparisons"] = []
+            for other, live in catalog:
+                if not (key[0] == other[0] or key[2] == other[2] or
+                        article.get("thumb_media_id") == live.get("thumb_media_id") or other[0] == title):
+                    continue
+                diffs = [k for k, a, b in zip(("title","author","body","link"), key, other) if a != b]
+                if (live.get("digest") or "") != (article.get("digest") or ""):
+                    diffs.append("digest" if live.get("digest") else "empty_digest")
+                if not wechat_editorial_contract_check(live,article)["matches"]:
+                    diffs.append("editorial")
+                diffs.extend(k for k,v in wechat_media_contract_check(live,article).items() if k.startswith("matches_") and not v)
+                row["comparisons"].append(dict(diffs=diffs, corrected_title=other[0]==title,
+                    note="部分内容保留原文" in other[2], placeholder=bool(PORTAL_IMAGE_LABEL_RE.search(other[0])),
+                    auto_digest=bool(live.get("digest")) and other[2].replace(" ","").startswith(live["digest"].replace(" ","")[:25])))
             if expected_counts[key] != 1 or len(matches) != 1:
                 continue
             media_id, index = matches[0]
