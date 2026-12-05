@@ -28,7 +28,14 @@ def inspect(root):
             summary=read(d/'wechat_draft_summary.json')
             prepared=read(d/'progressive_prepared.json').get('articles',{})
             flagged=sum(bool(re.search(r'部分引用原文|portal[ _-]*suite',str(a.get('title',''))+' '+re.sub('<[^>]*>','',str(a.get('content',''))),re.I)) for a in prepared.values())
-            rows.append(dict(expected=len(group['source_ids']),prepared=len(prepared),flagged=flagged,complete=saved['complete'],verified=verified_drafts_by_account(summary.get('drafts',[])),articles=len(summary.get('articles',[])),excluded=len(summary.get('skipped_title_policy',[]))))
+            ids=read(d/'progressive_sources.json')
+            excluded=[]
+            for item in summary.get('skipped_title_policy',[]):
+                sid=ids[Path(item['report_dir']).name]
+                ordinal=next(i for i,x in enumerate(plan['sources'],1) if x['source_id']==sid)
+                reason=str(item.get('hard_block_reason',''))
+                excluded.append(dict(ordinal=ordinal,source_hash=__import__('hashlib').sha256(str(item.get('source_report_name','')).encode()).hexdigest(),field=item['matched_title_field'],reason=reason if re.fullmatch(r'[a-zA-Z_0-9: -]{1,90}',reason) else 'other'))
+            rows.append(dict(skips=excluded,expected=len(group['source_ids']),prepared=len(prepared),flagged=flagged,complete=saved['complete'],verified=verified_drafts_by_account(summary.get('drafts',[])),articles=len(summary.get('articles',[])),excluded=len(summary.get('skipped_title_policy',[]))))
         return dict(groups=rows)
     key = f'_private-workflow-handoff/xhs-recovery/{daily}/261204/{manifest}/generation.tar.gz'
     for attempt in range(3):
