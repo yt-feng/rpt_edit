@@ -2441,9 +2441,12 @@ test("report research rejects invented source ids and numeric claims absent from
     assert.ok(result.data.findings[0].summary.includes("\n\n"));
     assert.equal(result.data.data_points.length, 1);
     assert.equal(result.data.data_points[0].value, "25%");
-    assert.equal(JSON.stringify(result.data).includes("99%"), false);
-    assert.equal(JSON.stringify(result.data).includes("2035"), false);
-    assert.equal(JSON.stringify(result.data).includes("ffffffffffffffffffffffff"), false);
+    const { archive_id: archiveId, ...research } = result.data;
+    assert.match(archiveId, /^[a-f0-9]{32}$/u);
+    const researchJson = JSON.stringify(research);
+    assert.equal(researchJson.includes("99%"), false);
+    assert.equal(researchJson.includes("2035"), false);
+    assert.equal(researchJson.includes("ffffffffffffffffffffffff"), false);
     assert.equal(result.data.charts.length, 0);
   } finally {
     globalThis.fetch = originalFetch;
