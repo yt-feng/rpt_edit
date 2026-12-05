@@ -19,15 +19,21 @@ def inspect(root):
     assert r['actor']['login']=='yt-feng'
     client,bucket = build_client(),os.environ['R2_BUCKET']
     key = f'_private-workflow-handoff/xhs-recovery/{daily}/261204/{manifest}/generation.tar.gz'
-    head=client.head_object(Bucket=bucket,Key=key)
-    download_directory(key,root,client=ReadOnlyClient(client,head,archive_limit=2*1024**3,expanded_limit=4*1024**3),bucket=bucket)
+    for attempt in range(3):
+        head=client.head_object(Bucket=bucket,Key=key)
+        try:
+            download_directory(key,root,client=ReadOnlyClient(client,head,archive_limit=2*1024**3,expanded_limit=4*1024**3),bucket=bucket)
+            break
+        except Exception:
+            if attempt==2 or client.head_object(Bucket=bucket,Key=key)['ETag']==head['ETag']:
+                raise
     ctx=read(root/'context.json')
     assert ctx['source_run_id']==daily and ctx['manifest_sha256']==manifest and ctx['source_kind']=='mineru-recovery' and ctx['expected_articles']==42
     articles=root/'articles'
     log_path=root/'private-diagnostics/private-generation.log'
     log=log_path.read_text(errors='replace') if log_path.exists() else ''
     result={'generation_run':run,'body_responses':0,'diagnosis':diagnostic(log,{}),'bound':0,'pending':0,'missing':[],'size':head['ContentLength'],'sha':head['Metadata']['sha256']}
-    for i,src in enumerate(read(articles/PROVENANCE)['sources'],1):
+    for i,src in enumerate(read(articles/PROVENANCE).get('sources',[]),1):
         name=src['directory']
         path=articles/name
         state=read(root/'generation-progress'/name/RECEIPT)
