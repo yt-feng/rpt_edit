@@ -90,6 +90,16 @@ def main():
                                 media=None
                         p,=r.writable_articles({'news_item':[dict(a,thumb_media_id=media or 'preview')]})
                         p['content']=body
+                        if not media:
+                            from urllib.parse import urlsplit,urlunsplit
+                            u=urlsplit(a['thumb_url'])
+                            size=u.path.rsplit('/',1)[-1]
+                            row['dims']=[pic['width'],pic['height']]
+                            row['size']=size if size.isdigit() else 'other'
+                            row['crop']={k:v for k,v in p.items() if k.startswith('pic_crop_')}
+                            if size.isdigit():
+                                full=c.image_proof(c.live_bytes(s,urlunsplit(u._replace(path=u.path.rsplit('/',1)[0]+'/0')),30))
+                                row['full_dims']=[full['width'],full['height']]
                         row.update(status='ready',cover=pic['sha256'],material=bool(media),format=pic['format'])
                         ops.append((row,t,m,i,p,pic))
                     except Exception as exc:
