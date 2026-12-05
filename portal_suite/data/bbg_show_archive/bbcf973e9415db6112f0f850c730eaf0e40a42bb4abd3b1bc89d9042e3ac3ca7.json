@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "bbcf973e9415db6112f0f850c730eaf0e40a42bb4abd3b1bc89d9042e3ac3ca7",
+  "slug": "bbg-20261205-bbcf973e9415db61",
+  "date": "2026-12-05",
+  "title": "OpenAI年化收入：比内部目标低20%，下一代模型会放慢吗？",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-04/openai-revenue-slowdown-report-sparks-global-ai-slump-video",
+  "start": 0.0,
+  "end": 90.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 7.68,
+      "en": "Open A.I.'s revenue apparently stalling towards the end of the third quarter, fucking further A.I. monetization fears.",
+      "zh": "OpenAI第三季度末收入似乎停滞，加剧了市场对AI变现能力的担忧。"
+    },
+    {
+      "start": 7.68,
+      "end": 16.0,
+      "en": "According to the Wall Street Journal, the business ended in November with an annualized revenue that is about 20% below its internal quarterly targets.",
+      "zh": "据《华尔街日报》报道，该业务11月结束时的年化收入比内部季度目标低约20%。"
+    },
+    {
+      "start": 16.0,
+      "end": 20.16,
+      "en": "Joining us now, Matt, blocks some of Bloomberg intelligence. That's quite a big miss.",
+      "zh": "现在加入我们的是彭博智能的Matt Blocks，这确实是一个相当大的差距。"
+    },
+    {
+      "start": 20.16,
+      "end": 28.88,
+      "en": "Yeah, it is that kind of real store momentum. Yeah, we kind of saw some slip ups early in the year where you know, people didn't take particularly well to this kind of slower momentum.",
+      "zh": "是的，这确实反映了真实的增长势头。今年早些时候我们也看到一些失误，人们对这种放缓的势头反应不佳。"
+    },
+    {
+      "start": 28.88,
+      "end": 36.4,
+      "en": "I guess the bigger question is how much of this is Open A.I. specific and how much of it's just a kind of broader indication of us",
+      "zh": "更大的问题是，这其中有多少是OpenAI特有的，有多少是更广泛的迹象，表明我们"
+    },
+    {
+      "start": 36.4,
+      "end": 41.68,
+      "en": "lower spending pace for enterprises in particular but also the consumer space.",
+      "zh": "企业支出步伐放缓，尤其是企业级市场，消费领域也是如此。"
+    },
+    {
+      "start": 41.68,
+      "end": 49.84,
+      "en": "And if you remember, Open A.I. was largely playing catch up this year to anthropic, to kind of penetrate the enterprise market more effectively.",
+      "zh": "如果你还记得，OpenAI今年在很大程度上是在追赶Anthropic，以更有效地渗透企业市场。"
+    },
+    {
+      "start": 49.84,
+      "end": 60.24,
+      "en": "They've definitely been trailing anthropic there quite significantly and it seems from the reporting that their latest model hasn't really kind of delivered the expected bump in revenue that they were looking for.",
+      "zh": "他们在这方面明显落后于Anthropic，而且从报道来看，他们最新的模型似乎并没有带来预期的收入增长。"
+    },
+    {
+      "start": 60.24,
+      "end": 68.08,
+      "en": "If we assume that it might be a sort of system problem, how does this again just re-accelerate concerns around monetization?",
+      "zh": "如果我们假设这可能是一个系统性问题，这又如何再次加剧了围绕变现的担忧？"
+    },
+    {
+      "start": 68.08,
+      "end": 76.72,
+      "en": "Yeah, I think it does because anthropic Open A.I. amongst the biggest consumers of the most advanced chips to drive all their model training.",
+      "zh": "是的，我认为确实如此，因为Anthropic和OpenAI是推动所有模型训练的最先进芯片的最大消费者之一。"
+    },
+    {
+      "start": 76.72,
+      "end": 86.8,
+      "en": "And if they're seeing slower revenue monetization, then they're going to be pressured to slow down the development of the next models because they're basically cashware negative",
+      "zh": "如果他们的收入变现放缓，就会面临压力，不得不放慢下一代模型的开发，因为他们基本上现金流为负。"
+    },
+    {
+      "start": 86.8,
+      "end": 90.0,
+      "en": "and they'll have to manage the existing cashware they've got more carefully",
+      "zh": "而且他们必须更谨慎地管理现有的现金。"
+    }
+  ]
+}
