@@ -522,7 +522,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends texlive-xetex texlive-latex-recommended texlive-lang-chinese fonts-noto-cjk
 
       - name: Materialize private publishing image
-        if: ${{ env.SHOULD_BUILD != 'false' && inputs.source_handoff_kind != 'ocr-synthesis' }}
+        if: ${{ env.SHOULD_BUILD != 'false' }}
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts
@@ -570,6 +570,8 @@ jobs:
           echo "DATE_FOLDER=$RESOLVED_DATE_FOLDER" >> "$GITHUB_ENV"
 
       - name: Render fast PDF without LaTeX install
+        env:
+          MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"
         if: ${{ env.SHOULD_BUILD != 'false' }}
         run: |
           set -o pipefail

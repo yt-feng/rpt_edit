@@ -165,6 +165,7 @@ jobs:
         if: steps.prepare.outputs.should_build == 'true'
         timeout-minutes: 30
         env:
+          MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"
           ACCEPTANCE_ONLY: ${{ inputs.acceptance_only }}
           FORCE_FALLBACK: ${{ inputs.force_fallback }}
           CONTEXT_PATH: ${{ steps.prepare.outputs.context_path }}

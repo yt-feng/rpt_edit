@@ -637,6 +637,26 @@ def page_ranges(pages: list) -> str:
     return ",".join(str(start) if start == end else f"{start}–{end}" for start, end in ranges)
 
 
+def require_private_ending(path: Path) -> None:
+    import subprocess
+
+    # The tracked JPEG is a neutral placeholder. Compare with HEAD so a future
+    # placeholder redesign cannot silently become the subscriber edition.
+    placeholder = subprocess.check_output(["git", "show", "HEAD:prompts/zsxq_img.jpg"])
+    if path.read_bytes() == placeholder:
+        raise RuntimeError("Market Views private ending image was not materialized")
+
+
+def verify_ending_image(document, path: Path) -> None:
+    # ReportLab preserves the original JPEG stream. Check the image actually
+    # painted on the last page, ignoring unused resources from earlier pages.
+    images = document[-1].get_image_info(xrefs=True)
+    if len(images) != 1 or not images[0]["xref"]:
+        raise RuntimeError("Expected one visible Market Views ending image")
+    if document.extract_image(images[0]["xref"])["image"] != path.read_bytes():
+        raise RuntimeError("Market Views final page does not match the publishing image")
+
+
 def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200) -> None:
     summary = load_json(summary_dir / "market_views_structured.json")
     font = register_cjk_font(embedded=summary.get("source_kind") == "ocr-synthesis")
@@ -654,6 +674,11 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     cta_path = repo_asset_path(summary_dir, "prompts/zsxq_img.jpg")
     if not cta_path.exists():
         raise RuntimeError(f"Required Market Views ending image is missing: {cta_path}")
+
+    import os
+    private_ending = os.environ.get("MARKET_VIEWS_REQUIRE_PRIVATE_ENDING") == "1"
+    if private_ending:
+        require_private_ending(cta_path)
 
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle(name="PortalTitle", fontName=font, fontSize=22, leading=28, alignment=TA_CENTER, spaceAfter=10))
@@ -920,7 +945,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
 
     story.append(PageBreak())
     story.append(Spacer(1, 0.8 * cm))
-    story.append(Paragraph("更多详情报告portal.example.invalid", styles["PortalCTA"]))
+    story.append(Paragraph("扫码查看更多研报", styles["PortalCTA"]))
     cta_image = image_flowable(cta_path, max_width=10.5 * cm, max_height=12.5 * cm)
     if not cta_image:
         raise RuntimeError(f"Could not render required Market Views ending image: {cta_path}")
@@ -932,6 +957,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     import fitz
     with fitz.open(output_pdf) as rendered_pdf:
         page_count = len(rendered_pdf)
+        if private_ending:
+            verify_ending_image(rendered_pdf, cta_path)
     if page_count > MAX_PAGES:
         if _budget_chars > 1600 and summary.get("synthesis_mode") != "cross-report-v1":
             log(f"PDF has {page_count} pages; compacting module detail while retaining every source reference.")
