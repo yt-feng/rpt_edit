@@ -1,5 +1,5 @@
 name: Inspect exact recovered article generation failure
-run-name: Check or reopen empty requests for Daily ${{ inputs.daily_run_id || '37695511597' }}
+run-name: Read-only article diagnostics for retained Daily ${{ inputs.daily_run_id || '37695511597' }}
 on:
   pull_request:
     paths:
@@ -8,11 +8,6 @@ on:
       - scripts/test_inspect_recovered_article_generation.py
   workflow_dispatch:
     inputs:
-      apply_pin:
-        description: Exact verified empty generation archive digest to reopen after backup
-        required: false
-        type: string
-        default: ''
       daily_run_id:
         description: Exact Daily pre-generation incident (42125786260; empty for legacy)
         required: false
@@ -27,7 +22,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: recovered-report-articles-47373798788-261204
+  group: recovered-article-generation-inspection-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
   contract:
@@ -62,9 +57,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --retries 0 --disable-pip-version-check requests Pillow PyMuPDF reportlab PyYAML 'boto3>=1.37.32,<2'
-      - name: Verify empty generation checkpoint and preserve backup before optional recovery
+      - name: Read exact retained generation checkpoint without mutations
         env:
-          APPLY_PIN: ${{ inputs.apply_pin }}
           DAILY_RUN_ID: ${{ inputs.daily_run_id }}
           GENERATION_RUN_ID: ${{ inputs.generation_run_id }}
           GH_TOKEN: ${{ github.token }}

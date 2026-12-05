@@ -6,7 +6,7 @@ from recovered_article_delivery import api, jobs
 from recover_report_articles import usable_article, PROVENANCE
 from article_generation_progress import RECEIPT
 repo = 'yt-feng/rpt_edit'
-daily, run = '47373798788','47474477010'
+daily, run = '47373798788',os.environ['GENERATION_RUN_ID']
 manifest = '98ba980b60c98fab819081b9ed30b03b93865431031bf6515d9507751eb9cda5'
 def read(path):
     return json.loads(path.read_bytes()) if path.is_file() else {}
@@ -14,11 +14,9 @@ def inspect(root):
     assert os.environ['GITHUB_REPOSITORY']==repo and os.environ['GITHUB_ACTOR']=='yt-feng'
     assert os.environ['DAILY_RUN_ID']==daily and os.environ['GENERATION_RUN_ID']==run
     r = api(repo,run)
-    assert r['head_sha']=='ec18972d03ac5f28cf8383ed717bf2410826c5fc' and r['conclusion']=='failure' and r['run_attempt']==1
-    rows = jobs(repo,run)['jobs']
-    assert {x['name']:x['conclusion'] for x in rows}=={'generate':'failure','deliver':'skipped','publish':'skipped'}
-    job = next(x for x in rows if x['id']==145530570145)
-    assert any(x['name']=='Save generation progress even after interruption' and x['conclusion']=='success' for x in job['steps'])
+    assert r['path']=='.github/workflows/recover-report-article-delivery.yml' and r['head_branch']=='main'
+    assert r['display_title']=='Recover report articles 261204 from Daily 47373798788'
+    assert r['actor']['login']=='yt-feng'
     client,bucket = build_client(),os.environ['R2_BUCKET']
     key = f'_private-workflow-handoff/xhs-recovery/{daily}/261204/{manifest}/generation.tar.gz'
     head=client.head_object(Bucket=bucket,Key=key)
@@ -26,14 +24,17 @@ def inspect(root):
     ctx=read(root/'context.json')
     assert ctx['source_run_id']==daily and ctx['manifest_sha256']==manifest and ctx['source_kind']=='mineru-recovery' and ctx['expected_articles']==42
     articles=root/'articles'
-    log=(root/'private-diagnostics/private-generation.log').read_text(errors='replace')
-    result={'diagnosis':diagnostic(log,{}),'bound':0,'pending':0,'missing':[],'size':head['ContentLength'],'sha':head['Metadata']['sha256']}
+    log_path=root/'private-diagnostics/private-generation.log'
+    log=log_path.read_text(errors='replace') if log_path.exists() else ''
+    result={'generation_run':run,'body_responses':0,'diagnosis':diagnostic(log,{}),'bound':0,'pending':0,'missing':[],'size':head['ContentLength'],'sha':head['Metadata']['sha256']}
     for i,src in enumerate(read(articles/PROVENANCE)['sources'],1):
         name=src['directory']
         path=articles/name
         state=read(root/'generation-progress'/name/RECEIPT)
         requests=collections.Counter((x['kind']+'_'+x['state']) for x in state.get('requests',[]))
         result['pending']+=sum(n for k,n in requests.items() if k.endswith('_pending'))
+        result['body_responses']+=requests['body_complete']
+        if not state: continue
         if usable_article(path):
             result['bound']+=1
             continue
@@ -41,15 +42,13 @@ def inspect(root):
         trace=error.get('private_traceback','')
         sites=[(f,n) for f,n in re.findall(r'File "[^"]*/([a-z_]+\.py)", line (\d+)',trace) if (Path('scripts')/f).is_file()]
         result['missing'].append(dict(i=i,source_name_hash=__import__('hashlib').sha256(read(path/'status.json').get('original_filename','').encode()).hexdigest(),requests=requests,sites=sites,category=error.get('category') if error.get('category') in CATEGORIES else None,**diagnostic(trace,read(path/'status.json'))))
-    from reopen_daily_261204 import reopen
-    reopen(root,client,bucket,key,head,result)
     return result
 try:
     with tempfile.TemporaryDirectory() as d, open(os.devnull,'w') as sink, contextlib.redirect_stdout(sink),contextlib.redirect_stderr(sink):
         result=inspect(Path(d)/'snapshot')
 except Exception as e:
     import traceback
-    print(type(e).__name__,[(Path(x.filename).name,x.lineno) for x in traceback.extract_tb(e.__traceback__) if (Path('scripts')/Path(x.filename).name).exists()],getattr(e,'response',{}).get('Error',{}).get('Code'))
+    print(type(e).__name__,[x.lineno for x in traceback.extract_tb(e.__traceback__) if x.filename==__file__])
     sys.exit(1)
 Path(sys.argv[1]).write_text(json.dumps(result,indent=2))
-print(result['bound'],result['pending'],len(result['missing']))
+print(result['bound'],result['body_responses'],result['pending'],len(result['missing']))
