@@ -77,6 +77,7 @@ class RelocatedArticleTests(unittest.TestCase):
         result, scanned, reread = self.resolve(drafts, rows, {"kc": [first, second]})
         self.assertTrue(all(row["ok"] for row in result))
         self.assert_counts(drafts, result, articles=4, groups=3, moved=3, direct=1)
+        self.assertEqual(relocated.delivery_counts(drafts, result)["verified_draft_counts_by_alias"], {"kc": 2, "tt": 1})
         scanned.assert_called_once_with(SESSION, TOKENS["kc"], 20)
         self.assertEqual({call.args[2] for call in reread.call_args_list}, {first["media_id"], second["media_id"]})
         published = json.dumps(result, ensure_ascii=False)
