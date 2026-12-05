@@ -41,13 +41,15 @@ def inspect(root):
         trace=error.get('private_traceback','')
         sites=[(f,n) for f,n in re.findall(r'File "[^"]*/([a-z_]+\.py)", line (\d+)',trace) if (Path('scripts')/f).is_file()]
         result['missing'].append(dict(i=i,source_name_hash=__import__('hashlib').sha256(read(path/'status.json').get('original_filename','').encode()).hexdigest(),requests=requests,sites=sites,category=error.get('category') if error.get('category') in CATEGORIES else None,**diagnostic(trace,read(path/'status.json'))))
+    from reopen_daily_261204 import reopen
+    reopen(root,client,bucket,key,head,result)
     return result
 try:
     with tempfile.TemporaryDirectory() as d, open(os.devnull,'w') as sink, contextlib.redirect_stdout(sink),contextlib.redirect_stderr(sink):
         result=inspect(Path(d)/'snapshot')
 except Exception as e:
     import traceback
-    print(type(e).__name__,[x.lineno for x in traceback.extract_tb(e.__traceback__) if x.filename==__file__])
+    print(type(e).__name__,[(Path(x.filename).name,x.lineno) for x in traceback.extract_tb(e.__traceback__) if (Path('scripts')/Path(x.filename).name).exists()],getattr(e,'response',{}).get('Error',{}).get('Code')))
     sys.exit(1)
 Path(sys.argv[1]).write_text(json.dumps(result,indent=2))
 print(result['bound'],result['pending'],len(result['missing']))
