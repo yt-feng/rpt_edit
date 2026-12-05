@@ -301,8 +301,10 @@ def validate_delivery(output_dir: Path, source_dir: Path, source_kind: str, expe
                 from wechat_relocated_articles import delivery_counts
                 counts = delivery_counts(drafts, checked)
                 per_account = counts.pop("verified_article_counts_by_alias")
+                per_account_drafts = counts.pop("verified_draft_counts_by_alias")
                 report.update(counts)
                 if routed:
+                    report["verified_drafts_by_account"] = {name: per_account_drafts.get(account, 0) for account, name in ACCOUNT_NAMES.items()}
                     report["verified_articles_by_account"] = {name: per_account.get(account, 0) for account, name in ACCOUNT_NAMES.items()}
                 require(all(row["ok"] for row in checked) and counts["verified_article_count"] == len(allowed),
                         "current_draft_verification_failed")
@@ -316,6 +318,14 @@ def validate_delivery(output_dir: Path, source_dir: Path, source_kind: str, expe
     finally:
         report["checked_at"] = datetime.now(timezone.utc).isoformat()
     return report
+
+
+def account_draft_target_met(report: dict) -> bool:
+    counts = report.get("verified_drafts_by_account", {})
+    return (report.get("ok") is True and report.get("delivery_complete") is True
+            and report.get("wechat_verified") is True and report.get("dry_run") is False
+            and isinstance(counts, dict)
+            and all(type(counts.get(name)) is int and counts[name] >= 3 for name in ACCOUNT_NAMES.values()))
 
 
 def main(argv=None) -> int:
@@ -340,6 +350,7 @@ def main(argv=None) -> int:
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write(f"account_draft_target_met={str(account_draft_target_met(report)).lower()}\n")
             for key in ("ok", "delivery_complete", "wechat_verified", "verified_article_count", "verified_draft_count",
                         "policy_excluded_count", "institution_excluded_count", "expected_article_count", "status"):
                 value = report[key]

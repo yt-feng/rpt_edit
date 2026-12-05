@@ -698,24 +698,30 @@ jobs:
           fi
           bash scripts/commit_output_dir.sh "institution_feeds" "Update institution PDF link archive" 8 true
 
-  # Keep the first observation visible while the next daily fetch retries it.
+  # Intake retries continue independently. Assess repeat alerts after live draft verification.
   source-health:
-    needs: prepare-institution
+    needs: [prepare-institution, upload-wechat-drafts]
     if: ${{ always() && !cancelled() && needs.prepare-institution.outputs.source_health == 'degraded' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Report required source degradation independently
+      - name: Report incomplete sources after checking draft delivery
         env:
           FAILED_SOURCES: ${{ needs.prepare-institution.outputs.source_health_failed_institutions }}
+          DELIVERY_VERIFIED: ${{ needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.account_draft_target_met == 'true' }}
           ALERT_SOURCES: ${{ needs.prepare-institution.outputs.source_health_alert_institutions }}
         run: |
           echo "Required sources with incomplete intake: $FAILED_SOURCES" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$ALERT_SOURCES" ]; then
-            echo "::error::Required sources need attention: $ALERT_SOURCES"
-            exit 1
-          fi
           echo "The next daily fetch will retry these sources." >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$ALERT_SOURCES" ]; then
+            if [ "$DELIVERY_VERIFIED" = true ]; then
+              echo "WeChat verified at least three drafts on each account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Repeated source gaps after verified draft delivery: $ALERT_SOURCES"
+            else
+              echo "::error::Required sources need attention: $ALERT_SOURCES"
+              exit 1
+            fi
+          fi
 
   upload-wechat-drafts:
     needs: fetch-and-build
@@ -723,6 +729,7 @@ jobs:
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 120
     outputs:
+      account_draft_target_met: ${{ steps.delivery.outputs.account_draft_target_met }}
       delivery_complete: ${{ steps.delivery.outputs.delivery_complete }}
       wechat_verified: ${{ steps.delivery.outputs.wechat_verified }}
       verified_article_count: ${{ steps.delivery.outputs.verified_article_count }}

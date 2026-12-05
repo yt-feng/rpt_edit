@@ -361,6 +361,28 @@ set -e
         source_job = workflow.split("\n  source-health:\n", 1)[1].split("\n  upload-wechat-drafts:\n", 1)[0]
         upload_job = workflow.split("\n  upload-wechat-drafts:\n", 1)[1].split("\n  cleanup-private-handoff:\n", 1)[0]
         notification = workflow.split("\n  notify-failure:\n", 1)[1]
+        self.assertIn("needs: [prepare-institution, upload-wechat-drafts]", source_job)
+        self.assertIn("always() && !cancelled()", source_job)
+        self.assertIn("needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.account_draft_target_met == 'true'", source_job)
+        self.assertIn("account_draft_target_met: ${{ steps.delivery.outputs.account_draft_target_met }}", upload_job)
+        script = dedent(source_job.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary"
+            for alerts, verified, expected, annotation in (
+                    ("", "false", 0, ""), ("oecd", "true", 0, "::warning::"),
+                    ("oecd", "false", 1, "::error::"), ("oecd", "", 1, "::error::")):
+                with self.subTest(alerts=alerts, verified=verified):
+                    summary.write_text("")
+                    result = subprocess.run(["bash", "-euc", script], capture_output=True, text=True,
+                        env={**os.environ, "FAILED_SOURCES": "oecd,adb", "ALERT_SOURCES": alerts,
+                             "DELIVERY_VERIFIED": verified, "GITHUB_STEP_SUMMARY": str(summary)})
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if annotation:
+                        self.assertTrue(result.stdout.startswith(annotation), result.stdout)
+                    else:
+                        self.assertEqual(result.stdout, "")
+                    self.assertIn("oecd,adb", summary.read_text())
+                    self.assertIn("retry", summary.read_text())
         self.assertIn("source_health == 'degraded'", source_job)
         self.assertIn('if [ -n "$ALERT_SOURCES" ]; then', source_job)
         self.assertIn("needs.prepare-institution.outputs.source_health_alert_institutions", source_job)

@@ -128,7 +128,7 @@ def verify_relocated(drafts, rows, session, tokens, timeout):
 
 def delivery_counts(drafts, rows):
     verified = relocated = original_count = missing_ids = 0
-    groups = set()
+    groups = defaultdict(set)
     by_account = Counter()
     for index, (draft, row) in enumerate(zip(drafts, rows)):
         account = draft_account(draft)
@@ -139,8 +139,10 @@ def delivery_counts(drafts, rows):
         original_count += row.get("original_id_status") == "verified" or (
             "original_id_status" not in row and row.get("ok") is True)
         missing_ids += row.get("original_id_status") == "invalid_media_id"
-        groups.update(row.get("current_group_indices", [index + 1] if count else []))
-    return {"verified_article_count": verified, "verified_draft_count": len(groups),
+        groups[account].update(row.get("current_group_indices", [index + 1] if count else []))
+    draft_counts = {account: len(indices) for account, indices in groups.items()}
+    return {"verified_article_count": verified, "verified_draft_count": sum(draft_counts.values()),
+            "verified_draft_counts_by_alias": draft_counts,
             "relocated_article_count": relocated, "original_id_verified_article_count": verified - relocated,
             "original_id_verified_draft_count": original_count, "missing_original_id_count": missing_ids,
             "unverified_article_count": sum(len(draft["articles"]) for draft in drafts) - verified,

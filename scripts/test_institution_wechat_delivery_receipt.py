@@ -186,6 +186,16 @@ class FinalDeliveryGateTests(unittest.TestCase):
         arguments.update(kwargs)
         return receipts.validate_delivery(**arguments)
 
+    def test_draft_target_requires_complete_live_delivery_on_each_account(self):
+        report = dict(ok=True, delivery_complete=True, wechat_verified=True, dry_run=False,
+                      verified_drafts_by_account=dict.fromkeys(receipts.ACCOUNT_NAMES.values(), 3))
+        self.assertTrue(receipts.account_draft_target_met(report))
+        for key, value in (("ok", False), ("delivery_complete", False), ("wechat_verified", False), ("dry_run", True)):
+            self.assertFalse(receipts.account_draft_target_met({**report, key: value}))
+        for counts in (None, {}, {"KC桌面": 9}, {"KC桌面": 4, "TT与老葛": 3, "盘口观市": 2},
+                       {"KC桌面": 3, "TT与老葛": 3, "盘口观市": "3"}):
+            self.assertFalse(receipts.account_draft_target_met({**report, "verified_drafts_by_account": counts}))
+
     def test_saved_success_requires_fresh_complete_readback(self):
         report = self.run_gate()
         self.assertTrue(report["ok"])
@@ -363,6 +373,7 @@ class FinalDeliveryGateTests(unittest.TestCase):
             self.assertEqual(receipts.main(arguments), 0)
             self.assertEqual(json.loads(destination.read_text())["status"], "no_new_articles")
             outputs = github_output.read_text()
+            self.assertIn("account_draft_target_met=false\n", outputs)
             self.assertIn("delivery_complete=true\n", outputs)
             self.assertIn("wechat_verified=false\n", outputs)
             arguments[arguments.index("--expected-count") + 1] = "1"
