@@ -106,7 +106,7 @@ def main():
                     if material_hash:
                         # The first article has already been refused. Check the next
                         # approved article separately and stop on a group lock.
-                        if account!='pankou' or i==0:
+                        if account!='pankou' or i<2:
                             row['status']='previously_refused'
                             continue
                         if r.fingerprint(body)!=expected:continue
@@ -163,7 +163,8 @@ def main():
                 resp=r.post_wechat_json(s,'https://api.weixin.qq.com/cgi-bin/draft/update?access_token='+t,
                     dict(media_id=m,index=i,articles=p),30,max_attempts=1)
                 row['api_code']=resp.json().get('errcode')
-                msg=str(resp.json().get('errmsg','')).lower().split(' rid:')[0]
+                msg=str(json.loads(resp.content).get('errmsg','')).lower().split(' rid:')[0]
+                row['known_lock']=any(x in msg for x in ('定时发布中','定时群发','定时发送','scheduled','timing'))
                 row['scheduled']=row['api_code']==53407 and any(x in msg for x in ('定时','schedul','timing','timer','timed','time send'))
                 row['reason_terms']=[x for x in ('发布','修改','删除','群发','发送','定时','publish','send','modify','delete','mass','draft','lock','schedule','timing','timer','sending','broadcast') if x in msg]
             except Exception as exc:row['post_error']=type(exc).__name__
