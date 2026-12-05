@@ -78,7 +78,6 @@ jobs:
           WECHAT_MP_APPID_PANKOU: ${{ secrets.WECHAT_MP_APPID_PANKOU }}
           WECHAT_MP_APPSECRET_PANKOU: ${{ secrets.WECHAT_MP_APPSECRET_PANKOU }}
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
-          PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           APPLY: ${{ inputs.apply }}
           EXPECTED_PLAN: ${{ inputs.expected_plan_sha256 }}
         run: |
