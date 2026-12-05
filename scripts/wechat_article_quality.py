@@ -7,7 +7,10 @@ meta sections at both generation and upload time.
 """
 from __future__ import annotations
 
+import html
 import re
+
+WECHAT_ARTICLE_BLOCKERS = frozenset({"forbidden_meta_section", "model_cta", "internal_editorial_text"})
 
 
 WECHAT_EDITOR_SYSTEM_PROMPT = (
@@ -43,6 +46,7 @@ WECHAT_EDITORIAL_GUARD_ZH = """
 8. 可以有克制、自然的编辑口吻，但不要加入煽动情绪，也不要虚构“我读完后”“我们采访了”“之前评论区有人问”等个人经历。人工编辑感来自具体证据、白话因果、准确取舍和自然节奏。
 9. “人民币定价”是微信公开标题硬禁词，主标题和任何候选标题都不得出现；遇到相关主题时，改用不含该词的中性事实标题。
 10. 输出前逐段朗读核对：标题与导语不重复；主标题、小标题和每个正文段落都是完整句意，不得出现被截断的主谓宾或“。，”“，。”等标点；没有元话语、推广语和未解问题栏目。只输出最终 Markdown，不输出核对过程。
+11. 将资料归属自然写进正文。不要输出“【部分引用原文】”等内部批注、翻译状态、提示词或排版说明。图表按任务指定格式标记。
 """.strip()
 
 
@@ -94,6 +98,14 @@ MODEL_CTA_RE = re.compile(
     re.I,
 )
 PORTAL_IMAGE_TOKEN_RE = re.compile(r"\[\[PORTAL_IMAGE_\d{3}\]\]")
+TRANSLATION_PROCESS_LABEL = r"部分\s*(?:内容\s*)?(?:引用|保留)\s*(?:了\s*)?原文"
+TRANSLATION_PROCESS_TAG_RE = re.compile(
+    rf"(?:【[ \t]*{TRANSLATION_PROCESS_LABEL}[ \t]*】|\[[ \t]*{TRANSLATION_PROCESS_LABEL}[ \t]*\])"
+)
+TRANSLATION_PROCESS_LINE_RE = re.compile(TRANSLATION_PROCESS_LABEL)
+EDITORIAL_PROMPT_TAG_RE = re.compile(r"[【\[]\s*(?:参考稿语气卡|(?:DeepSeek\s*)?交稿硬约束)\s*[】\]]", re.I)
+PORTAL_IMAGE_LABEL_RE = re.compile(r"(?<![A-Za-z0-9])PORTAL_(?:AI_)?IMAGE(?:_\d+)?\b", re.I)
+INTERNAL_PORTAL_NAME_RE = re.compile(r"(?<![A-Za-z0-9])PORTAL[ _-]+SUITE(?![A-Za-z0-9])", re.I)
 COMMENT_LABEL_LINE_RE = re.compile(
     r"^\s*(?:>\s*)?(?P<bold>\*\*|__)?\s*(?:编辑评论|KC评论)\s*[：:]\s*"
     r"(?(bold)(?P=bold)\s*)(?P<body>.*)$",
@@ -126,6 +138,47 @@ def _plain_label(value: str) -> str:
     text = re.sub(r"[*_`>#]", "", value or "")
     text = re.sub(r"^\s*(?:[一二三四五六七八九十\d]+[.、．])\s*", "", text)
     return re.sub(r"\s+", "", text).strip("：:，,。；;！？!?（）()[]【】")
+
+
+def strip_translation_process_notes(markdown: str) -> tuple[str, list[str]]:
+    """Remove private translation notes while keeping their surrounding prose."""
+    lines: list[str] = []
+    changes: list[str] = []
+    for line in (markdown or "").splitlines(keepends=True):
+        if TRANSLATION_PROCESS_LINE_RE.fullmatch(_plain_label(line)):
+            changes.append("removed_translation_process_note")
+            continue
+        clean, replacements = TRANSLATION_PROCESS_TAG_RE.subn("", line)
+        if replacements:
+            changes.append("removed_translation_process_note")
+        lines.append(clean)
+    return "".join(lines), changes
+
+
+def contains_internal_wechat_title_text(title: str) -> bool:
+    return bool(
+        PORTAL_IMAGE_LABEL_RE.search(title)
+        or INTERNAL_PORTAL_NAME_RE.search(title)
+        or EDITORIAL_PROMPT_TAG_RE.search(title)
+        or TRANSLATION_PROCESS_LINE_RE.search(title)
+    )
+
+
+def validate_wechat_reader_copy(title: str, digest: str, content: str) -> None:
+    """Reject visible internal text before a new article can be submitted."""
+    if contains_internal_wechat_title_text(html.unescape(title)):
+        raise ValueError("WeChat title contains internal editorial text")
+    blocks = re.sub(r"</(?:p|div|section|blockquote|li|h[1-6])\s*>|<br\s*/?>", "\n", content, flags=re.I)
+    visible = html.unescape(re.sub(r"<[^>]+>", "", blocks))
+    text = html.unescape(digest) + "\n" + visible
+    _, note_changes = strip_translation_process_notes(text)
+    image_alts = re.findall(r"""<img\b[^>]*\s+alt\s*=\s*(?:"([^"]*)"|'([^']*)')""", content, re.I)
+    has_internal_alt = any(
+        contains_internal_wechat_title_text(html.unescape(double_quoted or single_quoted))
+        for double_quoted, single_quoted in image_alts
+    )
+    if note_changes or EDITORIAL_PROMPT_TAG_RE.search(text) or PORTAL_IMAGE_LABEL_RE.search(text) or has_internal_alt:
+        raise ValueError("WeChat article contains internal editorial text")
 
 
 def is_forbidden_meta_heading(value: str) -> bool:
@@ -209,6 +262,7 @@ def sanitize_wechat_article_markdown(markdown: str) -> tuple[str, list[str]]:
     """Apply idempotent public-facing cleanup to generated article Markdown."""
     text = re.sub(r"```(?:markdown)?\s*", "", markdown or "", flags=re.I)
     text = text.replace("```", "")
+    text, translation_note_changes = strip_translation_process_notes(text)
     text, section_changes = strip_forbidden_meta_sections(text)
     text, cta_changes = strip_model_cta(text)
     text, comment_label_changes = COMMENT_LABEL_LINE_RE.subn(
@@ -220,7 +274,7 @@ def sanitize_wechat_article_markdown(markdown: str) -> tuple[str, list[str]]:
     text = re.sub(r"([。！？!?；;])\1+", r"\1", text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    changes = [*section_changes, *cta_changes]
+    changes = [*translation_note_changes, *section_changes, *cta_changes]
     if comment_label_changes:
         changes.append("normalized_comment_label")
     return (text + "\n" if text else ""), changes
@@ -229,6 +283,9 @@ def sanitize_wechat_article_markdown(markdown: str) -> tuple[str, list[str]]:
 def audit_wechat_article_markdown(markdown: str) -> list[str]:
     """Return deterministic issues that should never reach WeChat."""
     issues: list[str] = []
+    _, note_changes = strip_translation_process_notes(markdown)
+    if note_changes or EDITORIAL_PROMPT_TAG_RE.search(markdown or ""):
+        issues.append("internal_editorial_text")
     for raw in (markdown or "").splitlines():
         heading = HEADING_RE.match(raw)
         if heading and len(heading.group(1)) >= 2 and is_forbidden_meta_heading(heading.group(2)):

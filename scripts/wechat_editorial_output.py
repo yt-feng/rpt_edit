@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from wechat_account_routing import wechat_publication_date
+from wechat_article_quality import strip_translation_process_notes
 
 
 KC_REFERENCE = re.compile(r"（外部参照[：:]\s*\[([^\]\n]{1,300})\]\(([^\s<>]+)\)）\s*$", re.M)
@@ -90,12 +91,15 @@ def original_report_url(status: dict, original_urls=None) -> str:
     from build_research_news_snapshot import canonical_url
     if status.get("source") == "ark_invest_feed":
         return canonical_url(status.get("source_url"))
+    return (original_urls or {}).get(original_report_identity(status), "")
+
+
+def original_report_identity(status: dict) -> tuple:
     filename = re.sub(r"^[0-9]{4}-", "", Path(str(status.get("source_pdf") or "")).name)
-    return (original_urls or {}).get((filename, status.get("original_pdf_sha256")), "")
+    return filename, status.get("original_pdf_sha256")
 
 
-def original_report_urls(manifest: Path | None) -> dict:
-    from build_research_news_snapshot import canonical_url
+def original_report_values(manifest: Path | None, field: str, normalize) -> dict:
     if manifest is None or not manifest.is_file():
         return {}
     rows = json.loads(manifest.read_bytes()).get("downloaded", [])
@@ -103,9 +107,18 @@ def original_report_urls(manifest: Path | None) -> dict:
     for row in rows:
         if isinstance(row, dict) and re.fullmatch("[a-f0-9]{64}", str(row.get("sha256") or "")):
             key = (row.get("local_filename"), row["sha256"])
-            url = canonical_url(row.get("source_page_url"))
-            matched[key] = url if matched.get(key, url) == url else ""
+            value = normalize(row.get(field))
+            matched[key] = value if matched.get(key, value) == value else ""
     return matched
+
+
+def original_report_urls(manifest: Path | None) -> dict:
+    from build_research_news_snapshot import canonical_url
+    return original_report_values(manifest, "source_page_url", canonical_url)
+
+
+def original_report_titles(manifest: Path | None) -> dict:
+    return original_report_values(manifest, "title", lambda value: value.strip() if isinstance(value, str) else "")
 
 
 def completed_commentary(directory: Path, article: str, edition: date) -> bool:
@@ -122,6 +135,7 @@ def completed_commentary(directory: Path, article: str, edition: date) -> bool:
 
 
 def write_wechat_edition(directory: Path, article: str) -> dict:
+    article, _ = strip_translation_process_notes(article)
     (directory / "wechat_article.md").write_text(article, encoding="utf-8")
     return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
             for name in ("source_clean.md", "translated.md", "wechat_article.md")}

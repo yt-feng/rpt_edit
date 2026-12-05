@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from title_source_claim_support import boundary_observation, contextual_numeric_support, safe_prefix_end
+from wechat_article_quality import contains_internal_wechat_title_text
 
 from sensitive_content_guard import (
     neutralize_wechat_title,
@@ -176,7 +177,11 @@ CONCRETE_TITLE_SIGNAL_RE = re.compile(
 TITLE_DANGLING_SUFFIX_RE = re.compile(
     r"(?:[-—，,：:]\s*(?:关键|核心|以及|和|与|但|而|而是|不是|的|为|是)|"
     r"(?:以及|因为|如果|但是|而是|不是|显示|指出|包括|对于|通过|需要|"
-    r"正在|成为|增至|降至|升至|跌至|达到|约为|(?:收入|营收|产能|出货|交付|增速)(?:约|为|达)))$"
+    r"正在|成为|增至|降至|升至|跌至|达到|约为|(?:收入|营收|产能|出货|交付|增速)(?:约|为|达)|的)|"
+    r"[，,]\s*在[^，。]{1,24}中)$"
+)
+SOURCE_FRAGMENT_TITLE_RE = re.compile(
+    r"^[$€£¥￥]\s*\d|(?:原文译摘|\$\^\{)|[）)]\s*\d{1,3}$"
 )
 LISTING_SUFFIX_RE = re.compile(r"(?:[A-Z]{1,8}|\d{3,6})\.[A-Z]{1,3}(?![A-Za-z])", re.I)
 LONG_UNTRANSLATED_ENGLISH_RE = re.compile(r"[A-Za-z]{10,}")
@@ -1052,6 +1057,10 @@ def title_quality_issues(
     body = cleaned.split("：", 1)[1] if "：" in cleaned else cleaned
     body = body.strip(" ，,。；;：:、-—")
     issues: list[str] = []
+    if contains_internal_wechat_title_text(cleaned):
+        issues.append("internal_editorial_text")
+    if SOURCE_FRAGMENT_TITLE_RE.search(body):
+        issues.append("source_fragment_title")
     semantic_chars = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]", body)
     if len(semantic_chars) < 8:
         issues.append("body_too_short")
@@ -1205,7 +1214,9 @@ def evidence_title_fallback(
     candidates: list[tuple[int, str]] = []
     for index, raw in enumerate(re.split(r"[\n。！？!?；;]+", evidence_text or "")):
         clause = normalize_space(raw).strip(" ，,。；;：:、-—")
-        if not clause or re.search(r"(?:(?:编辑|KC)评论|免责声明|仅供|公众号|星标|扫码|更新信息)", clause, re.I):
+        if not clause or contains_internal_wechat_title_text(clause) or re.search(
+            r"(?:(?:编辑|KC)评论|免责声明|仅供|公众号|星标|扫码|更新信息)", clause, re.I
+        ):
             continue
         candidate = clean_filename_wechat_title(clause, institution_name, max_chars=max_chars)
         if missing_required_filename_terms(candidate, required_terms):

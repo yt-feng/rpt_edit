@@ -42,6 +42,7 @@ from sensitive_content_guard import sanitize_wechat_stock_language
 from wechat_editorial_output import (SOURCE_TRANSLATOR, attributed_excerpt, completed_commentary,
                                     edition_for_report, source_excerpt_prompt)
 from wechat_article_quality import (
+    WECHAT_ARTICLE_BLOCKERS,
     WECHAT_EDITOR_SYSTEM_PROMPT,
     audit_wechat_article_markdown,
     compose_wechat_editor_prompt,
@@ -1235,7 +1236,7 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     blocking_issues = [
         issue
         for issue in audit_wechat_article_markdown(wechat_article)
-        if issue in {"forbidden_meta_section", "model_cta"}
+        if issue in WECHAT_ARTICLE_BLOCKERS
     ]
     if blocking_issues:
         raise RuntimeError(f"WeChat article failed deterministic editorial guard: {blocking_issues}")

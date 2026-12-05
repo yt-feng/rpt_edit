@@ -18,7 +18,7 @@ import traceback
 
 import pdf_to_xhs_batch as producer
 from wechat_editorial_binding import FIELD, read_bound_article
-from wechat_article_quality import audit_wechat_article_markdown
+from wechat_article_quality import WECHAT_ARTICLE_BLOCKERS, audit_wechat_article_markdown
 
 RECEIPT = "article_recovery_receipt.json"
 PROVENANCE = "source_provenance.json"
@@ -285,7 +285,7 @@ def usable_article(directory):
     body = re.sub(r"(?m)^#{1,6}\s+.*$", "", bound.article)
     body = re.sub(r"!\[[^\]]*\]\([^)]*\)|<[^>]*>", "", body).strip()
     if (not body or re.search(r"(?:请复制.{0,80}prompt|DeepSeek.{0,100}(?:失败|failed)|Missing\s+DEEPSEEK_API_KEY)", body, re.I)
-            or {"forbidden_meta_section", "model_cta"} & set(audit_wechat_article_markdown(bound.article))):
+            or WECHAT_ARTICLE_BLOCKERS & set(audit_wechat_article_markdown(bound.article))):
         return None
     return bound
 

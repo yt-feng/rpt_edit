@@ -59,7 +59,9 @@ from wechat_article_quality import (
     PORTAL_CTA_PATTERN,
     audit_wechat_article_markdown,
     contains_cta_sentence,
+    contains_internal_wechat_title_text,
     sanitize_wechat_article_markdown,
+    validate_wechat_reader_copy,
 )
 from wechat_image_quality import is_article_image_candidate, source_chart_images, is_publication_furniture_metadata
 from free_editorial_images import download_editorial_image, attribution_html
@@ -1297,6 +1299,8 @@ def heading_html(level: int, text: str) -> str:
 
 
 def image_html(url: str, alt: str = "chart") -> str:
+    if contains_internal_wechat_title_text(alt):
+        alt = "报告图表"
     safe_url = html.escape(url, quote=True)
     safe_alt = html.escape(alt or "chart", quote=True)
     return (
@@ -3564,7 +3568,10 @@ def sync_article_media_fields(public_articles: list[dict[str, Any]], articles: l
 
 
 def article_payload(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [dict(item["article"]) for item in items]
+    articles = [dict(item["article"]) for item in items]
+    for article in articles:
+        validate_wechat_reader_copy(article["title"], article.get("digest", ""), article["content"])
+    return articles
 
 
 def private_site_host(site_url: str) -> str:

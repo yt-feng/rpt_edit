@@ -27,7 +27,15 @@ from typing import Any
 import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
-from wechat_editorial_output import attributed_excerpt, edition_for_report, original_report_url, original_report_urls, write_wechat_edition
+from wechat_editorial_output import (
+    attributed_excerpt,
+    edition_for_report,
+    original_report_identity,
+    original_report_titles,
+    original_report_url,
+    original_report_urls,
+    write_wechat_edition,
+)
 from wechat_editorial_binding import BoundArticle, read_bound_article
 from wechat_account_routing import routing_source_name
 from report_extraction_source import has_extraction_source, resolve_extraction_source
@@ -63,6 +71,7 @@ from sensitive_content_guard import (
     wechat_title_neutrality_issues,
 )
 from wechat_article_quality import (
+    WECHAT_ARTICLE_BLOCKERS,
     WECHAT_EDITOR_SYSTEM_PROMPT,
     audit_wechat_article_markdown,
     compose_wechat_editor_prompt,
@@ -398,11 +407,14 @@ def find_report_dirs(date_dir: Path) -> list[Path]:
     return unique
 
 
-def report_title(report_dir: Path) -> str:
+def report_title(report_dir: Path, original_titles: dict | None = None) -> str:
     status_path = report_dir / "status.json"
     if status_path.exists():
         try:
             status = json.loads(status_path.read_text(encoding="utf-8", errors="ignore"))
+            original_title = (original_titles or {}).get(original_report_identity(status))
+            if original_title:
+                return original_title
             source_pdf = status.get("source_pdf") or ""
             if source_pdf:
                 return Path(source_pdf).stem[:140]
@@ -1000,7 +1012,7 @@ def generate_article_style_markdown(
         if cache_path.is_file():
             saved = json.loads(cache_path.read_text(encoding="utf-8"))
             body = saved.get("article", "")
-            if body and not set(audit_wechat_article_markdown(body)) & {"forbidden_meta_section", "model_cta"}:
+            if body and not set(audit_wechat_article_markdown(body)) & WECHAT_ARTICLE_BLOCKERS:
                 log("  Reused source-matched editorial checkpoint")
                 return body
     article = call_deepseek(
@@ -1020,7 +1032,7 @@ def generate_article_style_markdown(
     blocking_issues = [
         issue
         for issue in audit_wechat_article_markdown(article)
-        if issue in {"forbidden_meta_section", "model_cta"}
+        if issue in WECHAT_ARTICLE_BLOCKERS
     ]
     if blocking_issues:
         raise RuntimeError(f"WeChat article failed deterministic editorial guard: {blocking_issues}")
@@ -1352,7 +1364,7 @@ def reusable_upstream_editorial(report_dir: Path, figures: list[dict[str, Any]])
     bound = read_bound_article(report_dir)
     if bound is None or re.search(r"未检测到 DEEPSEEK_API_KEY|请复制.*prompt|DeepSeek.{0,100}(?:失败|failed)", bound.article, re.I):
         return None
-    if set(audit_wechat_article_markdown(bound.article)) & {"forbidden_meta_section", "model_cta", "missing_h1"}:
+    if set(audit_wechat_article_markdown(bound.article)) & (WECHAT_ARTICLE_BLOCKERS | {"missing_h1"}):
         return None
     # Old article assets and the fixed WeChat footer belong to the upstream
     # rendering. Use only this renderer's freshly filtered chart references.
@@ -1364,7 +1376,7 @@ def reusable_upstream_editorial(report_dir: Path, figures: list[dict[str, Any]])
     body, _changes = sanitize_wechat_article_markdown(body)
     tokens = [str(item["token"]) for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS] if item.get("token")]
     body = insert_article_tokens(body, tokens)
-    if not body.strip() or set(audit_wechat_article_markdown(body)) & {"forbidden_meta_section", "model_cta", "missing_h1"}:
+    if not body.strip() or set(audit_wechat_article_markdown(body)) & (WECHAT_ARTICLE_BLOCKERS | {"missing_h1"}):
         return None
     return body, bound
 
@@ -1426,7 +1438,7 @@ def prepare_report_document(report_dir: Path, report_out_dir: Path, source_path:
 
 def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.Namespace) -> dict[str, Any]:
     extraction = resolve_extraction_source(report_dir)
-    source_title = report_title(report_dir)
+    source_title = report_title(report_dir, getattr(args, "original_titles", None))
     report_out_dir = out_dir / f"{index:02d}-{slug(report_dir.name)}"
     report_out_dir.mkdir(parents=True, exist_ok=True)
     args._translation_source_fallbacks = []
@@ -1504,7 +1516,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         strict_h1_wording=False,
     )
     source_fallbacks = list(args._translation_source_fallbacks)
-    if source_fallbacks:
+    if source_fallbacks and not full_translation:
         heading, separator, rest = translated_md.partition('\n')
         translated_md = heading + separator + '\n> 部分内容保留原文。\n' + rest
     translated_path = report_out_dir / "translated.md"
@@ -1603,6 +1615,7 @@ def main() -> int:
                         help="Audit and deterministically neutralize evaluative, military, or political WeChat titles without dropping reports.")
     args = parser.parse_args()
     args.original_urls = original_report_urls(args.source_manifest)
+    args.original_titles = original_report_titles(args.source_manifest)
 
     max_reports = parse_selection_limit(args.max_reports, "--max-reports")
     if args.report_offset < 0:
