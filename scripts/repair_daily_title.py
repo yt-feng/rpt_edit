@@ -1,4 +1,4 @@
-"""Preserve the original generation archive before reopening only unsatisfied requests."""
+"""Check the reviewed NAND headline and preserve the original generation archive."""
 import hashlib, os, shutil
 from pathlib import Path
 from article_generation_progress import Progress, RECEIPT
@@ -7,7 +7,7 @@ from recover_report_articles import validate_source_evidence, PROVENANCE, read_j
 from progressive_wechat_delivery import load_plan, progressive_prefix
 from contextlib import closing
 
-PIN='b2dd149761cd4b74fb77f2af65a43524cab7e04b28fa1201f24b85075b3854cb'
+
 def verify_copy(client,bucket,key,sha):
     h=hashlib.sha256()
     with closing(client.get_object(Bucket=bucket,Key=key)['Body']) as stream:
@@ -19,7 +19,8 @@ PIN='4859b496f493bba9145c92f84790f666d311c3016f95a412cad7edfca438ecc8'
 def repair(root,client,bucket,key,head,result):
     from revalidate_saved_article_titles import select_title, replace_h1, bind_generated_article
     from recover_report_articles import usable_article, write_json
-    assert __debug__ and result['sha']==PIN and result['bound']==41 and result['pending']==0 and result['body_responses']==42
+    if not __debug__: raise RuntimeError('checks_required')
+    assert result['sha']==PIN and result['bound']==41 and result['pending']==0 and result['body_responses']==42
     assert [x['i'] for x in result['missing']]==[3]
     articles=root/'articles'
     meta=read_json(articles/PROVENANCE)
@@ -32,7 +33,7 @@ def repair(root,client,bucket,key,head,result):
     old=p.read_bytes()
     inst=st.get('institution_name') or '伯恩斯坦'
     for core in ['四季度存储价格环比涨约10%，2027年NAND前景仍有变数','存储价格四季度环比上涨约10%，明年NAND走势仍有变数','四季度存储价格环比上涨约10%，2027年NAND价格走势仍有变数','存储价格上涨，2027年NAND市场仍有变数']:
-        title,decision=select_title(st,old.decode(),[[inst+'：'+core]],original_source=(d/'source_ocr.md').read_text(),source_sha256=src['source_markdown_sha256'])
+        title,decision=select_title(st,old.decode(),[[inst+'：'+core]],original_source=(d/st['source_markdown']).read_text(),source_sha256=src['source_markdown_sha256'])
         if title: break
     assert title
     decision['candidate_origin']='editorial_filename_translation'
