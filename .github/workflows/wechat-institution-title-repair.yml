@@ -1,5 +1,5 @@
 name: Repair receipt-bound December 4 WeChat drafts
-run-name: "${{ inputs.apply && 'Repair' || 'Preview' }} the December 4 institution draft copy"
+run-name: "${{ inputs.apply && 'Repair' || 'Preview' }} internal notes in existing drafts"
 
 on:
   workflow_dispatch:
@@ -39,36 +39,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - name: Verify the archived draft delivery and exact artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          PYTHONPATH=scripts python - <<'PY'
-          import os
-          from validate_wechat_image_receipt_source import github_json
-          repo = os.environ['GITHUB_REPOSITORY']
-          source = '47320054973'
-          sha = '8ee3e3c54cf7db6333ad89766c13913b6f56aa17'
-          read = lambda path: github_json(repo, path, os.environ['GH_TOKEN'])
-          run = read('actions/runs/' + source)
-          assert run['head_sha'] == sha and run['head_branch'] == 'main'
-          assert run['repository']['full_name'] == run['head_repository']['full_name'] == repo
-          assert run['path'] == '.github/workflows/institution-latest-pdf-to-wechat.yml'
-          job = read('actions/jobs/145241322020')
-          assert str(job['run_id']) == source and job['name'] == 'upload-wechat-drafts'
-          assert job['conclusion'] == 'success'
-          assert any(s['name'] == 'Verify complete current WeChat delivery' and s['conclusion'] == 'success' for s in job['steps'])
-          artifact = read('actions/artifacts/15870753822')
-          assert str(artifact['workflow_run']['id']) == source and artifact['workflow_run']['head_sha'] == sha
-          assert artifact['name'] == 'institution-wechat-drafts-261204-47320054973-attempt-1' and not artifact['expired']
-          assert artifact['digest'] == 'sha256:8a10cae7c4d247e5a1a708d26531b99ef78795f88ccbaf99cf842ee36094bad8'
-          PY
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15870753822'
-          run-id: '47320054973'
-          github-token: ${{ github.token }}
-          path: _wechat_copy_source
       - name: Preview or repair the matched articles
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -87,7 +57,7 @@ jobs:
             [[ "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
             options+=(--apply-plan "$EXPECTED_PLAN")
           fi
-          python scripts/repair_wechat_copy_261204.py --artifact-root _wechat_copy_source \
+          python scripts/clean_live_notes.py \
             --output _wechat_copy_result/summary.json "${options[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
