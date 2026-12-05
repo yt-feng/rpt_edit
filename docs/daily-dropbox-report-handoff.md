@@ -91,9 +91,10 @@ admission check, which recognizes an attempted date using trusted run titles
 and source artifacts. A run with an uncertain dispatch result is looked up by
 its exact date and workflow identity before recovery. Dropbox metadata checks
 run on the 02:00 GitHub schedule, hourly GitHub checks, and a separate Cloudflare
-clock every half hour. A polling check admits the latest date when it falls
-within the current or previous Beijing calendar day and all PDFs have settled
-for at least 15 minutes according to Dropbox server timestamps. This also covers
+clock every half hour. Ordinary polling checks the previous Beijing calendar day, even when
+today's folder already contains website uploads. It waits for all PDFs to settle
+for at least 15 minutes according to Dropbox server timestamps. Same-day Daily
+admission requires the verified upstream receipt. This also covers
 late writes after a mismatched proof and a missed relay signal. For a reviewed
 source handoff recovery, the upstream workflow's `notify_existing_date` input
 can read a date folder settled for at least 15 minutes and send a fresh signal
