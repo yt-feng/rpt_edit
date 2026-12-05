@@ -12,6 +12,7 @@ from build_portal_translated_reports import report_title
 from pdf_to_xhs_batch import wechat_title_from_filename
 from push_portal_translated_to_wechat_drafts import sharpen_wechat_title, write_wechat_title_log
 from sensitive_content_guard import sanitize_wechat_stock_language
+from wechat_editorial_output import original_report_titles
 from wechat_title_optimizer import (
     build_filename_title_repair_prompt,
     build_filename_title_translation_prompt,
@@ -31,6 +32,39 @@ EXPECTED_TITLE = "巴克莱：日本市场策略-公司谨慎和通胀压力"
 
 
 class WeChatFilenameTitleTests(unittest.TestCase):
+    def test_fallback_ignores_internal_labels_and_chart_fragments(self) -> None:
+        source = "OECD Accession review of Peru in the field of consumer policy"
+        evidence = (
+            "[[PORTAL_IMAGE_001]]\n"
+            "【部分引用原文】\n"
+            "$10万亿美元（年均增长率接近8%）\n"
+            "秘鲁把消费者申诉与执法结果纳入统一管理。"
+        )
+        selected, _ = ensure_publishable_neutral_title(
+            "经合组织：[[PORTAL_IMAGE_001]]", "经合组织", source, evidence_text=evidence,
+        )
+        self.assertIn("秘鲁", selected)
+        self.assertEqual([], title_quality_issues(selected, "经合组织"))
+        for fragment in ("Portal Suite 原创插画", "【部分引用原文】", "$36billionin2025", "Molini,$^{3,1}$F."):
+            with self.subTest(fragment=fragment):
+                self.assertTrue(title_quality_issues("经合组织：" + fragment))
+
+    def test_original_title_is_bound_to_the_exact_pdf_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp)
+            filename, sha = "oecd-truncated-file_ab12cd34.pdf", "a" * 64
+            manifest = report / "manifest.json"
+            title = "Approaches to Measuring the Impact of Artificial Intelligence in Government"
+            manifest.write_text(json.dumps({"downloaded": [
+                {"local_filename": filename, "sha256": sha, "title": title},
+            ]}), encoding="utf-8")
+            status = report / "status.json"
+            status.write_text(json.dumps({"source_pdf": "0001-" + filename, "original_pdf_sha256": sha}))
+            titles = original_report_titles(manifest)
+            self.assertEqual(report_title(report, titles), title)
+            status.write_text(json.dumps({"source_pdf": "0001-" + filename, "original_pdf_sha256": "b" * 64}))
+            self.assertEqual(report_title(report, titles), "0001-" + Path(filename).stem)
+
     def test_user_example_has_exact_deterministic_fallback(self) -> None:
         self.assertEqual(EXPECTED_TITLE, filename_title_fallback(SOURCE_FILENAME, "巴克莱"))
 

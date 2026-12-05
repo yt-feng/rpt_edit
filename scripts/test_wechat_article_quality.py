@@ -10,6 +10,7 @@ from wechat_article_quality import (
     audit_wechat_article_markdown,
     compose_wechat_editor_prompt,
     sanitize_wechat_article_markdown,
+    validate_wechat_reader_copy,
 )
 
 
@@ -17,6 +18,39 @@ class WeChatArticleQualityTests(unittest.TestCase):
     def sanitize(self, markdown: str) -> str:
         cleaned, _changes = sanitize_wechat_article_markdown(markdown)
         return cleaned
+
+    def test_removes_private_translation_notes_but_keeps_attribution_and_figures(self) -> None:
+        source = (
+            "# 经合组织：秘鲁消费者政策审查\n\n"
+            "> 部分内容保留原文。\n\n"
+            "## 监管如何执行\n\n"
+            "【部分引用原文】报告指出，样本仅覆盖三个城市。\n"
+            "[[PORTAL_IMAGE_001]]\n"
+        )
+        self.assertIn("internal_editorial_text", audit_wechat_article_markdown(source))
+        cleaned = self.sanitize(source)
+        self.assertNotIn("部分内容保留原文", cleaned)
+        self.assertNotIn("部分引用原文", cleaned)
+        self.assertIn("报告指出，样本仅覆盖三个城市。", cleaned)
+        self.assertIn("[[PORTAL_IMAGE_001]]", cleaned)
+        self.assertEqual(cleaned, self.sanitize(cleaned))
+
+    def test_validates_only_reader_visible_copy_before_upload(self) -> None:
+        title = "经合组织：秘鲁消费者政策审查"
+        body = '<p>报告指出，样本仅覆盖三个城市。</p><img src="https://example.org/portal_image_001.png">'
+        validate_wechat_reader_copy(title, "报告依据三个城市的数据", body)
+        for invalid_title in ("经合组织：[[PORTAL_IMAGE_001]]", "Portal Suite 报告审查"):
+            with self.subTest(title=invalid_title), self.assertRaisesRegex(ValueError, "title"):
+                validate_wechat_reader_copy(invalid_title, "", body)
+        for invalid_body in (
+            "<blockquote><p>部分内容保留原文。</p></blockquote>",
+            "<p>【部分引用原文】样本仅覆盖三个城市。</p>",
+            "<h2>【参考稿语气卡】</h2><p>只输出最终 Markdown。</p>",
+            "<p>[[PORTAL_IMAGE_001]]</p>",
+            '<img src="https://example.org/chart.png" alt="[[PORTAL_IMAGE_001]]">',
+        ):
+            with self.subTest(body=invalid_body), self.assertRaisesRegex(ValueError, "article"):
+                validate_wechat_reader_copy(title, "", invalid_body)
 
     def test_removes_complete_unresolved_question_section(self) -> None:
         source = """# IMF：一个具体判断
