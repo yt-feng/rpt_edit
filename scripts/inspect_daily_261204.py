@@ -49,7 +49,7 @@ try:
         result=inspect(Path(d)/'snapshot')
 except Exception as e:
     import traceback
-    print(type(e).__name__,[(Path(x.filename).name,x.lineno) for x in traceback.extract_tb(e.__traceback__) if (Path('scripts')/Path(x.filename).name).exists()],getattr(e,'response',{}).get('Error',{}).get('Code')))
+    print(type(e).__name__,[(Path(x.filename).name,x.lineno) for x in traceback.extract_tb(e.__traceback__) if (Path('scripts')/Path(x.filename).name).exists()],getattr(e,'response',{}).get('Error',{}).get('Code'))
     sys.exit(1)
 Path(sys.argv[1]).write_text(json.dumps(result,indent=2))
 print(result['bound'],result['pending'],len(result['missing']))
