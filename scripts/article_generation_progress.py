@@ -21,6 +21,10 @@ RESPONSE_PREFIX = 'article_generation_response_'
 HASH = re.compile(r'[a-f0-9]{64}')
 
 
+class PaymentRejected(Exception):
+    """The sole model request returned HTTP 402 without generating an answer."""
+
+
 class ProgressError(ValueError):
     """Only fixed categories, never provider text or private paths."""
     def __init__(self, category):
@@ -156,6 +160,21 @@ class Progress:
         require(self.path.is_file() and 0 < self.path.stat().st_size <= MAX_STATE_BYTES,
                 'article_progress_state_invalid')
         state = decoded(self.path.read_bytes())
+        # A previously rejected first request has no reusable generation bytes.
+        # Allow changed editorial rules only when the exact empty receipt has
+        # rejection evidence and every source identity field still matches.
+        if isinstance(state, dict) and state.get('requests') == [] and isinstance(state.get('identity'), dict):
+            previous = state['identity']
+            proof = self.directory / 'last_payment_rejection.json'
+            contract = 'generation_contract_sha256'
+            if (previous != self.identity and contract in previous and contract in self.identity
+                    and {**previous, contract: self.identity[contract]} == self.identity
+                    and proof.is_file() and not proof.is_symlink() and proof.stat().st_size <= 1024):
+                evidence = decoded(proof.read_bytes())
+                if (isinstance(evidence, dict) and evidence.get('http_status') == 402
+                        and evidence.get('kind') == 'body'
+                        and evidence.get('remaining_state_sha256') == digest(encoded(state))):
+                    state['identity'] = copy.deepcopy(self.identity)
         require(isinstance(state, dict) and set(state) == {'schema_version', 'policy', 'identity', 'requests'}
                 and type(state['schema_version']) is int and state['schema_version'] == 1
                 and state['policy'] == POLICY and encoded(state['identity']) == encoded(self.identity),
@@ -250,6 +269,19 @@ class Progress:
                 raise ProgressError('article_progress_intent_persistence_failed') from error
             try:
                 raw = response_bytes(call())
+            except PaymentRejected as error:
+                # Release only this definitively rejected request. All accepted
+                # responses survive. Persist before allowing any later recovery.
+                state['requests'].pop()
+                proof = {'http_status': 402, 'kind': kind, 'request_id': identity,
+                         'remaining_state_sha256': digest(encoded(state))}
+                self._atomic(self.directory / 'last_payment_rejection.json', encoded(proof))
+                self._write(state)
+                try:
+                    self._persist()
+                except Exception as storage:
+                    raise ProgressError('article_payment_checkpoint_failed') from storage
+                raise ProgressError('article_payment_rejected') from error
             except Exception as error:
                 raise ProgressError('article_progress_request_pending') from error
             self._atomic(self.directory / entry['response_path'], raw)

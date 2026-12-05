@@ -849,6 +849,9 @@ def call_deepseek(
         retry_max_seconds=getattr(args, "deepseek_retry_max_seconds", 45),
         logger=log,
     )
+    if getattr(args, "checkpoint_single_request", False) and response.status_code == 402:
+        from article_generation_progress import PaymentRejected
+        raise PaymentRejected("DeepSeek HTTP 402")
     data = parse_json_response(response, f"DeepSeek generate {label}")
     try:
         return data["choices"][0]["message"]["content"].strip() + "\n"

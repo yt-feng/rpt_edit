@@ -77,6 +77,37 @@ class ProgressTests(unittest.TestCase):
         no_call.assert_not_called()
         self.assertEqual(len(self.saved_states), 4)
 
+    def test_payment_rejection_reopens_only_the_failed_request_after_restore(self):
+        with self.assertRaisesRegex(progress.ProgressError, 'article_payment_rejected'):
+            self.make().request('body', 'prompt', {}, Mock(side_effect=progress.PaymentRejected()))
+        self.assertEqual(self.saved_states[-1]['requests'], [])
+        shutil.rmtree(self.directory)
+        shutil.copytree(self.store, self.directory)
+        changed = dict(self.identity, generation_contract_sha256='d' * 64)
+        with self.assertRaisesRegex(progress.ProgressError, 'identity_mismatch'):
+            self.make(identity=dict(changed, source_sha256='e' * 64))
+        checkpoint = self.make(identity=changed)
+        body = self.body(checkpoint)
+        with self.assertRaisesRegex(progress.ProgressError, 'article_payment_rejected'):
+            checkpoint.request('title', 'title', {}, Mock(side_effect=progress.PaymentRejected()))
+        self.assertEqual(self.make(identity=changed).saved_body(), body)
+        self.assertEqual(self.make(identity=changed).request('title', 'title', {}, self.call('accepted')), 'accepted')
+        self.assertEqual(self.calls, ['body', 'title'])
+        with self.assertRaisesRegex(progress.ProgressError, 'identity_mismatch'):
+            self.make()
+
+    def test_payment_like_message_without_explicit_rejection_stays_pending(self):
+        with self.assertRaisesRegex(progress.ProgressError, 'article_progress_request_pending'):
+            self.make().request('body', 'prompt', {}, Mock(side_effect=RuntimeError('HTTP 402')))
+        self.assertEqual(self.load()['requests'][0]['state'], 'pending')
+
+    def test_payment_evidence_must_match_exact_empty_state_to_change_generation_rules(self):
+        with self.assertRaisesRegex(progress.ProgressError, 'article_payment_rejected'):
+            self.make().request('body', 'prompt', {}, Mock(side_effect=progress.PaymentRejected()))
+        (self.directory / 'last_payment_rejection.json').write_text('{"http_status":402,"kind":"body"}')
+        with self.assertRaisesRegex(progress.ProgressError, 'identity_mismatch'):
+            self.make(identity=dict(self.identity, generation_contract_sha256='d' * 64))
+
     def test_unknown_body_submission_survives_restore_and_blocks_every_changed_request(self):
         def timeout():
             self.assertEqual(json.loads((self.store / progress.RECEIPT).read_bytes())['requests'][0]['state'], 'pending')
