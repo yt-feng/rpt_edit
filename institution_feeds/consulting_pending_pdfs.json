@@ -1,1 +1,34 @@
-[]
+[
+  {
+    "archived_at": "2026-12-05T03:45:32.549190+00:00",
+    "date": "261205",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "The CEO’s Guide to Growth in 2026",
+    "published": "2026-12-04T09:00:25-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/the-ceos-guide-to-growth-seizing-opportunity",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/the-ceos-guide-to-growth-seizing-opportunity.pdf",
+    "local_filename": "BCG_The-CEO-s-Guide-to-Growth-in-2026_5a667948.pdf",
+    "bytes": 3563503,
+    "sha256": "a133415e4a8498bd2035f82532534a5c2ca9b8d49e4cf0016b27924fdfdc8975",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-05T03:45:34.331841+00:00",
+    "date": "261205",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Fundament Chemie und Pharma",
+    "published": "2026-12-04T08:19:50-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/germany-fundament-chemie-und-pharma",
+    "pdf_url": "https://web-assets.bcg.com/c9/56/cd8988a1460d9e1540f73cbf4ef6/fundament-chemie-und-pharma.pdf",
+    "local_filename": "BCG_Fundament-Chemie-und-Pharma_d43e7726.pdf",
+    "bytes": 3374090,
+    "sha256": "740338803bff543ad56cea76e1afcad8f36cdb5ee51fe2b9512dcb4330b230ef",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  }
+]
