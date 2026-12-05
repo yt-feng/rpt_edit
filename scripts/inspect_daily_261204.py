@@ -21,13 +21,13 @@ def inspect(root):
     assert any(x['name']=='Save generation progress even after interruption' and x['conclusion']=='success' for x in job['steps'])
     client,bucket = build_client(),os.environ['R2_BUCKET']
     key = f'_private-workflow-handoff/xhs-recovery/{daily}/261204/{manifest}/generation.tar.gz'
-    head=exact_head(client,bucket,key)
-    download_directory(key,root,client=ReadOnlyClient(client,head),bucket=bucket)
+    head=client.head_object(Bucket=bucket,Key=key)
+    download_directory(key,root,client=ReadOnlyClient(client,head,archive_limit=2*1024**3,expanded_limit=4*1024**3),bucket=bucket)
     ctx=read(root/'context.json')
     assert ctx['source_run_id']==daily and ctx['manifest_sha256']==manifest and ctx['source_kind']=='mineru-recovery' and ctx['expected_articles']==42
     articles=root/'articles'
     log=(root/'private-diagnostics/private-generation.log').read_text(errors='replace')
-    result={'diagnosis':diagnostic(log,{}),'bound':0,'pending':0,'missing':[],'sha':head['Metadata']['sha256']}
+    result={'diagnosis':diagnostic(log,{}),'bound':0,'pending':0,'missing':[],'size':head['ContentLength'],'sha':head['Metadata']['sha256']}
     for i,src in enumerate(read(articles/PROVENANCE)['sources'],1):
         name=src['directory']
         path=articles/name
@@ -40,7 +40,7 @@ def inspect(root):
         error=read(root/f'private-diagnostics/article-failures/ordinal_{i:04d}.json')
         trace=error.get('private_traceback','')
         sites=[(f,n) for f,n in re.findall(r'File "[^"]*/([a-z_]+\.py)", line (\d+)',trace) if (Path('scripts')/f).is_file()]
-        result['missing'].append(dict(i=i,requests=requests,sites=sites,category=error.get('category') if error.get('category') in CATEGORIES else None,**diagnostic(trace,read(path/'status.json'))))
+        result['missing'].append(dict(i=i,source_name_hash=__import__('hashlib').sha256(read(path/'status.json').get('original_filename','').encode()).hexdigest(),requests=requests,sites=sites,category=error.get('category') if error.get('category') in CATEGORIES else None,**diagnostic(trace,read(path/'status.json'))))
     return result
 try:
     with tempfile.TemporaryDirectory() as d, open(os.devnull,'w') as sink, contextlib.redirect_stdout(sink),contextlib.redirect_stderr(sink):
