@@ -2224,7 +2224,7 @@ def render_latex(summary: dict[str, Any], reports_by_id: dict[str, dict[str, Any
         r"}",
         r"\newpage",
         r"\begin{center}",
-        r"{\Large 更多详情报告portal.example.invalid}\par\vspace{0.8cm}",
+        r"{\Large 扫码查看更多研报}\par\vspace{0.8cm}",
         r"\includegraphics[width=0.58\linewidth]{\detokenize{../../prompts/zsxq_img.jpg}}",
         r"\end{center}",
         r"\end{document}",

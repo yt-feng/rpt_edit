@@ -8,12 +8,13 @@ import hashlib
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from PIL import Image
 import fitz
 
-from render_market_views_reportlab_pdf import build_pdf, clean_text
+from render_market_views_reportlab_pdf import build_pdf, clean_text, verify_ending_image, require_private_ending
 
 
 def write_json(path: Path, value: object) -> None:
@@ -82,6 +83,44 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             "closing": "",
         })
         return summary_dir, summary_dir / "market_views_260812.pdf"
+
+    def test_private_ending_for_standard_and_ocr(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflows = repo / ".github/workflows"
+        steps = (workflows / "market-views-latex-pdf.yml").read_text().split("\n      - name: ")
+        materialize = next(step for step in steps if "materialize_private_social_asset.sh" in step)
+        render = next(step for step in steps if "scripts/render_market_views_reportlab_pdf.py " in step)
+        self.assertLess(steps.index(materialize), steps.index(render))
+        for step in (materialize, render):
+            self.assertEqual(re.findall(r"^        if: (.+)$", step, re.M),
+                             ["${{ env.SHOULD_BUILD != 'false' }}"])
+        self.assertIn('MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"', render)
+        guard = (workflows / "market-views-daily-guard.yml").read_text()
+        self.assertIn('MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"', guard)
+        placeholder = repo / "prompts/zsxq_img.jpg"
+        with self.assertRaisesRegex(RuntimeError, "not materialized"):
+            require_private_ending(placeholder)
+        for kind in ("mineru-recovery", "ocr-synthesis"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                folder, output = self.make_summary(Path(tmp))
+                data = folder / "market_views_structured.json"
+                write_json(data, dict(json.loads(data.read_text()), source_kind=kind))
+                image = Path(tmp) / "prompts/zsxq_img.jpg"
+                with patch.dict("os.environ", MARKET_VIEWS_REQUIRE_PRIVATE_ENDING="1"), patch(
+                    "render_market_views_reportlab_pdf.repo_asset_path", return_value=image
+                ):
+                    build_pdf(folder, output)
+                with fitz.open(output) as doc:
+                    self.assertIn("扫码查看更多研报", "".join(doc[-1].get_text().split()))
+                    self.assertNotIn("portal.example.invalid", doc[-1].get_text())
+                    verify_ending_image(doc, image)
+                    with self.assertRaisesRegex(RuntimeError, "does not match"):
+                        verify_ending_image(doc, placeholder)
+                from prepare_public_market_view_pdf import prepare_public_copy
+                public = folder / "public.pdf"
+                prepare_public_copy(output, public)
+                with fitz.open(output) as private, fitz.open(public) as archived:
+                    self.assertEqual(len(archived), len(private) - 1)
 
     def test_writes_render_stats_for_mineru_figure(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

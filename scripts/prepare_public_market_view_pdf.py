@@ -14,7 +14,9 @@ from pypdf import PdfReader, PdfWriter
 from check_public_identity import confusable_skeleton, private_markers
 
 
+# Keep accepting archived editions with the original placeholder caption.
 ENDING_PAGE_MARKER = "portal.example.invalid"
+ENDING_PAGE_MARKERS = (ENDING_PAGE_MARKER, "扫码查看更多研报")
 MIN_PDF_BYTES = 1024
 
 
@@ -63,7 +65,7 @@ def prepare_public_copy(source: Path | str, output: Path | str) -> dict[str, int
         if len(reader.pages) < 2:
             raise ValueError("Market Views PDF must contain a separate private ending page")
         ending_text = "".join((reader.pages[-1].extract_text() or "").split())
-        if ENDING_PAGE_MARKER not in ending_text:
+        if not any(marker in ending_text for marker in ENDING_PAGE_MARKERS):
             raise ValueError("The final PDF page is not the expected private ending page")
 
         searchable_parts = [str(value or "") for value in (reader.metadata or {}).values()]
@@ -107,7 +109,7 @@ def prepare_public_copy(source: Path | str, output: Path | str) -> dict[str, int
         public_uris = [uri for page in public_document.pages for uri in _annotation_uris(page)]
         navigation_labels = _navigation_labels(public_document)
         public_searchable = "\n".join((public_text, *public_uris, *navigation_labels))
-        if ENDING_PAGE_MARKER in public_searchable:
+        if any(marker in "".join(public_searchable.split()) for marker in ENDING_PAGE_MARKERS):
             raise ValueError("Private ending-page marker remains in public PDF")
         if _contains_private_identity(public_searchable):
             raise ValueError("Private identity remains in verified public PDF text, links or navigation")
