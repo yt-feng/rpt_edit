@@ -279,6 +279,7 @@ class TitleContractTests(unittest.TestCase):
         data=yaml.safe_load(workflow.read_text());steps=data['jobs']['generate']['steps']
         generate=next(step for step in steps if step.get('name')=='Generate only missing bound report articles')
         self.assertIn('--checkpoint-workspace "$DELIVERY_WORKSPACE"',generate['run'])
+        self.assertIn('--failure-summary "$GITHUB_STEP_SUMMARY"',generate['run'])
         self.assertIn("needs.generate.result == 'success'",data['jobs']['deliver']['if'])
 
 
