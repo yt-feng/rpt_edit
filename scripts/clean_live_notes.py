@@ -41,6 +41,28 @@ def check(s,group,before,i,p,pic):
         images=wechat_content_images(a['content'])==wechat_content_images(p['content']),
         cover=c.same_image(pic,proof(s,a)))
     return flags
+def compare_crop(s,t,media,live,path):
+    import io
+    from PIL import Image,ImageChops,ImageStat
+    with s.post(c.MATERIAL_API+'get_material',params={'access_token':t},json={'media_id':media},
+                timeout=30,stream=True,allow_redirects=False) as response:
+        original=c.response_bytes(response)
+    view=Image.open(io.BytesIO(base64.b64decode(live['data']))).convert('RGB')
+    rect={(1200,510):(0,82,1200,593),(675,675):(262,0,938,675)}[view.size]
+    def error(data):
+        image=Image.open(io.BytesIO(data)).convert('RGB')
+        r.require(image.size==(1200,675),'unexpected_dimensions')
+        candidates=[]
+        for x in range(-1,2):
+            for y in range(-1,2):
+                left,top,right,bottom=rect
+                box=(left+x,top+y,right+x,bottom+y)
+                diff=ImageChops.difference(view,image.crop(box).resize(view.size))
+                stats=ImageStat.Stat(diff)
+                candidates.append((round(max(stats.mean),3),round(max(stats.rms),3)))
+        return min(candidates)
+    return [error(original),error(path.read_bytes())]
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,required=True)
@@ -54,6 +76,10 @@ def main():
     try:
         s=requests.Session()
         ops=[]
+        root=Path('_wechat_copy_source')
+        sources=r.source_articles(root)
+        summary=json.loads(next(root.rglob('wechat_draft_summary.json')).read_bytes())
+        assets={r.REVIEWED_TITLES[Path(meta['report_dir']).name.rsplit('_',1)[-1]]:next(root.rglob(Path(meta['cover_image']).name)) for meta in summary['articles']}
         for account,(appid,secret) in sorted(r.all_account_credentials().items()):
             t=r.get_stable_access_token(s,appid,secret,30)
             for g in r.read_complete_draft_catalog(s,t,30,request_attempts=2):
@@ -74,32 +100,25 @@ def main():
                         row.update(status='already_clean',exact_body=r.fingerprint(body)==expected,
                                    original_material=bool(mat and material_hash and mat['sha256']==material_hash))
                         continue
+                    if material_hash:
+                        row['status']='group_refused_53407'
+                        continue
                     if r.fingerprint(body)!=expected:continue
                     try:
                         pic=proof(s,a)
                         if pic['sha256']!=cover_hash:continue
-                        media=a.get('thumb_media_id')
-                        if media:
-                            # Retain the live material ID. The CDN rendition may be resized.
-                            material=c.material_proof(s,t,media,30)
-                            if material and material_hash and material['sha256']!=material_hash:continue
-                            if material:
-                                pic.update(status='existing',media_id=media)
-                                row['original_material']=material['sha256']
-                            else:
-                                media=None
-                        p,=r.writable_articles({'news_item':[dict(a,thumb_media_id=media or 'preview')]})
+                        matches=[(old,title) for old,_,title in sources[account] if r.same_copy(dict(a,thumb_media_id=old['thumb_media_id']),old)]
+                        r.require(len(matches)==1,'source_mismatch')
+                        old,title=matches[0]
+                        media=old['thumb_media_id']
+                        row['errors']=compare_crop(s,t,media,pic,assets[title])
+                        if any(mean>4 or rms>14 for mean,rms in row['errors']):
+                            row['status']='crop_unverified'
+                            continue
+                        row['original_material']=c.material_proof(s,t,media,30)['sha256']
+                        pic.update(status='existing',media_id=media)
+                        p,=r.writable_articles({'news_item':[dict(a,thumb_media_id=media)]})
                         p['content']=body
-                        if not media:
-                            from urllib.parse import urlsplit,urlunsplit
-                            u=urlsplit(a['thumb_url'])
-                            size=u.path.rsplit('/',1)[-1]
-                            row['dims']=[pic['width'],pic['height']]
-                            row['size']=size if size.isdigit() else 'other'
-                            row['crop']={k:v for k,v in p.items() if k.startswith('pic_crop_')}
-                            if size.isdigit():
-                                full=c.image_proof(c.live_bytes(s,urlunsplit(u._replace(path=u.path.rsplit('/',1)[0]+'/0')),30))
-                                row['full_dims']=[full['width'],full['height']]
                         row.update(status='ready',cover=pic['sha256'],material=bool(media),format=pic['format'])
                         ops.append((row,t,m,i,p,pic))
                     except Exception as exc:
@@ -118,31 +137,7 @@ def main():
             before=read(s,t,m)
             r.require(snap(before)==latest.get(m,row['original']),'changed_group')
             r.require(c.same_image(pic,proof(s,before[i])),'changed_cover')
-            def checkpoint():
-                row['material_status']=pic['status']
-                save()
-            if pic['status']=='existing':
-                r.require(before[i].get('thumb_media_id')==pic['media_id'] and
-                          c.material_proof(s,t,pic['media_id'],30)['sha256']==row['original_material'],'material_changed')
-            else:
-                # Send the existing rendition losslessly to avoid another JPEG encoding.
-                if pic['format']=='JPEG':
-                    import io
-                    from PIL import Image,ImageOps
-                    buf=io.BytesIO()
-                    with Image.open(io.BytesIO(base64.b64decode(pic['data']))) as im:
-                        ImageOps.exif_transpose(im).convert('RGB').save(buf,format='PNG',icc_profile=im.info.get('icc_profile'))
-                    data=buf.getvalue()
-                    converted=c.image_proof(data)
-                    r.require(c.same_image(pic,converted),'conversion_changed')
-                    pic.update(converted,data=base64.b64encode(data).decode())
-                try:
-                    c.ensure_material(pic,s,t,30,checkpoint)
-                except Exception as exc:
-                    row['status']='material_unverified'
-                    row['reason']=type(exc).__name__
-                    save()
-                    continue
+            r.require(c.material_proof(s,t,pic['media_id'],30)['sha256']==row['original_material'],'material_changed')
             p['thumb_media_id']=pic['media_id']
             r.require(snap(read(s,t,m))==snap(before),'changed_before_write')
             row['status']='pending_readback'
