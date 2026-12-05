@@ -14,6 +14,7 @@ import re
 import time
 
 import requests
+import wechat_regroup_cover as covers
 
 from push_portal_translated_to_wechat_drafts import (
     wechat_media_contract_check, wechat_editorial_contract_check,
@@ -156,6 +157,27 @@ def planned_article(current, header, title):
     return payload
 
 
+def bound_cover(session, token, live, original, row):
+    if same_copy(live, original):
+        return live
+    media = original["thumb_media_id"]
+    candidate = dict(live, thumb_media_id=media)
+    if not same_copy(candidate, original):
+        return None
+    row["cover_id_present"] = bool(live.get("thumb_media_id"))
+    try:
+        image = covers.image_proof(covers.live_bytes(session, live["thumb_url"], TIMEOUT))
+        source = covers.material_proof(session, token, media, TIMEOUT)
+        row["same_pixels"] = covers.same_image(image, source)
+        if row["same_pixels"]:
+            if live.get("thumb_media_id"):
+                return live if covers.same_image(image, covers.material_proof(session, token, live["thumb_media_id"], TIMEOUT)) else None
+            return candidate
+    except Exception as exc:
+        row["cover_check"] = type(exc).__name__
+    return None
+
+
 def prepare_plan(session, tokens, sources, report):
     operations = []
     for account, originals in sorted(sources.items()):
@@ -171,6 +193,10 @@ def prepare_plan(session, tokens, sources, report):
                 catalog.append((key, article))
                 if key in wanted:
                     candidates[key].append((group["media_id"], index))
+        report.setdefault("catalog", {})[account] = dict(
+            placeholder_titles=sum(contains_internal_wechat_title_text(k[0]) for k,_ in catalog),
+            process_notes=sum(bool(strip_translation_process_notes(visible_wechat_content_text(a.get("content") or ""))[1])
+                              or "部分内容保留原文" in k[2] for k,a in catalog))
         for article, header, title in originals:
             key = identity(article)
             matches = candidates[key]
@@ -196,11 +222,12 @@ def prepare_plan(session, tokens, sources, report):
             if media_id not in groups:
                 groups[media_id] = draft_news_items(get_draft(session, token, media_id, TIMEOUT))
             current = groups[media_id]
-            if index >= len(current) or not same_copy(current[index], article):
+            bound = bound_cover(session, token, current[index], article, row) if index < len(current) else None
+            if bound is None:
                 row["status"] = "live_copy_differs"
                 continue
             try:
-                payload = planned_article(current[index], header, title)
+                payload = planned_article(bound, header, title)
             except ValueError:
                 row["status"] = "live_presentation_not_supported"
                 continue
@@ -232,6 +259,9 @@ def apply_plan(session, tokens, operations, save):
             save()
             continue
         payload = operation["payload"]
+        if operation["row"].get("same_pixels"):
+            image = covers.image_proof(covers.live_bytes(session, before[index]["thumb_url"], TIMEOUT))
+            require(covers.same_image(image, covers.material_proof(session, token, payload["thumb_media_id"], TIMEOUT)), "cover_changed")
         operation["row"]["status"] = "update_pending_readback"
         save()
         try:
@@ -243,7 +273,10 @@ def apply_plan(session, tokens, operations, save):
             pass  # Verify the single submission before any further write.
         for attempt in range(3):
             current = draft_news_items(get_draft(session, token, media_id, TIMEOUT))
-            if verify_update(current, before, index, payload):
+            checked_before = list(before)
+            if not before[index].get("thumb_media_id"):
+                checked_before[index] = dict(before[index], thumb_media_id=payload["thumb_media_id"])
+            if verify_update(current, checked_before, index, payload):
                 latest[key] = group_snapshot(current)
                 operation["row"]["status"] = "readback_verified"
                 save()
