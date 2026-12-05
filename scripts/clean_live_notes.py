@@ -48,7 +48,7 @@ def compare_crop(s,t,media,live,path):
                 timeout=30,stream=True,allow_redirects=False) as response:
         original=c.response_bytes(response)
     view=Image.open(io.BytesIO(base64.b64decode(live['data']))).convert('RGB')
-    rect={(1200,510):(0,82,1200,593),(675,675):(262,0,938,675)}[view.size]
+    rect={(1200,510):(0,82,1200,592),(675,675):(262,0,937,675)}[view.size]
     def error(data):
         image=Image.open(io.BytesIO(data)).convert('RGB')
         r.require(image.size==(1200,675),'unexpected_dimensions')
@@ -59,7 +59,10 @@ def compare_crop(s,t,media,live,path):
                 box=(left+x,top+y,right+x,bottom+y)
                 diff=ImageChops.difference(view,image.crop(box).resize(view.size))
                 stats=ImageStat.Stat(diff)
-                candidates.append((round(max(stats.mean),3),round(max(stats.rms),3)))
+                # Test spatial agreement independently of one-pixel rounding
+                # at sharp edges and JPEG recompression on the display CDN.
+                small=ImageStat.Stat(ImageChops.difference(view.resize((96,64)),image.crop(box).resize((96,64))))
+                candidates.append((round(max(stats.mean),3),round(max(stats.rms),3),round(max(small.rms),3)))
         return min(candidates)
     return [error(original),error(path.read_bytes())]
 
@@ -112,7 +115,7 @@ def main():
                         old,title=matches[0]
                         media=old['thumb_media_id']
                         row['errors']=compare_crop(s,t,media,pic,assets[title])
-                        if any(mean>4 or rms>14 for mean,rms in row['errors']):
+                        if any(mean>5 or rms>16 or spatial>5 for mean,rms,spatial in row['errors']):
                             row['status']='crop_unverified'
                             continue
                         row['original_material']=c.material_proof(s,t,media,30)['sha256']
