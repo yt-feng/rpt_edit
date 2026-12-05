@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from download_dropbox_latest_pdfs import (
-    dropbox_access_token, list_folder, parse_date_folder, select_date_folder,
+    dated_folders, dropbox_access_token, list_folder, parse_date_folder, select_date_folder,
 )
 from recover_neutral_runner_loss import GitHub, execution_started
 
@@ -83,11 +83,14 @@ def read_source(now, *, receipt=None, token=None, reader=list_folder):
     token = token or dropbox_access_token()
     folders = reader(token, '/zip_backup', recursive=False)
     if receipt is None:
-        folder = select_date_folder(folders)
+        # Daytime website uploads can sit unchanged for hours before the final sync.
+        # Only a verified receipt can admit today's folder before midnight.
+        yesterday = now.astimezone(BEIJING).date() - timedelta(days=1)
+        candidates = [row for date, row in dated_folders(folders) if date == yesterday]
+        if not candidates:
+            return {'state': 'waiting_for_fresh_source', 'date_folder': yesterday.strftime('%y%m%d')}
+        folder = select_date_folder(candidates)
         day = str(folder['name'])
-        age = (now.astimezone(BEIJING).date() - parse_date_folder(day)).days
-        if not 0 <= age <= 1:
-            return {'state': 'waiting_for_fresh_source', 'date_folder': day}
     else:
         exact = [row for row in folders if row.get('.tag') == 'folder' and row.get('name') == day]
         if not exact:

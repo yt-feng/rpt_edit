@@ -350,6 +350,19 @@ class SourceTests(unittest.TestCase):
     def test_late_52_source_pattern_is_ready_without_pdf_body_downloads(self):
         self.assertEqual(self.source(), {'state': 'ready', 'date_folder': DAY, 'pdf_count': 1})
 
+    def test_polling_leaves_daytime_uploads_for_the_verified_handoff(self):
+        self.assertEqual(self.source(day='261110')['state'], 'waiting_for_fresh_source')
+
+        def reader(token, path, recursive):
+            if not recursive:
+                return [{'.tag': 'folder', 'name': day, 'path_lower': '/zip_backup/' + day}
+                        for day in ('261110', '20261109')]
+            self.assertEqual(path, '/zip_backup/20261109')
+            return [{'.tag': 'file', 'name': 'a.pdf', 'server_modified': '2026-11-09T23:30:41Z'}]
+
+        result = wakeup.read_source(NOW, token='TOKEN', reader=reader)
+        self.assertEqual(result, {'state': 'ready', 'date_folder': '20261109', 'pdf_count': 1})
+
     def test_stale_future_empty_and_unsettled_sources_cannot_start_paid_work(self):
         self.assertEqual(self.source(day='261108')['state'], 'waiting_for_fresh_source')
         self.assertEqual(self.source(day='261111')['state'], 'waiting_for_fresh_source')
