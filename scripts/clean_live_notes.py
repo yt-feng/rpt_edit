@@ -104,7 +104,21 @@ def main():
                                    original_material=bool(mat and material_hash and mat['sha256']==material_hash))
                         continue
                     if material_hash:
-                        row['status']='group_refused_53407'
+                        # The first article has already been refused. Check the next
+                        # approved article separately and stop on a group lock.
+                        if account!='pankou' or i==0:
+                            row['status']='previously_refused'
+                            continue
+                        if r.fingerprint(body)!=expected:continue
+                        media=a.get('thumb_media_id')
+                        if not media or c.material_proof(s,t,media,30)['sha256']!=material_hash:continue
+                        pic=proof(s,a)
+                        if pic['sha256']!=cover_hash:continue
+                        pic.update(status='existing',media_id=media)
+                        p,=r.writable_articles({'news_item':[a]})
+                        p['content']=body
+                        row.update(status='ready',material=True,original_material=material_hash)
+                        ops.append((row,t,m,i,p,pic))
                         continue
                     if r.fingerprint(body)!=expected:continue
                     try:
@@ -149,7 +163,9 @@ def main():
                 resp=r.post_wechat_json(s,'https://api.weixin.qq.com/cgi-bin/draft/update?access_token='+t,
                     dict(media_id=m,index=i,articles=p),30,max_attempts=1)
                 row['api_code']=resp.json().get('errcode')
-                row['scheduled']=row['api_code']==53407 and str(resp.json().get('errmsg','')).startswith('定时发布中，无法删除或修改')
+                msg=str(resp.json().get('errmsg','')).lower().split(' rid:')[0]
+                row['scheduled']=row['api_code']==53407 and any(x in msg for x in ('定时','schedul','timing','timer','timed','time send'))
+                row['reason_terms']=[x for x in ('发布','修改','删除','群发','发送','定时','publish','send','modify','delete','mass','draft','lock','schedule','timing','timer','sending','broadcast') if x in msg]
             except Exception as exc:row['post_error']=type(exc).__name__
             if row.get('api_code')==53407:
                 r.require(snap(read(s,t,m))==snap(before),'unexpected_change')
