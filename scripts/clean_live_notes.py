@@ -99,7 +99,12 @@ def main():
         if not args.apply_plan:return 0
         r.require(args.apply_plan==out['plan_sha256'] and len(ops)<=19,'changed_plan')
         latest={}
+        locked=set()
         for row,t,m,i,p,pic in sorted(ops,key=lambda op:not op[0]['material']):
+            if m in locked:
+                row["status"]="same_locked_group"
+                save()
+                continue
             before=read(s,t,m)
             r.require(snap(before)==latest.get(m,row['original']),'changed_group')
             r.require(c.same_image(pic,proof(s,before[i])),'changed_cover')
@@ -121,7 +126,13 @@ def main():
                     converted=c.image_proof(data)
                     r.require(c.same_image(pic,converted),'conversion_changed')
                     pic.update(converted,data=base64.b64encode(data).decode())
-                c.ensure_material(pic,s,t,30,checkpoint)
+                try:
+                    c.ensure_material(pic,s,t,30,checkpoint)
+                except Exception as exc:
+                    row['status']='material_unverified'
+                    row['reason']=type(exc).__name__
+                    save()
+                    continue
             p['thumb_media_id']=pic['media_id']
             r.require(snap(read(s,t,m))==snap(before),'changed_before_write')
             row['status']='pending_readback'
@@ -130,7 +141,14 @@ def main():
                 resp=r.post_wechat_json(s,'https://api.weixin.qq.com/cgi-bin/draft/update?access_token='+t,
                     dict(media_id=m,index=i,articles=p),30,max_attempts=1)
                 row['api_code']=resp.json().get('errcode')
+                row['scheduled']=row['api_code']==53407 and str(resp.json().get('errmsg','')).startswith('定时发布中，无法删除或修改')
             except Exception as exc:row['post_error']=type(exc).__name__
+            if row.get('api_code')==53407:
+                r.require(snap(read(s,t,m))==snap(before),'unexpected_change')
+                locked.add(m)
+                row['status']='scheduled_locked' if row.get('scheduled') else 'refused_53407'
+                save()
+                continue
             for n in range(3):
                 group=read(s,t,m)
                 row['checks']=check(s,group,before,i,p,pic)
