@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-05T00:00:00+08:00",
+  "retry_at": "2026-12-06T00:00:00+08:00",
   "items": {
     "1192451": {
       "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
@@ -58,6 +58,14 @@
       "observed_at": "2026-12-03T21:17:42.317314+00:00",
       "since_days": 7,
       "run_id": "47204824798"
+    },
+    "1194046": {
+      "source_url": "https://www.adb.org/publications/industrial-policy-critical-minerals-asia-pacific",
+      "published": "2026-12-02",
+      "title": "Industrial Policy and Critical Minerals: Trade and Investment Dynamics in Asia and the Pacific",
+      "observed_at": "2026-12-05T03:16:46.915086+00:00",
+      "since_days": 7,
+      "run_id": "47472148219"
     }
   }
 }
