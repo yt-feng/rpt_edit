@@ -779,12 +779,15 @@ class DeliveryWorkflowTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / '.github/workflows/recover-report-article-delivery.yml'
         workflow = path.read_text()
         job = workflow.split('\n  generate:\n', 1)[1].split('\n  deliver:\n', 1)[0]
-        self.assertIn('timeout-minutes: ${{ inputs.wait_for_primary_upload && 360 || 180 }}', job)
-        job_timeout = 180
         generate = job.split('- name: Generate only missing bound report articles\n', 1)[1].split('\n      - ', 1)[0]
-        step_timeout = int(re.search(r'^        timeout-minutes: (\d+)$', generate, re.M)[1])
-        self.assertEqual((job_timeout, step_timeout), (180, 120))
-        self.assertGreaterEqual(job_timeout - step_timeout, 60)
+        pattern = r'timeout-minutes: \$\{\{ inputs.wait_for_primary_upload && (\d+) \|\| (\d+) \}\}'
+        waiting_job, direct_job = map(int, re.search(pattern, job).groups())
+        waiting_step, direct_step = map(int, re.search(pattern, generate).groups())
+        self.assertEqual((waiting_job, waiting_step), (360, 120))
+        self.assertGreaterEqual(waiting_job - 180 - waiting_step, 60)
+        self.assertEqual(direct_step, 240)
+        self.assertGreaterEqual(direct_job - direct_step, 60)
+        self.assertLessEqual(direct_job, 360)
         checkpoint = job.split('- name: Save generation progress even after interruption\n', 1)[1].split('\n      - ', 1)[0]
         self.assertIn("always() && steps.prepare.outcome == 'success'", checkpoint)
         self.assertIn('recovered_article_delivery.py save-generation', checkpoint)
@@ -804,7 +807,6 @@ class DeliveryWorkflowTests(unittest.TestCase):
         self.assertNotIn('continue-on-error:', wait)
         self.assertLess(generate.index('wait-primary-upload --workspace'), generate.index('prepare --workspace'))
         self.assertLess(generate.index('prepare --workspace'), generate.index('Generate only missing bound report articles'))
-        self.assertIn('timeout-minutes: 120', generate)
         self.assertIn('timeout-minutes: 181', wait)
 
     def test_successful_primary_route_reuses_sources_without_regeneration_or_another_upload(self):
