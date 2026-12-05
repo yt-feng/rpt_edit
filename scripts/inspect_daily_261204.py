@@ -18,6 +18,18 @@ def inspect(root):
     assert r['display_title']=='Recover report articles 261204 from Daily 47373798788'
     assert r['actor']['login']=='yt-feng'
     client,bucket = build_client(),os.environ['R2_BUCKET']
+    if run == '47510656225':
+        from progressive_wechat_delivery import load_plan,restore_group,group_directory,verified_drafts_by_account
+        plan=load_plan(client,bucket,daily,'261204','9b1c9ec17127a43719cfc2fc44cc4785a71f40b2',manifest)
+        rows=[]
+        for group in plan['groups']:
+            d=group_directory(root,plan,group)
+            saved=restore_group(plan,group,d,client,bucket)
+            summary=read(d/'wechat_draft_summary.json')
+            prepared=read(d/'progressive_prepared.json').get('articles',{})
+            flagged=sum(bool(re.search(r'部分引用原文|portal[ _-]*suite',str(a.get('title',''))+' '+re.sub('<[^>]*>','',str(a.get('content',''))),re.I)) for a in prepared.values())
+            rows.append(dict(expected=len(group['source_ids']),prepared=len(prepared),flagged=flagged,complete=saved['complete'],verified=verified_drafts_by_account(summary.get('drafts',[])),articles=len(summary.get('articles',[])),excluded=len(summary.get('skipped_title_policy',[]))))
+        return dict(groups=rows)
     key = f'_private-workflow-handoff/xhs-recovery/{daily}/261204/{manifest}/generation.tar.gz'
     for attempt in range(3):
         head=client.head_object(Bucket=bucket,Key=key)
@@ -57,4 +69,4 @@ except Exception as e:
     print(type(e).__name__,[x.lineno for x in traceback.extract_tb(e.__traceback__) if x.filename==__file__])
     sys.exit(1)
 Path(sys.argv[1]).write_text(json.dumps(result,indent=2))
-print(result['bound'],result['body_responses'],result['pending'],len(result['missing']))
+print('Inspection complete')
