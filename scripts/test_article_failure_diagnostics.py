@@ -28,6 +28,21 @@ class PrivateFailureTests(unittest.TestCase):
     def records(self):
         return [json.loads(path.read_bytes()) for path in sorted(self.failures.glob('ordinal_*.json'))]
 
+    def test_real_payment_response_stops_batch_then_resumes_after_top_up(self):
+        self.fixture()
+        response = type('Response', (), {'status_code': 402})()
+        with patch.object(producer, 'deepseek_api_keys_from_env', return_value=[('primary', 'test')]), \
+                patch.object(producer, 'request_with_key_fallback', return_value=response) as request, self.case.private():
+            with self.assertRaisesRegex(articles.ArticleRecoveryError, '^article_payment_rejected$'):
+                self.case.recover()
+        request.assert_called_once()
+        record, = self.records()
+        self.assertEqual(record['category'], 'article_payment_rejected')
+        with patch.object(producer, 'call_deepseek', side_effect=self.case.model), \
+                patch.object(producer, 'wechat_title_from_filename', return_value=(fixtures.article_fixture.TITLE, fixtures.valid_decision())), self.case.private():
+            self.assertEqual(self.case.recover()['report_count'], 2)
+        self.assertEqual(self.case.calls, ['WeChat article', 'WeChat article'])
+
     def test_timeout_cause_survives_loop_and_other_report_finishes_without_replaying_pending(self):
         self.fixture()
         calls = []

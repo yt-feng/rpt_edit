@@ -10,6 +10,7 @@ import argparse
 from datetime import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -33,6 +34,16 @@ MAX_PRIVATE_FAILURE_BYTES = 128 * 1024
 EXTRACTION_ONLY_PRODUCER_HASHES = {
     "4eae98ddc2c6766f2d45ea3973a26b4714c6c7b5272fd66468c0bfc2e5e945fb":
         "e7181d79e089903742619adcfbd4f0d642a0a0abf417630b3327fcd57183814c",
+}
+# These exact revisions change only handling of rejected payments. Successful
+# prompts and outputs are identical, so existing checkpoints remain reusable.
+PAYMENT_ONLY_HASHES = {
+    "pdf_to_xhs_batch.py": (
+        "c8e19c31f1b8af13ad3a0745350a875275a7435a91b4858a0a4fd8e2211da639",
+        "7964ab2e9bc21bd3cda3d15351853b0b707d7d588c06a951af63c0146be065a2"),
+    "article_generation_progress.py": (
+        "02cf52e973f3f82fdbb5e87a5de959d0b746a584d04779259dfd3076bd1cd4bc",
+        "fc04b0928178847a03bf48ef070f2842415630c4b204f6baecf0517d595eaf65"),
 }
 PRIVATE_EXCEPTION_TYPES = {
     "ArticleRecoveryError", "ProgressError", "TimeoutError", "ConnectionError", "HTTPError",
@@ -243,6 +254,9 @@ def generation_contract(args):
              "wechat_title_optimizer.py", "title_source_claim_support.py", "sensitive_content_guard.py", "institution_names.py",
              "article_generation_progress.py", "legacy_article_title_resume.py")
     file_hashes = {name: digest((Path(__file__).parent / name).read_bytes()) for name in files}
+    for name, (current, previous) in PAYMENT_ONLY_HASHES.items():
+        if file_hashes[name] == current:
+            file_hashes[name] = previous
     producer_hash = file_hashes["pdf_to_xhs_batch.py"]
     file_hashes["pdf_to_xhs_batch.py"] = EXTRACTION_ONLY_PRODUCER_HASHES.get(producer_hash, producer_hash)
     value = {"files": file_hashes,
@@ -610,6 +624,10 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                     stopped.add_note("Private checkpoint exception type: " +
                         (name if name in PRIVATE_EXCEPTION_TYPES else "UnknownException"))
                     raise stopped from failure
+                # All reports share the same account. Stop after a payment
+                # rejection and let the next recovery resume after funding.
+                if category in {"article_payment_rejected", "article_payment_checkpoint_failed"}:
+                    raise failure
                 failures.append(failure)
                 continue
             if isinstance(error, ArticleRecoveryError):
@@ -676,6 +694,13 @@ def main():
         category = error.category if isinstance(error, ArticleRecoveryError) else "article_source_validation_failed"
         ordinal = getattr(error, "source_ordinal", None)
         suffix = f" source_ordinal={ordinal}" if type(ordinal) is int else ""
+        if category == "article_payment_rejected" and os.environ.get("GITHUB_STEP_SUMMARY"):
+            try:
+                with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+                    summary.write("DeepSeek rejected the request (HTTP 402). Check the report account balance "
+                                  "and resume this batch after funding. Recovery retains completed responses.\n")
+            except OSError:
+                pass
         print(f"Report article recovery stopped: {category}{suffix}", file=sys.stderr)
         return 2
     print(json.dumps({"complete": True, "report_count": receipt["report_count"],
