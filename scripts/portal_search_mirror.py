@@ -57,7 +57,7 @@ EXTERNAL_MIRROR_SEED_QUERIES = [
     "Bernstein",
     "Asia AI Semi",
     "semiconductor",
-    "AI server",
+    "AI Server",
     "China macro",
     "Global Views",
     "equity strategy",
