@@ -28,6 +28,43 @@ class PrivateFailureTests(unittest.TestCase):
     def records(self):
         return [json.loads(path.read_bytes()) for path in sorted(self.failures.glob('ordinal_*.json'))]
 
+    def test_summary_counts_every_failed_report_without_disclosing_content(self):
+        self.fixture(3)
+        summary = self.output.parent.parent / 'summary.md'
+        original = producer.generate_wechat_article
+        calls = []
+        def generate(directory, filename, text, args, status, **kwargs):
+            calls.append(directory)
+            if len(calls) == 2:
+                return original(directory, filename, text, args, status, **kwargs)
+            status['wechat_title_decision'] = {
+                'selected_quality_issues': ['PRIVATE'] if len(calls) == 1 else ['missing_required_terms=PRIVATE'],
+                'faithful_candidate_missing_terms': ['PRIVATE'],
+                'rejected_candidates': [{'reasons': ['missing_required_terms=PRIVATE', 'PRIVATE']}],
+                'repair_error': 'PRIVATE',
+            }
+        with patch.object(producer, 'generate_wechat_article', side_effect=generate), \
+                patch.object(producer, 'call_deepseek', side_effect=self.case.model), \
+                patch.object(producer, 'wechat_title_from_filename', return_value=(fixtures.article_fixture.TITLE, fixtures.valid_decision())), \
+                self.case.private(), self.assertRaisesRegex(articles.ArticleRecoveryError, 'generated_article_unbound') as caught:
+            articles.recover_articles(self.case.f.workspace / 'source', 'ocr-pages', self.output, 3, '261007', self.case.h.args,
+                source_run_id=fixtures.inspector.SOURCE_RUN_ID, source_execution_sha='a' * 40,
+                source_handoff_run_id=fixtures.inspector.HANDOFF_RUN_ID, source_handoff_execution_sha='b' * 40,
+                checkpoint_progress=True, persist_progress=lambda: True, delivery_context=self.case.context,
+                failure_summary=summary)
+        self.assertEqual(caught.exception.source_ordinal, 1)
+        self.assertFalse((self.output / articles.RECEIPT).exists())
+        text = summary.read_text()
+        self.assertIn('本次未投递微信草稿', text)
+        self.assertIn('共 3 篇，通过成稿校验 1 篇，失败 2 篇', text)
+        self.assertIn('第 1 篇，`generated_article_unbound`，所选标题未通过质量检查', text)
+        self.assertIn('第 3 篇，`generated_article_unbound`，所选标题缺少必需词', text)
+        self.assertIn('基于文件名的候选标题缺少必需词', text)
+        self.assertIn('候选标题因缺少必需词被拒', text)
+        self.assertNotIn('第 2 篇', text)
+        self.assertNotIn('PRIVATE', text)
+        self.assertNotIn(fixtures.article_fixture.TITLE, text)
+
     def test_timeout_cause_survives_loop_and_other_report_finishes_without_replaying_pending(self):
         self.fixture()
         calls = []

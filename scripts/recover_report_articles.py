@@ -75,6 +75,52 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def public_failure_reason(category, status):
+    """Only fixed labels leave the private log. A rejected candidate need not be the final title."""
+    if category != "generated_article_unbound":
+        if category in ("article_progress_pending", "article_progress_request_pending"):
+            return "模型请求结果待确认"
+        return "生成失败，详见私有诊断"
+    decision = (status or {}).get("wechat_title_decision")
+    reasons = ["`generated_article_unbound`"]
+    if isinstance(decision, dict):
+        issues = decision.get("selected_quality_issues")
+        rejected = decision.get("rejected_candidates")
+
+        def missing_terms(values):
+            return isinstance(values, list) and any(
+                isinstance(value, str) and value.split("=", 1)[0] == "missing_required_terms" for value in values)
+
+        if missing_terms(issues):
+            reasons.append("所选标题缺少必需词")
+        elif issues:
+            reasons.append("所选标题未通过质量检查")
+        if decision.get("repair_error"):
+            reasons.append("标题修订失败")
+        if decision.get("needs_model_repair"):
+            reasons.append("标题仍需修订")
+        if decision.get("faithful_candidate_missing_terms"):
+            reasons.append("基于文件名的候选标题缺少必需词")
+        if isinstance(rejected, list) and any(
+                isinstance(row, dict) and missing_terms(row.get("reasons")) for row in rejected):
+            reasons.append("有候选标题因缺少必需词被拒")
+    if len(reasons) == 1:
+        reasons.append("成稿或来源绑定未通过校验")
+    return "，".join(reasons)
+
+
+def write_failure_summary(path, total, passed, rows):
+    try:
+        with path.open("a", encoding="utf-8") as summary:
+            print("### 研报生成未完成，本次未投递微信草稿", file=summary)
+            print(f"\n共 {total} 篇，通过成稿校验 {passed} 篇，失败 {len(rows)} 篇。序号按原始材料顺序计算。\n", file=summary)
+            for ordinal, reason in rows:
+                print(f"- 第 {ordinal} 篇，{reason}", file=summary)
+    except OSError:
+        # Preserve the original generation failure and its private traceback.
+        print("Unable to append article failure summary", file=sys.stderr)
+
+
 def private_failure_record(output, plan, ordinal, contract, error, category):
     """Keep bounded diagnostics outside the article/publishable handoff.
 
@@ -507,7 +553,7 @@ def validate_articles(output_dir, expected_reports, date_folder, *, source_kind=
 def recover_articles(source_dir, source_kind, output_dir, expected_reports, date_folder, args, *,
                      source_run_id=None, source_execution_sha=None, source_handoff_run_id=None,
                      source_handoff_execution_sha=None, checkpoint_progress=False,
-                     persist_progress=None, delivery_context=None):
+                     persist_progress=None, delivery_context=None, failure_summary=None):
     source_dir, output = Path(source_dir), Path(output_dir)
     require(not checkpoint_progress or callable(persist_progress), "progress_durable_callback_required")
     require(not output.resolve().is_relative_to(source_dir.resolve())
@@ -534,7 +580,7 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
         return validate_articles(output, expected_reports, date_folder, source_kind=source_kind,
                                  source_receipt_sha256=metadata["source_receipt_sha256"])
     (output / RECEIPT).unlink(missing_ok=True)
-    reports, failures = [], []
+    reports, failures, summary_rows = [], [], []
     for ordinal, plan in enumerate(plans, 1):
         directory = output / plan["directory"]
         context = {"policy": POLICY, "generation_contract_sha256": contract}
@@ -610,6 +656,8 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                     stopped.add_note("Private checkpoint exception type: " +
                         (name if name in PRIVATE_EXCEPTION_TYPES else "UnknownException"))
                     raise stopped from failure
+                if failure_summary is not None:
+                    summary_rows.append((ordinal, public_failure_reason(category, status)))
                 failures.append(failure)
                 continue
             if isinstance(error, ArticleRecoveryError):
@@ -617,6 +665,8 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                 raise
             raise ArticleRecoveryError("article_generation_failed", ordinal) from error
     if failures:
+        if failure_summary is not None:
+            write_failure_summary(failure_summary, len(plans), len(reports), summary_rows)
         raise failures[0]
     receipt = {key: metadata[key] for key in ("source_kind", "date_folder", "expected_reports", "source_run_id",
                "source_execution_sha", "source_handoff_run_id", "source_handoff_execution_sha",
@@ -647,6 +697,7 @@ def main():
     parser.add_argument("--deepseek-base-url", default=producer.build_arg_parser().get_default("deepseek_base_url"))
     parser.add_argument("--checkpoint-workspace", type=Path,
                         help="Durably save body/title request progress in the prepared private workspace")
+    parser.add_argument("--failure-summary", type=Path, help="Append content-free checkpoint failure counts to a job summary")
     parser.add_argument("--private-diagnostics", action="store_true",
                         help="Write exception tracebacks to stderr; use only with private log storage")
     options = parser.parse_args()
@@ -669,7 +720,7 @@ def main():
             source_execution_sha=options.source_execution_sha, source_handoff_run_id=options.source_handoff_run_id,
             source_handoff_execution_sha=options.source_handoff_execution_sha,
             checkpoint_progress=options.checkpoint_workspace is not None, persist_progress=persist_progress,
-            delivery_context=delivery_context)
+            delivery_context=delivery_context, failure_summary=options.failure_summary)
     except Exception as error:
         if options.private_diagnostics:
             traceback.print_exc(file=sys.stderr)
