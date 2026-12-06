@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "1fcab3c2c94203b6bc20651ca76e0ff682a6a19b0206579f0087e79b63b437f0",
+  "slug": "bbg-20261205-1fcab3c2c94203b6",
+  "date": "2026-12-05",
+  "title": "eBay CEO：AI监控聊天，防欺诈交易如何做到？",
+  "speaker": "Jamie Iannone",
+  "category": "shows",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-05/bloomberg-this-weekend-12-05-2026-video",
+  "start": 7713.5,
+  "end": 7811.2,
+  "segments": [
+    {
+      "start": 7713.53,
+      "end": 7726.57,
+      "en": "a couple of days ago you mentioned a $30,000 watch on eBay live we sold a $375,000 watch that got bit up it was a an automobile PGA watch and so oh that was it sorry I stupidly thought $30,000 was a",
+      "zh": "几天前你提到eBay直播上一块3万美元的手表，我们却卖出了一块37.5万美元的手表，竞价激烈，那是一块爱彼手表，所以哦，原来如此，抱歉我愚蠢地以为3万美元是个大数目。"
+    },
+    {
+      "start": 7726.57,
+      "end": 7735.21,
+      "en": "big number it was $30,000 if you and I could get that for $30,000 that's we would be a screening deal I don't deal with your getting anybody but are you guys monitoring people's chats to try to prevent this",
+      "zh": "大数目，它可是 37.5 万美元。如果我和你花 3 万美元就能买到，那在 eBay 上可就是一连串的好买卖。但你们有没有在监控大家的聊天内容，来防止这种情况发生？"
+    },
+    {
+      "start": 7735.21,
+      "end": 7748.17,
+      "en": "from happening I know there are complaints listen everybody's going to complain but I know some of the sellers are saying the fees are too high so they're looking for other ways to do this yeah we really don't see people trying to take it offline we actually monitor the chats to help make sure that people aren't",
+      "zh": "我知道有投诉，听着每个人都会抱怨，但我知道一些卖家说费用太高，所以他们寻找其他方式。是的，我们真的没看到人们试图将交易转移到线下，我们实际上监控聊天以确保人们不会"
+    },
+    {
+      "start": 7748.17,
+      "end": 7758.73,
+      "en": "getting frauded that you know buyers not saying oh I paid but I paid this way so we want to make sure that there's a super trusted experience between the buyer and the seller and what we found is that we",
+      "zh": "被骗，比如买家不说“哦我付了”但“我这样付的”，所以我们希望确保买卖双方之间有超级可信的体验，我们发现我们"
+    },
+    {
+      "start": 7758.73,
+      "end": 7769.13,
+      "en": "can do that we can kind of help make sure that transaction goes smoothly what kind of thing would flag the AI in a chat what kind of thing is flag fraud you know what we do is we use AI we actually bought",
+      "zh": "可以做到这一点，我们可以帮助确保交易顺利进行。什么样的事情会触发AI在聊天中标记？什么样的事情会被标记为欺诈？我们做的是使用AI，我们实际上收购了"
+    },
+    {
+      "start": 7769.13,
+      "end": 7779.77,
+      "en": "a company that specializes in this to look for like prohibited items on the marketplace like things that from a regulatory standpoint or whatever can't be sold in a given market right we operate in",
+      "zh": "一家专门从事此事的公司，寻找市场上被禁止的物品，比如从监管角度或其他方面不能在特定市场销售的东西，对吧？我们在"
+    },
+    {
+      "start": 7779.77,
+      "end": 7790.73,
+      "en": "190 different markets around the world so we use AI to help make sure that the marketplace is incredibly safe we also make sure you know you may try to defraud someone and say I I paid you",
+      "zh": "我们在全球190个不同市场运营，所以我们使用AI帮助确保市场非常安全。我们也确保，你知道，可能有人试图欺诈对方，说“我付了钱给你”。"
+    },
+    {
+      "start": 7790.73,
+      "end": 7801.13,
+      "en": "know and send you a fake payment receipt or something like that and you know we want to make sure that the seller knows no they have to pay through the system because you know they could be faking that",
+      "zh": "并发送假的付款收据之类的，我们希望确保卖家知道：不，他们必须通过系统付款，因为对方可能在伪造这些，或者是欺诈。"
+    },
+    {
+      "start": 7801.13,
+      "end": 7811.2,
+      "en": "or fraud again so we've built all this advanced AI to really protect our consumers on the marketplace and it's it's working really well we get really good feedback on it the other thing that I just noticed",
+      "zh": "所以我们构建了所有这些先进的AI，来真正保护我们平台上的消费者，而且效果非常好，我们得到了很好的反馈。另一件我刚刚注意到的事情是，搜索功能也真的改善了。"
+    }
+  ]
+}
