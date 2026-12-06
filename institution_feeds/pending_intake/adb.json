@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-06T00:00:00+08:00",
+  "retry_at": "",
   "items": {
     "1192451": {
       "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
@@ -35,14 +35,6 @@
       "since_days": 7,
       "run_id": "46346923380"
     },
-    "1192461": {
-      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
-      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
-      "published": "2026-11-24",
-      "observed_at": "2026-11-30T03:27:26.381065+00:00",
-      "since_days": 7,
-      "run_id": "46346923380"
-    },
     "1193706": {
       "source_url": "https://www.adb.org/publications/quantifying-trade-impact-sps-tbts",
       "published": "2026-12-03",
@@ -58,6 +50,14 @@
       "observed_at": "2026-12-03T21:17:42.317314+00:00",
       "since_days": 7,
       "run_id": "47204824798"
+    },
+    "1192461": {
+      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
+      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
+      "published": "2026-11-24",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
     },
     "1194046": {
       "source_url": "https://www.adb.org/publications/industrial-policy-critical-minerals-asia-pacific",
