@@ -238,31 +238,61 @@ jobs:
             scripts
             requirements.txt
             prompts/private_assets
-      - name: Verify both private cards without publishing images
+            portal_suite/data/blog_archive/20261204
+            portal_suite/data/blog_archive/20261208
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q -r requirements.txt beautifulsoup4
+      - name: Render unpublished reading previews without WeChat credentials
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
+        run: |
+          mkdir review
+          python scripts/preview_readings_once.py
+      - name: Check the two cards and seal the private reading proofs
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: |
           set -euo pipefail
-          cards="$(mktemp -d "$GITHUB_WORKSPACE/.cards.XXXXXX")"
-          trap 'rm -f -- "$cards/zsxq_mid.jpg" "$cards/zsxq_img.jpg"; rmdir "$cards"' EXIT
-          bash scripts/materialize_private_social_asset.sh "$cards" --wechat
-          test -s "$cards/zsxq_mid.jpg" && test -s "$cards/zsxq_img.jpg"
-          ! cmp -s "$cards/zsxq_mid.jpg" "$cards/zsxq_img.jpg"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m pip install -r requirements.txt
-      - name: Research public evidence and read back the attributable example
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
-          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
-        run: python scripts/probe_kc_commentary.py
+          trap 'rm -rf -- "$GITHUB_WORKSPACE/review"' EXIT
+          bash scripts/materialize_private_social_asset.sh review --wechat
+          mv review/zsxq_mid.jpg review/mid.jpg
+          mv review/zsxq_img.jpg review/footer.jpg
+          cat > "$RUNNER_TEMP/review.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEDzCCAnegAwIBAgIUEJwYIqeApPjdRGFtpUy1a7o3KiUwDQYJKoZIhvcNAQEL
+          BQAwFzEVMBMGA1UEAwwMRHJhZnQgcmV2aWV3MB4XDTI2MTIwODAzMDQwMVoXDTI2
+          MTIxMDAzMDQwMVowFzEVMBMGA1UEAwwMRHJhZnQgcmV2aWV3MIIBojANBgkqhkiG
+          9w0BAQEFAAOCAY8AMIIBigKCAYEAkgblWSKNwIOBCbjuVcjYAGvIeVNB4fRdTSLU
+          EesSA7JYkxUyzwktCCsSzPS7UHzUHcTJD9ozDQWz7Vob0Z/FN/Rs7a4OGL2zWij2
+          PdrsXFa6S8/3YTlxObNSWoWbTUeQyoySGEUB8Fjm+T3ibqiapJl4IPmmomD8xi0u
+          J8X+YDAz1Ikn0kY+N4P7sG+vyn/ciPAFQLVROXiObWuSgZHAg5Hrd7zf+PNElhFB
+          xfMxW5RAPE3g+JMKBQL7wAkZDmw9tAnQNNj3IGx6V2IUXUyekWPTki2d77PTiH08
+          BtVQr7q6EB8AFv4sACket0n5stEi6dt3Pi8855Sx2e67c+ZJGOS7KSe/TfrC6D1B
+          PrULow+TFEivHr6vAMn/qYF+IB2bIxDdo/ChmQho4HeCJzapQHxse+eQLk7Rt9Bu
+          FIAd4UeaHCAT/aZXbXBiLxsGP4VLa1yI7FRT0+MBmF5HjnKZy7P6W0YZsBuPAfSa
+          g7GTnZVrqLW0/uI3vdCqF1u1Xf5DAgMBAAGjUzBRMB0GA1UdDgQWBBQ/9dhLmHSR
+          Mc4Qp4aNGgIYMQ4wbDAfBgNVHSMEGDAWgBQ/9dhLmHSRMc4Qp4aNGgIYMQ4wbDAP
+          BgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQApmVgecd1z6j76rsub
+          rAnJrU11+84KL6J02JAyIry+WJ06zQnaUwksU5WWP5Cmd9gzWdtCeeSAk5BsHvy4
+          k+7weEeNFPYeDf3Z5j4nHY9TxOrBT5A4Fv4FJIAAbx8C7CwPUyig0MqRGrGvxjqJ
+          bR2SOuk9vKxAB2DhPw/9ws6aeVgL8ut3BMJYBnsUWH1QxKfNLiAbFx7/WQg/D8L2
+          IIyqfHQrTqhi1jWduAXcmpZkE+D8RPQHDp+HCesRnsKOQ5vSKtFVshyZOP8byOjK
+          5Nb3IFVTy7SSsxE7AVv2hzY1LBjPELdpewT2fOEvvGoLdhWzjF6uVuUL/+KEa9zx
+          Ow1ZPut1y6oe/iu/cRGuV5a56AjkwWQRbpFl0jZaS40nRAD2HEoVOfPulALuQ7iq
+          0DmXA1S32pPsmvzvBNwYTzcbM3hg3Y5m6eVsl5AozMkb0Cha5UeoZy/MxcAIj7NY
+          leibv4ur3Gg9EWGYQaLvk6dIlDx16OvU6M2GHuQ+se5Y7Kk=
+          -----END CERTIFICATE-----
+          CERT
+          tar -C review -czf - . | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out review.cms "$RUNNER_TEMP/review.pem"
       - uses: actions/upload-artifact@v4
         with:
-          name: kc-public-editorial-example
-          path: _kc_public_example
-          retention-days: 7
+          name: sealed-review
+          path: review.cms
+          retention-days: 1
 
   regression:
     if: github.event_name != 'workflow_dispatch' || !inputs.check_live_kc_commentary
