@@ -218,7 +218,7 @@ on:
   workflow_dispatch:
     inputs:
       check_live_kc_commentary:
-        description: "Research a public Eurostat example using DeepSeek and archive only the example"
+        description: "Build one sealed DeepSeek reading proof with original figures and both cards"
         type: boolean
         default: false
 
@@ -229,7 +229,7 @@ jobs:
   public-editorial-example:
     if: github.event_name == 'workflow_dispatch' && inputs.check_live_kc_commentary
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -247,7 +247,6 @@ jobs:
       - name: Render unpublished reading previews without WeChat credentials
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
-          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL }}
         run: |
           mkdir review
           python scripts/preview_readings_once.py
@@ -261,6 +260,9 @@ jobs:
           bash scripts/materialize_private_social_asset.sh review --wechat
           mv review/zsxq_mid.jpg review/mid.jpg
           mv review/zsxq_img.jpg review/footer.jpg
+          unset WECHAT_MID_CARD_KEY PORTAL_PRIVATE_PUBLISH_ASSET_KEY
+          python scripts/reading_proof_layout.py
+          test -s review/article.html && test -s review/layout.json
           cat > "$RUNNER_TEMP/review.pem" <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEDzCCAnegAwIBAgIUEJwYIqeApPjdRGFtpUy1a7o3KiUwDQYJKoZIhvcNAQEL
