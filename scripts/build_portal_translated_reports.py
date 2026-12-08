@@ -28,6 +28,7 @@ import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
 from wechat_editorial_output import (
+    KC_READER, KC_READING_START, reading_prompt,
     attributed_excerpt,
     edition_for_report,
     original_report_identity,
@@ -1000,13 +1001,16 @@ def generate_article_style_markdown(
     institution_name: str,
     figures: list[dict[str, Any]],
     args: argparse.Namespace,
+    *, reading: bool = False,
 ) -> str:
     image_tokens = [str(item.get("token") or "") for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS] if item.get("token")]
-    prompt = build_article_style_prompt(clean_markdown, title, institution_name, image_tokens)
+    system = KC_READER if reading else WECHAT_EDITOR_SYSTEM_PROMPT
+    prompt = (reading_prompt(clean_markdown[:22000], title, institution_name, 1200) if reading
+              else build_article_style_prompt(clean_markdown, title, institution_name, image_tokens))
     cache_path = None
     cache_root = getattr(args, "_generation_cache_dir", None)
     if cache_root is not None:
-        identity = json.dumps({"prompt": prompt, "system": WECHAT_EDITOR_SYSTEM_PROMPT,
+        identity = json.dumps({"prompt": prompt, "system": system, "image_tokens": image_tokens,
             "model": getattr(args, "model", "deepseek-flash"), "version": "wechat-editorial-v1"}, sort_keys=True)
         cache_path = Path(cache_root) / (hashlib.sha256(identity.encode()).hexdigest() + ".json")
         if cache_path.is_file():
@@ -1020,9 +1024,13 @@ def generate_article_style_markdown(
         args,
         f"article-style rewrite: {title[:40]}",
         temperature=0.38,
-        system_content=WECHAT_EDITOR_SYSTEM_PROMPT,
+        system_content=system,
     )
     article = article.replace("```markdown", "").replace("```", "")
+    if reading:
+        article = attributed_excerpt(article, institution_name, reading=True)
+        if "**KC解读**" not in article:
+            raise ValueError("Missing WeChat reading body")
     article = insert_article_tokens(article, image_tokens)
     article, _stock_changes = sanitize_wechat_stock_language(article)
     article, quality_changes = sanitize_wechat_article_markdown(article)
@@ -1510,11 +1518,23 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         source_translation = translate_markdown(clean_md, args, preserve_source=True)
         original_status = report_dir / "status.json"
         prior = json.loads(original_status.read_bytes()) if original_status.is_file() else {}
-        reuse_source_excerpt = bool(reused and prior.get("wechat_source_excerpt_edition") == edition.isoformat())
+        reuse_source_excerpt = bool(reused and edition.isoformat() in (
+            prior.get("wechat_source_excerpt_edition"), prior.get("wechat_reading_edition")))
+        wechat_provider = "translated-source-excerpt"
         if reuse_source_excerpt:
             translated_md = reused[0]
+            wechat_provider = "upstream-editorial-cache"
         else:
-            translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
+            translated_md = ""
+            if edition >= KC_READING_START and not getattr(args, "offline_only", False) and deepseek_api_keys_from_env():
+                try:
+                    translated_md = generate_article_style_markdown(
+                        clean_md, source_title, institution_name, figures, args, reading=True)
+                    wechat_provider = "deepseek-reading"
+                except (ValueError, RuntimeError, requests.RequestException, KeyError, IndexError, TypeError) as exc:
+                    log(f"  WeChat reading unavailable ({type(exc).__name__}), keeping source excerpt")
+            if not translated_md:
+                translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
     elif reused:
         translated_md = reused[0]
         log("  Reused verified upstream WeChat body and title without another editorial request")
@@ -1622,7 +1642,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         status.update(wechat_edition_files=wechat_binding, translated_pdf_sha256=pdf_digest,
                       body_provider=offline_translation_provider(),
                       translation_model=offline_translator(args).model_id,
-                      wechat_body_provider="upstream-editorial-cache" if reuse_source_excerpt else "translated-source-excerpt")
+                      wechat_body_provider=wechat_provider)
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**status, "output_dir": str(report_out_dir), "pdf_path": str(output_pdf)}
 

@@ -94,6 +94,16 @@ class EditorialTests(unittest.TestCase):
         self.assertIn(SOURCE_ANSWER["test"], output)
         self.assertEqual(json.loads((self.root / "kc_commentary.json").read_text())["status"], "report_only")
 
+    def test_external_number_mismatch_is_corrected_and_reviewed_before_use(self):
+        invalid = {**ANSWER, "comparison": "经合组织称半数企业成本下降了70%。"}
+        with patch.object(kc, "find_evidence", return_value=[EVIDENCE]), patch.object(kc, "ask_json",
+                side_effect=[PLAN, invalid, ANSWER, {"accepted": True}]) as model:
+            output = kc.enrich_kc_commentary(BODY, **self.call)
+        self.assertIn(EVIDENCE["url"], output)
+        self.assertNotIn("70%", output)
+        self.assertEqual([c.kwargs["label"] for c in model.call_args_list][-2:],
+                         ["kc_editorial_revision", "kc_evidence_review"])
+
     def test_corrects_an_unsupported_inference_and_rechecks_it(self):
         correction = {"accepted": False, "correction": "行业构成未经观察，需要用假设语气。"}
         repaired = {**ANSWER, "interpretation": "如果同行业企业的落差较小，行业构成可能解释一部分规模差异。"}

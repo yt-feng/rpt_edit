@@ -10,7 +10,7 @@ import re
 from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONTACT_IMAGE_NAMES = re.compile(r"(?:zsxq[_-]?img|(?:member[_-]?)?contact[_-]?card|(?:wechat[_-]?)?qr[_-]?code)", re.I)
+CONTACT_IMAGE_NAMES = re.compile(r"(?:zsxq[_-]?(?:img|mid)|(?:member[_-]?)?contact[_-]?card|(?:wechat[_-]?)?qr[_-]?code)", re.I)
 SOURCE_IMAGE_NAME = re.compile(r"source_image_\d{2,}\.(?:png|jpe?g|webp|gif|bmp|tiff?)", re.I)
 FURNITURE_ROLES = {"cover", "cover_page", "title_page", "title_card", "generated_cover", "table_of_contents", "toc", "contact_card", "qr_code", "page_render", "pdf_page"}
 
@@ -159,7 +159,8 @@ def _preview(image: Image.Image) -> Image.Image:
 @lru_cache(maxsize=1)
 def _contact_previews() -> tuple[Image.Image, ...]:
     previews = []
-    for path in (REPO_ROOT / "prompts/zsxq_img.jpg", REPO_ROOT / "portal_suite/site_src/assets/contact-card.jpg"):
+    for path in (REPO_ROOT / "prompts/zsxq_img.jpg", REPO_ROOT / "prompts/zsxq_mid.jpg",
+                 REPO_ROOT / "portal_suite/site_src/assets/contact-card.jpg"):
         if not path.is_file():
             continue
         with Image.open(path) as image:

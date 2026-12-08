@@ -164,6 +164,13 @@ jobs:
           path: ${{ env.WECHAT_DRAFT_DIR }}
           checkpoint-path: ${{ env.WECHAT_DRAFT_DIR }}
 
+      - name: Materialize private publishing image
+        if: ${{ inputs.reupload == true }}
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
+
       - name: Delete existing WeChat drafts from summary
         if: ${{ inputs.delete_existing == true }}
         env:
@@ -182,11 +189,6 @@ jobs:
             --output "$WECHAT_DRAFT_DIR/deleted_drafts_summary.json" \
             "${MEDIA_ARGS[@]}" \
             --timeout 120
-
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
 
       - name: Upload Portal translated reports to WeChat drafts
         if: ${{ inputs.reupload == true }}
@@ -211,6 +213,10 @@ jobs:
             --min-inline-images "${{ inputs.min_inline_images }}" \
             --max-inline-images "${{ inputs.max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee "$WECHAT_DRAFT_DIR/wechat_drafts_progress.log"
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Archive WeChat draft maintenance diagnostics
         if: ${{ always() }}

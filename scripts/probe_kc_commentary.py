@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
+from types import SimpleNamespace
 
 from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
 import push_portal_translated_to_wechat_drafts as wechat
@@ -50,7 +51,16 @@ def main():
         (root / "kc_editor_notes.md").write_text(
             "公开检索词：United States business AI adoption firm size Census survey", encoding="utf-8")
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-        output = enrich_kc_commentary(BODY, source_text=ORIGINAL, source_title="Use of artificial intelligence in enterprises",
+        from pdf_to_xhs_batch import call_deepseek
+        from wechat_editorial_output import KC_READER, attributed_excerpt, reading_prompt
+        args = SimpleNamespace(deepseek_base_url="https://api.deepseek.com",
+                               model=os.getenv("DEEPSEEK_MODEL") or "deepseek-flash")
+        prompt = reading_prompt(ORIGINAL, "Use of artificial intelligence in enterprises", "欧盟统计局", 350)
+        draft = call_deepseek(prompt, args, "WeChat article", temperature=0.38, system_content=KC_READER)
+        reading = attributed_excerpt(draft, "欧盟统计局", reading=True)
+        if "**KC解读**" not in reading or "原文译摘" in reading:
+            raise ValueError("Public fixture did not produce an attributed reading")
+        output = enrich_kc_commentary(reading, source_text=ORIGINAL, source_title="Use of artificial intelligence in enterprises",
             institution="Eurostat", source_url=SOURCE, report_dir=root, api_key=os.environ["DEEPSEEK_API_KEY"],
             base_url="https://api.deepseek.com", model=os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
             edition_date=max(today, KC_COMMENTARY_START))

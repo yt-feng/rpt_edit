@@ -12,6 +12,8 @@ on:
       - "scripts/test_institution_wechat_delivery_receipt.py"
       - ".github/workflows/portal-ops-alert.yml"
       - "scripts/*wechat*"
+      - "scripts/materialize_private_social_asset.sh"
+      - "prompts/private_assets/mid-card.jpg.enc"
       - "scripts/fixtures/wechat_institution_title_repair_38698155880.json"
       - "scripts/*free_editorial_images*"
       - "scripts/stock_editorial_photos.json"
@@ -117,6 +119,8 @@ on:
       - "scripts/test_institution_wechat_delivery_receipt.py"
       - ".github/workflows/portal-ops-alert.yml"
       - "scripts/*wechat*"
+      - "scripts/materialize_private_social_asset.sh"
+      - "prompts/private_assets/mid-card.jpg.enc"
       - "scripts/fixtures/wechat_institution_title_repair_38698155880.json"
       - "scripts/*free_editorial_images*"
       - "scripts/stock_editorial_photos.json"
@@ -233,6 +237,18 @@ jobs:
           sparse-checkout: |
             scripts
             requirements.txt
+            prompts/private_assets
+      - name: Verify both private cards without publishing images
+        env:
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: |
+          set -euo pipefail
+          cards="$(mktemp -d "$GITHUB_WORKSPACE/.cards.XXXXXX")"
+          trap 'rm -f -- "$cards/zsxq_mid.jpg" "$cards/zsxq_img.jpg"; rmdir "$cards"' EXIT
+          bash scripts/materialize_private_social_asset.sh "$cards" --wechat
+          test -s "$cards/zsxq_mid.jpg" && test -s "$cards/zsxq_img.jpg"
+          ! cmp -s "$cards/zsxq_mid.jpg" "$cards/zsxq_img.jpg"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -393,6 +409,8 @@ jobs:
           python scripts/test_wechat_account_routing.py
           python scripts/test_free_editorial_images.py
           python scripts/test_wechat_media_contract.py
+          python scripts/test_wechat_mid_asset.py
+          python scripts/test_wechat_mid_card.py
           python scripts/test_wechat_editorial_images.py
           python scripts/test_repair_wechat_draft_images.py
           python scripts/test_restore_wechat_image_repair_receipts.py

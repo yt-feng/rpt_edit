@@ -181,7 +181,7 @@ TITLE_DANGLING_SUFFIX_RE = re.compile(
     r"[，,]\s*在[^，。]{1,24}中)$"
 )
 SOURCE_FRAGMENT_TITLE_RE = re.compile(
-    r"^[$€£¥￥]\s*\d|(?:原文译摘|\$\^\{)|[）)]\s*\d{1,3}$"
+    r"^[$€£¥￥]\s*\d|(?:原文译摘|KC解读|\$\^\{)|[）)]\s*\d{1,3}$"
     r"|^我们.{0,20}(?:参加|出席|拜访|走访)|^价格观察[（(].*?\d+月\d+日.*?[）)]\s*[0-9]"
 )
 LISTING_SUFFIX_RE = re.compile(r"(?:[A-Z]{1,8}|\d{3,6})\.[A-Z]{1,3}(?![A-Za-z])", re.I)

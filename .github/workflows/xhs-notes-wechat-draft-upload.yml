@@ -172,11 +172,6 @@ jobs:
             --destination "xhs_notes/dropbox/$RESOLVED_DATE_FOLDER" \
             --expected-count "${{ github.event.inputs.expected_shards || '0' }}"
 
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
-
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
@@ -185,6 +180,13 @@ jobs:
           name: xhs-notes-wechat-drafts-${{ github.event.inputs.date_folder || 'latest' }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/xhs_notes/${{ env.RESOLVED_DATE_FOLDER }}
+
+      - name: Materialize private publishing image
+        if: ${{ !inputs.dry_run }}
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Upload generated XHS notes to WeChat drafts
         id: upload_xhs_wechat
@@ -250,6 +252,10 @@ jobs:
             --min-inline-images "$MIN_INLINE_IMAGES" \
             --max-inline-images "$MAX_INLINE_IMAGES" \
             "${ARGS[@]}" 2>&1 | tee -a wechat_drafts_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Archive WeChat draft diagnostics
         if: ${{ always() }}

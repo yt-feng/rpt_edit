@@ -259,8 +259,10 @@ jobs:
         run: python scripts/recovered_article_delivery.py restore-delivery --workspace "$DELIVERY_WORKSPACE"
       - name: Materialize private publishing image
         env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
+
       - name: Upload drafts and require exact article readback
         env:
           GH_TOKEN: ${{ github.token }}
@@ -274,6 +276,10 @@ jobs:
           WECHAT_ROUTING_SCOPE: dropbox
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
         run: python scripts/recovered_article_delivery.py upload-wechat --workspace "$DELIVERY_WORKSPACE"
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
+
       - name: Save accepted draft receipts even after interruption
         if: ${{ always() && steps.restore.outcome == 'success' }}
         run: python scripts/recovered_article_delivery.py save-receipts --workspace "$DELIVERY_WORKSPACE"
