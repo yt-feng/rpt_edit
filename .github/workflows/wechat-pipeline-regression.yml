@@ -237,13 +237,20 @@ jobs:
           sparse-checkout: |
             scripts
             requirements.txt
-            prompts/private_assets
+            prompts
             portal_suite/data/blog_archive/20261204
             portal_suite/data/blog_archive/20261208
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install -q -r requirements.txt beautifulsoup4
+      - run: python -m pip install -q -r requirements.txt beautifulsoup4 boto3 "zxing-cpp>=2.3,<4"
+      - name: Look for this report in its read-only MinerU handoff
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python scripts/reading_proof_restore.py
       - name: Render unpublished reading previews without WeChat credentials
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
