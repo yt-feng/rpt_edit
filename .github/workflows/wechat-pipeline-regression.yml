@@ -384,6 +384,8 @@ jobs:
           python scripts/test_kc_web_evidence.py
           python scripts/test_kc_commentary.py
           python scripts/test_kc_editorial_outputs.py
+          python scripts/test_wechat_reader_wording.py
+          python scripts/test_wechat_translated_excerpt.py
           python scripts/test_wechat_article_quality.py
           python scripts/test_wechat_filename_titles.py
           python scripts/test_repair_wechat_institution_titles.py

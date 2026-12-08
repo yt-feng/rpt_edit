@@ -1382,27 +1382,73 @@ def reusable_upstream_editorial(report_dir: Path, figures: list[dict[str, Any]])
 
 
 def translated_excerpt(markdown: str, figures: list[dict], title: str) -> str:
-    """Use intact sentences from the translated source for the shorter WeChat edition."""
+    """Reserve room for source evidence and explanations without rewriting the translation."""
+    limit = 850
     lines = markdown.splitlines()
     summary_heading = re.compile(r"^#{1,6}\s*(?:执行摘要|内容摘要|摘要|概要|主要发现|关键发现|executive summary|abstract)\s*$", re.I)
     start = next((i + 1 for i, line in enumerate(lines) if summary_heading.match(line.strip())), 0)
-    blocks, count = [], 0
-    for line in lines[start:]:
+    non_body = re.compile(
+        r"目录|前言|序言|致谢|参考文献|免责声明|关于作者|(?:table of )?contents|foreword|preface|"
+        r"acknowledgements?|acknowledgments?|references|disclaimer", re.I,
+    )
+    sentence_end = re.compile(r"""(?:[。！？!?]+|\.(?=\s|$))["'”’」』）)]*""")
+    continuation = re.compile(r"^(?:但|然而|不过|其中|这一|这与|这是|这可能|该结果|仅限|需要注意|值得注意|上述)")
+    paragraphs, seen, fallback = [], set(), []
+    skip_section = False
+    section_start = 0
+    last_heading = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].lstrip().startswith("#")), -1)
+    for index, line in enumerate(lines[start:], start=start):
         text = line.strip()
-        if not text or text.startswith(("#", "|", "<", "[[", "![")) or is_noise_line(text):
+        if text.startswith("#"):
+            heading = text.lstrip("#").strip()
+            section_start = len(paragraphs)
+            # OCR may lose all later headings after a contents page.
+            skip_section = bool(non_body.fullmatch(heading) or DISCLOSURE_RE.match(heading))
+            if index == last_heading and re.fullmatch(r"目录|(?:table of )?contents", heading, re.I):
+                skip_section = False
             continue
-        if not re.search(r"[。！？.!?]", text) or len(text) < 20:
+        if (skip_section or not text or text.startswith(("|", "<", "[[", "![", ">"))
+                or is_noise_line(text) or re.search(r"(?:\.{3,}|…{2,})\s*\d+\s*$", text)):
             continue
-        sentences = re.findall(r".+?(?:[。！？]+[”’」）]?|[.!?]+(?=\s|$)|$)", text)
-        for sentence in sentences:
-            if count + len(sentence) > 850 and blocks:
+        key = re.sub(r"\s+", "", text)
+        if key in seen:
+            continue
+        seen.add(key)
+        if len(fallback) < 2:
+            fallback.append(text)
+        # Keep each source paragraph together, including closely attached caveats.
+        # Only split an overlong paragraph at complete sentence boundaries.
+        begin = last_end = 0
+        for match in sentence_end.finditer(text):
+            if match.end() - begin > limit and last_end > begin:
+                paragraphs.append(text[begin:last_end].strip())
+                begin = last_end
+            last_end = match.end()
+        if last_end > begin:
+            block = text[begin:last_end].strip()
+            if re.fullmatch(r"\d+\.", block):
+                continue
+            if (len(paragraphs) > section_start and continuation.match(block)
+                    and len(paragraphs[-1]) + 2 + len(block) <= limit):
+                paragraphs[-1] += "\n\n" + block
+            else:
+                paragraphs.append(block)
+
+    # Reserve space for a comparison and an explanation, then fill from the
+    # opening. Priority affects inclusion only, never the author's sequence.
+    selected = set()
+    remaining = limit
+    for pattern in (r"同比|环比|相比|高于|低于|从[^。，]{1,30}[到至]|\d\s*[%％]",
+                    r"由于|因为|原因|归因|得益于|源于|导致|取决于|推动|带动", None):
+        for i, paragraph in enumerate(paragraphs):
+            if pattern and not re.search(pattern, paragraph):
+                continue
+            if i not in selected and len(paragraph) <= remaining:
+                selected.add(i)
+                remaining -= len(paragraph)
+            if pattern and i in selected:
                 break
-            blocks.append(sentence.strip())
-            count += len(sentence)
-        if count >= 650:
-            break
-    if not blocks:
-        blocks = [line.strip() for line in lines if line.strip() and not line.startswith(("#", "![", "[["))][:2]
+    blocks = [paragraphs[i] for i in sorted(selected)] or paragraphs[:1] or fallback
     tokens = [item["token"] for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS]]
     return insert_article_tokens("# " + title + "\n\n" + "\n\n".join(blocks), tokens)
 

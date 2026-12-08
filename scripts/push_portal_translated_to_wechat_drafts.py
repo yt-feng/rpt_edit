@@ -989,6 +989,19 @@ def digest_from_article_text(
             continue
         if IMAGE_TOKEN_RE.fullmatch(line) or MD_IMAGE_RE.fullmatch(line):
             continue
+        # A dated edition has a labelled lead. Show its complete opening
+        # sentences on the share card instead of repeating the headline.
+        lead = re.match(r"^\*\*[^*\n]{1,60}原文译摘\*\*\s*(.+)", line)
+        if lead:
+            prose = normalize_space(strip_markdown_markup(lead[1]))
+            ends = [m.end() for m in re.finditer(r"[。！？][”’」）]?", prose)
+                    if 12 <= m.end() <= WECHAT_DIGEST_MAX_CHARS]
+            if ends and not is_mid_article_cta_text(prose):
+                excerpt = prose[:ends[0]]
+                if len(ends) > 1 and ends[1] <= WECHAT_DIGEST_SOFT_CHARS:
+                    excerpt = prose[:ends[1]]
+                if not text_is_duplicate_title(excerpt, title_fingerprints(raw_title, wechat_title, header_title)):
+                    return excerpt
         candidates.append(line)
 
     seen: set[str] = set()

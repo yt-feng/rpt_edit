@@ -166,6 +166,23 @@ class EditorialEditions(unittest.TestCase):
                 self.assertEqual(generate.call_args.args[0], "source prompt")
                 self.assertNotIn("wechat_source_excerpt_edition", status)
 
+    def test_source_lead_is_the_share_digest_and_commentary_stays_separate(self):
+        from wechat_editorial_output import source_excerpt_prompt, attributed_excerpt
+        lead = "锂价从每公斤29美元降至13美元。生产商说，储能订单依然稳定。"
+        prompt = source_excerpt_prompt(ORIGINAL, TITLE, "德意志银行", 1200)
+        self.assertIn("约 880 字", prompt)
+        self.assertIn("约 600 字", source_excerpt_prompt(ORIGINAL, TITLE, "德意志银行", 600))
+        self.assertIn("第一屏", prompt)
+        self.assertIn("原文明确给出图表编号", prompt)
+        body = attributed_excerpt("# 德意志银行：年度锂业会议讨论供需变化\n\n" + lead + "\n\n" + COMMENT, "德意志银行")
+        self.assertEqual(wechat.digest_from_markdown(body), lead)
+        self.assertNotIn("KC评论", body)
+        # Do not truncate an overlong opening or export an attribution as card copy.
+        long = body.replace(lead, "下游企业" * 40 + "。")
+        digest = wechat.digest_from_markdown(long)
+        self.assertNotIn("译摘", digest)
+        self.assertNotIn("下游", digest)
+
     def test_verified_reuse_requires_the_report_source_edition_and_accepted_commentary(self):
         from wechat_editorial_output import completed_commentary
         day = date(2026, 12, 2)

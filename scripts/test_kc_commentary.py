@@ -31,6 +31,28 @@ class EditorialTests(unittest.TestCase):
                          report_dir=self.root, api_key="test-only", base_url="https://api.deepseek.com",
                          model="deepseek-flash", edition_date=date(2026, 12, 2))
 
+    def test_later_comparison_keeps_exact_source_and_is_followed_by_comment(self):
+        earlier = "研究人员梳理了各地企业的规模及行业分布，调查覆盖多个地区和不同类型的企业。"
+        body = ("# 企业调查\n\n" + (earlier + "\n\n") * 6 + BODY + "\n## 数据说明\n")
+        source = "Intro.\n" + "X" * 16000 + "\n" + ORIGINAL + "\n" + "Z" * 18000
+        with patch.object(kc, "ask_json", side_effect=[{**PLAN, "index": 6, "query": ""}, SOURCE_ANSWER]) as model:
+            output = kc.enrich_kc_commentary(body, **{**self.call, "source_text": source})
+        self.assertLess(output.index("17%"), output.index("KC评论"))
+        self.assertLess(output.index("KC评论"), output.index("## 数据说明"))
+        self.assertIn(ORIG, " ".join(model.call_args.args[1]["report_evidence"].values()))
+        self.assertIn(json.loads((self.root / "kc_commentary.json").read_text())["report_quote"], source)
+
+    def test_long_article_context_is_bounded_and_keeps_its_end(self):
+        paragraphs = [f"第{i}段记录了同一组企业在不同阶段的生产与采购情况，包含完整的比较范围和原始数据。" for i in range(25)]
+        result = kc.article_paragraphs("\n".join(paragraphs))
+        self.assertEqual(len(result), 12)
+        self.assertEqual(result[0], (0, paragraphs[0]))
+        self.assertEqual(result[-1], (24, paragraphs[-1]))
+        source = "X" * 30000 + "End of study."
+        context = kc.report_context(source, "统计年份为2026年。")
+        self.assertTrue(context.endswith("End of study."))
+        self.assertLessEqual(len(context), 14003)
+
     def test_new_comment_is_separate_bound_and_reused(self):
         body = BODY + "\n> **KC评论：** 原来的评论。\n"
         (self.root / "kc_editor_notes.md").write_text("编辑认为两类企业的数据治理成本可能不同。")

@@ -93,6 +93,7 @@ LOCAL_REPLACEMENTS: list[tuple[str, str]] = [
     (r"投资价值", "研究价值"),
     (r"投资机会", "研究线索"),
     (r"投资逻辑", "研究逻辑"),
+    (r"投资者的?信心", "市场信心"),
     (r"投资者", "读者"),
     (r"适合投资", "适合研究"),
     (r"买入评级", "报告评级"),
@@ -161,6 +162,7 @@ WECHAT_STRICT_WORD_REPLACEMENTS: list[tuple[str, str]] = [
     (r"投资银行", "国际机构"),
     (r"投行", "国际机构"),
     (r"投研", "研究"),
+    (r"投资者的?信心", "市场信心"),
     (r"投资者", "读者"),
     (r"投资人", "参与者"),
     (r"投资组合", "组合观察"),
@@ -927,8 +929,11 @@ def sanitize_wechat_stock_language(
             heading = re.sub(r"[，,]?(?:更新公司观点|公司观点更新|公司观点|报告观点)$", "", heading).strip(" ：:，,；;")
             if not heading:
                 heading = "公司情况更新"
-            elif len(heading) < 6:
+            elif heading_prefix.strip() == "#" and len(heading) < 6:
                 heading = (heading + "：公司情况更新").strip("：")
+            elif heading_prefix.strip() != "#":
+                # Restore generic section labels in drafts padded by older runs.
+                heading = re.sub(r"^(会议概况|核心要点|核心观点|研究论点)[：:]公司情况更新$", r"\1", heading)
             line = heading_prefix + heading
         if line != original_line:
             changes.append("sanitize_wechat_stock_line")
