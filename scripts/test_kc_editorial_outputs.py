@@ -170,8 +170,8 @@ class EditorialEditions(unittest.TestCase):
         from wechat_editorial_output import reading_prompt, attributed_excerpt
         lead = "锂价从每公斤29美元降至13美元。生产商说，储能订单依然稳定。"
         prompt = reading_prompt(ORIGINAL, TITLE, "德意志银行", 1200)
-        self.assertIn("约 880 字", prompt)
-        self.assertIn("约 600 字", reading_prompt(ORIGINAL, TITLE, "德意志银行", 600))
+        self.assertIn("约 600 字", prompt)
+        self.assertIn("约 400 字", reading_prompt(ORIGINAL, TITLE, "德意志银行", 400))
         self.assertIn("第一屏", prompt)
         self.assertIn("独有的一组证据", prompt)
         self.assertIn("原文明确给出图表编号", prompt)
