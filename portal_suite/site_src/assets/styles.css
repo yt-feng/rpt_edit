@@ -2990,6 +2990,25 @@ a.secondary-button {
   font: inherit;
 }
 
+#passwordAppeal .membership-request-grid {
+  align-items: start;
+}
+
+.auth-password {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.auth-password label {
+  width: 100%;
+}
+
+.auth-password .membership-view-switch {
+  justify-self: end;
+  min-height: 36px;
+}
+
 .auth-field-hint {
   font-size: 12px;
   font-weight: 400;
@@ -7485,6 +7504,7 @@ body.chart-lightbox-open {
 }
 
 .account-admin-password-reset label {
+  min-width: 0;
   display: grid;
   gap: 6px;
   color: var(--muted);
@@ -7492,7 +7512,8 @@ body.chart-lightbox-open {
   font-weight: 750;
 }
 
-.account-admin-password-reset select {
+.account-admin-password-reset input {
+  min-width: 0;
   width: 100%;
   min-height: 40px;
   border: 1px solid var(--line);
@@ -7507,8 +7528,34 @@ body.chart-lightbox-open {
   min-height: 40px;
 }
 
+#adminResetOptions {
+  grid-column: 1 / -1;
+  max-height: min(30dvh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+#adminResetOptions [role="option"] {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 7px 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#adminResetOptions [role="option"]:is(:hover, [aria-selected="true"]) {
+  background: var(--accent-strong);
+  color: white;
+}
+
 .account-admin-password-reset small {
   grid-column: 1 / -1;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 
@@ -7675,6 +7722,15 @@ body.chart-lightbox-open {
   cursor: pointer;
 }
 
+#accountAdminUsersSection .account-admin-reset-user {
+  color: var(--accent-strong);
+  border-color: currentColor;
+}
+
+#accountAdminUserStatus {
+  overflow-wrap: anywhere;
+}
+
 .account-admin-mobile-user-status,
 .account-admin-mobile-user-details {
   display: none;
@@ -7757,6 +7813,11 @@ body.chart-lightbox-open {
 }
 
 @media (min-width: 821px) {
+  .account-admin-password-reset button {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
   #accountAdminUsersSection .account-admin-table {
     min-width: 1560px;
   }
@@ -7928,7 +7989,7 @@ body.chart-lightbox-open {
   }
 
   .account-admin-user-editor :is(input:not([type="checkbox"]):not([type="hidden"]), select, textarea),
-  .account-admin-password-reset select {
+  .account-admin-password-reset input {
     min-height: 44px;
     min-width: 0;
     font-size: 16px;
@@ -8143,6 +8204,11 @@ body.chart-lightbox-open {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
+  }
+
+  #accountAdminUsersSection .account-admin-row-actions .account-admin-reset-user {
+    grid-column: 1 / -1;
+    grid-row: 1;
   }
 
   #accountAdminUsersSection .account-admin-row-actions .secondary-button {

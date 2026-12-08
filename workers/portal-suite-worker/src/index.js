@@ -6252,11 +6252,16 @@ function cleanEnv(value) {
   return text === "unconfigured" ? "" : text;
 }
 
-function ownerNotificationEmail(env) {
-  const email = normalizeEmail(cleanEnv(env.OWNER_NOTIFICATION_EMAIL));
-  // This secret is one plain mailbox, never a display name or recipient list.
+function plainMailbox(value) {
+  const email = normalizeEmail(value);
   const mailboxPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  return email.length <= 254 && mailboxPattern.test(email) ? email : CONTACT_EMAIL;
+  return email.length <= 254 && mailboxPattern.test(email) ? email : "";
+}
+
+function ownerNotificationEmail(env) {
+  // This secret is one plain mailbox, never a display name or recipient list.
+  const email = plainMailbox(cleanEnv(env.OWNER_NOTIFICATION_EMAIL));
+  return email ? email : CONTACT_EMAIL;
 }
 
 function paddleClientToken(env) {
@@ -19784,6 +19789,104 @@ async function handleMembershipRequest(request, env) {
   }
 }
 
+async function deliverOwnerNotification(env, key, record, content, tag) {
+  const notificationRecipient = ownerNotificationEmail(env);
+  let result;
+  try {
+    result = await sendNewsfeedEmail(env, {
+      to: notificationRecipient, ...content, tags: [tag],
+    });
+  } catch (_error) { result = { sent: false, detail: "Owner notification delivery could not be confirmed." }; }
+  const completedAt = new Date().toISOString();
+  const completed = {
+    ...record,
+    status: result && result.sent ? "sent" : "failed",
+    notification_recipient: notificationRecipient,
+    provider: cleanReportRequestText(result && result.provider, 40),
+    message_id: cleanReportRequestText(result && result.messageId, 200),
+    last_error: result && result.sent ? "" : cleanReportRequestText(result && result.detail, 500),
+    sent_at: result && result.sent ? completedAt : "",
+    updated_at: completedAt,
+  };
+  await accountBucket(env).put(key, JSON.stringify(completed), {
+    httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "private, no-store" },
+  });
+  return completed;
+}
+
+function passwordAppealEmailContent(record) {
+  const searchUrl = `https://kcdesk.com/#admin-user-search=${encodeURIComponent(record.account)}`;
+  const text = [
+    "请先通过账号原有联系方式核实身份，再决定是否在用户管理中重置密码。",
+    "以下内容由申请人填写，联系邮箱未经验证。提交申诉不会自动更改密码。",
+    "",
+    `申诉账号：${record.account}`,
+    `联系邮箱：${record.contact_email}`,
+    `补充说明：${record.message || "无"}`,
+    `提交时间：${record.attempted_at}`,
+  ].join("\n");
+  return {
+    subject: `${PUBLIC_BRAND} · 忘记密码申诉（待人工核实）`,
+    text: `${text}\n\n在用户管理中搜索该账号：${searchUrl}`,
+    html: `<div style="font-family:sans-serif;line-height:1.7;white-space:pre-wrap">${escapeNewsfeedHtml(text)}</div>
+      <p><a href="${escapeNewsfeedHtml(searchUrl)}">在用户管理中搜索该账号</a></p>`,
+  };
+}
+
+async function handlePasswordAppeal(request, env) {
+  const fail = (status, detail) => privateJsonResponse(request, env, status, { ok: false, detail });
+  const accepted = () => privateJsonResponse(request, env, 202, {
+    ok: true, detail: "申诉已收到，请等待管理员人工核实。密码尚未更改。",
+  });
+  if (!reportRequestOriginAllowed(request, env)) return fail(403, "申诉来源无效。");
+  if (String(request.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    return fail(415, "请使用 JSON 提交。");
+  }
+  if (Number(request.headers.get("Content-Length") || 0) > REPORT_REQUEST_MAX_BODY_BYTES) return fail(413, "申诉内容过大。");
+  let payload;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > REPORT_REQUEST_MAX_BODY_BYTES) return fail(413, "申诉内容过大。");
+    payload = JSON.parse(raw);
+  } catch (_error) { return fail(400, "申诉格式无效。"); }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return fail(400, "申诉格式无效。");
+  if (String(payload.honeypot || payload.website || "").trim()) return accepted();
+
+  // A public appeal never looks up a user, authenticates a session or writes account data.
+  const rawAccount = typeof payload.account === "string" ? payload.account.trim() : "";
+  const username = normalizeUsername(rawAccount);
+  const account = USERNAME_PATTERN.test(username) ? username : plainMailbox(rawAccount);
+  if (!account || rawAccount.length > 254) return fail(400, "请填写用户名或注册邮箱。");
+  const contactEmail = typeof payload.contact_email === "string" ? plainMailbox(payload.contact_email) : "";
+  if (!contactEmail || isGeneratedEmail(contactEmail) || contactEmail === PUBLIC_REDACTED_ACCOUNT_EMAIL) {
+    return fail(400, "请填写可接收邮件的联系邮箱。");
+  }
+  if (payload.message != null && (typeof payload.message !== "string" || payload.message.trim().length > 500)) {
+    return fail(400, "补充说明不能超过 500 个字符。");
+  }
+  const record = { account, contact_email: contactEmail, message: cleanReportRequestText(payload.message, 500) };
+  try {
+    const nowMs = Date.now();
+    const digest = await reportRequestPrivateHash(env, "password-appeal", JSON.stringify(record));
+    const key = `_password-appeals/v1/items/${digest}.json`;
+    const existing = await r2GetJsonObjectStrict(env, key);
+    if (reportRequestDisposition(existing?.value, nowMs)) return accepted();
+    const ipAllowed = await reserveReportRequestRateLimit(env, "appeal-ip", reportRequestClientIp(request), REPORT_REQUEST_IP_RATE_LIMIT, nowMs);
+    if (!ipAllowed || !await reserveReportRequestRateLimit(env, "appeal-contact", contactEmail, REPORT_REQUEST_EMAIL_RATE_LIMIT, nowMs)
+        || !await reserveReportRequestRateLimit(env, "appeal-account", account, REPORT_REQUEST_EMAIL_RATE_LIMIT, nowMs)) {
+      return fail(429, "申诉过于频繁，请稍后再试。");
+    }
+    const reservation = await reserveReportRequestRecord(env, key, record, nowMs);
+    if (reservation.disposition !== "reserved") return accepted();
+    const completed = await deliverOwnerNotification(env, key, reservation.record,
+      passwordAppealEmailContent(reservation.record), "password-appeal");
+    if (completed.status !== "sent") return fail(502, "申诉已保存，但通知暂未发出，请稍后重试。");
+    return accepted();
+  } catch (_error) {
+    return fail(503, "申诉服务暂时不可用，请稍后重试。");
+  }
+}
+
 function feedbackEmailContent(record) {
   const fields = [
     ["反馈类型 / Category", record.category],
@@ -19870,27 +19973,7 @@ async function handleFeedback(request, env) {
       const acknowledgement = await sendFormAcknowledgement(env, key, reservation.record);
       return accepted(true, acknowledgement);
     }
-    const notificationRecipient = ownerNotificationEmail(env);
-    let result;
-    try {
-      result = await sendNewsfeedEmail(env, {
-        to: notificationRecipient, ...feedbackEmailContent(reservation.record), tags: ["portal-feedback"],
-      });
-    } catch (_error) { result = { sent: false, detail: "Feedback notification delivery could not be confirmed." }; }
-    const completedAt = new Date().toISOString();
-    const completed = {
-      ...reservation.record,
-      status: result && result.sent ? "sent" : "failed",
-      notification_recipient: notificationRecipient,
-      provider: cleanReportRequestText(result && result.provider, 40),
-      message_id: cleanReportRequestText(result && result.messageId, 200),
-      last_error: result && result.sent ? "" : cleanReportRequestText(result && result.detail, 500),
-      sent_at: result && result.sent ? completedAt : "",
-      updated_at: completedAt,
-    };
-    await accountBucket(env).put(key, JSON.stringify(completed), {
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "private, no-store" },
-    });
+    const completed = await deliverOwnerNotification(env, key, reservation.record, feedbackEmailContent(reservation.record), "portal-feedback");
     if (completed.status !== "sent") return fail(502, "反馈已保存，通知发送暂未成功，请稍后重试。 / Feedback saved. Please retry later to complete delivery.", { retryable: true, request_id: digest });
     const acknowledgement = await sendFormAcknowledgement(env, key, completed);
     return accepted(false, acknowledgement);
@@ -28062,6 +28145,10 @@ export default {
 
     if (pathname === "/auth" && (request.method === "GET" || request.method === "POST")) {
       return handleAuth(request, env);
+    }
+
+    if (pathname === "/account/password-appeal" && request.method === "POST") {
+      return handlePasswordAppeal(request, env);
     }
 
     if (pathname === "/account/password" && request.method === "POST") {

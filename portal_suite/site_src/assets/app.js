@@ -1300,7 +1300,10 @@
             <div class="auth-grid">
               <label>用户名<input id="accountUsername" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="accountUsernameHint" placeholder="例如 yourname_01" required><small class="auth-field-hint" id="accountUsernameHint">3–32 位，以英文字母或数字开头，可包含点、短横线和下划线；不支持中文或空格。</small></label>
               <label id="accountEmailLabel" hidden>常用邮箱（必填）<input id="accountEmail" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com"></label>
-              <label>密码<input id="accountPassword" type="password" autocomplete="current-password" placeholder="至少 4 位" required></label>
+              <div class="auth-password">
+                <label>密码<input id="accountPassword" type="password" autocomplete="current-password" placeholder="至少 4 位" required></label>
+                <button class="membership-view-switch" id="accountForgot" type="button" ${context.mode === "register" ? "hidden" : ""}>忘记密码？</button>
+              </div>
             </div>
             <p class="auth-registration-notice" id="accountRegistrationNotice">${escapeHtml(registrationNoticeText("login"))}</p>
             <label class="captcha-field">验证码
@@ -1583,7 +1586,7 @@
     if (accountServicesLoad) return accountServicesLoad;
     accountServicesLoad = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/account-services.js?v=account-services-20261123";
+      script.src = "/assets/account-services.js?v=account-services-20261208";
       script.async = true;
       let settled = false;
       const timer = window.setTimeout(() => failed(), 20000);
@@ -1665,6 +1668,7 @@
     const refresh = document.getElementById("accountRefreshCaptcha");
     const submit = document.getElementById("accountSubmit");
     const toggle = document.getElementById("accountModeToggle");
+    const forgot = document.getElementById("accountForgot");
     const logout = document.getElementById("accountLogout");
     const adminOpen = document.getElementById("accountAdminOpen");
     const passwordForm = document.getElementById("accountPasswordForm");
@@ -2195,6 +2199,7 @@
 
     function setMode(nextMode) {
       mode = nextMode;
+      forgot.hidden = mode !== "login";
       emailLabel.hidden = mode !== "register";
       email.required = mode === "register";
       if (registrationNotice) registrationNotice.textContent = registrationNoticeText(mode);
@@ -2252,6 +2257,22 @@
     });
     modal.addEventListener("click", (event) => {
       if (event.target === modal) finish();
+    });
+    forgot.addEventListener("click", async () => {
+      if (submit.disabled || forgot.disabled) return;
+      forgot.disabled = true;
+      forgot.textContent = "正在加载…";
+      try {
+        const create = await loadAccountServices();
+        if (modal.isConnected && !form.hidden && !submit.disabled && mode === "login") {
+          create({}).openPasswordAppeal(workerUrl, modal, updateRequestView);
+        }
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        forgot.disabled = false;
+        forgot.textContent = "忘记密码？";
+      }
     });
     toggle.addEventListener("click", () => {
       setMode(mode === "login" ? "register" : "login");
@@ -2545,6 +2566,7 @@
         if (context.resumeIntent && !continueMembershipRequest) {
           trackEvent(workerUrl, "account_auth", { action: "intent_resumed", placement: authPlacement, status: "success" });
           finish();
+          if (context.adminSearch && isSuperSession()) showAccountAdminModal(workerUrl, context.adminSearch);
         }
       } catch (error) {
         trackEvent(workerUrl, "account_auth", {
@@ -3533,16 +3555,6 @@
             </div>
             <details id="accountAdminPasswordTools" class="account-admin-password-tools">
               <summary>重置用户密码</summary>
-              <form id="accountAdminPasswordReset" class="account-admin-password-reset">
-              <label>
-                <span>选择要重置的用户</span>
-                <select id="accountAdminPasswordResetEmail" required>
-                  <option value="">选择用户</option>
-                </select>
-              </label>
-              <button class="secondary-button" type="submit" disabled>重置为 123456</button>
-              <small>重置后请通知该用户登录并自行修改密码。</small>
-              </form>
             </details>
             <form id="accountAdminUserCreator" class="account-admin-user-editor" hidden>
               <div class="account-admin-user-editor-head">
@@ -3713,7 +3725,7 @@
 
   let accountAdminUserTools = null;
   async function loadAdminUserTools() {
-    if (!accountAdminUserTools) accountAdminUserTools = await import("/assets/admin-users.js?v=admin-users-20261124");
+    if (!accountAdminUserTools) accountAdminUserTools = await import("/assets/admin-users.js?v=admin-users-20261208");
     return accountAdminUserTools;
   }
 
@@ -4009,50 +4021,6 @@
       targets.accessOptions = data.access_options;
     }
     return data.user;
-  }
-
-  async function createAdminUser(workerUrl, targets) {
-    const payload = {
-      username: targets.newUsername.value || "",
-      email: targets.newEmail.value || "",
-      password: targets.newPassword.value || "",
-    };
-    const response = await fetch(`${workerUrl}/account-admin/user`, {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "创建用户失败。");
-    rememberAdminUser(targets, data.user);
-    return data;
-  }
-
-  async function updateAdminUserStatus(workerUrl, email, disabled, targets) {
-    const response = await fetch(`${workerUrl}/account-admin/user-status`, {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ email, disabled: Boolean(disabled) }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "账号状态更新失败。");
-    rememberAdminUser(targets, data.user);
-    return data;
-  }
-
-  async function resetAdminUserPassword(workerUrl, email, targets) {
-    const response = await fetch(`${workerUrl}/account-admin/user-password-reset`, {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ email, confirm_reset: true }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "密码重置失败。");
-    rememberAdminUser(targets, data.user);
-    return data;
   }
 
   function adminFileRow(file) {
@@ -6555,7 +6523,7 @@
     } };
   }
 
-  function showAccountAdminModal(workerUrl) {
+  function showAccountAdminModal(workerUrl, search = "") {
     if (!workerUrl || !canOpenOperationsPanel()) return;
     const session = loadAuthSession();
     const isOperatorOnly = isOperatorSession(session) && !isSuperSession(session);
@@ -6632,12 +6600,11 @@
     const requestIntakePdf = document.getElementById("accountAdminRequestIntakePdf");
     const userCount = document.getElementById("accountAdminUserCount");
     const userSearch = document.getElementById("accountAdminUserSearch");
+    if (canManageUsers && search) userSearch.value = search;
     const users = document.getElementById("accountAdminUsers");
     const usersSection = document.getElementById("accountAdminUsersSection");
     const exportUsers = document.getElementById("accountAdminExportUsers");
     const newUser = document.getElementById("accountAdminNewUser");
-    const passwordReset = document.getElementById("accountAdminPasswordReset");
-    const passwordResetEmail = document.getElementById("accountAdminPasswordResetEmail");
     const userCreator = document.getElementById("accountAdminUserCreator");
     const userCreatorClose = document.getElementById("accountAdminUserCreatorClose");
     const newUsername = document.getElementById("accountAdminNewUsername");
@@ -6730,8 +6697,6 @@
       usersSection,
       exportUsers,
       newUser,
-      passwordReset,
-      passwordResetEmail,
       userCreator,
       userCreatorClose,
       newUsername,
@@ -7397,75 +7362,6 @@
         updateAccessCheckboxCount(accessInstitutions, accessInstitutionCount);
       });
     }
-    if (passwordResetEmail && passwordReset) {
-      passwordResetEmail.addEventListener("change", () => {
-        const submit = passwordReset.querySelector('button[type="submit"]');
-        if (submit) submit.disabled = !passwordResetEmail.value;
-      });
-      passwordReset.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const email = String(passwordResetEmail.value || "");
-        if (!email) return;
-        if (!window.confirm(`确认把 ${email} 的密码重置为 123456？`)) return;
-        const submit = passwordReset.querySelector('button[type="submit"]');
-        if (submit) submit.disabled = true;
-        usersStatus.className = "status-line";
-        usersStatus.textContent = "正在重置用户密码…";
-        try {
-          await resetAdminUserPassword(workerUrl, email, targets);
-          renderAdminUserTable(targets);
-          passwordResetEmail.value = "";
-          usersStatus.className = "status-line ok";
-          usersStatus.textContent = `已将 ${email} 的密码重置为 123456。`;
-        } catch (error) {
-          usersStatus.className = "status-line error";
-          usersStatus.textContent = error.message || "密码重置失败。";
-        } finally {
-          if (submit) submit.disabled = !passwordResetEmail.value;
-        }
-      });
-    }
-    if (newUser && userCreator) {
-      newUser.addEventListener("click", () => {
-        userCreator.hidden = false;
-        closeAdminInlineEditor(targets, userEditor);
-        closeAdminInlineEditor(targets, newsfeedEditor);
-        usersStatus.className = "status-line ok";
-        usersStatus.textContent = "正在新增用户。";
-        requestAnimationFrame(() => {
-          userCreator.scrollIntoView({ block: "nearest", behavior: "smooth" });
-          if (newUsername) newUsername.focus({ preventScroll: true });
-        });
-      });
-    }
-    if (userCreatorClose && userCreator) {
-      userCreatorClose.addEventListener("click", () => {
-        userCreator.hidden = true;
-      });
-    }
-    if (userCreator) {
-      userCreator.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const submit = userCreator.querySelector("button[type='submit']");
-        if (submit) submit.disabled = true;
-        usersStatus.className = "status-line";
-        usersStatus.textContent = "正在创建用户…";
-        try {
-          await createAdminUser(workerUrl, targets);
-          renderAdminUserTable(targets);
-          if (newUsername) newUsername.value = "";
-          if (newEmail) newEmail.value = "";
-          if (newPassword) newPassword.value = "";
-          usersStatus.textContent = "用户已创建。";
-          usersStatus.classList.add("ok");
-        } catch (error) {
-          usersStatus.textContent = error.message || "创建用户失败。";
-          usersStatus.classList.add("error");
-        } finally {
-          if (submit) submit.disabled = false;
-        }
-      });
-    }
     if (userEditorClose) {
       userEditorClose.addEventListener("click", () => {
         closeAdminInlineEditor(targets, userEditor);
@@ -7478,30 +7374,11 @@
         exportUsers: () => exportAdminUsersToExcel(workerUrl, targets),
         render: () => renderAdminUserTable(targets),
       });
+      tools.bindAdminAccountActions(workerUrl, targets, { authHeaders, rememberAdminUser, renderAdminUserTable });
       tools.bindNewsfeedEditor(workerUrl, targets, { renderAdminUserTable, saveAdminNewsfeed });
     }).catch(() => null);
     if (users) {
       users.addEventListener("click", async (event) => {
-        const toggle = event.target.closest(".account-admin-toggle-user");
-        if (toggle && !toggle.disabled) {
-          const email = String(toggle.dataset.email || "");
-          const disabled = toggle.dataset.disabled === "true";
-          toggle.disabled = true;
-          usersStatus.className = "status-line";
-          usersStatus.textContent = disabled ? "正在禁用账号…" : "正在启用账号…";
-            try {
-            await updateAdminUserStatus(workerUrl, email, disabled, targets);
-            renderAdminUserTable(targets);
-            usersStatus.textContent = disabled ? "账号已禁用。" : "账号已启用。";
-            usersStatus.classList.add("ok");
-          } catch (error) {
-            usersStatus.textContent = error.message || "账号状态更新失败。";
-            usersStatus.classList.add("error");
-          } finally {
-            toggle.disabled = false;
-          }
-          return;
-        }
         const button = event.target.closest(".account-admin-edit-user, .account-admin-newsfeed-user");
         if (!button || button.disabled || userEditor.dataset.saving) return;
         const isNewsfeed = button.classList.contains("account-admin-newsfeed-user");
@@ -7986,6 +7863,12 @@
     gate.addEventListener("click", () => {
       if (isSuperSession()) showAccountAdminModal(workerUrl);
     });
+    const search = new URLSearchParams(window.location.hash.slice(1)).get("admin-user-search")?.trim().slice(0, 254);
+    if (search) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      if (isSuperSession()) showAccountAdminModal(workerUrl, search);
+      else if (!loadAuthSession()) showAccountModal(workerUrl, { mode: "login", resumeIntent: true, adminSearch: search });
+    }
   }
 
   function formatSize(bytes) {
