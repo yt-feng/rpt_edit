@@ -26,6 +26,7 @@ function adminUserRow(user, helpers) {
       <td>${canEditAccess || canToggleStatus ? `
         <div class="account-admin-row-actions">
           ${canEditAccess ? `<button class="secondary-button account-admin-edit-user" type="button" data-email="${escapeHtml(email)}" aria-expanded="false">报告权限</button><button class="secondary-button account-admin-newsfeed-user" type="button" data-email="${escapeHtml(email)}" aria-expanded="false">Newsfeed</button><button class="secondary-button account-admin-research-user" type="button" data-email="${escapeHtml(email)}" aria-expanded="false">AI / API</button>` : ""}
+          ${canEditAccess ? `<button class="secondary-button account-admin-reset-user" type="button" data-email="${escapeHtml(email)}" aria-label="重置 ${escapeHtml(view.username || email)} 的密码">重置密码</button>` : ""}
           ${canToggleStatus ? `<button class="secondary-button account-admin-toggle-user" type="button" data-email="${escapeHtml(email)}" data-disabled="${disabled ? "false" : "true"}">${disabled ? "启用" : "禁用"}</button>` : ""}
         </div>
       ` : ""}<details class="account-admin-mobile-user-details"><summary>账号详情</summary><dl>${details.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl></details></td>
@@ -52,25 +53,6 @@ export function compareAdminUsers(left, right) {
   if (rightCreated !== leftCreated) return rightCreated - leftCreated;
   return String(left && left.email || "").localeCompare(String(right && right.email || ""));
 }
-
-function renderAdminPasswordResetOptions(select, rows, escapeHtml) {
-  if (!select) return;
-  const current = select.value;
-  const resettable = (rows || []).filter((user) => String(user && user.role || "user") === "user");
-  select.innerHTML = [
-    '<option value="">选择用户</option>',
-    ...resettable.map((user) => {
-      const email = String(user && user.email || "");
-      const username = String(user && user.username || email);
-      const suffix = user && user.disabled ? " · 已禁用" : "";
-      return `<option value="${escapeHtml(email)}">${escapeHtml(`${username} · ${email}${suffix}`)}</option>`;
-    }),
-  ].join("");
-  if ([...select.options].some((option) => option.value === current)) select.value = current;
-  const submit = select.form && select.form.querySelector('button[type="submit"]');
-  if (submit) submit.disabled = !select.value;
-}
-
 
 function adminUserTableRow(targets, email) {
   return [...targets.users.querySelectorAll("tr[data-email]")].find((item) => item.dataset.email === email);
@@ -255,7 +237,7 @@ function userSearchText(value) {
 
 export function adminUserPage(allRows, search, currentPage, anchorEmail = "") {
   const query = userSearchText(search);
-  const matches = query ? allRows.filter((user) => userSearchText(`${user.username || ""} ${user.email || ""}`).includes(query)) : allRows;
+  const matches = query ? directoryMatches(allRows, query) : allRows;
   const totalPages = Math.max(1, Math.ceil(matches.length / ADMIN_USERS_PER_PAGE));
   const anchor = anchorEmail ? matches.findIndex((user) => user.email === anchorEmail) : -1;
   const page = anchor < 0 ? Math.max(0, Math.min(currentPage || 0, totalPages - 1)) : Math.floor(anchor / ADMIN_USERS_PER_PAGE);
@@ -296,10 +278,7 @@ export function renderAdminUserTable(targets, accountAdminUsersByEmail, helpers)
     adminUserTableRow(targets, focusedRow)?.querySelector(`.${focusedClass}`)?.focus({ preventScroll: true });
   }
   targets.content.scrollTop = scrollTop;
-  if (targets.passwordTools.open && targets.passwordOptionsSource !== allRows) {
-    renderAdminPasswordResetOptions(targets.passwordResetEmail, allRows, helpers.escapeHtml);
-    targets.passwordOptionsSource = allRows;
-  }
+  targets.refreshPasswordPicker?.(allRows);
 }
 
 export function bindAdminUserDirectory(targets, { refresh, exportUsers, render }) {
@@ -324,7 +303,6 @@ export function bindAdminUserDirectory(targets, { refresh, exportUsers, render }
   targets.userNext.addEventListener("click", () => changePage(targets.userPage + 1, true));
   userSearch.addEventListener("input", (event) => { if (!event.isComposing) changePage(0, false); });
   userSearch.addEventListener("compositionend", () => changePage(0, false));
-  targets.passwordTools.addEventListener("toggle", () => { if (targets.passwordTools.open) render(); });
 }
 
 export function bindNewsfeedEditor(workerUrl, targets, dependencies) {
@@ -449,3 +427,293 @@ export function adminUserViewModel(user, { PUBLIC_BRAND, publicBrandText, accoun
       disabled,
     };
   }
+
+
+export function bindAdminAccountActions(workerUrl, targets, { authHeaders, rememberAdminUser, renderAdminUserTable }) {
+  const { newUser, userCreator, userCreatorClose, newUsername, newEmail, newPassword,
+    userEditor, newsfeedEditor, usersStatus, users } = targets;
+
+  async function createAdminUser() {
+    const payload = {
+      username: targets.newUsername.value || "",
+      email: targets.newEmail.value || "",
+      password: targets.newPassword.value || "",
+    };
+    const response = await fetch(`${workerUrl}/account-admin/user`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "创建用户失败。");
+    rememberAdminUser(targets, data.user);
+    return data;
+  }
+
+  async function updateAdminUserStatus(email, disabled) {
+    const response = await fetch(`${workerUrl}/account-admin/user-status`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ email, disabled: Boolean(disabled) }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "账号状态更新失败。");
+    rememberAdminUser(targets, data.user);
+    return data;
+  }
+
+  async function resetAdminUserPassword(email) {
+    const response = await fetch(`${workerUrl}/account-admin/user-password-reset`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ email, confirm_reset: true }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.verified !== true || !data.user?.email || data.user.email.toLowerCase() !== email.toLowerCase()) {
+      throw new Error(data.detail || "密码重置未能核验，请刷新后确认。");
+    }
+    rememberAdminUser(targets, data.user);
+    return data;
+  }
+
+  if (newUser && userCreator) {
+    newUser.addEventListener("click", () => {
+      userCreator.hidden = false;
+      closeAdminInlineEditor(targets, userEditor);
+      closeAdminInlineEditor(targets, newsfeedEditor);
+      usersStatus.className = "status-line ok";
+      usersStatus.textContent = "正在新增用户。";
+      requestAnimationFrame(() => {
+        userCreator.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (newUsername) newUsername.focus({ preventScroll: true });
+      });
+    });
+  }
+  if (userCreatorClose && userCreator) {
+    userCreatorClose.addEventListener("click", () => {
+      userCreator.hidden = true;
+    });
+  }
+  if (userCreator) {
+    userCreator.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = userCreator.querySelector("button[type='submit']");
+      if (submit) submit.disabled = true;
+      usersStatus.className = "status-line";
+      usersStatus.textContent = "正在创建用户…";
+      try {
+        await createAdminUser();
+        renderAdminUserTable(targets);
+        if (newUsername) newUsername.value = "";
+        if (newEmail) newEmail.value = "";
+        if (newPassword) newPassword.value = "";
+        usersStatus.textContent = "用户已创建。";
+        usersStatus.classList.add("ok");
+      } catch (error) {
+        usersStatus.textContent = error.message || "创建用户失败。";
+        usersStatus.classList.add("error");
+      } finally {
+        if (submit) submit.disabled = false;
+      }
+    });
+  }
+
+  users.addEventListener("click", async (event) => {
+    const toggle = event.target.closest(".account-admin-toggle-user");
+    if (toggle && !toggle.disabled) {
+      const email = String(toggle.dataset.email || "");
+      const disabled = toggle.dataset.disabled === "true";
+      toggle.disabled = true;
+      usersStatus.className = "status-line";
+      usersStatus.textContent = disabled ? "正在禁用账号…" : "正在启用账号…";
+      try {
+        await updateAdminUserStatus(email, disabled);
+        renderAdminUserTable(targets);
+        usersStatus.textContent = disabled ? "账号已禁用。" : "账号已启用。";
+        usersStatus.classList.add("ok");
+      } catch (error) {
+        usersStatus.textContent = error.message || "账号状态更新失败。";
+        usersStatus.classList.add("error");
+      } finally {
+        toggle.disabled = false;
+      }
+      return;
+    }
+  });
+
+  bindAdminPasswordReset(targets, resetAdminUserPassword, () => renderAdminUserTable(targets));
+}
+
+// Both searches use the full verified directory, independently of pagination.
+export function directoryMatches(rows, search, resetOnly = false) {
+  const query = userSearchText(search);
+  const groups = [[], [], []];
+  for (const user of rows) {
+    if (resetOnly && (user.role !== "user" || !user.email)) continue;
+    const name = userSearchText(user.username);
+    const email = userSearchText(user.email);
+    if (name === query || email === query) groups[0].push(user);
+    else if (name.startsWith(query) || email.startsWith(query)) groups[1].push(user);
+    else if (`${name} ${email}`.includes(query)) groups[2].push(user);
+  }
+  return groups.flat();
+}
+
+export function bindAdminPasswordReset(targets, resetPassword, render) {
+  const { passwordTools, userSearch, users, usersStatus } = targets;
+  passwordTools.insertAdjacentHTML("beforeend", `
+    <form class="account-admin-password-reset" id="accountAdminPasswordReset">
+      <label>搜索要重置的用户
+        <input type="search" role="combobox" id="accountAdminPasswordResetEmail" placeholder="输入用户名或邮箱"
+          aria-autocomplete="list" aria-expanded="false" aria-controls="adminResetOptions" autocomplete="off" disabled>
+      </label>
+      <div id="adminResetOptions" role="listbox" aria-label="匹配的普通用户" hidden></div>
+      <button class="secondary-button" type="submit" disabled>重置为 123456</button>
+      <small role="status"></small>
+    </form>`);
+  const form = passwordTools.querySelector("form");
+  const input = form.querySelector("input");
+  const list = form.querySelector('[role="listbox"]');
+  const hint = form.querySelector("small");
+  const submit = form.querySelector("button");
+  let selected = null;
+  let busy = false;
+  let options = [];
+  let active = -1;
+  let lastSearch = userSearch.value;
+  const label = (user) => [user.username, user.email, user.disabled && "已禁用"].filter(Boolean).join(" · ");
+
+  function closeList() {
+    active = -1;
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+  function suggest() {
+    if (!targets.usersComplete || busy) return;
+    options = directoryMatches(targets.sortedUsers || [...targets.userDirectory.values()], input.value, true);
+    closeList();
+    list.replaceChildren(...options.map((user, i) => {
+      const option = document.createElement("div");
+      option.id = "adminResetOption-" + i;
+      option.setAttribute("role", "option");
+      option.dataset.index = String(i);
+      option.textContent = label(user);
+      return option;
+    }));
+    hint.textContent = options.length ? `可重置 ${options.length} 位用户，请选中账号后再确认。` : "没有匹配的普通用户，请检查用户名或邮箱。";
+    list.hidden = !options.length;
+    list.scrollTop = 0;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+  }
+  function clearSelection(value) {
+    selected = null;
+    input.value = value;
+    submit.disabled = true;
+    closeList();
+    hint.textContent = targets.usersComplete ? "仅限普通用户。重置后，原登录会话将失效。" : "正在读取用户目录…";
+  }
+  function choose(user) {
+    if (!user || busy) return;
+    selected = user;
+    input.value = label(user);
+    submit.disabled = false;
+    closeList();
+    hint.textContent = `已选中 ${label(user)}`;
+  }
+  function syncPicker() {
+    input.disabled = busy || !targets.usersComplete;
+    const changed = lastSearch !== userSearch.value;
+    lastSearch = userSearch.value;
+    const current = selected && targets.userDirectory.get(selected.email.toLowerCase());
+    if (changed || !current || current.id !== selected.id || current.role !== "user") {
+      clearSelection(changed ? lastSearch : selected ? "" : input.value);
+    }
+    if (passwordTools.open && !selected && document.activeElement === input) suggest();
+    users.querySelectorAll(".account-admin-reset-user").forEach((button) => { button.disabled = busy; });
+  }
+  targets.refreshPasswordPicker = syncPicker;
+  clearSelection(lastSearch);
+  syncPicker();
+  passwordTools.addEventListener("toggle", () => {
+    clearSelection(userSearch.value);
+    if (passwordTools.open && !input.disabled) input.focus();
+  });
+  input.addEventListener("input", (event) => {
+    selected = null;
+    submit.disabled = true;
+    if (!event.isComposing) suggest();
+  });
+  input.addEventListener("compositionend", suggest);
+  input.addEventListener("focus", () => { if (!selected) suggest(); });
+  input.addEventListener("click", () => {
+    if (selected) input.select();
+    else if (list.hidden) suggest();
+  });
+  input.addEventListener("blur", closeList);
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("click", (event) => {
+    const option = event.target.closest('[role="option"]');
+    if (option) choose(options[Number(option.dataset.index)]);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && !list.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeList();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (!list.hidden) choose(options[active < 0 ? 0 : active]);
+    } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      if (selected) clearSelection("");
+      if (list.hidden) suggest();
+      if (!options.length) return;
+      const down = event.key === "ArrowDown";
+      active = active < 0 ? (down ? 0 : options.length - 1) : (active + (down ? 1 : -1) + options.length) % options.length;
+      Array.from(list.children).forEach((el, i) => el.setAttribute("aria-selected", String(active === i)));
+      const option = list.children[active];
+      input.setAttribute("aria-activedescendant", option.id);
+      option.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  async function confirmReset(email) {
+    if (!targets.usersComplete || busy || !email) return;
+    const user = targets.userDirectory.get(email.toLowerCase());
+    if (user?.role !== "user") return;
+    const note = user.disabled ? "该账号仍会保持禁用。" : "该用户需要重新登录。";
+    if (!window.confirm(`确认把 ${email} 的密码重置为 123456？\n用户名：${user.username || "—"}\n${note}`)) return;
+    busy = true;
+    submit.disabled = true;
+    syncPicker();
+    usersStatus.className = "status-line";
+    usersStatus.textContent = `正在重置 ${email} 的密码…`;
+    try {
+      await resetPassword(email);
+      clearSelection("");
+      render();
+      usersStatus.className = "status-line ok";
+      usersStatus.textContent = `已将 ${email} 的密码重置为 123456。${user.disabled ? note : "请通知用户登录后修改密码。"}`;
+    } catch (error) {
+      usersStatus.className = "status-line error";
+      usersStatus.textContent = error.message || "密码重置失败。";
+    } finally {
+      busy = false;
+      syncPicker();
+      submit.disabled = !selected;
+    }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (selected) return confirmReset(selected.email);
+  });
+  users.addEventListener("click", (event) => {
+    const button = event.target.closest(".account-admin-reset-user");
+    if (button && !button.disabled) return confirmReset(button.dataset.email);
+  });
+}

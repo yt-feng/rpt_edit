@@ -3,6 +3,126 @@
   // Loaded only from account tools; secrets remain in the current modal's DOM.
   window.PortalAccountServices = function createAccountServices(dependencies) {
     const { loadAuthSession, authHeaders, escapeHtml, isAdminASession } = dependencies;
+
+  function openPasswordAppeal(workerUrl, modal, restoreLogin) {
+    const byId = (id) => modal.querySelector(`#${id}`);
+    const dialog = byId("accountDialog");
+    const login = byId("accountAuthForm");
+    if (login.hidden) return;
+    login.insertAdjacentHTML("afterend", `
+      <section id="passwordAppeal" class="membership-request-card" aria-labelledby="accountModalTitle">
+        <form id="passwordAppealForm">
+          <p class="membership-request-intro">管理员会人工核实账号归属，并通过联系邮箱回复。提交申诉不会自动修改密码。</p>
+          <div class="membership-request-grid">
+            <label>用户名或注册邮箱
+              <input id="passwordAppealAccount" type="text" dir="ltr" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="yourname_01" required>
+            </label>
+            <label>联系邮箱
+              <input id="passwordAppealEmail" type="email" dir="ltr" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
+              <small class="auth-field-hint">请填写能收到回复的邮箱，可与注册邮箱不同。</small>
+            </label>
+          </div>
+          <label>补充说明（选填）
+            <textarea id="passwordAppealMessage" rows="3" maxlength="500" placeholder="例如：原邮箱已停用"></textarea>
+            <small class="auth-field-hint">请勿填写密码、验证码或证件号码。</small>
+          </label>
+          <label class="membership-request-trap" aria-hidden="true">请勿填写
+            <input id="passwordAppealWebsite" name="website" type="text" tabindex="-1" autocomplete="off">
+          </label>
+          <button id="passwordAppealSubmit" class="primary" type="submit">提交申诉</button>
+        </form>
+        <div id="passwordAppealStatus" class="status-line" role="status" tabindex="-1" hidden></div>
+        <button id="passwordAppealBack" class="membership-view-switch" type="button">返回登录</button>
+      </section>
+    `);
+    const panel = byId("passwordAppeal");
+    const form = byId("passwordAppealForm");
+    const account = byId("passwordAppealAccount");
+    const email = byId("passwordAppealEmail");
+    const message = byId("passwordAppealMessage");
+    const submit = byId("passwordAppealSubmit");
+    const back = byId("passwordAppealBack");
+    const status = byId("passwordAppealStatus");
+    for (const id of ["accountWelcome", "accountAuthForm", "membershipRequestCard", "membershipRequestBack", "accountContactCard", "accountModalStatus"]) {
+      const node = byId(id);
+      if (node) node.hidden = true;
+    }
+    byId("accountModalTitle").textContent = "找回密码";
+    byId("accountPassword").value = "";
+    byId("accountCaptchaAnswer").value = "";
+    const entered = byId("accountUsername").value.trim();
+    const placeholder = /@users(?:\.portal)?\.example\.invalid$/i;
+    const mailbox = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!placeholder.test(entered)) account.value = entered;
+    if (mailbox.test(account.value)) email.value = account.value;
+    dialog.scrollTop = 0;
+    (account.value ? email : account).focus({ preventScroll: true });
+    back.addEventListener("click", () => {
+      if (back.disabled) return;
+      panel.remove();
+      restoreLogin();
+      dialog.scrollTop = 0;
+      byId("accountForgot").focus({ preventScroll: true });
+    });
+
+    function show(text, kind = "") {
+      status.className = `status-line ${kind}`;
+      status.textContent = text;
+      status.hidden = false;
+    }
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled || form.hidden) return;
+      const identifier = account.value.trim().replace(/^@+/, "");
+      if (!/^[a-z0-9][a-z0-9_.-]{2,31}$/i.test(identifier) && !mailbox.test(identifier)) {
+        show("请填写有效的用户名或注册邮箱。", "error");
+        account.focus();
+        return;
+      }
+      const contact = email.value.trim();
+      if (!mailbox.test(contact) || placeholder.test(contact)) {
+        show("请填写可接收邮件的联系邮箱。", "error");
+        email.focus();
+        return;
+      }
+      const payload = {
+        account: identifier,
+        contact_email: contact,
+        message: message.value.trim(),
+        honeypot: byId("passwordAppealWebsite").value,
+      };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      submit.disabled = back.disabled = true;
+      account.readOnly = email.readOnly = message.readOnly = true;
+      show("正在提交申诉…");
+      try {
+        const response = await fetch(`${workerUrl}/account/password-appeal`, {
+          method: "POST", cache: "no-store", signal: controller.signal,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => null);
+        if (!panel.isConnected) return;
+        if (!response.ok || data?.ok !== true) {
+          show(data?.detail || "申诉未提交成功，请稍后重试。", "error");
+        } else {
+          form.hidden = true;
+          show("申诉已提交。请留意联系邮箱，管理员会在核实后回复。", "ok");
+        }
+      } catch {
+        if (panel.isConnected) show("暂时无法确认申诉是否提交成功，请稍后重试。", "error");
+      } finally {
+        clearTimeout(timer);
+        back.disabled = false;
+        if (!form.hidden) {
+          submit.disabled = false;
+          account.readOnly = email.readOnly = message.readOnly = false;
+        }
+        if (panel.isConnected) status.focus();
+      }
+    });
+  }
+
   function accountToolError(code) {
     const messages = {
       authentication_required: "登录状态已失效，请重新登录。",
@@ -433,6 +553,6 @@
     return { open, close() { closed = true; revision += 1; creditOperation = null; document.removeEventListener("portal-auth-change", onAuthChange); } };
   }
 
-    return { initAccountApiControls, initAccountReminderControls, initAccountCreditControls, initAdminResearchAccessControls };
+    return { initAccountApiControls, initAccountReminderControls, initAccountCreditControls, initAdminResearchAccessControls, openPasswordAppeal };
   };
 })();
