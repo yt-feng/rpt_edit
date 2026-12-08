@@ -1464,6 +1464,30 @@
     "bcg:https://www.bcg.com/publications/2026/germany-fundament-chemie-und-pharma": {
       "first_seen": "2026-12-05",
       "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-cybersecurity-risks-and-defenses": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-agents-supply-chain-decisions": {
+      "first_seen": "2026-12-08",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/seven-steps-turn-vision-into-reality": {
+      "first_seen": "2026-12-08",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/european-boards-technology-dependence": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-transforming-strategic-foresight": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "mckinsey:https://www.mckinsey.com/~/media/mckinsey/industries/consumer%20packaged%20goods/our%20insights/state%20of%20consumer/2026/state%20of%20the%20consumer%202026_when%20tech%20acceleration%20and%20cost%20pressures%20collide.pdf": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
     }
   }
 }
