@@ -3420,6 +3420,34 @@
     "adb:1194046": {
       "first_seen": "2026-12-06",
       "status": "downloaded"
+    },
+    "worldbank:099100312072645942": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publications/qr-202612": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "adb:1194721": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "adb:1194626": {
+      "first_seen": "2026-12-08",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/scaling-water-finance-mobilizing-private-capital-for-water-resilience": {
+      "first_seen": "2026-12-08",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/ypp_07dec26_574_e.htm": {
+      "first_seen": "2026-12-08",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/fac_04dec26_576_e.htm": {
+      "first_seen": "2026-12-08",
+      "status": "no_pdf"
     }
   }
 }
