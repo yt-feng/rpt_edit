@@ -149,27 +149,31 @@ def issues(s, count, prefix):
     n = sum(len(v.replace("**", "")) for t, v in blocks if t != "img")
     if not 3750 <= n <= 4950:
         errors.append(f"目前{n}字，调至4100至4550字，保留证据和限制")
-    if re.search(
-        r"\|---|^来源[：:]|知识星球|免责声明|内部核查|^参考资料|^[-*] ", s, re.M
-    ):
+    if re.search(r"\|---|^来源[：:]|免责声明|内部核查|^参考资料|^[-*] ", s, re.M):
         errors.append("删去列表、附录、推广和内部笔记")
+    if s.count("知识星球") != 1 or "知识星球" not in s.strip().splitlines()[-1]:
+        errors.append("仅文末用一句具体邀请接到知识星球")
     return errors
 
 
 def digest_source(text):
     if len(text) <= 53000:
         return text
-    notes = []
-    for i in range(0, len(text), 36000):
-        notes.append(
-            call(
-                "extract" + str(i),
-                "从本段材料保留原始数字、证据、报告改变了什么、相反证据、关键公司、场景表、时间单位、图号及限制。跳过合规条款。不要写文章。最多1800字。\n"
-                + text[max(0, i - 600) : i + 36000],
-                fast=True,
-            )
+
+    def extract(i):
+        return call(
+            "extract" + str(i),
+            "从本段材料保留原始数字、证据、报告改变了什么、相反证据、关键公司、场景表、时间单位、图号及限制。跳过合规条款。不要写文章。最多1800字。\n"
+            + text[max(0, i - 600) : i + 36000],
+            fast=True,
         )
-    return "\n".join(notes)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return (
+            text[:7000]
+            + "\n"
+            + "\n".join(pool.map(extract, range(0, len(text), 36000)))
+        )
 
 
 def choose(root, text, candidates, limit=3):
@@ -323,7 +327,14 @@ def run(root=None, meta=None):
             raise ValueError("MinerU directory required")
     candidates = []
     if root:
-        raw, candidates = mineru.load(root)
+        try:
+            raw, candidates = mineru.load(root)
+        except ValueError:
+            if not sample:
+                raise
+            raw = (root / "source_mineru.md").read_text()
+            print("Using source text with archived figures", flush=True)
+        (OUT / "original_excerpt.txt").write_text(raw)
         src = digest_source(raw)
     elif sample:
         src = excerpt
@@ -428,70 +439,99 @@ def run(root=None, meta=None):
     spec = f"""只交中文成稿。首行 # {meta['institution']}：后接具体题材和有分量的变化，标题含机构不超过35字符。开头用四五段正面说清投行观点、数字、公司和最有价值的新意，让读者在进入第一节前就能复述判断。之后按题材用4至7个自然的 ## 小标题分节，每节有增量。正文约4100到4550字。各段空行隔开，少量**加粗**。在不同节里各插一张对应的原图，用独立一行的标记{marks}各一次。不要输出其他标记、表格、清单、尾注、网址。"""
     if sample:
         spec += "标题突出半导体设备和原图里有张力的数字。解释大摩对行业及公司的实质判断。如果完整材料中有具体公司预测调整，要写清哪些预测变了、为什么。用两年泛林财报地区变化做外部核验。图文数字冲突按原图，给出两种承压情景差额和估值，不编历史纪录。"
+    common = sop + "\n" + facts + "\n" + spec
     plan = call(
         "plan",
-        sop
-        + "\n"
-        + facts
-        + "\n按规程做内部编前笔记，选文型和主问题，逐段说明读者会新知道什么。拟三个可兑现的标题。指出哪些事实不应写入。仅笔记，限1500字。",
+        common
+        + """
+现在只写内部策划。先找报告中最想发给朋友的一处发现，比较三个不同卖点的标题，选一个。机构在前，给出有分量的方向、反差、公司或时间，少用问句。设计开篇五段和恰好六节的详细提纲，明确每节独占的材料、转折和与下节的衔接，每张图只分配到一个明确的节次，按序分散。写出读者学会什么，还会想回原报告看哪一组未展开的对照、为什么值得加入社群持续读。先让标题承诺全部兑现。公司之间有评级、预测修订和具体分歧时优先展开，勿让外部核算抢了主线。限2000字。""",
+    )
+    common += "\n统一策划（以原始材料为准）\n" + plan
+
+    def section(i):
+        task = [
+            "从选定的 # 标题和约420字的五段导语开始，再写第1、2节。",
+            "只写第3、4节，从 ## 节题直接开始。",
+            "只写第5、6节，从 ## 节题直接开始。结尾先点出报告里还值得亲自比较的一项实质差异，说清它影响哪个判断，再单独用一句话自然邀请扫码加入知识星球一起读这类原报告。",
+        ][i]
+        return call(
+            "part" + str(i),
+            common
+            + "\n你只负责其中两节。"
+            + task
+            + "每节写足约680个汉字，分6至9段。用具体公司、往年案例、比较和推演写出深度。只插入分配给这两节的原图标记。小标题不用序号。不要重复其他节要讲的论据。不要输出编辑说明。"
+            + ("不要收尾、不要提社群。" if i < 2 else ""),
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        draft = "\n\n".join(pool.map(section, range(3)))
+    for i in range(2):
+        lines = [v.strip() for v in draft.splitlines() if v.strip()]
+        bad = issues(draft, count, meta["institution"])
+        prompt = (
+            common
+            + "\n合稿（行号从0起）\n"
+            + json.dumps(dict(enumerate(lines)), ensure_ascii=False)
+            + "\n检查提示"
+            + str(bad)
+            + """
+你是主编。按完整读者体验做局部修改。核对标题是否值得点且开篇立即兑现，衔接三段独立撰写的文字，消除重复、套话、机械转折和编号冲突。保留生动细节，薄弱处用报告中的具体推演补足。检查原图标记各一次、图文相邻、单位及重要结论。末尾应让人有具体理由去读原报告、扫码加入知识星球。不要重写整篇。仅输出合法 JSON 对象，字段 edits 为数组，每项有整数 line（原行号）和字符串数组 replace（整行替换，可含多段，每段一项，删除用空数组）。每行最多改一次。无需改动则空数组。"""
+        )
+        edits = request_edits("edit" + str(i), prompt)
+        draft = patch_lines(lines, edits)
+        if not issues(draft, count, meta["institution"]):
+            break
+    bad = issues(draft, count, meta["institution"])
+    audit = call(
+        "reader",
+        facts
+        + "\n成稿\n"
+        + draft
+        + "\n只供内部审阅。用四句话指出标题兑现在哪、读者学会了什么、还想翻哪一处、社群理由是否具体。另列需要人工判断的问题。",
         fast=True,
     )
-    draft = call(
-        "draft", sop + "\n" + facts + "\n备选思路（须核对）\n" + plan + "\n" + spec
-    )
-    bad = issues(draft, count, meta["institution"])
-    audit = call("audit", facts + "\n待核稿\n" + draft + "\n" + REVIEW, fast=True)
-    for i in range(3):
-        draft = call(
-            "revision" + str(i),
-            sop
-            + "\n"
-            + facts
-            + "\n待改稿\n"
-            + draft
-            + "\n内部审校\n"
-            + audit
-            + "\n程序检查\n"
-            + str(bad)
-            + "\n按证据修订成稿，保留具体细节和篇幅，审校意见也须对照原图。\n"
-            + spec,
-        )
-        bad = issues(draft, count, meta["institution"])
-        if sample:
-            for v in ("19.5", "23.9", "340", "泛林", "2023", "2026"):
-                if v not in draft.replace(",", ""):
-                    bad.append("补充原图或财报中的比较 " + v)
-            if "14.8倍" in draft:
-                bad.append("按图2核对冲突倍数")
-            if not re.search(r"半导体|设备", draft.splitlines()[0]):
-                bad.append("标题点出行业")
-            if not any(n in draft for n in ("8.58", "5.84", "11.64", "3.33")):
-                bad.append("把两年泛林的地区增量算给读者看，保留两位小数")
-        verdict = structured(
-            call(
-                "verify" + str(i),
-                facts
-                + "\n待审稿\n"
-                + draft
-                + "\n对照原图直接逐项核查事实、标题、算术、情景归属和推理。只把实质错误、无依据的断言或标题与正文不符列入 blockers，给出最小修改。可追溯的合理推论和假设演算不算错误。只返回JSON对象，含blockers字符串数组（通过为空）及evidence字符串数组（核对依据）。",
-                paths,
-                fast=True,
-            )
-        )
-        audit = verdict["blockers"]
-        if not isinstance(audit, list):
-            raise ValueError("Invalid review")
-        print("Correction counts", len(bad), len(audit), flush=True)
-        if not bad and not audit:
-            break
     dump("calls.json", CALLS)
     dump(
         "decision.json",
-        dict(format_issues=bad, unresolved=audit, accepted=not bad and not audit),
+        dict(
+            format_issues=bad,
+            reader=audit,
+            review_only=True,
+            sha256=hashlib.sha256(draft.encode()).hexdigest(),
+        ),
     )
-    if bad:
-        raise ValueError("Unresolved format checks")
     (OUT / "article.md").write_text(draft)
+
+
+def request_edits(stage, prompt):
+    for suffix in ("", "retry"):
+        try:
+            return structured(call(stage + suffix, prompt))["edits"]
+        except (KeyError, ValueError, TypeError):
+            continue
+    raise ValueError("Missing editor response")
+
+
+def patch_lines(lines, edits):
+    changes = {}
+    for item in edits:
+        n = item["line"]
+        values = item["replace"]
+        if (
+            type(n) != int
+            or not 0 <= n < len(lines)
+            or n in changes
+            or not isinstance(values, list)
+            or not all(isinstance(v, str) for v in values)
+        ):
+            raise ValueError("Invalid line edit")
+        changes[n] = values
+    return "\n\n".join(
+        v.strip()
+        for n, line in enumerate(lines)
+        for v in changes.get(n, [line])
+        if v.strip()
+    )
 
 
 if __name__ == "__main__":

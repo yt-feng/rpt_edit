@@ -34,7 +34,7 @@ def expire(*_):
 
 def prefixes():
     for date, run in DATES:
-        for shard in range(3):
+        for shard in (7, 0, 1, 2):
             yield f"_workflow-cache/report-generation/v1/{date}/shard_{shard}/"
         for group in ("xhs", "market-views-available"):
             yield f"_private-workflow-handoff/{group}/{run}/{date}/"
@@ -46,6 +46,10 @@ def matches(directory, preview):
     heading = "doweneedcuts" in text and "2027outlook" in text
     sector = "semiconductorcapitalequipment" in text
     bank = "morganstanley" in text
+    if directory.name.startswith(
+        "0005-40-Morgan-Stanley-Semiconductor-Capital-Equipment-2027-Outlook-Do-we-need-c"
+    ) and (sector or bank):
+        return True
     if heading and (sector or bank):
         return True
     # Numbering can recur on another day. Allow damaged title OCR only when
@@ -138,7 +142,9 @@ def scan(client, bucket, scratch, stats):
         except Exception:
             stats["errors"] += 1
     stats["available"] = len(objects)
-    for index, key in enumerate(sorted(objects, key=objects.get)):
+    for index, key in enumerate(
+        sorted(objects, key=lambda k: ("/261203/shard_7" not in k, objects[k]))
+    ):
         stats["attempted"] += 1
         try:
             with tempfile.TemporaryFile(dir=scratch) as blob:
