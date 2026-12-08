@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "id": "0b773361af29560498b970438c72b28a7cb95c0d8488e619de2ebe65a97e37b1",
+  "slug": "bbg-20261208-0b773361af295604",
+  "date": "2026-12-08",
+  "title": "渣打断网真相：预防性下线，LG却真遭攻击",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-07/stanchart-suffers-outage-lg-energy-hit-by-cyberattack-video",
+  "start": 0.0,
+  "end": 89.44,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 8.96,
+      "en": "We had two cybersecurity stories kind of transpiring overnight at the last 12 hours, so Standard Chartered and LG Energy both hit by outages.",
+      "zh": "过去12小时有两起网络安全事件，渣打银行和LG能源都遭遇了服务中断。"
+    },
+    {
+      "start": 8.96,
+      "end": 12.24,
+      "en": "One, it seems, was a cyberattack for LG, you can give us a details.",
+      "zh": "其中LG似乎遭遇了网络攻击，能详细说说吗？"
+    },
+    {
+      "start": 12.24,
+      "end": 19.52,
+      "en": "And the other was Standard Chartered. See seemingly preemptive taking down some of their apps and their mobile platform.",
+      "zh": "另一起是渣打银行，似乎预先下架了一些应用和移动平台。"
+    },
+    {
+      "start": 19.52,
+      "end": 22.64,
+      "en": "What do we know about these two companies and how they're wrestling with these issues?",
+      "zh": "关于这两家公司以及它们如何应对这些问题，我们了解多少？"
+    },
+    {
+      "start": 22.64,
+      "end": 27.12,
+      "en": "Good morning, yeah, that's correct. So with Standard Chartered, it was a precautionary measure.",
+      "zh": "早上好，没错。渣打银行是采取了预防性措施。"
+    },
+    {
+      "start": 27.92,
+      "end": 36.8,
+      "en": "They basically took some of their online and banking operations offline in parts of Asia and Africa because of a perceived cyber threat.",
+      "zh": "由于察觉到网络威胁，他们基本暂停了亚洲和非洲部分地区的在线和银行服务。"
+    },
+    {
+      "start": 37.36,
+      "end": 41.76,
+      "en": "We didn't have a cyberattack per se, but it seems precautionary at this moment in time.",
+      "zh": "严格来说没有发生网络攻击，目前看来是预防性的。"
+    },
+    {
+      "start": 41.76,
+      "end": 46.88,
+      "en": "LG Energy seems a bit more serious on Sunday. They detected an extended cyberattack.",
+      "zh": "LG能源周日的情况似乎更严重，他们检测到了一次持续性的网络攻击。"
+    },
+    {
+      "start": 46.88,
+      "end": 58.08,
+      "en": "They obviously supplied Tesla and General Motors as it was a bit more serious, but clearly we're starting to see these threats emerge and become a lot more serious and more prevalent as AI and quantum computing starts to develop.",
+      "zh": "他们显然为特斯拉和通用汽车供货，所以情况更严重。但随着AI和量子计算的发展，这些威胁正变得更为严重和普遍。"
+    },
+    {
+      "start": 58.08,
+      "end": 61.92,
+      "en": "Let's talk about post-content computing or post-quantum security.",
+      "zh": "我们来谈谈后量子计算或后量子安全。"
+    },
+    {
+      "start": 62.72,
+      "end": 69.68,
+      "en": "Sounds expensive. Is that the challenge we're now dealing with? A, how quickly we can roll this stuff out and B, how expensive it is ultimately going to be?",
+      "zh": "听起来成本很高。这是我们现在面临的挑战吗？一是多快能推出这些技术，二是最终成本会有多高？"
+    },
+    {
+      "start": 69.68,
+      "end": 80.32,
+      "en": "Do we understand the kind of size and scope yet? It is expensive, and it's essentially about replacing the digital locks that underpin everything from online banking to sensitive government information",
+      "zh": "我们了解其规模和范围了吗？这确实昂贵，本质上是替换支撑从网上银行到敏感政府信息等一切的数字锁。"
+    },
+    {
+      "start": 80.32,
+      "end": 84.56,
+      "en": "and the transmission of sensitive messages.",
+      "zh": "以及敏感信息的传输。"
+    },
+    {
+      "start": 84.56,
+      "end": 89.44,
+      "en": "Clearly it's part of a new investment cycle. We've seen cyber stocks rally quite strongly this year.",
+      "zh": "显然这是新**周期的一部分。今年网络安全类权益资产表现相当强劲。"
+    }
+  ]
+}
