@@ -4,9 +4,15 @@
   const url = new URL(window.location.href);
   if (url.pathname !== "/" && url.pathname !== "/index.html") return;
   const html = document.documentElement;
+  const researchTitle = document.title;
+  const catalogTitle = researchTitle.replace(" | AI 研究 · ", " | ");
+  function display(mode) {
+    html.dataset.homeMode = mode;
+    if (mode !== "pending") document.title = mode === "catalog" ? catalogTitle : researchTitle;
+  }
   const params = url.searchParams;
   if (params.has("q") || params.has("request") || params.get("view") === "catalog" || url.hash) {
-    html.dataset.homeMode = "catalog";
+    display("catalog");
     return;
   }
 
@@ -39,7 +45,7 @@
   const initial = new Promise(resolve => { ready = resolve; });
 
   function show(mode) {
-    html.dataset.homeMode = mode;
+    display(mode);
     if (mode === "pending") return;
     // Rebuild sensitive report state when an already initialized account or
     // surface changes. A free login can resume the existing research composer.

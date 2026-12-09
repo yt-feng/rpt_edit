@@ -5,6 +5,9 @@ import vm from "node:vm";
 
 const script = await readFile(new URL("../site_src/assets/home-mode.js", import.meta.url), "utf8");
 const app = await readFile(new URL("../site_src/assets/app.js", import.meta.url), "utf8");
+const home = await readFile(new URL("../site_src/index.html", import.meta.url), "utf8");
+const researchTitle = home.match(/<title>([^<]+)<\/title>/)[1];
+const catalogTitle = "KC桌面 | 中文金融研报检索与报告索引";
 const SESSION = "portal_auth_session", CACHE = "portal_home_access_v1";
 const member = { user: { id: "member-12" }, token: "member-session" };
 const free = { user: { id: "reader-29" }, token: "free-session" };
@@ -21,6 +24,7 @@ function browser({ pathname = "/", account, receipt } = {}) {
   if (account) storage.set(SESSION, JSON.stringify(account));
   if (receipt) storage.set(CACHE, JSON.stringify(receipt));
   doc.documentElement = { dataset: {} };
+  doc.title = researchTitle;
   Object.assign(win, { location: { href: new URL(pathname, "https://portal.example.invalid/").href, reload() { reloads++; } },
     setTimeout(fn, delay) { timers.set(++serial, { at: clock + delay, fn }); return serial; }, clearTimeout(id) { timers.delete(id); } });
   vm.runInNewContext(script, {
@@ -48,8 +52,10 @@ function browser({ pathname = "/", account, receipt } = {}) {
 test("anonymous root is immediately research, search and membership URLs retain their original boot", async () => {
   const b = browser({ pathname: "/?utm_source=example" });
   assert.equal(b.mode(), "research"); assert.equal(await b.start(), "research"); assert.equal(b.pending.length, 0);
+  assert.match(researchTitle, /AI 研究/); assert.equal(b.doc.title, researchTitle);
   for (const pathname of ["/?q=AI", "/?request=membership", "/?view=catalog", "/#admin-user-search=alice", "/index.html#hotReportsSection"]) {
     const page = browser({ pathname }); assert.equal(page.mode(), "catalog"); assert.equal(page.win.PortalHomeMode, undefined);
+    assert.equal(page.doc.title, catalogTitle);
   }
   for (const pathname of ["/report.html?id=123", "/reports/123.html", "/doc.html", "/research.html", "/ko/"]) {
     const page = browser({ pathname }); assert.equal(page.mode(), undefined); assert.equal(page.pending.length, 0);
@@ -75,6 +81,7 @@ test("existing annual, admin, filtered, trial and revoked rights follow the Work
     await b.reply({ user: member.user, entitlement: { active: true, plan: "annual" }, effective_access_kind: kind,
       effective_access: effective, can_download: download });
     assert.equal(await selected, view); assert.equal(b.mode(), view); assert.equal(b.reloads(), 0);
+    assert.equal(b.doc.title, view === "catalog" ? catalogTitle : researchTitle);
     assert.equal(b.storage.get(SESSION), JSON.stringify(member));
   }
 });
@@ -103,12 +110,14 @@ test("grant expiry, same-session upgrade and cross-tab account changes recheck w
   b.advance(60_000);
   await b.reply({ user: free.user, effective_access: access("filters"), effective_access_kind: "admin" }, 1);
   assert.equal(b.mode(), "catalog"); assert.equal(b.reloads(), 1);
+  assert.equal(b.doc.title, catalogTitle);
   const end = now + 3200;
   const paid = browser({ account: member });
   await paid.reply({ user: member.user, effective_access: access("all", new Date(end).toISOString()), effective_access_kind: "entitlement" });
   assert.equal(await paid.start(), "catalog"); paid.advance(3201); assert.equal(paid.mode(), "pending");
   await paid.reply({ user: member.user, effective_access: denied }, 1);
   assert.equal(paid.mode(), "research"); assert.equal(paid.storage.get(SESSION), JSON.stringify(member));
+  assert.equal(paid.doc.title, researchTitle);
   const race = browser({ account: member }); const chosen = race.start();
   race.account(free, "storage"); await race.reply({ user: free.user, effective_access: denied }, 1);
   await race.reply({ user: member.user, effective_access: access() }, 0);
