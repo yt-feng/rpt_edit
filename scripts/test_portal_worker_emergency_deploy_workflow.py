@@ -172,6 +172,15 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn('test "$code" = 400', smoke)
         self.assertIn('test "$code" = 503', smoke)
 
+    def test_release_verifies_checkin_download_retirement_without_an_account_or_report(self):
+        smoke = self.workflow.split('- name: Smoke deployed API through the live edge', 1)[1].split('- name: Roll back', 1)[0]
+        probe = smoke.split("python3 - <<'PYSMOKE'", 1)[1].split('PYSMOKE', 1)[0]
+        self.assertIn('/api/rewards/claim', probe)
+        self.assertIn('requests.post(endpoint, json={}', probe)
+        self.assertIn('response.status_code == 410', probe)
+        self.assertIn('checkin_report_download_retired', probe)
+        self.assertNotIn('report_id', probe)
+
     def test_only_expensive_read_smokes_use_bounded_get_helper_and_keep_json_gate(self) -> None:
         sparse = self.workflow.split('sparse-checkout: |', 1)[1].split('\n      - name:', 1)[0]
         for name in ('portal_smoke_get.py', 'test_portal_smoke_get.py'):

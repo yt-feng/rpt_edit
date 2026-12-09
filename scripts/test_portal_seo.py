@@ -330,7 +330,7 @@ class SeoOutputTests(unittest.TestCase):
             sitemap_pages = (output / "sitemap-pages.xml").read_text(encoding="utf-8")
             self.assertIn(
                 "<loc>https://portal.example.invalid/terms.html</loc>\n"
-                "    <lastmod>2026-09-12</lastmod>",
+                "    <lastmod>2026-12-09</lastmod>",
                 sitemap_pages,
             )
             self.assertIn(

@@ -250,6 +250,15 @@ test("static responses advertise the language selected by their locale path", as
     assert.equal(response.headers.get("content-language"), locale, locale);
   }
 
+  const termsEnv = fixture();
+  termsEnv.STATIC_BUCKET.seed("terms.html", '<html lang="en">Terms of Service</html>', { contentType: "text/html" });
+  termsEnv.STATIC_BUCKET.seed("ja/terms.html", '<html lang="ja">利用規約</html>', { contentType: "text/html" });
+  for (const [page, language] of [["/terms.html", "en"], ["/ja/terms.html", "ja"], [`/.well-known/edge-release/${RELEASE}/terms.html`, "en"]]) {
+    const res = await worker.fetch(new Request("https://static.example.invalid" + page), termsEnv);
+    assert.equal(res.status, 200, page);
+    assert.equal(res.headers.get("content-language"), language, page);
+  }
+
   const localizedRelease = await request(
     "/.well-known/edge-release/0123456789abcdef0123456789abcdef/ja/index.html",
   );

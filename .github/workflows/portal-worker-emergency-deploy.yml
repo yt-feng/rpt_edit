@@ -514,6 +514,26 @@ jobs:
           done
           test "$ready" = 1
 
+          # An empty anonymous request cannot acquire, debit or identify a report.
+          python3 - <<'PYSMOKE'
+          import os
+          import time
+          import requests
+
+          endpoint = os.environ["PORTAL_SITE_URL"].rstrip("/") + "/api/rewards/claim"
+          for attempt in range(5):
+              try:
+                  response = requests.post(endpoint, json={}, timeout=(5, 10), allow_redirects=False)
+                  if response.status_code == 410 and response.json().get("error_code") == "checkin_report_download_retired":
+                      break
+              except (requests.RequestException, ValueError):
+                  pass
+              if attempt == 4:
+                  raise SystemExit("Retired report redemption route is still available or did not respond")
+              time.sleep(3)
+          print("Verified report redemption is retired")
+          PYSMOKE
+
           # Omit username, password and captcha so this cannot complete a registration.
           python3 - <<'PY'
           import os
