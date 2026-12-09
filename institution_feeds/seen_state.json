@@ -1,74 +1,6 @@
 {
   "version": 1,
   "items": {
-    "imf:caf45034f47a49befccffda5c3b53e987c0db741ff3829e56dc409e4e959": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:59394fe5be3ca4e304ff5e5ebbb26f4314a66491fc4b6e3f5eff9aaedadb": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:ff5575af808c9babb32f62aa09649886976c46837ce5fda46efb6e436e51": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:bd5fe44651e1837679d09539ed333fe14dbb65a6a93d44b13ada11f1e293": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:ccdefa700bd8f7c7ca679a3f15dc61034a85e83d2df7086ecbb650abd270": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:0f620ec881439ca98fe5071b8215d3258c2a33f3939112e59241b6c50d43": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:a9e4125ef40d5180c94c1878a01a5bab71645d43fe7a8c740661705ee96e": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:3dbecfd137baaa9702b9e3b3386b7a443fca632ae1a9aacf5f1066fc7a54": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:2356aeb40455940c1ee666aeff0f095eefedd0bc0aff2db3346f9a8c7206": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:34239830cd77f1de1e6ff18749e33cd164e82cb0c22d3ad4b0e37ec4e22c": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:56d9c17df96a54f3757bd264598ac115432ad2ebb7ad750c169ed9e725c3": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "imf:ff19440074500c689f6fb4f21daded1c39f52cbce8d777be54c17dbc3ee9": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "worldbank:099744208102618318": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/oecd-series-on-testing-and-assessment_20777876.html": {
-      "first_seen": "2026-08-10",
-      "status": "no_pdf"
-    },
-    "adb:1166676": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "adb:1166906": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
-    "unctad:https://unctad.org/publication/vulnerability-profile-senegal": {
-      "first_seen": "2026-08-10",
-      "status": "downloaded"
-    },
     "bis:https://www.bis.org/publ/bisbull132.htm": {
       "first_seen": "2026-08-11",
       "status": "downloaded"
@@ -3448,6 +3380,50 @@
     "wto:https://www.wto.org/english/news_e/news26_e/fac_04dec26_576_e.htm": {
       "first_seen": "2026-12-08",
       "status": "no_pdf"
+    },
+    "worldbank:099125212082630000": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "adb:27766": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "adb:1190496": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "adb:27798": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "adb:27796": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/four-futures-for-competition-in-the-new-economy-technology-and-markets-in-2035": {
+      "first_seen": "2026-12-09",
+      "status": "no_pdf"
+    },
+    "unctad:https://unctad.org/publication/making-trade-assistive-products-visible": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/how-use-non-tariff-measure-data-impact-analysis-analytical-use-trains-data-policymakers": {
+      "first_seen": "2026-12-09",
+      "status": "downloaded"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/igmsm_07dec26_579_e.htm": {
+      "first_seen": "2026-12-09",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/ffsr_03dec26_577_e.htm": {
+      "first_seen": "2026-12-09",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/serv_30nov26_578_e.htm": {
+      "first_seen": "2026-12-09",
+      "status": "too_old"
     }
   }
 }
