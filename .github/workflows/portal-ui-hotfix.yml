@@ -7,6 +7,10 @@ on:
         description: Include the contributor byline on existing report detail pages
         type: boolean
         default: false
+      research_home:
+        description: Apply the AI research landing page to the Chinese root
+        type: boolean
+        default: false
       expected_release:
         description: Exact active release, or latest to capture it after acquiring the publication lock
         required: true
@@ -50,6 +54,8 @@ jobs:
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check 'boto3>=1.34,<2' 'requests>=2.31,<3' 'Pillow>=10.1,<12' 'pypdf>=4,<6' 'PyYAML>=6,<7'
           python3 -B scripts/check_public_identity.py
+          node --test portal_suite/tests/home-mode.test.mjs portal_suite/tests/guest-research-examples.test.mjs
+          python3 -B scripts/test_portal_research_home.py
           python3 -B scripts/test_prepare_portal_ui_hotfix.py
           python3 -B scripts/test_verify_portal_ui_hotfix_live.py
           python3 -B scripts/test_portal_ui_hotfix_workflow.py
@@ -158,6 +164,7 @@ jobs:
           release="$(python3 -c 'import hashlib,os; print(hashlib.sha256((os.environ["GITHUB_SHA"]+":"+os.environ["GITHUB_RUN_ID"]+":"+os.environ["GITHUB_RUN_ATTEMPT"]+":ui").encode()).hexdigest()[:32])')"
           python3 -B scripts/prepare_portal_ui_hotfix.py \
             ${{ inputs.report_contributors && '--report-contributors' || '' }} \
+            ${{ inputs.research_home && '--research-home' || '' }} \
             --active-state "$RUNNER_TEMP/live-edge-state.json" --live-origin "$LIVE_ORIGIN" \
             --source-root portal_suite/site_src --locale-assets portal_suite/locale_assets \
             --release "$release" --output "$RUNNER_TEMP/ui-hotfix.json" --output-env "$GITHUB_ENV"

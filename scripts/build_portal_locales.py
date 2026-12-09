@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo
 from compare_hymt_translation import LANGUAGES
 from portal_report_visibility import member_only_report
 from portal_lazy_assets import fingerprint_newsfeed_loader
+from portal_research_home import strip_research_home
 from portal_locale_history import plan_history_release
 from portal_locale_literals import is_chart_geography_identity_label, is_chart_metric_identity_label, is_japanese_identity_label, is_latin_name_literal, is_machine_asset_reference, is_optical_acronym_label, is_shared_japanese_keyword, is_short_latin_label_translation
 from portal_locale_scope import deferred_locale_source, restrict_html_to_cohort
@@ -5690,6 +5691,8 @@ def _build_localized_release(
     html_source_inventory = incremental_sources if incremental_sources is not None else original_html
     for path, source in html_source_inventory.items():
         relative = path.relative_to(root)
+        if relative.as_posix() == "index.html":
+            source = strip_research_home(source)
         if relative.parts and relative.parts[0] == "blog":
             source = remove_chinese_only_bbg_module(source)
         if history_plan is not None:

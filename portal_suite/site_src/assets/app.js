@@ -8188,8 +8188,32 @@
       }));
   }
 
+  function trackHomePageView(mode) {
+    const detail = { page: "home", placement: mode === "research" ? "home_research" : "home_hero" };
+    if (window.PortalHomeMode) {
+      const key = "portal_home_mode_reload";
+      const owner = loadAuthSession()?.user.id || "";
+      let continued = false;
+      try {
+        const expires = Number(window.sessionStorage.getItem(key));
+        window.sessionStorage.removeItem(key);
+        continued = expires >= Date.now() && window.performance?.getEntriesByType?.("navigation")?.[0]?.type === "reload";
+      } catch (_error) { /* Analytics also works when browser storage is unavailable. */ }
+      window.addEventListener("pagehide", (event) => {
+        if (event.persisted) return;
+        const nextMode = document.documentElement.dataset.homeMode;
+        if (nextMode === "pending" || (nextMode === mode && (!owner || owner === loadAuthSession()?.user.id))) return;
+        // Entitlement/auth transitions reload the same root document. Carry a
+        // one-use continuation across that reload without recording an identity.
+        try { window.sessionStorage.setItem(key, String(Date.now() + 30_000)); } catch (_error) { /* Optional. */ }
+      });
+      if (continued) return;
+    }
+    trackEvent("/api", "page_view", detail);
+  }
+
   async function initIndex() {
-    trackEvent("/api", "page_view", { page: "home" });
+    trackHomePageView("catalog");
     const input = document.getElementById("searchInput");
     const results = document.getElementById("results");
     const count = document.getElementById("resultCount");
@@ -14315,7 +14339,8 @@
     const workerUrl = "/api";
     initAccountGate(workerUrl);
     initNewsfeedNav();
-    trackEvent(workerUrl, "page_view", { page: "research" });
+    if (page === "index") trackHomePageView("research");
+    else trackEvent(workerUrl, "page_view", { page: "research" });
   }
 
   async function initContentAccount() {
@@ -14443,9 +14468,18 @@
   }
 
   window.PortalReportRetired = isMemberReport;
-  if (["index", "report", "external", "research"].includes(page)) watchReportAccount();
+  const managedHome = page === "index" && window.PortalHomeMode;
+  if (!managedHome && ["index", "report", "external", "research"].includes(page)) watchReportAccount();
   initSiteFeedback();
-  const boot = page === "english-commentary"
+  async function initManagedHome() {
+    if (await managedHome.start() === "catalog") return initIndex();
+    await initResearch();
+    // If the optional composer asset is unavailable its ordinary HTML form
+    // still opens the existing research workspace with the original question.
+    const guest = await import("/assets/guest-research-home.js?v=home-v1").catch(() => null);
+    if (guest) await guest.startGuestResearch();
+  }
+  const boot = managedHome ? initManagedHome : page === "english-commentary"
     ? initEnglishCommentaryAccount
     : page === "research"
     ? initResearch

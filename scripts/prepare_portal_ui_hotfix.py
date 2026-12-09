@@ -25,7 +25,7 @@ import publish_static_slot as publish
 import portal_english_publication as english
 from check_portal_app_budget import check_budget
 from portal_extended_r2 import R2Store
-from portal_english_ui import PUBLIC_ASSET_NAMES, bind_account_session, detail, homepage
+from portal_english_ui import PUBLIC_ASSET_NAMES, account_session_key, bind_account_session, detail, homepage
 from portal_locale_manifest import (
     FALLBACK_SHARD_DIRECTORY, MAX_LOCALE_MANIFEST_BYTES, locale_manifest_shard_descriptors,
     parse_locale_manifest, validate_translation_resolution,
@@ -34,9 +34,11 @@ from resume_portal_locale_candidate import live_state, read_pinned_manifest
 from verify_prepared_static_slot import read_json_object, read_verified_candidate_body, static_tree_sha256
 import verify_portal_locale_routes as locale_routes
 import portal_terms_hotfix as terms
+from portal_research_home import patch_home
 from retire_locale_report_rewards import patch_bundle as retire_locale_report_rewards
 
-ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js'))
+ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js',
+                          'home-mode.js', 'guest-research-home.css', 'guest-research-home.js'))
 ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-app.js', 'styles.css', 'analytics.js', 'course-full.js', 'site-feedback.js', 'report-discussion.js', 'english-commentary.js', 'site-runtime.js', 'charts.js', 'report-chat.js', 'report-research-export.js', 'download-invitation.js'))
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_HTML_BYTES = 8 * 1024 * 1024
@@ -328,7 +330,7 @@ def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, s
     return body
 
 
-def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict[str, Any], source_root: Path, locale_assets: Path, store: R2Store, *, report_contributors: bool = False) -> tuple[dict[str, bytes], dict[str, dict[str, Any]], dict[str, Any] | None]:
+def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict[str, Any], source_root: Path, locale_assets: Path, store: R2Store, *, report_contributors: bool = False, research_home: bool = False) -> tuple[dict[str, bytes], dict[str, dict[str, Any]], dict[str, Any] | None]:
     old = manifest['files']; files = {path: dict(row) for path, row in old.items()}; bodies = {}
     require(ANALYTICS_ROOT_PAGES <= set(old), 'Required analytics root HTML is missing from the active release')
     for name in sorted(ASSETS):
@@ -367,11 +369,22 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         if updated != raw:
             revised_terms.add(relative)
         return updated
+    if research_home:
+        home_path = source_root / 'index.html'
+        require(home_path.is_file() and not home_path.is_symlink() and 0 < home_path.stat().st_size <= MAX_HTML_BYTES,
+                'Materialized research homepage is missing or oversized')
+        require('index.html' in old, 'Active homepage is missing')
+        home_source = home_path.read_text(encoding='utf-8')
+        require(account_session_key(bodies['assets/app.js'], 'AUTH_SESSION_KEY')
+                == account_session_key(bodies['assets/home-mode.js'], 'SESSION'),
+                'Research homepage and current account use different storage keys')
     for relative in sorted(old):
         if '/' in relative or not relative.endswith('.html'):
             continue
         raw = read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + relative, old[relative], maximum=MAX_HTML_BYTES)
         page = current_terms(relative, raw) if relative == "terms.html" else raw
+        if research_home and relative == 'index.html':
+            page = patch_home(page.decode('utf-8'), home_source).encode('utf-8')
         updated = root_html_versions(root_html_analytics_patch(relative, page), files)
         if updated != raw:
             bodies[relative] = updated; files[relative] = descriptor_with_body(old[relative], updated)
@@ -452,7 +465,7 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
     return bodies, files, approved
 
 
-def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: str, source_root: Path, locale_assets: Path, assert_active: Callable[[], None], report_contributors: bool = False) -> dict[str, Any]:
+def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: str, source_root: Path, locale_assets: Path, assert_active: Callable[[], None], report_contributors: bool = False, research_home: bool = False) -> dict[str, Any]:
     active = identity(active_state); release = publish.validate_release(release)
     require(release != active['release_id'], 'UI hotfix requires a new release ID')
     assert_active()
@@ -461,7 +474,7 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     store = R2Store(client, bucket, english.PREFIX)
     print('UI hotfix phase=build_ui_patch', flush=True)
     bodies, files, approved = build_patch(client, bucket, active, original, source_root, locale_assets, store,
-                                           report_contributors=report_contributors)
+                                           report_contributors=report_contributors, research_home=research_home)
     slot = publish.target_slot(active['slot']); prefix = publish.slot_prefix(slot)
     runtime = publish.valid_runtime_manifest(read_json_object(client, bucket, publish.runtime_manifest_key(active['release_id'])), active['release_id'])
     require(runtime is not None, 'Active immutable runtime manifest is invalid')
@@ -590,12 +603,13 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
             'file_count': len(files), 'copied_files': outcomes.count('copied'), 'reused_files': outcomes.count('reused'),
             'patched_files': outcomes.count('patched'), 'deleted_files': len(set(target_objects) - set(expected)),
             'runtime_tree_sha256': runtime['tree_sha256'], 'english_ledger_sha256': approved['ledger_sha256'] if approved else '',
-            'content_changed': False, 'deployed': False}
+            'research_home': research_home, 'content_changed': False, 'deployed': False}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report-contributors', action='store_true')
+    parser.add_argument('--research-home', action='store_true')
     parser.add_argument('--active-state', required=True, type=Path)
     parser.add_argument('--live-origin', required=True)
     parser.add_argument('--release', required=True)
@@ -610,7 +624,8 @@ def main() -> int:
         require(identity(live_state(args.live_origin)) == active, 'Active release changed; hotfix preparation aborted')
     client, _ = publish.build_r2_client()
     receipt = prepare(client, publish.require_env('R2_BUCKET'), active_state=expected, release=args.release, source_root=args.source_root,
-                      locale_assets=args.locale_assets, assert_active=guard, report_contributors=args.report_contributors)
+                      locale_assets=args.locale_assets, assert_active=guard, report_contributors=args.report_contributors,
+                      research_home=args.research_home)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
     if args.output_env:
