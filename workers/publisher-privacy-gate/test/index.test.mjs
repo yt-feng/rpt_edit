@@ -62,6 +62,20 @@ test("decoded path validation, dedicated host and untouched method behavior",asy
   assert.equal((await gate.fetch(new Request("https://gate.workers.dev/reports/control.html"),f.env)).status,404);assert.equal(f.originCalls.length,0);
   assert.equal(await(await f.fetch("/api/member/reports",{method:"POST"})).text(),"ordinary origin");
 });
+test("only the exact www pinned release endpoint redirects to canonical HTTPS",async()=>{
+  const f=fixture(),path="/.well-known/edge-release/"+OLD+"/data/catalog.json?x=1&x=%2F";
+  for(const method of ["GET","HEAD"]){
+    const r=await gate.fetch(new Request("http://www."+HOST+":8080"+path,{method}),f.env);
+    assert.equal(r.status,301);assert.equal(r.headers.get("location"),BASE+path);
+    assert.equal(r.headers.get("cache-control"),"no-store");assert.equal(await r.text(),"");
+  }
+  for(const [url,method] of [["https://www."+HOST+path,"POST"],["https://www."+HOST+"/reports/","GET"],
+       ["https://deep.www."+HOST+path,"GET"],["https://www."+HOST+".invalid"+path,"GET"]]){
+    const r=await gate.fetch(new Request(url,{method}),f.env);assert.equal(r.status,404);assert.equal(r.headers.get("location"),null);
+  }
+  assert.equal(f.originCalls.length,0);assert.equal(f.calls.length,0);
+  assert.equal((await f.fetch("/.well-known/edge-release/"+OLD+"/data/catalog.json")).status,200);
+});
 test("shared replacements ignore all old conditional/range validators, preserve HEAD parity and pin protection",async()=>{
   const f=fixture();
   for(const p of ["/data/catalog.json?old", "/data/report_details/as.json","/.well-known/edge-release/"+OLD+"/data/catalog.json","/ja/", "/ja/index.html"]){

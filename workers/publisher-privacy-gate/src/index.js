@@ -191,7 +191,17 @@ async function replacement(request,env,desc,key) {
 const worker={
   async fetch(request,env) {
     const url=new URL(request.url);
-    if(!env.SITE_HOST || url.hostname!==env.SITE_HOST) return closed(404,"host");
+    if(!env.SITE_HOST) return closed(404,"host");
+    if(url.hostname!==env.SITE_HOST) {
+      if(url.hostname==="www."+env.SITE_HOST && url.pathname.startsWith("/.well-known/edge-release/") &&
+          ["GET","HEAD"].includes(request.method)) {
+        const canonical=new URL("https://"+env.SITE_HOST);
+        canonical.pathname=url.pathname;
+        canonical.search=url.search;
+        return new Response(null,{status:301,headers:{...restrictive,location:canonical.href}});
+      }
+      return closed(404,"host");
+    }
     if(!env.ORIGIN?.fetch) return closed(503,"unavailable");
     if(/^\/api(?:\/|$)/.test(url.pathname)) return env.ORIGIN.fetch(request);
     if(!["GET","HEAD"].includes(request.method)) return env.ORIGIN.fetch(request);

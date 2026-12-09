@@ -87,6 +87,7 @@ class Controls(unittest.TestCase):
         self.assertNotIn(HOST+'/*',pats)
         self.assertFalse(any('/api' in p for p in pats))
         self.assertIn(HOST+'/.well-known/edge-release/*',pats)
+        self.assertEqual([p for p in pats if p.startswith('www.')],['www.'+HOST+'/.well-known/edge-release/*'])
         self.assertIn(HOST+'/data*',pats)
         self.assertIn(HOST+'/sitemap*',pats)
         self.assertIn(HOST+'/zh-Hant/*',pats)
@@ -105,6 +106,16 @@ class Controls(unittest.TestCase):
         self.assertEqual(gate.route_plan([CANON,{'pattern':HOST+'/api/*','id':'keep','script':'other'}],HOST,GATE,want),want)
         with self.assertRaises(gate.Stop):
             gate.route_plan([{**CANON,'script':'other'}],HOST,GATE,want)
+
+    def test_alias_route_conflicts_respect_the_exact_alias_and_namespace(self):
+        alias='www.'+HOST;scope='/.well-known/edge-release/';routes=[alias+scope+'*']
+        other={'id':'another','script':'unchanged'}
+        allowed=[CANON,{**other,'pattern':alias+'/*'},{**other,'pattern':alias+'/reports/*'},
+                 {**other,'pattern':'elsewhere.test'+scope+'specific*'}]
+        self.assertEqual(gate.route_plan(allowed,HOST,GATE,routes),routes)
+        for p in [alias+scope+'*','https://'+alias+scope+'specific*','*.test'+scope+'specific*']:
+            with self.subTest(p=p),self.assertRaises(gate.Stop):
+                gate.route_plan([*allowed,{**other,'pattern':p}],HOST,GATE,routes)
 
     def test_rollback_only_verified_created_ids(self):
         api=MagicMock(side_effect=[[CANON,{'pattern':'new','id':'n','script':GATE}],{}])
@@ -128,6 +139,7 @@ class Controls(unittest.TestCase):
     def test_acceptance_requires_native_denial_even_when_canonical_perimeter_active(self):
         m=manifest();control='/control'
         def read(o,p):
+            if o=='https://www.'+HOST:return 301,{'Location':ORIGIN+p}
             if p==control: return 200,{}
             if p.split('?',1)[0] in m['blocked_paths']: return 403,{'cf-ray':'edge'}
             return 410,{'x-publisher-privacy':'blocked','Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}

@@ -154,7 +154,7 @@ def read_ownership(settings, host):
 def route_patterns(host, manifest):
     # Each wildcard is terminal so query strings on pretty URLs and file URLs match.
     # The canonical root catch-all is owned by the normal release and never written.
-    out = {host+'/.well-known/edge-release/*'}
+    out = {host+'/.well-known/edge-release/*', 'www.'+host+'/.well-known/edge-release/*'}
     for prefix in ('', *('/'+l for l in LOC)):
         if prefix and prefix not in ('/ko','/ja','/ar'):
             out.add(host+prefix+'/*')
@@ -195,15 +195,15 @@ def route_plan(rows, host, gate, desired):
     for pattern, row in by_pattern.items():
         bare = re.sub(r'^https?://','',pattern)
         bare_host, _, path = bare.partition('/')
-        if not fnmatch.fnmatchcase(host,bare_host):
-            continue
         if path=='*' and bare_host == host and pattern != bare:
             require(row.get('script') == ORIGIN_SERVICE,'scheme-specific canonical owner changed')
         if path=='*' or row.get('script') == gate:
             continue
         # Another equal or more-specific route could bypass the gate. Keep it intact and stop.
         for p in desired:
-            proposed = p[len(host)+1:]
+            planned_host,_,proposed=p.partition('/')
+            if not fnmatch.fnmatchcase(planned_host,bare_host):
+                continue
             old_prefix, new_prefix = path.rstrip('*'), proposed.rstrip('*')
             if (proposed.endswith('*') and old_prefix.startswith(new_prefix)) or proposed == path:
                 raise Stop('conflicting existing path route')
@@ -322,6 +322,11 @@ def verify_live(origin, manifest, control, getter=get_status,*,require_native=Fa
         return False
     status, h=getter(origin,control)
     if status != 200 or 'x-publisher-privacy' in h:
+        return False
+    alias='https://www.'+site_host(origin)
+    path='/.well-known/edge-release/'+manifest['release_id']+'/data/catalog.json?verify=1'
+    status,h=getter(alias,path)
+    if status!=301 or h.get('Location')!=origin+path:
         return False
     return verify_replacements(origin,manifest)
 
