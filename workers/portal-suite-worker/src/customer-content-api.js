@@ -19,7 +19,7 @@ const ERROR_CODES = new Set([
   "authentication_required", "admin_required", "api_permission_denied", "key_invalid", "key_expired",
   "scope_denied", "report_denied", "rate_limited", "daily_request_limit", "daily_byte_limit",
   "invalid_request", "content_not_found", "service_unavailable", "method_not_allowed",
-  "key_limit", "membership_required", "download_limit_reached", "account_disabled",
+  "publisher_retired", "key_limit", "membership_required", "download_limit_reached", "account_disabled",
 ]);
 
 export class CustomerContentApiError extends Error {
@@ -464,6 +464,8 @@ export function createCustomerContentApi(adapters) {
     } catch (error) {
       const known = error instanceof CustomerContentApiError;
       const code = known ? error.code : "service_unavailable", status = known ? error.status : 503;
+      if (status === 410 && code === "publisher_retired") return json({ ok: false, error: code, error_code: code }, status,
+        { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow, noarchive" });
       return json({ ok: false, error: code }, status, status === 429 ? { "retry-after": code === "rate_limited" ? "60" : "86400" } : {});
     }
   }

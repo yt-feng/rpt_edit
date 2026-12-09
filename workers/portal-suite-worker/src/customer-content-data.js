@@ -1,4 +1,5 @@
 // Customer delivery only: no caller-supplied object keys, URLs or bucket prefixes.
+import retiredIds from "./retired-report-ids.json" with { type: "json" };
 import { CustomerContentApiError, normalizeCustomerContentQuery } from "./customer-content-api.js";
 
 export const CONTENT_DATA_PREFIX = "_customer-content-data/v1";
@@ -111,17 +112,20 @@ export function createCustomerContentData(deps) {
     const [base, processed] = await Promise.all([deps.loadCatalog(env), readJson(deps.bucket(env), `${CONTENT_DATA_PREFIX}/index.json`)]);
     if (processed && (processed.schema_version !== 1 || !Array.isArray(processed.items))) failure(503, "service_unavailable");
     const mapped = new Map((base.items || []).filter((row) => REPORT_ID.test(row?.id)).map((row) => [row.id, row]));
-    const restrictedIds = new Set([...mapped.values()].filter(deps.isJefferiesReport).map(row => row.id));
+    if (base.retired_report_ids !== undefined && (!Array.isArray(base.retired_report_ids)
+      || base.retired_report_ids.some(id => typeof id !== "string" || !REPORT_ID.test(id)))) failure(503, "service_unavailable");
+    const restrictedIds = new Set([...retiredIds, ...(base.retired_report_ids || [])]);
+    for (const row of mapped.values()) if (deps.isJefferiesReport(row)) restrictedIds.add(row.id);
     for (const row of processed?.items || []) {
-      if (deps.isJefferiesReport(row)) restrictedIds.add(row.id);
       if (!REPORT_ID.test(row?.id)) failure(503, "service_unavailable");
+      if (deps.isJefferiesReport(row)) restrictedIds.add(row.id);
       const previous = mapped.get(row.id);
       mapped.set(row.id, previous ? { ...previous, processed_updated_at: row.processed_updated_at }
         : { ...row, source: "processed", available: false });
     }
     // This gate precedes all API grants, per-report unlocks and artifact lookups.
-    const subscriber = restrictedIds.size && await deps.hasSubscription(env, context.user);
-    context.contentCatalog = [...mapped.values()].filter(row => subscriber || !restrictedIds.has(row.id));
+    context.retiredReportIds = restrictedIds;
+    context.contentCatalog = [...mapped.values()].filter(row => !restrictedIds.has(row.id));
     return context.contentCatalog;
   }
 
@@ -133,7 +137,9 @@ export function createCustomerContentData(deps) {
 
   async function report(env, query, context) {
     if (!REPORT_ID.test(query.reportId || "")) failure(404, "content_not_found");
-    const row = (await catalog(env, context)).find((item) => item.id === query.reportId);
+    const rows = await catalog(env, context);
+    if (context.retiredReportIds.has(query.reportId)) failure(410, "publisher_retired");
+    const row = rows.find((item) => item.id === query.reportId);
     if (!row) failure(404, "content_not_found");
     if (!(await allowed(env, [row], context)).length) {
       if (context.grant.report_ids?.length && !context.grant.report_ids.includes(row.id)) failure(404, "content_not_found");

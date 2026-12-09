@@ -11,7 +11,7 @@ function fixture() {
     return { size: bytes.length, etag: "v1", text: async () => raw, body: new Response(bytes).body };
   } };
   let commit = 0;
-  const deps = { bucket: () => bucket, isJefferiesReport: row => row.institution === "Jefferies", hasSubscription: async () => false,
+  const deps = { bucket: () => bucket, isJefferiesReport: row => row.institution === "Jefferies",
     loadCatalog: async () => ({ items: [{ id: reportId, title: "Energy outlook", date_folder: "261012", r2_key: "PRIVATE", password: "SECRET", available: true }] }),
     loadCharts: async () => ({ items: [{ report_id: reportId, image_id: sha, title: "Energy chart", date_folder: "261012" }] }),
     chartImagePrefix: "_chart-search/v1/images",
@@ -206,22 +206,25 @@ test("requested chart and fallback-text failures still propagate instead of sile
   await assert.rejects(api.listArtifacts({}, { reportId, limit: 10, kind: "text" }, state.context), /Synthetic text outage/u);
 });
 
-test("restricted publisher requires a current subscription even with API corpus or explicit report grants", async () => {
-  const { deps, rows } = fixture();
-  rows.set(`${prefix}/index.json`, JSON.stringify({ schema_version: 1, items: [
-    { id: reportId, institution: "Jefferies" }, { id: otherId, title: "Other" }
-  ] }));
-  let member = false;
-  const api = createCustomerContentData({ ...deps, hasSubscription: async () => member,
-    canAccessReport: async () => true });
-  for (const access_mode of ["membership", "granted_corpus"]) {
-    const context = () => ({ user: { id: "account" }, grant: { report_ids: [reportId, otherId], access_mode } });
-    member = false;
-    assert.deepEqual((await api.listReports({}, {}, context())).items.map(row => row.id), [otherId]);
-    for (const fn of ["getReport","listArtifacts","downloadArtifact","downloadReport"]) {
-      await assert.rejects(api[fn]({}, { reportId, artifactId: "report-metadata" }, context()), /content_not_found/);
+test("retired reports cannot be delivered under any customer grant or account role", async () => {
+  const { deps, rows, reads } = fixture();
+  const old = "1".repeat(24), mislabeled = "2".repeat(24), absent = "3".repeat(24);
+  deps.loadCatalog = async () => ({ retired_report_ids: [old, absent], items: [
+    {id:reportId, title:"Indexed copy"}, {id:mislabeled, institution:"Jefferies"}
+  ] });
+  rows.set(`${prefix}/index.json`, JSON.stringify({schema_version:1, items:[
+    {id:reportId, institution:"Jefferies"}, {id:otherId, title:"Independent research"},
+    {id:old, title:"Older processed copy"}, {id:mislabeled,title:"Incorrect processed label"}
+  ]}));
+  const api = createCustomerContentData({...deps, canAccessReport:async()=>true,
+    hasSubscription:async()=>{ throw new Error("retired material must never check membership"); }});
+  for(const access_mode of ["membership","granted_corpus"]) for(const role of ["user","member","admin"]) {
+    const ctx = () => ({user:{id:"test",role},grant:{access_mode,report_ids:[otherId,reportId,old,mislabeled,absent]}});
+    assert.deepEqual((await api.listReports({}, {}, ctx())).items.map(row=>row.id),[otherId]);
+    for(const id of [reportId,old,mislabeled,absent]) for(const fn of ["getReport","listArtifacts","downloadArtifact","downloadReport"]) {
+      await assert.rejects(api[fn]({}, {reportId:id,artifactId:"report-metadata"},ctx()),
+        err=>err.status===410 && err.code==="publisher_retired");
     }
-    member = true;
-    assert.equal((await api.getReport({}, { reportId }, context())).id, reportId);
   }
+  assert.equal(reads.some(k=>k.includes("/reports/")), false);
 });
