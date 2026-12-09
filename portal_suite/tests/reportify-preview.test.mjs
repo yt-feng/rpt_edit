@@ -62,10 +62,9 @@ function harness({ signedIn = true, admin = false, previewImage = assetUrl, asse
     },
   };
   vm.createContext(context);
-  context.jefferiesRequestMember = async () => signedIn && membership;
-  context.jefferiesDenied = () => json(null, null, signedIn ? 403 : 401, { error_code: "membership_required" });
+  context.jefferiesDenied = () => json(null, null, 410, { error_code: "publisher_retired" });
   for (const name of ["isJefferiesReport", "restrictedReportDenial", "isExternalId", "cleanHotReportOriginSource", "externalHeaders", "reportifyStoredSession", "externalAdminRequest",
-    "externalIsoDate", "slimExternalItem", "slimExternalDetailItem", "externalDetailPayload",
+    "externalIsoDate", "slimExternalItem", "slimExternalDetailItem", "externalDetailPayload", "externalDetailItem",
     "externalPreviewAssetUrl", "externalPreviewReadBytes", "externalPreviewImageType", "handleExternalPreview",
     "handleExternalConnectionStatus", "handleExternalPdf", "hotReportExternalOrigin", "handleHotReportAccess", "handleHotReportPdf"]) vm.runInContext(extract(name), context);
   const env = { REPORT_BUCKET: {
@@ -84,12 +83,14 @@ const fullRequest = (id = reportId, password = "") => new Request("https://worke
   method: "POST", body: JSON.stringify({ id, password }),
 });
 
-test("preview authenticates first and validates the report ID before any upstream or storage request", async () => {
+test("anonymous preview reads only publisher metadata; invalid IDs never reach storage or upstream", async () => {
   const anonymous = harness({ signedIn: false });
   assert.equal((await anonymous.context.handleExternalPreview(previewRequest(), anonymous.env)).status, 401);
   const invalid = harness();
   assert.equal((await invalid.context.handleExternalPreview(new Request("https://worker.test/external/preview?id=bad"), invalid.env)).status, 400);
-  for (const h of [anonymous, invalid]) { assert.equal(h.calls.length, 0); assert.equal(h.bodyReads.length, 0); }
+  assert.deepEqual(anonymous.calls.map(v=>v.url), [`https://api.reportify.cn/reports/${reportId}`]);
+  assert.equal(invalid.calls.length,0);
+  for (const h of [anonymous, invalid]) assert.equal(h.bodyReads.length,0);
 });
 
 test("member and admin receive exactly the anonymous API image with one-page private headers and no full access side effects", async () => {
@@ -252,7 +253,7 @@ test("ordinary member cannot read a validated full cache or dispatch a grab, inc
     const data = await response.json();
     assert.equal(data.preview_only, true);
     assert.equal(data.preview_report_id, reportId);
-    assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.calls.map(v=>v.url), [`https://api.reportify.cn/reports/${reportId}`]);
     assert.equal(h.bodyReads.length, 0);
     assert.equal(h.finalizations.length, 0);
   }

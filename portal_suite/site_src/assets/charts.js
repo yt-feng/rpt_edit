@@ -159,7 +159,7 @@
 
   function reportUrl(reportId, preview = {}) {
     const params = new URLSearchParams({ id: String(reportId || "") });
-    if (preview.member_only) { params.set("member", "1"); return "report.html?" + params; }
+    if (globalThis.window?.PortalReportRetired?.(preview)) return "./";
     const previewKeys = [
       "title", "title_zh", "filename", "date_folder", "bank_code", "bank_name",
       "size_bytes", "available", "industry", "sector", "category", "pdf_archived",
@@ -311,12 +311,11 @@
     const rows = [];
     const reports = Array.isArray(payload && payload.reports) ? payload.reports : [];
     reports.forEach((report) => {
-      if (!report || typeof report !== "object") return;
+      if (!report || typeof report !== "object" || globalThis.window?.PortalReportRetired?.(report)) return;
       const reportId = clean(report.report_id, 80);
       const reportTitle = publicText(clean(report.title, 300), "来源报告");
       const dateFolder = clean(report.date_folder, 16);
       const reportPreview = {
-        member_only: report.member_only === true,
         title: reportTitle,
         title_zh: publicText(clean(report.title_zh, 300)),
         filename: publicText(clean(report.filename, 300), "report.pdf", PUBLIC_BRAND),
@@ -526,11 +525,11 @@
       // The private index may be newer than the public static snapshot.
       const payload = await loadJson(state.workerBase + "/charts?image=" + imageId, null);
       const item = payload && Array.isArray(payload.items) && payload.items.find((value) => value.image_id === imageId);
-      if (item && item.analysis_version === "chart-search-v2" && Number(item.quality_score) >= 60) {
+      if (item && !globalThis.window?.PortalReportRetired?.(item) && item.analysis_version === "chart-search-v2" && Number(item.quality_score) >= 60) {
         row = { imageId, id: clean(item.id, 80), title: publicText(item.title),
           description: publicText(item.description), trend: publicText(item.trend_summary),
           reportId: clean(item.report_id, 80), reportTitle: publicText(item.report_title),
-          dateFolder: clean(item.date_folder, 16), reportPreview: { member_only: item.member_only === true },
+          dateFolder: clean(item.date_folder, 16), reportPreview: {},
           chartType: clean(item.chart_type, 60), contentKind: clean(item.content_kind, 60),
           metrics: publicList(item.metrics), entities: publicList(item.entities), periods: publicList(item.periods),
           geographies: publicList(item.geographies), units: publicList(item.units), keywords: publicList(item.keywords),
@@ -548,20 +547,19 @@
   }
 
   async function start() {
-    const [config, payload, memberReports] = await Promise.all([
+    const [config, payload] = await Promise.all([
       loadJson("data/config.json", {}),
       loadJson("data/chart_search_index.json", null),
-      window.PortalMemberCharts?.reports() || [],
     ]);
     state.workerBase = normalizeWorkerBase(config.worker_base_url);
-    if (!payload && !memberReports.length) {
+    if (!payload) {
       elements.resultStatus.textContent = "图表索引暂时无法读取，请稍后刷新。";
       elements.empty.hidden = false;
       elements.results.setAttribute("aria-busy", "false");
       await openLinkedChart();
       return;
     }
-    state.rows = flattenIndex({ reports: [...(payload?.reports || []), ...memberReports] });
+    state.rows = flattenIndex(payload);
     state.filtered = state.rows.slice();
     elements.itemCount.textContent = state.rows.length.toLocaleString(CONTENT_INTL_LOCALE);
     elements.reportCount.textContent = new Set(state.rows.map((row) => row.reportId || row.reportTitle)).size.toLocaleString(CONTENT_INTL_LOCALE);

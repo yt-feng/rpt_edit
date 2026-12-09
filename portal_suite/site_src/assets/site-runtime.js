@@ -106,28 +106,18 @@
     return { Authorization: "Bearer " + session.token };
   }
 
-  async function memberChartReports() {
-    const base = "/api/charts?member_only=1&page_size=60";
-    const headers = chartHeaders(base), owner = chartAccount()?.user.id;
-    if (!headers.Authorization) return [];
-    const reports = new Map();
-    try {
-      for (let page = 1; ; page++) {
-        const response = await fetch(base + "&page=" + page, { headers, cache: "no-store", redirect: "error" });
-        if (!response.ok || chartAccount()?.user.id !== owner) return [];
-        const data = await response.json();
-        const rows = Array.isArray(data.items) ? data.items.filter((row) => row.member_only) : [];
-        for (const row of rows) {
-          const key = row.report_id || row.report_title;
-          if (!key) continue;
-          if (!reports.has(key)) reports.set(key, { member_only: true, report_id: row.report_id, title: row.report_title, date_folder: row.date_folder, charts: [] });
-          reports.get(key).charts.push(row);
-        }
-        if (!rows.length || !data.has_more || page >= data.pages) break;
-      }
-      return chartAccount()?.user.id === owner ? [...reports.values()] : [];
-    } catch (_error) { return []; }
+  function isRetiredReport(item) {
+    if (!item) return false;
+    if (item.member_only === true) return true;
+    const publisher = /(?:^|[^a-z0-9])(?:jefferies|jef)(?![a-z0-9])|富瑞/iu;
+    const byline = /^[\s\d._()[\]【-]*(?:jefferies|jef|[杰傑]?富瑞)(?![a-z0-9])/iu;
+    const clean = (value) => String(value || "").normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/gu, "").trim();
+    return [item.bank_code, item.bank_name, item.bank, item.institution, item.institution_name, item.org, item.orgName, item.publisher, item.broker, item.institution_cn, item.institution_en, item.securities]
+      .some((value) => publisher.test(clean(value)))
+      || [item.filename, item.title, item.title_zh, item.title_cn, item.title_en, item.report_title, item.display_title, item.source_report_name].some((value) => byline.test(clean(value)));
   }
+
+  window.PortalReportRetired = isRetiredReport;
 
   // Native images cannot send the account bearer. Retry only a same-origin chart
   // image which was unavailable anonymously, keeping credentials out of URLs.
@@ -149,7 +139,7 @@
       image.src = objectUrl;
     } catch (_error) { /* Keep the normal unavailable-image state. */ }
   }, true);
-  window.PortalMemberCharts = { headers: chartHeaders, reports: memberChartReports };
+  window.PortalMemberCharts = { headers: chartHeaders, reports: async () => [] };
   if (document.body?.dataset.page === "charts") {
     const owner = chartAccount()?.user.id;
     const refresh = (event) => {

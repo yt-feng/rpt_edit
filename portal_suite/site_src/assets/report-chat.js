@@ -170,8 +170,7 @@
       return `${localePrefix ? `/${localePrefix[1]}` : ""}/charts.html?image=${chartSource[1]}`;
     }
     const params = [["id", String(id || "")]];
-    const memberOnly = item.member_only === true || window.PortalMemberReport?.(item);
-    if (memberOnly) params.push(["member", "1"]);
+    if (window.PortalReportRetired?.(item)) return reportSearchUrl("");
     const preview = {
       title: item.title,
       title_zh: item.title_zh,
@@ -182,7 +181,7 @@
       size_bytes: item.size_bytes,
       available: item.available,
     };
-    for (const [key, value] of Object.entries(memberOnly ? {} : preview)) {
+    for (const [key, value] of Object.entries(preview)) {
       if (value !== undefined && value !== null && value !== "") params.push([key, String(value)]);
     }
     const localePrefix = pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
@@ -371,7 +370,7 @@
 
   function researchResultHtml(data) {
     const sourceRows = (Array.isArray(data.sources) ? data.sources : Array.isArray(data.recommendations) ? data.recommendations : [])
-      .filter((item) => item && typeof item === "object" && String(item.id || "").trim());
+      .filter((item) => !window.PortalReportRetired?.(item) && item && typeof item === "object" && String(item.id || "").trim());
     const sources = new Map(sourceRows.map((item) => [String(item.id).trim(), item]));
     const executiveSummary = String(data.executive_summary || data.answer || "").trim();
     const findings = (Array.isArray(data.findings) ? data.findings : []).filter((item) => item && typeof item === "object").slice(0, 8);
@@ -436,7 +435,7 @@
       ? data.sources
       : data.recommendations;
     recommendations.innerHTML = (Array.isArray(recommendationRows) ? recommendationRows : [])
-      .map(recommendationHtml).join("");
+      .filter((item) => !window.PortalReportRetired?.(item)).map(recommendationHtml).join("");
     return researchHtml;
   }
 

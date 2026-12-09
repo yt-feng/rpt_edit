@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from portal_report_visibility import member_only_report
+from portal_report_visibility import member_only_report, retirement_floor, filtered_runtime_inputs
 from portal_suite_catalog import build_r2_client
 from publish_static_slot import DEFAULT_RUNTIME_PATHS, runtime_manifest_key, valid_runtime_manifest
 from r2_transport import read_r2_bytes
@@ -38,10 +38,16 @@ def restore(client, bucket, release, destination, public_root):
             catalog = json.loads(data)
             if any(member_only_report(row) for row in json.loads(local.read_bytes())["items"]):
                 raise ValueError("A catalog publication must first apply the current report policy")
-            (destination / "restricted_paths.json").write_text(json.dumps({
-                "reports": sorted(row["id"] for row in catalog["items"] if member_only_report(row)),
-                "blog": catalog.get("member_only_blog_slugs", []),
-            }))
+    runtime_dir = destination / "data"
+    for name, data in filtered_runtime_inputs((runtime_dir/"catalog.json").read_bytes(),
+                                              (runtime_dir/"search_index.json").read_bytes,
+                                              retirement_floor()).items():
+        (runtime_dir/name).write_bytes(data)
+    catalog = json.loads((runtime_dir/"catalog.json").read_bytes())
+    (destination / "restricted_paths.json").write_text(json.dumps({
+        "reports": catalog["retired_report_ids"], "blog": catalog["member_only_blog_slugs"],
+    }))
+
 
 
 if __name__ == "__main__":

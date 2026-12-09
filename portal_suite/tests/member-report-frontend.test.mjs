@@ -14,59 +14,46 @@ function code(name, src = app) {
   return src.slice(marker.index, src.indexOf("\n  }", marker.index) + 4);
 }
 
-function context(fixture = {}) {
-  let session = { user: { id: "active-member" }, token: "unit-test-only" };
-  const calls = [];
-  const ctx = vm.createContext({
-    URL, URLSearchParams, window: { location: { href: "https://kcdesk.com/report.html" } },
-    document: { body: { dataset: {} } }, EXTERNAL_SOURCE: "external",
-    authHeaders: () => session ? { Authorization: "Bearer " + session.token } : {},
-    loadAuthSession: () => session,
-    publicDocItem: (row) => row, localStorage: { getItem: () => null, setItem: () => assert.fail("private row written to storage") },
-    fetchRewardRequest: (...args) => {
-      calls.push(args);
-      return Promise.resolve({ status: 200, ok: true, json: async () => fixture });
-    },
-  });
-  for (const name of ["isMemberReport", "readerHeaders", "readMemberReports", "reportPreviewItem", "rememberDocItem", "rememberReportPreview", "reportPageUrl", "externalPageUrl"]) {
-    vm.runInContext(code(name, name === "readMemberReports" ? member : app), ctx);
+test("old member bookmarks and all issuer aliases are discarded without caching a preview", () => {
+  const ctx=vm.createContext({URL,URLSearchParams,window:{location:{href:"https://portal.example.invalid/report.html"}},document:{body:{dataset:{}}},
+    publicDocItem:(row)=>row,externalItemStorageKey: () => "unused",EXTERNAL_SOURCE:"external",localStorage:{setItem:()=>assert.fail("withdrawn preview cached")}});
+  for(const name of ["isMemberReport", "reportPreviewItem", "rememberDocItem", "rememberReportPreview", "reportPageUrl", "externalPageUrl"]) vm.runInContext(code(name),ctx);
+  for (const row of [{bank_code:"JEF"},{institution:"Jefferies"},{title:"【富瑞】研究"},{member_only:true}]) {
+    const item={id:"retired-test-record",...row};
+    assert.equal(ctx.isMemberReport(item),true);
+    ctx.rememberDocItem(item);ctx.rememberReportPreview(item);
+    assert.equal(ctx.reportPreviewItem(item),null);
+    assert.equal(new URL(ctx.reportPageUrl(item.id,{preview:item})).search,"");
+    assert.equal(new URL(ctx.externalPageUrl(item,"old-password")).search,"");
   }
-  return { ctx, calls, logout() { session = null; } };
-}
-
-test("member reports never enter public preview caches or metadata-bearing share links", () => {
-  const { ctx } = context();
-  for (const row of [
-    { bank_code: "JEF" }, { org: "Jefferies International" },
-    { title: "【富瑞】本周投资观察" }, { institution: "傑富瑞" },
-    { filename: "2026_Jefferies-Report.pdf" }, { member_only: true },
-  ]) {
-    const item = { id: "private-id", title: "Internal note", ...row };
-    assert.equal(ctx.isMemberReport(item), true);
-    ctx.rememberDocItem(item);
-    ctx.rememberReportPreview(item);
-    assert.equal(ctx.reportPreviewItem(item), null);
-    assert.equal(new URL(ctx.reportPageUrl(item.id, { preview: item })).search, "?id=private-id&member=1");
-    assert.equal(new URL(ctx.externalPageUrl({ ...item, source: "report-a" }, "old-password")).search, "?id=private-id&source=report-a");
-  }
-  assert.equal(ctx.isMemberReport({ bank_name: "Citi", title: "Banks in focus: Jefferies earnings" }), false);
+  assert.equal(ctx.isMemberReport({bank_name:"Citi", title:"Banks in focus: Jefferies earnings"}),false);
 });
 
-test("member catalog, detail and full-text require a current account on the same origin", async () => {
-  const { ctx, calls, logout } = context({ items: [{ id: "abc" }], item: { id: "abc" } });
-  assert.equal((await ctx.readMemberReports("https://elsewhere.invalid/api")).status, 401);
-  assert.equal(calls.length, 0);
-  assert.equal((await ctx.readMemberReports("/api")).items[0].member_only, true);
-  assert.equal((await ctx.readMemberReports("/api", "abc")).item.id, "abc");
-  assert.equal((await ctx.readMemberReports("/api", "other")).status, 404);
-  assert.equal((await ctx.readMemberReports("/api", "", "credit + rates")).items[0].id, "abc");
-  assert.deepEqual(calls.map(([url]) => url), ["/api/member/reports", "/api/member/reports?id=abc", "/api/member/reports?id=other", "/api/member/reports?scope=text&q=credit%20%2B%20rates"]);
-  assert.ok(calls.every(([, init]) => init.cache === "no-store" && init.headers.Authorization === "Bearer unit-test-only"));
-  const pending = ctx.readMemberReports("/api");
-  logout();
-  assert.equal((await pending).status, 401);
-  assert.equal((await ctx.readMemberReports("/api", "abc")).status, 401);
-  assert.equal(calls.length, 5);
+test("neither signed-in nor cached applications can request a withdrawn catalog, text or chart list", async () => {
+  const {createMemberReports}=await import(new URL("../site_src/assets/member-reports.js",import.meta.url));
+  for (const session of [null,{user:{id:"member"},token:"test-only"}]){
+    const api=createMemberReports({loadAuthSession:()=>session,fetchRewardRequest:()=>assert.fail("no request allowed")});
+    for(const args of [["/api"],["/api","old"],["/api","","words"]]) {
+      const result=await api.readMemberReports(...args);
+      assert.equal(result.status,404);assert.deepEqual(result.items,[]);assert.equal(result.item,undefined);
+    }
+    assert.doesNotMatch(api.memberReportGate(403),/button|subscribe|会员|اشتراك/i);
+  }
+  assert.doesNotMatch([app,member,media].join("\n"),/\/member\/reports|member_only=1|import\([^)]*member-reports|有效订阅会员专享/);
+});
+
+test("withdrawn bookmarks stop before any request, for every sign-in state and language", async () => {
+  for (const lang of ["zh-Hans","en","ko","ja","ar"]) {
+    for (const session of [null,{user:{id:"paid"}},{user:{id:"admin"}}]) {
+      const detail={innerHTML:""};
+      const ctx=vm.createContext({URLSearchParams,window:{location:{search:"?id=retired-test-record&member=1"}},
+        document:{documentElement:{lang},getElementById:()=>detail},loadAuthSession:()=>session,
+        loadDetailJson:()=>assert.fail("requested a record after its withdrawal"),fetch:()=>assert.fail("unexpected fetch")});
+      vm.runInContext(["reportUnavailableMarkup","initReport"].map(n=>code(n)).join("\n"),ctx);
+      await ctx.initReport();
+      assert.match(detail.innerHTML,/class="empty-state"/);assert.doesNotMatch(detail.innerHTML,/button|href=|研究购买|Subscribe/i);
+    }
+  }
 });
 
 test("the pre-bundle paint withholds old private title links", () => {
@@ -78,25 +65,11 @@ test("the pre-bundle paint withholds old private title links", () => {
   }
 });
 
-test("charts send credentials only to the same-origin chart API and disregard stale member responses", async () => {
-  let token = "unit", calls = 0;
-  const ctx = vm.createContext({
-    URL, window: { location: new URL("https://kcdesk.com/charts") },
-    localStorage: { getItem: () => token && JSON.stringify({ token, user: { id: token } }) },
-    fetch: async (_url, init) => {
-      calls++;
-      assert.equal(init.cache, "no-store");
-      assert.equal(init.headers.Authorization, "Bearer unit");
-      return { ok: true, json: async () => ({ items: [{ report_id: "r", member_only: true, image_id: "c" }], has_more: false }) };
-    },
-  });
-  vm.runInContext(["chartAccount", "chartHeaders", "memberChartReports"].map((name) => code(name, media)).join("\n"), ctx);
-  assert.equal(ctx.chartHeaders("https://foreign.invalid/api/charts/image").Authorization, undefined);
-  assert.equal(ctx.chartHeaders("/data/chart_search_index.json").Authorization, undefined);
-  assert.equal((await ctx.memberChartReports())[0].charts[0].image_id, "c");
-  const pending = ctx.memberChartReports();
-  token = "";
-  assert.equal((await pending).length, 0);
-  assert.equal((await ctx.memberChartReports()).length, 0);
-  assert.equal(calls, 2);
+test("ordinary chart credentials remain limited to the same-origin chart API", () => {
+  const ctx = vm.createContext({URL,window:{location:new URL("https://portal.example.invalid/charts")},
+    localStorage:{getItem:()=>JSON.stringify({token:"unit",user:{id:"ok"}})}});
+  vm.runInContext(["chartAccount","chartHeaders"].map(name=>code(name,media)).join("\n"),ctx);
+  assert.equal(ctx.chartHeaders("https://foreign.invalid/api/charts/image").Authorization,undefined);
+  assert.equal(ctx.chartHeaders("/data/chart_search_index.json").Authorization,undefined);
+  assert.equal(ctx.chartHeaders("/api/charts").Authorization,"Bearer unit");
 });

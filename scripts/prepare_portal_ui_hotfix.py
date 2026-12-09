@@ -2,12 +2,14 @@
 """Prepare a UI-only inactive slot from an exact active release, without cutover.
 
 The caller must hold portal-production-release throughout preparation and
-cutover. Catalogs and private English content retain their published bytes.
+cutover. Public catalogs and private English content retain their published bytes.
+An older Worker catalog is projected onto the current publisher retirement policy.
 Only reviewed UI assets, page asset versions, the Terms policy and its sitemap
 dates, analytics fixes, bound locale descriptors and approved English previews change.
 """
 from __future__ import annotations
 
+from portal_report_visibility import filtered_runtime_inputs, retirement_floor
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import hashlib
@@ -446,6 +448,20 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
         row = runtime['files'][Path(relative).name]
         require(all(row.get('public_projection', row)[key] == original['files'][relative][key] for key in ('sha256', 'size')), 'Active runtime and static catalog bytes differ')
     new_runtime = {**runtime, 'release_id': release, 'prefix': publish.runtime_release_prefix(release)}
+    def read_source_runtime(name):
+        source = runtime['prefix'] + name
+        row = runtime['files'][name]
+        source_head(client, bucket, source, row, active['release_id'])
+        return read_verified_candidate_body(client, bucket, source, row, maximum=row['size'])
+    updates = filtered_runtime_inputs(read_source_runtime('catalog.json'),
+                                     lambda: read_source_runtime('search_index.json'), retirement_floor())
+    new_files = dict(runtime['files'])
+    for name, content in updates.items():
+        old = runtime['files'][name]
+        projection = old.get('public_projection', old)
+        new_files[name] = {**old, 'size': len(content), 'sha256': hashlib.sha256(content).hexdigest(),
+                           'public_projection': {k: projection[k] for k in ('size', 'sha256')}}
+    new_runtime.update(files=new_files, tree_sha256=publish.runtime_tree_sha256(new_files))
     committed_runtime = read_json_object(client, bucket, publish.runtime_manifest_key(release))
     require(committed_runtime is None or committed_runtime == new_runtime, 'Runtime release is already committed differently')
     runtime_keys = set(publish.list_objects(client, bucket, new_runtime['prefix']))
@@ -489,6 +505,19 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     require(publish.list_objects(client, bucket, prefix) == expected, 'Inactive slot inventory differs after verification')
     print('UI hotfix phase=clone_runtime', flush=True)
     for filename, row in runtime['files'].items():
+        if filename in updates:
+            target = new_runtime['prefix'] + filename
+            changed = new_files[filename]
+            current = optional_head(client, bucket, target)
+            require(current is None or metadata_matches(current, changed, release),
+                    'Immutable runtime object already exists with different metadata')
+            if current is None:
+                extra = publish.upload_extra_args(changed)
+                extra['Metadata']['release-id'] = release
+                client.put_object(Bucket=bucket, Key=target, Body=updates[filename], IfNoneMatch='*', **extra)
+            require(metadata_matches(optional_head(client, bucket, target), changed, release),
+                    'Filtered runtime object readback differs')
+            continue
         copy_verified(client, bucket, runtime['prefix'] + filename, new_runtime['prefix'] + filename, row, source_release=active['release_id'], target_release=release)
     publish.put_json(client, bucket, publish.runtime_manifest_key(release), new_runtime, Metadata={'tree-sha256': new_runtime['tree_sha256'], 'release-id': release})
     require(read_json_object(client, bucket, publish.runtime_manifest_key(release)) == new_runtime, 'Runtime manifest readback differs')

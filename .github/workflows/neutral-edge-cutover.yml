@@ -750,6 +750,7 @@ jobs:
         run: |
           set -euo pipefail
           restore_args=(restore
+            --retirement-floor workers/portal-suite-worker/src/retired-report-ids.json
             --catalog-path portal_suite/data/catalog.json
             --previous-edge-state "$RUNNER_TEMP/previous-edge-state.json"
             --previous-public-catalog "$RUNNER_TEMP/previous-public-catalog.json"
@@ -781,6 +782,7 @@ jobs:
           test -s portal_suite/data/archive_catalog.json
           test -s portal_suite/data/history_catalog.json
           python3 scripts/portal_suite_catalog.py \
+            --retirements "$RUNNER_TEMP/previous-member-text.json" \
             --dropbox-root "/zip_backup" --days 0 \
             --catalog-path portal_suite/data/catalog.json \
             --password-rules portal_suite/password_rules.json \

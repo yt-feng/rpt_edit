@@ -495,6 +495,20 @@ class ReportResearchIndexTests(unittest.TestCase):
             self.assertEqual(merged["a" * 24]["text"], previous["a" * 24]["text"])
             self.assertFalse(merged["a" * 24]["item"]["partial_excerpt"])
 
+    def test_retired_evidence_is_not_retained_from_a_verified_old_corpus(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            catalog=root/"catalog.json"; search=root/"search.json"; output=root/"output"
+            catalog.write_text(json.dumps(self.catalog()));search.write_text(json.dumps(self.search_index()))
+            indexer.build_index(catalog,search,output)
+            previous=indexer.read_corpus(output / indexer.CORPUS_FILENAME)
+            first=next(iter(previous)); row=previous[first]
+            stale="e"*24
+            previous[stale]={"id":stale,"item":{**row["item"],"id":stale,"institution":"杰富瑞"},"text":"do not revive"}
+            kept,_,_=indexer.merge_corpus_rows({}, {}, previous, 40, retired_ids={first})
+            self.assertNotIn(first,kept);self.assertNotIn(stale,kept)
+            self.assertEqual(set(kept),set(previous)-{first,stale})
+
     def test_history_scope_reaches_random_access_item_evidence_and_durable_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -219,7 +219,9 @@ export async function handleLocaleReportDetail(request, env, ctx, dependencies) 
   const now = dependencies.now || Date.now;
   let fields;
   try {
-    fields = publicFields(await dependencies.resolve(env, source, id), sanitize);
+    const resolved=await dependencies.resolve(env,source,id);
+    if (resolved instanceof Response && resolved.status===410) return resolved;
+    fields=publicFields(resolved,sanitize);
   } catch (_error) { return failed("source_unavailable"); }
   if (!fields) return failed("not_found", 404, 0);
   const configuredModel = String(env.DEEPSEEK_MODEL || "deepseek-flash").trim();

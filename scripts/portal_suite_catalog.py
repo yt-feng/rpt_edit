@@ -760,6 +760,16 @@ def sync_current_reports_to_r2(
     return uploaded, inspected
 
 
+def exclude_retired_from_sync(old, current, previous):
+    """Drop retired IDs before any download, R2 sync, storage accounting or deletion."""
+    from portal_report_visibility import retired_report_ids, retirement_floor
+    blocked = retirement_floor() | retired_report_ids(old) | retired_report_ids({"items": list(current.values())}) | retired_report_ids(previous)
+    old_rows = [row for row in old.get("items", []) if row.get("id") not in blocked]
+    cleaned = {**{k: v for k, v in old.items() if not k.startswith("member_only_") and k not in {"retired_report_ids","retired_chart_ids"}},
+               "items": old_rows, "item_count": len(old_rows)}
+    return cleaned, {rid: row for rid, row in current.items() if rid not in blocked}, blocked
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dropbox-root", default="/zip_backup")
@@ -780,6 +790,7 @@ def main() -> int:
         action="store_true",
         help="Opt in to quota-based catalog archiving and deferred R2 PDF deletion. Default: disabled.",
     )
+    parser.add_argument("--retirements", type=Path, help="Verified private retirement inventory retained between publishing steps")
     args = parser.parse_args()
 
     try:
@@ -805,6 +816,13 @@ def main() -> int:
         log(f"Scanning Dropbox date folders: {folder_names}")
 
         current, download_paths = collect_current_reports(token, root, folders, password_rules, args.r2_prefix)
+        previous = json.loads(args.retirements.read_bytes()) if args.retirements else {}
+        old_catalog, current, blocked = exclude_retired_from_sync(old_catalog, current, previous)
+        download_paths = {rid: value for rid, value in download_paths.items() if rid not in blocked}
+        if args.retirements:
+            write_json(args.retirements, {"retired_report_ids": sorted(blocked),
+                                         "member_only_blog_slugs": previous.get("member_only_blog_slugs", []),
+                                         "retired_chart_ids": previous.get("retired_chart_ids", [])})
         catalog = merge_catalog(old_catalog, current, root, now)
         pruned_items, size_before, size_after = apply_storage_limit(catalog, storage_limit_bytes, now)
         log(

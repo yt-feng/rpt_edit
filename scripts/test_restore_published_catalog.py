@@ -133,7 +133,7 @@ class PublishedCatalogTests(unittest.TestCase):
         self.assert_category("active_public_catalog_mismatch",
                              lambda: restore.load_sources(client, "bucket", state(), raw + b" "))
 
-    def test_gate_projection_on_legacy_slot_retains_members_and_rejects_an_unrelated_edit(self):
+    def test_gate_projection_on_legacy_slot_drops_retired_ids_and_rejects_an_unrelated_edit(self):
         client = FakeR2()
         snapshot = catalog(item(A, bank_code="GS"), item(B, bank_code="JEF"))
         raw = client.add_release(ACTIVE, snapshot)
@@ -141,12 +141,24 @@ class PublishedCatalogTests(unittest.TestCase):
         self.assertNotIn(B.encode(), public)
         for representation in (raw, public):
             rows, _ = restore.load_sources(client, "bucket", state(), representation)
-            self.assertEqual(set(rows), {A, B})
+            self.assertEqual(set(rows), {A})
         wrong = catalog(item(A, bank_code="GS", title="Changed after capture"))
         self.assert_category("active_public_catalog_mismatch", lambda: restore.load_sources(
             client, "bucket", state(), restore.public_catalog_bytes(wrong)))
 
-    def test_restricted_runtime_projects_exact_public_catalog_and_preserves_only_member_text(self):
+    def test_recovery_release_cannot_reintroduce_a_relabelled_previously_retired_id(self):
+        client = FakeR2()
+        raw = client.add_release(ACTIVE, {**catalog(item(A,available=False)), "retired_report_ids":[B],
+                                          "member_only_blog_slugs":[], "member_only_text":{"items":[]}})
+        client.add_release(RECOVERY, catalog(item(B, bank_code="GS")))
+        marks = {}
+        rows, _ = restore.load_sources(client,"bucket",state(),restore.public_catalog_bytes(json.loads(raw)),RECOVERY,marks)
+        self.assertEqual(set(rows),{A})
+        self.assertEqual(marks["retired_report_ids"],[B])
+        rebuilt, _ = restore.inherit_catalog(catalog(item(A),item(B,bank_code="GS")), rows, client,"bucket","reports",{B})
+        self.assertEqual([x["id"] for x in rebuilt["items"]],[A])
+
+    def test_restricted_runtime_projects_exact_public_catalog_and_inherits_only_retirements(self):
         client = FakeR2()
         snapshot = catalog(item(A, bank_code="GS"), item(B, bank_code="JEF"))
         snapshot.update(member_only_blog_slugs=["private-note"],
@@ -156,9 +168,9 @@ class PublishedCatalogTests(unittest.TestCase):
         projection = restore.public_catalog_projection(json.loads(stored))
         public = (json.dumps(projection, ensure_ascii=False, indent=2) + "\n").encode()
         texts = {}
-        rows, sources = restore.load_sources(client, "bucket", state(), public, member_bodies=texts)
-        self.assertEqual(set(rows), {A, B})
-        self.assertEqual(texts, {B: "member archived body"})
+        rows, sources = restore.load_sources(client, "bucket", state(), public, retirements=texts)
+        self.assertEqual(set(rows), {A})
+        self.assertEqual(texts, {"retired_report_ids":[B], "member_only_blog_slugs":["private-note"], "retired_chart_ids":[]})
         self.assertEqual(sources[0]["item_count"], 2)
         self.assertNotIn("member_only_text", projection)
         self.assertNotIn("member_only_blog_slugs", projection)

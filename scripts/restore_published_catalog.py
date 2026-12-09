@@ -17,7 +17,7 @@ import tempfile
 from typing import Any
 
 from build_portal_suite_site import PUBLIC_ITEM_KEYS
-from portal_report_visibility import member_only_report, public_catalog_projection, public_catalog_bytes
+from portal_report_visibility import member_only_report, public_catalog_projection, public_catalog_bytes, retired_report_ids, retirement_floor
 from portal_suite_catalog import (
     build_r2_client, catalog_r2_delete_key, catalog_size_bytes,
     validated_catalog_r2_prefix,
@@ -132,7 +132,7 @@ def load_release_catalog(client: Any, bucket: str, release: str) -> tuple[dict[s
 
 
 def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: bytes,
-                 recovery_release: str = "", member_bodies: dict[str, str] | None = None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+                 recovery_release: str = "", retirements: dict | None = None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     require(state.get("schema_version") == 1 and state.get("slot") in {"a", "b"}
             and isinstance(state.get("tree_sha256"), str) and HASH_RE.fullmatch(state["tree_sha256"]),
             "previous_edge_state_invalid")
@@ -140,28 +140,32 @@ def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: by
     active, active_raw = load_release_catalog(client, bucket, active_release)
     # The operational privacy gate can publish the official projection while
     # the immutable slot still contains the legacy catalog. Keep all private
-    # records when restoring; accept only the two exact known representations.
+    # records out of the new release; accept only the two exact known representations.
     legacy = not any(key.startswith("member_only_") for key in active)
     require((legacy and public_raw == active_raw) or public_raw == public_catalog_bytes(active),
             "active_public_catalog_mismatch")
     active_rows = catalog_rows(active)
-    def retain_member_text(snapshot, rows):
-        if member_bodies is None:
-            return
-        source = snapshot.get("member_only_text") or {"items": []}
-        for entry in source["items"]:
-            rid = entry.get("id")
-            body = entry.get("text")
-            if member_only_report(rows.get(rid)) and isinstance(body, str) and len(body) > len(member_bodies.get(rid, "")):
-                member_bodies[rid] = body
+    blocked, slugs, images = set(), set(), set()
+    def retain_retirements(snapshot):
+        ids = retired_report_ids(snapshot)
+        require(all(ID_RE.fullmatch(rid) for rid in ids), "retired_report_id_invalid")
+        blocked.update(ids)
+        previous_slugs = snapshot.get("member_only_blog_slugs", [])
+        require(isinstance(previous_slugs, list) and all(isinstance(v,str) and v for v in previous_slugs),
+                "retired_blog_slug_invalid")
+        slugs.update(previous_slugs)
+        previous_images = snapshot.get("retired_chart_ids", [])
+        require(isinstance(previous_images,list) and all(isinstance(x,str) and HASH_RE.fullmatch(x) for x in previous_images),
+                "retired_chart_id_invalid")
+        images.update(previous_images)
 
-    retain_member_text(active, active_rows)
+    retain_retirements(active)
     inherited: dict[str, dict[str, Any]] = {}
     sources = []
     if recovery_release and recovery_release != active_release:
         recovery, recovery_raw = load_release_catalog(client, bucket, recovery_release)
         inherited.update(catalog_rows(recovery))
-        retain_member_text(recovery, inherited)
+        retain_retirements(recovery)
         sources.append({"release_id": recovery_release, "catalog_sha256": sha256(recovery_raw),
                         "item_count": len(inherited), "role": "recovery"})
     # Historical folders are additive evidence. The active row still owns every
@@ -171,7 +175,9 @@ def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: by
         inherited[report_id] = {**row, "date_folders": sorted(dates, reverse=True)}
     sources.append({"release_id": active_release, "catalog_sha256": sha256(active_raw),
                     "item_count": len(active_rows), "role": "active"})
-    return inherited, sources
+    if retirements is not None:
+        retirements.update(retired_report_ids=sorted(blocked), retired_chart_ids=sorted(images), member_only_blog_slugs=sorted(slugs))
+    return {rid: row for rid, row in inherited.items() if rid not in blocked}, sources
 
 
 def head_pdf(client: Any, bucket: str, key: str, size: int, report_id: str) -> None:
@@ -185,12 +191,15 @@ def head_pdf(client: Any, bucket: str, key: str, size: int, report_id: str) -> N
 
 
 def inherit_catalog(seed: dict[str, Any], inherited: dict[str, dict[str, Any]],
-                    client: Any, bucket: str, prefix: str) -> tuple[dict[str, Any], dict[str, int]]:
+                    client: Any, bucket: str, prefix: str, retired_ids=()) -> tuple[dict[str, Any], dict[str, int]]:
     prefix = validated_catalog_r2_prefix(prefix)
     seed_rows = catalog_rows(seed)
-    rows = {report_id: dict(row) for report_id, row in seed_rows.items()}
+    blocked = set(retired_ids) | retired_report_ids(seed)
+    rows = {report_id: dict(row) for report_id, row in seed_rows.items() if report_id not in blocked}
     heads = 0
     for report_id, public in sorted(inherited.items()):
+        if report_id in blocked or member_only_report(public):
+            continue
         native = seed_rows.get(report_id, {})
         # Only public metadata may cross this boundary. Persisted object keys,
         # cleanup checkpoints, source hashes and private storage state stay native.
@@ -221,20 +230,20 @@ def inherit_catalog(seed: dict[str, Any], inherited: dict[str, dict[str, Any]],
             row["r2_synced"] = False
         row["present_in_latest_scan"] = False
         rows[report_id] = row
-    result = {**seed, "items": sorted(rows.values(), key=lambda row: row["id"]), "item_count": len(rows)}
+    result = {**{k: v for k, v in seed.items() if not k.startswith("member_only_") and k not in {"retired_report_ids","retired_chart_ids"}}, "items": sorted(rows.values(), key=lambda row: row["id"]), "item_count": len(rows)}
     result["total_size_bytes"] = catalog_size_bytes(result)
     if isinstance(result.get("storage"), dict):
         result["storage"] = {**result["storage"], "total_size_bytes": result["total_size_bytes"]}
-    return result, {"inherited_count": len(inherited), "added_count": len(rows) - len(seed_rows),
+    return result, {"inherited_count": len(inherited), "added_count": len(set(rows) - set(seed_rows)),
                     "pdf_heads_verified": heads, "item_count": len(rows)}
 
 
-def inheritance_manifest(inherited: dict[str, dict[str, Any]], sources: list[dict[str, Any]]) -> dict[str, Any]:
+def inheritance_manifest(inherited: dict[str, dict[str, Any]], sources: list[dict[str, Any]], retired_ids=()) -> dict[str, Any]:
     required = [{"id": report_id, "available": row["available"],
                  "pdf_archived": row.get("pdf_archived") is True,
                  "date_folders": sorted(source_dates(row))}
                 for report_id, row in sorted(inherited.items())]
-    return {"schema_version": 1, "sources": sources, "required_count": len(required),
+    return {"schema_version": 1, "sources": sources, "retired_report_ids": sorted(retired_ids), "required_count": len(required),
             "required_sha256": sha256(encoded(required)), "required": required}
 
 
@@ -295,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("--previous-public-catalog", required=True, type=Path)
     restore.add_argument("--output-manifest", required=True, type=Path)
     restore.add_argument("--output-member-text", type=Path)
+    restore.add_argument("--retirement-floor", type=Path)
     restore.add_argument("--recovery-release", default="")
     restore.add_argument("--r2-prefix", default="reports")
     validate = commands.add_parser("validate")
@@ -308,6 +318,14 @@ def main(argv: list[str] | None = None) -> int:
             manifest = parse_json(args.manifest.read_bytes(), "inheritance_manifest_invalid")
             result = validate_inheritance(catalog, manifest)
             if args.public_catalog_path:
+                retained = set(catalog.get("retired_report_ids", []))
+                require(retirement_floor() <= retained, "retired_report_floor_missing")
+                search = parse_json(args.catalog_path.with_name("search_index.json").read_bytes(), "private_search_invalid")
+                require(isinstance(search.get("items"), list) and all(isinstance(r,dict) and isinstance(r.get("id"), str)
+                        and r["id"] not in retained for r in search["items"]), "retired_private_search_republished")
+                prior = set(manifest.get("retired_report_ids", []))
+                require(prior <= retained and not (retired_report_ids(catalog) & catalog_rows(catalog).keys())
+                        and not (catalog.get("member_only_text") or {}).get("items"), "retired_report_republished")
                 require(public_catalog_projection(catalog) == parse_json(args.public_catalog_path.read_bytes(), "public_catalog_invalid"),
                         "public_catalog_visibility_mismatch")
         else:
@@ -320,16 +338,18 @@ def main(argv: list[str] | None = None) -> int:
             bucket = os.environ.get("R2_BUCKET", "")
             require(bool(bucket), "r2_bucket_missing")
             client = build_r2_client()
-            member_bodies = {}
-            inherited, sources = load_sources(client, bucket, state, public_raw, args.recovery_release, member_bodies)
-            restored, counts = inherit_catalog(catalog, inherited, client, bucket, prefix)
-            manifest = inheritance_manifest(inherited, sources)
+            retirements = {}
+            inherited, sources = load_sources(client, bucket, state, public_raw, args.recovery_release, retirements)
+            blocked = set(retirements["retired_report_ids"]) | retired_report_ids(catalog) | retirement_floor(args.retirement_floor)
+            retirements["retired_report_ids"] = sorted(blocked)
+            inherited = {key: row for key, row in inherited.items() if key not in blocked}
+            restored, counts = inherit_catalog(catalog, inherited, client, bucket, prefix, blocked)
+            manifest = inheritance_manifest(inherited, sources, blocked)
             validate_inheritance(restored, manifest)
             # No destination is written before all remote integrity/PDF checks pass.
             atomic_json(args.output_manifest, manifest)
             if args.output_member_text:
-                atomic_json(args.output_member_text, {"items": [{"id": rid, "text": text}
-                                                               for rid, text in sorted(member_bodies.items())]})
+                atomic_json(args.output_member_text, retirements)
             atomic_json(args.catalog_path, restored)
             result = {"complete": True, **counts, "required_sha256": manifest["required_sha256"]}
     except CatalogInheritanceError as error:

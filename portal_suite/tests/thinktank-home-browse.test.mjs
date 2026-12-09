@@ -168,6 +168,7 @@ function home({ query = "", scope = "all", ignoreAbort = false, session, verifie
   // Execute the production request pipeline, actual initial scheduling, and
   // actual input/scope listeners; only unrelated catalog rendering is stubbed.
   vm.runInContext(`
+    ${functionSource("isMemberReport")}
     ${source.slice(source.indexOf("  const LAST_SEARCH_KEY ="), source.indexOf("  const HOT_REPORT_FIRST_PAGE_CACHE_KEY ="))}
     ${functionSource("loadAuthSession")}
     ${functionSource("saveAuthSession")}

@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from portal_report_visibility import retired_runtime_catalog, public_catalog_projection
 import unittest
 from unittest.mock import patch
 
@@ -82,6 +83,12 @@ class HotfixTests(unittest.TestCase):
         self.assertIn(hotfix.ACTIVITY_OPTIONS_AFTER.encode(), activity)
         bodies['activity.html'] = activity.replace(hotfix.ACTIVITY_OPTIONS_AFTER.encode(), hotfix.ACTIVITY_OPTIONS_BEFORE.encode())
         bodies.update({path: ('{"retained":' + str(index) + '}').encode() for index, path in enumerate(publish.DEFAULT_RUNTIME_PATHS)})
+        # Normal UI releases clone a committed all-account retirement catalog unchanged.
+        private_catalog = retired_runtime_catalog({'schema_version': 1, 'items': [{'id': 'c'*24, 'title': 'Ordinary research'}],
+                                                  'item_count': 1}, hotfix.retirement_floor())
+        bodies['data/catalog.json'] = json.dumps(public_catalog_projection(private_catalog)).encode()
+        private_catalog_bytes = json.dumps(private_catalog).encode()
+        bodies['data/search_index.json'] = b'{"items":[]}'
         for name in hotfix.ASSETS:
             (self.locale/name if name == 'english-commentary.js' else self.source/'assets'/name).write_bytes(f'// replacement {name}\n'.encode())
         (self.source/'assets/app.js').write_text('const AUTH_SESSION_KEY = "deployment_auth_session"; const feedback="/assets/site-feedback.js?v=feedback-v1"; const news="assets/newsfeed-app.js?v=old";')
@@ -109,10 +116,13 @@ class HotfixTests(unittest.TestCase):
             files[relative] = row
             self.client.put_object(Bucket=self.bucket, Key=self.source_prefix+relative, Body=body, **publish.upload_extra_args(row))
         runtime_files = {Path(path).name: {**files[path], 'content_type': 'application/json', 'cache_control': 'no-store'} for path in publish.DEFAULT_RUNTIME_PATHS}
+        prev = runtime_files['catalog.json']
+        runtime_files['catalog.json'] = {**prev, 'sha256':hashlib.sha256(private_catalog_bytes).hexdigest(),
+                                        'size':len(private_catalog_bytes),'public_projection':{k:prev[k] for k in ('sha256','size')}}
         runtime = {'schema_version': 1, 'release_id': self.old_release, 'prefix': publish.runtime_release_prefix(self.old_release), 'tree_sha256': publish.runtime_tree_sha256(runtime_files), 'file_count': len(runtime_files), 'files': runtime_files}
         for path in publish.DEFAULT_RUNTIME_PATHS:
             row = runtime_files[Path(path).name]; extra = publish.upload_extra_args(row); extra['Metadata']['release-id'] = self.old_release
-            self.client.put_object(Bucket=self.bucket, Key=runtime['prefix']+Path(path).name, Body=bodies[path], **extra)
+            self.client.put_object(Bucket=self.bucket, Key=runtime['prefix']+Path(path).name, Body=private_catalog_bytes if path=="data/catalog.json" else bodies[path], **extra)
         publish.put_json(self.client, self.bucket, publish.runtime_manifest_key(self.old_release), runtime)
         self.manifest = {'schema_version': 1, 'slot': 'a', 'release_id': self.old_release, 'tree_sha256': static_tree_sha256(files), 'file_count': len(files), 'total_bytes': sum(row['size'] for row in files.values()), 'files': files, 'runtime_data': {key: runtime[key] for key in ('schema_version', 'release_id', 'prefix', 'tree_sha256')}}
         publish.put_json(self.client, self.bucket, publish.manifest_key('a'), self.manifest)
@@ -279,6 +289,36 @@ class HotfixTests(unittest.TestCase):
             with self.subTest(failure=failure), self.assertRaises((RuntimeError, S3Error)):
                 self.run_prepare()
             self.assertEqual(self.client.trace, [])
+
+    def test_ui_clone_migrates_old_member_runtime_and_preserves_hosted_original(self):
+        key=publish.runtime_manifest_key(self.old_release)
+        old=json.loads(self.client.objects[key]['Body'])
+        private={"schema_version":1, "items":[{"id":"c"*24, "title":"Ordinary research"},{"id":"e"*24, "bank_code":"JEF"}],
+                 "item_count":2,"member_only_text":{"items":[{"id":"e"*24,"text":"member-only sentinel"}]},
+                 "member_only_blog_slugs":["former-blog"]}
+        sources={"catalog.json":json.dumps(private).encode(),
+                 "search_index.json":json.dumps({"items":[{"id":"e"*24,"text":"member-only sentinel"},
+                                                           {"id":"c"*24,"text":"ordinary"}]}).encode()}
+        for name,body in sources.items():
+            current=old['files'][name]
+            public=self.manifest['files']['data/'+name]
+            row={**current,'sha256':hashlib.sha256(body).hexdigest(),'size':len(body),
+                 'public_projection':{k:public[k] for k in ("sha256","size")}}
+            old['files'][name]=row;extra=publish.upload_extra_args(row);extra['Metadata']['release-id']=self.old_release
+            self.client.put_object(Bucket=self.bucket,Key=old['prefix']+name,Body=body,**extra)
+        old['tree_sha256']=publish.runtime_tree_sha256(old['files'])
+        self.manifest['runtime_data']['tree_sha256']=old['tree_sha256']
+        publish.put_json(self.client,self.bucket,key,old)
+        publish.put_json(self.client,self.bucket,publish.manifest_key("a"),self.manifest)
+        self.run_prepare()
+        prefix=publish.runtime_release_prefix(self.new_release)
+        out=json.loads(self.client.objects[prefix+"catalog.json"]["Body"])
+        self.assertEqual(out["items"],private["items"][:1]);self.assertIn("e"*24,out["retired_report_ids"])
+        self.assertEqual(out["member_only_text"]["items"],[])
+        idx=json.loads(self.client.objects[prefix+"search_index.json"]["Body"])
+        self.assertEqual(idx["items"],[{"id":"c"*24,"text":"ordinary"}])
+        for name,body in sources.items():
+            self.assertEqual(self.client.objects[old['prefix']+name]['Body'],body)
 
     def test_full_clone_preserves_source_content_and_approved_ledger_with_manifest_last(self):
         before = copy.deepcopy(self.client.objects)
