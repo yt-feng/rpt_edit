@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from urllib.parse import urlencode, urlsplit
@@ -304,13 +305,13 @@ def verify_replacements(origin,manifest,check=object_digest,read=public_get):
     return before==state()
 
 
-def verify_live(origin, manifest, control, getter=get_status):
+def verify_live(origin, manifest, control, getter=get_status,*,require_native=False):
     protected=list(manifest['blocked_paths'])
     first='/reports/'+manifest['blocked_report_ids'][0]+'.html'
     protected+=['/'+l+first for l in LOC]+['/.well-known/edge-release/'+manifest['release_id']+first, first+'?verify=1']
     def hidden(path):
         status, headers=getter(origin,path)
-        if status==403 and path.split('?',1)[0] in manifest['blocked_paths'] and headers.get('cf-ray'):
+        if not require_native and status==403 and path.split('?',1)[0] in manifest['blocked_paths'] and headers.get('cf-ray'):
             # The pre-existing perimeter rule blocks canonical detail requests before Workers.
             # Independent locale and pinned requests below must still return this gate's 410.
             return True
@@ -330,7 +331,65 @@ def active_version(api, script):
     return active_rollback_target(d['deployments'])[1]
 
 
-def run(phase,out,api=request):
+def current_gate_inputs():
+    # Compare committed trees. The normal static publication can advance main independently.
+    ref=os.environ.get('GITHUB_SHA','')
+    require(re.fullmatch('[a-f0-9]{40}',ref),'invalid workflow source')
+    def git(*args):
+        return subprocess.run(['git',*args],cwd=ROOT,capture_output=True,text=True,timeout=55)
+    head=git('rev-parse','HEAD')
+    require(head.returncode==0 and head.stdout.strip()==ref,'workflow checkout differs from frozen source')
+    for attempt in range(3):
+        if git('fetch','--quiet','--depth=1','--no-tags','--filter=blob:none','origin','refs/heads/main').returncode==0:
+            break
+        if attempt==2: raise Stop('current main could not be confirmed')
+        time.sleep(2**attempt)
+    require(git('diff','--quiet','--no-ext-diff','--no-renames',ref,'FETCH_HEAD','--',
+                '.github/workflows/publisher-privacy-gate.yml','workers/publisher-privacy-gate',
+                'scripts/portal_report_visibility.py','scripts/capture_edge_worker_deployment.py',
+                'requirements-neutral-release-constraints.txt').returncode==0,'gate deployment inputs have changed on main')
+
+
+def coverage_before_update(origin,manifest,getter=get_status):
+    # Observe existing mediation. A newly prepared gate has no routes, which is valid.
+    first='/reports/'+manifest['blocked_report_ids'][0]+'.html'
+    paths=set(manifest['blocked_paths']) | {'/'+l+first for l in LOC} | {
+        '/.well-known/edge-release/'+manifest['release_id']+first, '/data/report-details/'+manifest['blocked_report_ids'][0]+'.json'}
+    paths.update('/'+k for k in manifest['replacements'])
+    def probe(path):
+        status,h=getter(origin,path)
+        marker=h.get('x-publisher-privacy')
+        if (status,marker) in ((410,'blocked'),(200,'filtered')):
+            return path,marker
+        return None
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(r for r in pool.map(probe,sorted(paths)) if r)
+
+
+def verify_existing_coverage(origin,manifest,prior,control,getter=get_status):
+    markers={}
+    for path,marker in prior.items():
+        if marker=='filtered':
+            key=path.lstrip('/')
+            if key not in manifest['replacements']: return False
+            markers[key]=manifest['replacements'][key]
+        else:
+            status,h=getter(origin,path)
+            if (status,h.get('x-publisher-privacy'))!=(410,'blocked') or 'no-store' not in h.get('Cache-Control',''):
+                return False
+    status,h=getter(origin,control)
+    return status==200 and 'x-publisher-privacy' not in h and verify_replacements(origin,{**manifest,'replacements':markers})
+
+
+def dashboard_receipt(out,gate,patterns,manifest):
+    receipt=out/'dashboard-routing.json'
+    with open(receipt,'x',encoding='utf-8',opener=lambda name,flags:os.open(name,flags,0o600)) as f:
+        json.dump({'status':'prepared_awaiting_routes','gate':gate,'patterns':patterns,'release_id':manifest['release_id']},f)
+
+
+def run(phase,out,api=request,*,routing='automatic'):
+    require(routing in ('automatic','dashboard'),'unknown route management mode')
+    manual=routing=='dashboard'
     env=os.environ
     repo=env.get('GITHUB_REPOSITORY','')
     require(env.get('GITHUB_ACTIONS')=='true' and env.get('GITHUB_EVENT_NAME')=='workflow_dispatch'
@@ -371,13 +430,18 @@ def run(phase,out,api=request):
     floor=policy_floor(ids)
     require(len(floor.encode())<=4800,'policy floor exceeds settings size')
     plans=route_patterns(host,manifest)
-    initial=api('GET',routes,stage='route_inventory')
-    to_create=route_plan(initial,host,name,plans)
-    require(previous is not None or all(r.get('script')!=name for r in initial),'unrecognized gate routes exist')
+    to_create=[]
+    if not manual:
+        initial=api('GET',routes,stage='route_inventory')
+        to_create=route_plan(initial,host,name,plans)
+        require(previous is not None or all(r.get('script')!=name for r in initial),'unrecognized gate routes exist')
     if phase=='data':
         stage_objects(out,manifest,prefix,env['R2_BUCKET'],client)
     control='/reports/institutions/bernstein/'
-    require(get_status(origin,control)[0]==200,'unrelated report control unavailable before activation')
+    prior=coverage_before_update(origin,manifest) if manual and previous else {}
+    if not manual or prior:
+        require(get_status(origin,control)[0]==200,'unrelated report control unavailable before activation')
+    current_gate_inputs()
     state=source_state(lambda path:public_get(origin,path))
     require((state['release_id'],state['tree_sha256'])==(manifest['release_id'],manifest['tree_sha256']),
             'release changed before activation')
@@ -386,13 +450,31 @@ def run(phase,out,api=request):
     bindings.append({'name':'ORIGIN','type':'service','service':ORIGIN_SERVICE})
     if phase=='data':
         bindings.append({'name':'PRIVACY_BUCKET','type':'r2_bucket','bucket_name':env['R2_BUCKET']})
-    require(route_plan(api('GET',routes,stage='route_inventory_recheck'),host,name,plans)==to_create,'route ownership changed before activation')
+    if not manual:
+        require(route_plan(api('GET',routes,stage='route_inventory_recheck'),host,name,plans)==to_create,'route ownership changed before activation')
     print('Rechecking account inventory immediately before upload.',flush=True)
     require(gate_settings(account,name,api,recheck=True)==settings,'gate ownership changed before upload')
     print('Confirmed existing origin and independent gate ownership. New path routes:',len(to_create),flush=True)
     created=[]
     try:
         upload(script,manifest,bindings,api)
+        if manual:
+            installed=api('GET',script+'/settings',stage='verify_prepared_gate')
+            checked=read_ownership(installed,host)
+            require(checked and checked['ids']==set(ids) and checked['phase']==plain['GATE_PHASE']
+                    and any(b.get('name')=='PRIVACY_PREFIX' and b.get('text')==prefix for b in installed['bindings']),
+                    'prepared gate ownership or version binding not verified')
+            if prior:
+                for attempt in range(5):
+                    try:
+                        if verify_existing_coverage(origin,manifest,prior,control): break
+                    except requests.RequestException:
+                        pass
+                    if attempt==4: raise Stop('previously mediated public traffic regressed')
+                    time.sleep(2**attempt)
+            dashboard_receipt(out,name,plans,manifest)
+            print('prepared_awaiting_routes: independent Worker prepared. Public route attachment and acceptance remain pending.',flush=True)
+            return
         for p in to_create:
             outrow=api('POST',routes,stage='route_create',json={'pattern':p,'script':name})
             ident=outrow.get('id','')
@@ -410,7 +492,8 @@ def run(phase,out,api=request):
         raise Stop('public acceptance did not converge')
     except Exception:
         # Capture and check every exact ID before deletion. A pre-existing route is never deleted.
-        undo_created(created,routes,name,api)
+        if not manual:
+            undo_created(created,routes,name,api)
         if previous and old_version:
             # A lost upload response can still mean the new version went live.
             current=api('GET',script+'/settings',stage='rollback_gate_ownership')
@@ -426,11 +509,23 @@ def run(phase,out,api=request):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--phase',choices=('routes','data'),required=True)
-    ap.add_argument('--out',type=Path,required=True)
+    ap.add_argument('--phase',choices=('routes','data'))
+    ap.add_argument('--routing',choices=('automatic','dashboard'),default='automatic')
+    ap.add_argument('--out',type=Path)
+    ap.add_argument('--verify-manifest',type=Path,help='Read-only public checks using a previously generated private manifest')
+    ap.add_argument('--origin',help='Canonical HTTPS origin for read-only verification')
+    ap.add_argument('--require-native',action='store_true',help='Require HTTP 410 even on canonical URLs previously blocked by the perimeter')
     args=ap.parse_args()
     try:
-        run(args.phase,args.out)
+        if args.verify_manifest:
+            if not args.origin or args.phase or args.out: ap.error('verification takes --origin and --verify-manifest only')
+            origin='https://'+site_host(args.origin)
+            manifest=json.loads(args.verify_manifest.read_bytes())
+            require(verify_live(origin,manifest,'/reports/institutions/bernstein/',require_native=args.require_native),'public routing acceptance has not passed')
+            print('Public routing acceptance passed.',flush=True)
+        else:
+            if not args.phase or not args.out or args.origin or args.require_native: ap.error('deployment requires --phase and --out')
+            run(args.phase,args.out,routing=args.routing)
     except Stop as err:
         print('Gate activation stopped:',str(err),file=sys.stderr)
         return 1
