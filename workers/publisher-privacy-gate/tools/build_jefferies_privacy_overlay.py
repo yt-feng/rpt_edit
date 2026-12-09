@@ -113,7 +113,7 @@ def collect_routes(origin, read, previous_catalog=None, previous_urls=None):
 
 
 def build(origin, out, prefix, phase='routes', *, read=None, previous_catalog=None, previous_urls=None,
-          min_reports=1, expected_release=None):
+          min_reports=1, expected_release=None, include_research=False):
     parsed = urlsplit(origin)
     check(parsed.scheme == 'https' and parsed.hostname and not parsed.username and not parsed.password and not parsed.port
           and not parsed.path.strip('/') and not parsed.query and not parsed.fragment,'Expected bare HTTPS origin')
@@ -132,6 +132,9 @@ def build(origin, out, prefix, phase='routes', *, read=None, previous_catalog=No
                 'managed_shared_paths': [], 'replacements': {}}
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     if phase == 'data':
+        if include_research:
+            from filter_public_research import build_research_overlay
+            print(json.dumps(build_research_overlay(read=read, ids=ids, out=out, prefix=prefix, manifest=manifest, workers=4)), flush=True)
         build_data(origin, read, catalog, ids, out, prefix, manifest)
     elif phase != 'routes':
         raise ValueError('Unknown overlay phase')
@@ -204,7 +207,7 @@ def filter_translation(raw, ids):
 
 
 def build_data(origin, read, catalog, ids, out, prefix, manifest):
-    objects=out/'objects';objects.mkdir(mode=0o700)
+    objects=out/'objects';objects.mkdir(mode=0o700,exist_ok=True)
     replacements=manifest['replacements']
     def save(path, raw, typ):
         digest=hashlib.sha256(raw).hexdigest()

@@ -46,6 +46,9 @@ jobs:
         run: |
           python3 -B workers/publisher-privacy-gate/tools/test_build_jefferies_privacy_overlay.py
           python3 -B workers/publisher-privacy-gate/tools/test_deploy_publisher_privacy_gate.py
+          python3 -B workers/publisher-privacy-gate/tools/test_slot_source.py
+          python3 -B workers/publisher-privacy-gate/tools/test_filter_public_research.py
+          python3 -B workers/publisher-privacy-gate/tools/test_filter_public_search_shards.py
           node --test workers/publisher-privacy-gate/test/index.test.mjs
       - name: Activate and verify independent gate
         env:

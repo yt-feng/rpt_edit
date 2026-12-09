@@ -100,7 +100,7 @@ def read_ownership(settings, host):
             'existing worker is not this gate')
     old = json.loads(zlib.decompress(base64.b64decode(b['PUBLISHER_FLOOR']['text'])))
     require(isinstance(old,list) and all(isinstance(i,str) and RID.fullmatch(i) for i in old)
-            and b.get('GATE_PHASE',{}).get('text') in ('routes','data'), 'invalid previous policy')
+            and b.get('GATE_PHASE',{}).get('text') in ('routes','data','research'), 'invalid previous policy')
     return {'ids':set(old), 'phase':b['GATE_PHASE']['text']}
 
 
@@ -302,11 +302,21 @@ def run(phase,out,api=request):
     script='/accounts/'+account+'/workers/scripts/'+name
     settings=api('GET',script+'/settings',missing=True)
     previous=read_ownership(settings,host)
-    require(not previous or previous['phase']!='data' or phase=='data','cannot downgrade an active data gate')
+    require(not previous or previous['phase']=='routes' or phase=='data','cannot downgrade an active data gate')
     old_version=active_version(api,script) if previous else None
     known=sorted(previous['ids']) if previous else []
     manifest_path=out/'manifest.json'
-    build(origin,out,prefix,phase,previous_urls=[origin+'/reports/'+i+'.html' for i in known],min_reports=68)
+    read = None
+    if phase=='data':
+        import boto3
+        from botocore.config import Config
+        require(env.get('R2_ACCOUNT_ID')==account,'R2 account differs from gate account')
+        client=boto3.client('s3',endpoint_url=f'https://{account}.r2.cloudflarestorage.com',region_name='auto',
+                            config=Config(request_checksum_calculation='when_required',response_checksum_validation='when_required'),
+                            aws_access_key_id=env['R2_ACCESS_KEY_ID'],aws_secret_access_key=env['R2_SECRET_ACCESS_KEY'])
+        from slot_source import SlotSource
+        read = SlotSource(client,env['R2_BUCKET'],lambda:source_state(lambda path:public_get(origin,path)))
+    build(origin,out,prefix,phase,read=read,include_research=(phase=='data'),previous_urls=[origin+'/reports/'+i+'.html' for i in known],min_reports=68)
     manifest=json.loads(manifest_path.read_bytes())
     ids=manifest['blocked_report_ids']
     require(set(known)<=set(ids) and len(set(ids))>=68,'historical policy floor lost')
@@ -317,19 +327,13 @@ def run(phase,out,api=request):
     to_create=route_plan(initial,host,name,plans)
     require(previous is not None or all(r.get('script')!=name for r in initial),'unrecognized gate routes exist')
     if phase=='data':
-        import boto3
-        from botocore.config import Config
-        require(env.get('R2_ACCOUNT_ID')==account,'R2 account differs from gate account')
-        client=boto3.client('s3',endpoint_url=f'https://{account}.r2.cloudflarestorage.com',region_name='auto',
-                            config=Config(request_checksum_calculation='when_required',response_checksum_validation='when_required'),
-                            aws_access_key_id=env['R2_ACCESS_KEY_ID'],aws_secret_access_key=env['R2_SECRET_ACCESS_KEY'])
         stage_objects(out,manifest,prefix,env['R2_BUCKET'],client)
     control='/reports/institutions/bernstein/'
     require(get_status(origin,control)[0]==200,'unrelated report control unavailable before activation')
     state=source_state(lambda path:public_get(origin,path))
     require((state['release_id'],state['tree_sha256'])==(manifest['release_id'],manifest['tree_sha256']),
             'release changed before activation')
-    plain={'GATE_OWNER':OWNER,'GATE_PHASE':phase,'SITE_HOST':host,'PUBLISHER_FLOOR':floor,'PRIVACY_PREFIX':prefix}
+    plain={'GATE_OWNER':OWNER,'GATE_PHASE':('research' if phase=='data' else 'routes'),'SITE_HOST':host,'PUBLISHER_FLOOR':floor,'PRIVACY_PREFIX':prefix}
     bindings=[{'name':k,'type':'plain_text','text':v} for k,v in plain.items()]
     bindings.append({'name':'ORIGIN','type':'service','service':ORIGIN_SERVICE})
     if phase=='data':
