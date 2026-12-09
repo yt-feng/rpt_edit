@@ -279,7 +279,17 @@ def object_digest(origin,path):
         return r.status_code,r.headers,digest.hexdigest(),size
 
 
-def verify_replacements(origin,manifest,check=object_digest,read=public_get):
+def check_search_range(origin,size,get=requests.get):
+    # Same bounded public read as the static release acceptance. Use its verified representation size.
+    if size<1024: return False
+    with get(origin+'/data/search_index.json',timeout=(8,25),allow_redirects=False,stream=True,
+             headers={'Accept-Encoding':'identity','Range':'bytes=0-1023'}) as r:
+        return (r.status_code==206 and r.headers.get('x-origin-class')=='edge-static'
+                and r.headers.get('Content-Range','').lower()==f'bytes 0-1023/{size}'
+                and len(r.raw.read(1025))==1024)
+
+
+def verify_replacements(origin,manifest,check=object_digest,read=public_get,range_check=check_search_range):
     descriptors=manifest['replacements']
     if not descriptors:
         return True
@@ -289,7 +299,7 @@ def verify_replacements(origin,manifest,check=object_digest,read=public_get):
     def valid(entry):
         key,d=entry
         status,h,digest,n=check(origin,'/'+key)
-        if status!=200: return False
+        if status!=200 or (key=='data/search_index.json' and not range_check(origin,n)): return False
         if h.get('x-publisher-privacy')=='filtered':
             return 'no-store' in h.get('Cache-Control','') and (digest,n)==(d['sha256'],d['size'])
         if not successor or h.get('x-origin-class')!='edge-static': return False

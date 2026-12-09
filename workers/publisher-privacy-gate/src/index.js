@@ -175,17 +175,44 @@ function digest(obj) {
   if(obj.customMetadata?.sha256) return obj.customMetadata.sha256;
   return obj.checksums?.sha256 ? Array.from(new Uint8Array(obj.checksums.sha256), b=>b.toString(16).padStart(2,"0")).join("") : "";
 }
+function identityRepresentation(desc,key) {
+  return !desc?.content_encoding && !/\.(gz|br)$/i.test(key) && !/^(?:application\/(?:x-)?gzip)(?:;|$)/i.test(desc?.content_type||"");
+}
+function fixedByteRange(request,desc,key) {
+  if(request.method!=="GET" || !identityRepresentation(desc,key) ||
+     ["if-range","if-none-match","if-modified-since","if-match","if-unmodified-since"].some(h=>request.headers.has(h))) return null;
+  const match=/^bytes=(\d{1,16})-(\d{1,16})$/i.exec(request.headers.get("range")||"");
+  if(!match) return null;
+  const first=Number(match[1]),last=Number(match[2]);
+  return Number.isSafeInteger(first) && Number.isSafeInteger(last) ? {first,last} : null;
+}
 async function replacement(request,env,desc,key) {
   if(!desc || !validPrefix(env.PRIVACY_PREFIX) || desc.key!==env.PRIVACY_PREFIX+"objects/"+desc.sha256) return closed(503,"unavailable");
-  const head=request.method==="HEAD";
-  const obj=await env.PRIVACY_BUCKET[head?"head":"get"](desc.key);
-  if(!obj || obj.size!==desc.size || digest(obj)!==desc.sha256) {await obj?.body?.cancel?.();return closed(503,"unavailable");}
+  const head=request.method==="HEAD", bounds=fixedByteRange(request,desc,key);
+  const invalid=bounds && (bounds.first>=desc.size || bounds.last<bounds.first);
+  const slice=bounds && !invalid ? {offset:bounds.first,length:Math.min(bounds.last,desc.size-1)-bounds.first+1} : null;
+  const bucket=env.PRIVACY_BUCKET;
+  const obj=head || invalid ? await bucket.head(desc.key) :
+    slice ? await bucket.get(desc.key,{range:slice}) : await bucket.get(desc.key);
+  if(!obj || obj.size!==desc.size || digest(obj)!==desc.sha256 || (!head && !invalid && !obj.body) ||
+     (slice && (obj.range?.offset!==slice.offset || obj.range?.length!==slice.length))) {
+    await obj?.body?.cancel?.();return closed(503,"unavailable");
+  }
   const headers=new Headers({...restrictive,"content-type":desc.content_type,"content-length":String(desc.size),
-    "x-publisher-privacy":"filtered","accept-ranges":"none","access-control-allow-origin":"*","referrer-policy":"strict-origin-when-cross-origin","x-frame-options":"SAMEORIGIN"});
+    "x-publisher-privacy":"filtered","accept-ranges":identityRepresentation(desc,key)?"bytes":"none",
+    "access-control-allow-origin":"*","referrer-policy":"strict-origin-when-cross-origin","x-frame-options":"SAMEORIGIN"});
   const lang=key.match(/^(?:data\/i18n\/)?([a-z]{2,3}(?:-[a-z]{2,4})?)\//i)?.[1] || key.match(/^sitemap-(?:extended-)?([a-z]{2,3}(?:-[a-z]{2,4})?)\.xml$/i)?.[1] || "zh-Hans";
   headers.set("content-language",lang);
   if(desc.content_encoding) headers.set("content-encoding",desc.content_encoding);
-  // Ignore stale conditional requests and ranges. Always send the complete sanitized representation.
+  if(invalid) {
+    headers.set("content-range","bytes */"+obj.size);headers.set("content-length","0");
+    return new Response(null,{status:416,headers});
+  }
+  if(slice) {
+    headers.set("content-range",`bytes ${slice.offset}-${slice.offset+slice.length-1}/${obj.size}`);
+    headers.set("content-length",String(slice.length));
+    return new Response(obj.body,{status:206,headers});
+  }
   return new Response(head?null:obj.body,{status:200,headers});
 }
 const worker={
@@ -220,10 +247,13 @@ const worker={
         release=await liveRelease(env,url);
         if(pin && release && release!==pin[1]) return closed(404,"inactive");
         if(await cleanSuccessor(env,url,release,m)) {
-          // Never forward a stale validator/Range or race a slot switch after verification.
-          const exact=new Request(pinned(url,release,shared),{method:request.method});
+          // The verified immutable release owns byte offsets for this representation.
+          // Drop all caller validators and never forward credentials or arbitrary headers.
+          const bounds=fixedByteRange(request,m.values.get(shared),shared);
+          const headers=bounds && bounds.first<=bounds.last?{range:`bytes=${bounds.first}-${bounds.last}`,"accept-encoding":"identity"}:{};
+          const exact=new Request(pinned(url,release,shared),{method:request.method,headers});
           const response=await env.ORIGIN.fetch(exact);
-          if(response.ok) return response;
+          if(response.ok || (headers.range && response.status===416)) return response;
           if(response.status===404) return closed(404,"absent");
         }
       } catch { /* Keep the existing sanitized object throughout an unverified transition. */ }
