@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <title>KC桌面 | 中文金融研报检索与报告索引</title>
-    <meta name="description" content="KC桌面面向全球中文用户提供金融研报检索与报告索引，覆盖投行研报、宏观策略、行业分析、公司研究、财报、招股书、国际智库和市场观点。">
+    <title>KC桌面 | AI 研究 · 中文金融研报检索与报告索引</title>
+    <meta name="description" content="在 KC桌面用 AI 研究公司、行业和宏观问题，比较公开资料中的观点、数据和来源。中文金融研报检索与报告索引覆盖投行研报、公司研究、财报、招股书和国际智库。">
     <meta name="keywords" content="KC桌面,金融研报,金融研報,投行研报,投資銀行研報,宏观策略,總體經濟研究,行业研究,公司研究,股票研究,国际智库,中文研报检索,Chinese financial research,investment bank research">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
     <meta name="msvalidate.01" content="__SEARCH_VERIFY_MS__">
@@ -17,8 +17,8 @@
     <meta property="og:type" content="website">
     <meta property="og:locale" content="zh_CN">
     <meta property="og:site_name" content="KC桌面">
-    <meta property="og:title" content="KC桌面 | 中文金融研报检索与报告索引">
-    <meta property="og:description" content="KC桌面中文金融研报检索与报告索引，覆盖宏观策略、行业分析、公司研究、财报、招股书、国际智库和市场观点。">
+    <meta property="og:title" content="KC桌面 | AI 研究 · 中文金融研报检索与报告索引">
+    <meta property="og:description" content="KC桌面提供基于公开资料的 AI 研究和中文金融研报检索，可围绕公司、行业及宏观问题比较数据、观点和来源。">
     <meta property="og:url" content="https://portal.example.invalid/">
     <meta property="og:image" content="https://portal.example.invalid/assets/social-card.jpg">
     <meta property="og:image:width" content="1200">
@@ -34,7 +34,7 @@
         "name": "KC桌面",
         "url": "https://portal.example.invalid/",
         "inLanguage": "zh-CN",
-        "description": "KC桌面中文金融研报检索与报告索引，覆盖宏观策略、行业分析、公司研究、财报、招股书、国际智库和市场观点。",
+        "description": "KC桌面提供基于公开资料的 AI 研究和中文金融研报检索，可围绕公司、行业及宏观问题比较数据、观点和来源。",
         "publisher": {
           "@type": "Organization",
           "name": "KC桌面"
@@ -46,8 +46,90 @@
         }
       }
     </script>
+    <!-- guest-research-head:start -->
+    <link rel="stylesheet" href="assets/guest-research-home.css?v=home-v1">
+    <script src="assets/home-mode.js?v=home-v1"></script>
+    <!-- guest-research-head:end -->
   </head>
   <body data-page="index" data-analytics-auto="manual">
+    <!-- guest-research-home:start -->
+    <p id="guestHomePending" role="status">正在打开工作台…</p>
+    <div id="guestResearchHome">
+      <header class="guest-home-bar">
+        <div class="guest-home-brand">
+          <details class="guest-home-drawer" id="guestHomeDrawer">
+            <summary aria-label="站点菜单"><span class="guest-menu-icon" aria-hidden="true"></span><span>菜单</span></summary>
+            <div class="guest-menu-panel">
+              <nav aria-label="站点导航">
+                <a aria-current="page" href="/">AI 研究</a>
+                <a href="/?view=catalog">报告检索</a>
+                <a href="/reports/">报告索引</a>
+                <a href="/charts">图表 Charts</a>
+                <a href="/blog/">研究解读 Blog</a>
+                <a href="/newsfeed.html">市场资讯 Newsfeed</a>
+                <a href="/courses.html">课程</a>
+              </nav>
+              <details class="guest-discovery" id="guestDiscovery">
+                <summary>最新报告与解读</summary>
+                <a href="/?view=catalog#homeDiscoveryTitle">浏览最新收录</a>
+                <a data-weekly-source href="/reports/1b24658ba2e72e1abf7dd670.html">宇通客车 · 瑞银三季度业绩研究</a>
+                <a data-weekly-source href="/reports/1dcdf6f5fb414ec75c5b0e9c.html">宋城演艺 · 高盛三季度业绩研究</a>
+              </details>
+              <details class="guest-discovery">
+                <summary>按主题与机构研究</summary>
+                <a href="/reports/topics/tech-ai-semis/">科技、AI 与半导体</a>
+                <a href="/reports/institutions/goldman-sachs/">高盛研究</a>
+                <a href="/reports/institutions/morgan-stanley/">摩根士丹利研究</a>
+                <a href="/reports/institutions/bernstein/">伯恩斯坦研究</a>
+              </details>
+              <nav class="guest-menu-support" aria-label="账户与帮助">
+                <a href="/?request=membership" data-membership-request-open="membership">申请加入会员</a>
+                <a href="/?request=support" data-membership-request-open="support">联系支持</a>
+                <a href="/about.html">关于 KC桌面</a>
+              </nav>
+            </div>
+          </details>
+          <a class="guest-wordmark" href="/" aria-label="KC桌面首页">
+            <img src="/assets/app-mark.svg" alt="" width="29" height="29"><span>KC桌面</span>
+          </a>
+        </div>
+        <div class="guest-account-actions">
+          <button type="button" data-auth-open="login" data-auth-placement="navigation" data-guest-only>登录</button>
+          <button class="guest-account-primary" type="button" data-auth-open="register" data-auth-placement="navigation" data-guest-only>免费注册</button>
+          <button class="guest-account-primary" type="button" data-auth-open="login" data-auth-placement="navigation" data-member-only hidden>我的账户</button>
+        </div>
+      </header>
+      <div class="guest-research-main" role="main" aria-label="AI 研究">
+        <div class="guest-research-heading">
+          <h1>AI 研究</h1>
+          <p>围绕公开资料和市场资讯提问，比较不同观点，查看数据与引用来源。</p>
+        </div>
+        <section aria-label="研究问答">
+          <form class="guest-composer" id="homeChatForm" action="/research.html" method="get">
+            <label for="homeChatInput">研究问题</label>
+            <textarea name="q" id="homeChatInput" required minlength="2" maxlength="600" rows="3" placeholder="你想研究什么？可以写下主题、时间范围或比较对象。"></textarea>
+            <div class="guest-composer-actions">
+              <span>最多 600 字</span>
+              <button type="submit">开始研究</button>
+            </div>
+          </form>
+          <div id="homeChatStatus" class="status-line" role="status" aria-live="polite"></div>
+          <div class="guest-prompts" aria-label="示例问题">
+            <span>试试这些问题</span>
+            <button type="button" data-research-prompt="比较最近半年 AI 数据中心的用电需求与资本开支，列出不同观点及其依据。">AI 数据中心用电</button>
+            <button type="button" data-weekly-prompt data-research-prompt="对照宇通客车年初指引和三季度业绩，哪些判断得到验证，哪些仍有分歧？请注明资料日期和来源。">宇通客车业绩与预期</button>
+            <button type="button" data-weekly-prompt data-research-prompt="比较宋城演艺一季报和三季报，收入与利润发生了哪些变化？请区分公司披露与分析师判断，并列出来源。">宋城演艺业绩变化</button>
+          </div>
+          <div id="homeChatMessages" class="report-chat-messages"></div>
+          <div id="homeChatRecommendations" class="report-chat-recommendations"></div>
+        </section>
+      </div>
+      <footer class="guest-home-footer" aria-label="法律信息">
+        <a href="/terms.html">服务条款</a><span aria-hidden="true">·</span><a href="/privacy.html">隐私政策</a>
+      </footer>
+    </div>
+    <!-- guest-research-home:end -->
+
     <header class="topbar">
       <a class="brand" href="/" aria-label="KC桌面 home">
         <img src="assets/app-mark.svg" alt="" width="34" height="34">

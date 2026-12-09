@@ -31,7 +31,7 @@ The generated `_neutral_site/` directory is an ephemeral release artifact. Never
 
 | Content | Canonical URL | Build behavior |
 | --- | --- | --- |
-| Search home | `/` | Canonical, `zh-Hans`, WebSite + Organization entity graph |
+| Chinese homepage | `/` | Guests and ordinary accounts enter AI research. Full-access members retain the catalog. The canonical, crawlable discovery links, `/?q=` search and WebSite + Organization graph are shared. |
 | Report collection | `/reports/` | First 200 records, self-canonical |
 | Report collection pages | `/reports/page-N.html` | 200 records per page, self-canonical, crawlable previous/next and numbered links |
 | Institution/topic directory | `/reports/topics.html` | Stable fragment targets plus links to populated standalone hubs |

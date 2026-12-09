@@ -111,6 +111,19 @@ def verify(origin, receipt, session, *, expect_previous=False):
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
             raise ValueError("Live UI bytes differ from committed candidate")
         checked[url] = response.content
+    if receipt.get("research_home"):
+        home = checked.get(origin + "/")
+        if home is None:
+            response = fetch(session, origin + "/")
+            if response.status_code != 200:
+                raise ValueError("Research homepage is unavailable")
+            home = response.content
+        for marker in (b'id="guestResearchHome"', b'id="homeChatForm"', b'id="guestHomeDrawer"',
+                       b'id="searchInput"', b'/?request=membership', b'assets/home-mode.js?v=', b'assets/guest-research-home.css?v='):
+            if marker not in home:
+                raise ValueError("Live homepage is missing a research, catalog or membership entry")
+        if b'guest-research-head:start' not in home or b'guest-research-home:end' not in home:
+            raise ValueError("Incomplete research homepage")
     if static_samples:
         for name in static_samples:
             if b'/api/report-contributor-client.js?v=1' not in checked[origin + "/" + name]:

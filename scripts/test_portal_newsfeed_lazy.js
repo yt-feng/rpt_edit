@@ -107,7 +107,7 @@ function fixture(locale = "zh-Hans") {
       global.__newsfeedDependencies = current.dependencies;
       const source = `const { ${dependencyNames.join(", ")} } = globalThis.__newsfeedDependencies;\n`
         + loader + "\nexport { initNewsfeed };\n"
-        + (boot ? `const page = ${JSON.stringify(page)};\n`
+        + (boot ? `const page = ${JSON.stringify(page)}, managedHome = false;\n`
           + "const noop = async () => {};\nconst initResearch = noop, initContentAccount = noop, initReport = noop, initExternalDetail = noop, initDelivery = noop, initAnalyticsHistory = noop, initBlog = noop, initCourse = noop, initIndex = noop;\n"
           + entry : "");
       const file = path.join(folder, "harness.mjs");

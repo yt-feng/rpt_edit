@@ -195,6 +195,25 @@ class HotfixTests(unittest.TestCase):
         self.replace_source_bodies(bodies)
         return value
 
+    def test_research_home_patches_built_root_and_versions_assets(self):
+        from portal_research_home import strip_research_home
+        source = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/index.html').read_text()
+        (self.source / 'index.html').write_text(source)
+        (self.source / 'assets/home-mode.js').write_text('const SESSION = "deployment_auth_session";')
+        old = strip_research_home(source).replace('</main>', '<a href="/reports/live.html">Live archive</a></main>')
+        locale = b'<html><body>Localized catalog</body></html>'
+        self.replace_source_bodies({'index.html': old.encode(), 'de/index.html': locale})
+        result = hotfix.prepare(self.client, self.bucket, active_state=self.active, release=self.new_release,
+                                source_root=self.source, locale_assets=self.locale, assert_active=self.guard, research_home=True)
+        self.assertTrue(result['research_home'])
+        root = self.client.objects[self.target_prefix + 'index.html']['Body'].decode()
+        for name in ['home-mode.js', 'guest-research-home.css']:
+            digest = result['changed_files']['assets/' + name]['sha256'][:12]
+            self.assertIn('assets/' + name + '?v=' + digest, root)
+        self.assertIn('id="guestResearchHome"', root)
+        self.assertIn('href="/reports/live.html"', root)
+        self.assertEqual(self.client.objects[self.target_prefix + 'de/index.html']['Body'], locale)
+
     def test_backfills_detail_pages_in_all_locales_without_changing_article_text(self):
         self.locale_fixture()
         page = b'<html><head><title>Sample</title></head><body><h1>A report</h1></body></html>'

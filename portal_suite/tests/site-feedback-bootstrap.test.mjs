@@ -70,7 +70,7 @@ test("common feedback startup runs before every page-specific boot", () => {
   const bootFunctions = [...new Set([...bootstrap.matchAll(/\binit[A-Z]\w+/g)].map((match) => match[0]))];
   for (const page of ["english-commentary", "blog-article", "report", "external", "research", "index"]) {
     const calls = [];
-    const context = { page, document: { getElementById() { return null; } } };
+    const context = { page, managedHome: false, document: { getElementById() { return null; } } };
     for (const name of bootFunctions) context[name] = () => calls.push(name);
     vm.runInNewContext(bootstrap, context);
     assert.equal(calls[0], "initSiteFeedback", page);

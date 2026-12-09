@@ -19,7 +19,7 @@ test("research and article startup initialize account controls without catalog r
   for (const page of ["research", "blog-article", "course-full"]) {
     const calls = [];
     const context = vm.createContext({
-      page,
+      page, managedHome: null,
       initAccountGate: (url) => calls.push(["account", url]),
       initNewsfeedNav: () => calls.push(["navigation"]),
       trackEvent: (_url, type, data) => calls.push([type, data.page]),
@@ -216,11 +216,17 @@ test("report-password mismatch gives recovery guidance without mislabelling ever
   assert.equal(message(503, "temporarily unavailable", {}), "temporarily unavailable");
 });
 
-test("report search and AI research have separate navigation entries and composers", () => {
+test("catalog navigation is preserved and only the guest homepage contains its native research composer", () => {
   assert.match(home, /href="\/" aria-current="page">报告检索<\/a>/u);
   assert.match(home, /href="research\.html" data-research-entry="navigation">AI 研究<\/a>/u);
   assert.match(home, /id="searchInput"/u);
-  assert.doesNotMatch(home, /id="homeChatForm"|id="homeReportChat"|journey-hero|assets\/report-chat\.js|assets\/report-research-export\.js/u);
+  const guestBlock = home.match(/<!-- guest-research-home:start -->([\s\S]*?)<!-- guest-research-home:end -->/u)?.[1];
+  assert.ok(guestBlock);
+  assert.match(guestBlock, /<form[^>]+id="homeChatForm"[^>]+action="\/research\.html"[^>]+method="get"/u);
+  assert.match(guestBlock, /<textarea name="q" id="homeChatInput" required minlength="2" maxlength="600"/u);
+  assert.match(guestBlock, /<details[^>]+id="guestHomeDrawer">[\s\S]+href="\/\?view=catalog"[\s\S]+data-membership-request-open="membership"/u);
+  assert.doesNotMatch(home.replace(guestBlock, ""), /id="homeChatForm"|id="homeReportChat"/u);
+  assert.doesNotMatch(home, /<script[^>]+src="[^"]*report-(?:chat|research-export)\.js/u);
   assert.match(research, /data-page="research"/u);
   assert.match(research, /<label[^>]+for="homeChatInput"/u);
   assert.match(research, /id="homeChatInput"[^>]+maxlength="600"/u);
