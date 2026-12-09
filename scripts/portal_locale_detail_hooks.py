@@ -104,7 +104,7 @@ def inject_locale_detail_hooks(source: str, asset_name: str, locale: str) -> str
         '    const localeDetail = await requireLocaleDetail(target);\n'
         '    if (!localeDetail || !await localeDetail.prepare(item, target, initExternalDetail)) { initAccountGate("/api"); return; }\n'
         '    item = localeDetail.apply(item);\n'
-        '    renderExternalDetailFirstPaint(item, target);')
+        '    if (!isMemberReport(item)) renderExternalDetailFirstPaint(item, target);')
     source = _once(source, '    item = await fetchDocDetailItem(workerUrl, item);',
                    '    item = await fetchDocDetailItem(workerUrl, item); if (item) item = localeDetail.apply(item);')
     related = "  async function initExternalRelated(item, workerUrl, catalogItems, searchTextById, catalogItemsPromise = null) {"

@@ -830,9 +830,16 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Project the shared title checkpoint onto public reports
+        id: public_title_checkpoint
+        if: always() && steps.title_checkpoint.outputs.present == 'true'
+        run: |
+          python3 -B scripts/project_portal_title_checkpoint.py portal_suite/data/catalog.json \
+            "$RUNNER_TEMP/portal-title-cache/cache-v1.json"
+
       - name: Save Chinese report title checkpoint
         id: title_cache_save
-        if: always() && steps.title_checkpoint.outputs.present == 'true'
+        if: always() && steps.public_title_checkpoint.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -888,7 +895,7 @@ jobs:
 
       - name: Restore resumable multilingual translation checkpoint
         id: locale_cache_restore
-        if: steps.operation.outputs.multilingual_enabled == 'true' && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true')
+        if: github.event.repository.private == true && steps.operation.outputs.multilingual_enabled == 'true' && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true')
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -1248,12 +1255,26 @@ jobs:
 
       - name: Save multilingual translation checkpoint
         id: locale_cache_save
-        if: always() && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'
+        if: always() && github.event.repository.private == true && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/portal-locale-cache/cache-v1.json.gz
           key: portal-locale-cache-${{ hashFiles('scripts/build_portal_locales.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save resumable translation progress in private storage
+        id: private_locale_cache_save
+        if: always() && github.event.repository.private == false && steps.locale_checkpoint.outputs.present == 'true'
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python3 -B scripts/read_private_locale_checkpoint.py --save-resume \
+            --state "$RUNNER_TEMP/previous-edge-state.json" \
+            --output "$RUNNER_TEMP/portal-locale-cache/cache-v1.json.gz"
 
       - name: Report optional cache service failures
         if: always()
@@ -1262,11 +1283,12 @@ jobs:
           TITLE_SAVE: ${{ steps.title_cache_save.outcome }}
           LOCALE_RESTORE: ${{ steps.locale_cache_restore.outcome }}
           LOCALE_SAVE: ${{ steps.locale_cache_save.outcome }}
+          PRIVATE_LOCALE_SAVE: ${{ steps.private_locale_cache_save.outcome }}
         run: |
           python3 - <<'PY'
           import os
           from pathlib import Path
-          failed = [name for name in ("TITLE_RESTORE", "TITLE_SAVE", "LOCALE_RESTORE", "LOCALE_SAVE")
+          failed = [name for name in ("TITLE_RESTORE", "TITLE_SAVE", "LOCALE_RESTORE", "LOCALE_SAVE", "PRIVATE_LOCALE_SAVE")
                     if os.environ.get(name) == "failure"]
           if failed:
               message = "Optional translation cache service failed: " + ", ".join(failed)
@@ -2333,8 +2355,17 @@ jobs:
           set -euo pipefail
           mkdir -p _release_validation/previous _release_validation/candidate
           install -m 0600 "$RUNNER_TEMP/previous-edge-state.json" _release_validation/previous/edge-state.json
-          install -m 0600 "$RUNNER_TEMP/previous-public-catalog.json" _release_validation/previous/catalog.json
-          install -m 0600 "$RUNNER_TEMP/previous-public-sitemap.xml" _release_validation/previous/sitemap.xml
+          # The pre-policy release may contain titles and URLs that are now private.
+          # Bind the already-downloaded live bytes to this receipt before any cutover.
+          sha256sum < "$RUNNER_TEMP/previous-public-catalog.json" | cut -d ' ' -f 1 > _release_validation/previous/catalog.sha256
+          PYTHONPATH=scripts python3 -B - <<'PYCODE'
+          import json
+          from pathlib import Path
+          from portal_report_visibility import member_only_report
+          catalog = json.loads(Path("_neutral_site/data/catalog.json").read_bytes())
+          if any(key.startswith("member_only_") for key in catalog) or any(member_only_report(row) for row in catalog["items"]):
+              raise SystemExit("A public candidate catalog must apply the current membership policy before packaging")
+          PYCODE
           install -m 0600 _neutral_site/data/catalog.json _release_validation/candidate/catalog.json
           install -m 0600 _neutral_site/data/catalog_preview.json _release_validation/candidate/catalog_preview.json
           install -m 0600 _neutral_site/sitemap-baidu.xml _release_validation/candidate/sitemap.xml
@@ -2405,7 +2436,8 @@ jobs:
       - name: Preserve catalog inheritance acceptance receipt
         if: steps.release_delta.outputs.changed == 'true' && (steps.operation.outputs.multilingual_enabled != 'true' || steps.locale_build.outputs.ready == 'true')
         run: |
-          install -m 0600 "$RUNNER_TEMP/catalog-inheritance.json" _release_validation/candidate/catalog-inheritance.json
+          jq '{schema_version,required_count,required_sha256,sources}' "$RUNNER_TEMP/catalog-inheritance.json" \
+            > _release_validation/candidate/catalog-inheritance.json
 
       - name: Upload release validation artifact
         if: steps.release_delta.outputs.changed == 'true' && (steps.operation.outputs.multilingual_enabled != 'true' || steps.locale_build.outputs.ready == 'true')
@@ -3122,7 +3154,7 @@ jobs:
             --url "$origin/data/catalog.json" --output "$RUNNER_TEMP/live-catalog-before.json" \
             --label "live-catalog-before" --max-time 180 --max-total-time 420 --json
           cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/live-state-before.json"
-          cmp _release_validation/previous/catalog.json "$RUNNER_TEMP/live-catalog-before.json"
+          cmp _release_validation/previous/catalog.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
           python3 -B scripts/edge_route_cutover.py verify
 
       - name: Require live Portal Worker locale search capability
@@ -3338,7 +3370,7 @@ jobs:
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/public-catalog-after.json"
           cmp _release_validation/candidate/sitemap.xml "$RUNNER_TEMP/public-sitemap-after.xml"
           python3 -B scripts/verify_portal_member_index.py --origin "$origin" \
-            --public "$RUNNER_TEMP/public-catalog-after.json" --previous _release_validation/previous/catalog.json \
+            --public "$RUNNER_TEMP/public-catalog-after.json" --previous "$RUNNER_TEMP/live-catalog-before.json" \
             --sitemap "$RUNNER_TEMP/public-sitemap-after.xml"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/release-semantics-after.json"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/public-semantics-after.json"
@@ -3708,9 +3740,9 @@ jobs:
           python3 -B scripts/fetch_release_asset.py \
             --url "$origin/data/catalog.json" --output "$RUNNER_TEMP/rollback-public-catalog.json" \
             --label "rollback-public-catalog" --max-time 180 --max-total-time 420 --json \
-            --expected-file "_release_validation/previous/catalog.json"
+            --expected-file "$RUNNER_TEMP/live-catalog-before.json"
           cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/rollback-edge-state.json"
-          cmp _release_validation/previous/catalog.json "$RUNNER_TEMP/rollback-public-catalog.json"
+          cmp "$RUNNER_TEMP/live-catalog-before.json" "$RUNNER_TEMP/rollback-public-catalog.json"
           EDGE_SCRIPT_NAME="$EDGE_PRIVATE_SCRIPT_NAME" python3 -B scripts/edge_route_cutover.py verify
           rollback_brand_root="$RUNNER_TEMP/public-brand-rollback"
           mkdir -p "$rollback_brand_root/assets"
@@ -3738,7 +3770,7 @@ jobs:
           import os
           from pathlib import Path
 
-          expected = json.loads(Path("_release_validation/previous/catalog.json").read_text(encoding="utf-8"))
+          expected = json.loads(Path(os.environ["RUNNER_TEMP"], "live-catalog-before.json").read_text(encoding="utf-8"))
           health = json.loads(Path(os.environ["RUNNER_TEMP"]).joinpath("runtime-health-rollback.json").read_text(encoding="utf-8"))
           runtime = health.get("runtime_data") or {}
           if health.get("ok") is not True:

@@ -754,8 +754,17 @@ jobs:
           set -euo pipefail
           mkdir -p _release_validation/previous _release_validation/candidate
           install -m 0600 "$RUNNER_TEMP/previous-edge-state.json" _release_validation/previous/edge-state.json
-          install -m 0600 "$RUNNER_TEMP/previous-public-catalog.json" _release_validation/previous/catalog.json
-          install -m 0600 "$RUNNER_TEMP/previous-public-sitemap.xml" _release_validation/previous/sitemap.xml
+          # The pre-policy release may contain titles and URLs that are now private.
+          # Bind the already-downloaded live bytes to this receipt before any cutover.
+          sha256sum < "$RUNNER_TEMP/previous-public-catalog.json" | cut -d ' ' -f 1 > _release_validation/previous/catalog.sha256
+          PYTHONPATH=scripts python3 -B - <<'PYCODE'
+          import json
+          from pathlib import Path
+          from portal_report_visibility import member_only_report
+          catalog = json.loads(Path("_neutral_site/data/catalog.json").read_bytes())
+          if any(key.startswith("member_only_") for key in catalog) or any(member_only_report(row) for row in catalog["items"]):
+              raise SystemExit("A public candidate catalog must apply the current membership policy before packaging")
+          PYCODE
           install -m 0600 _neutral_site/data/catalog.json _release_validation/candidate/catalog.json
           install -m 0600 _neutral_site/data/catalog_preview.json _release_validation/candidate/catalog_preview.json
           install -m 0600 _neutral_site/sitemap-baidu.xml _release_validation/candidate/sitemap.xml
@@ -1260,7 +1269,7 @@ jobs:
             --url "$origin/data/catalog.json" --output "$RUNNER_TEMP/live-catalog-before.json" \
             --label "live-catalog-before" --max-time 180 --max-total-time 420 --json
           cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/live-state-before.json"
-          cmp _release_validation/previous/catalog.json "$RUNNER_TEMP/live-catalog-before.json"
+          cmp _release_validation/previous/catalog.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
           python3 -B scripts/edge_route_cutover.py verify
 
       - name: Require live Portal Worker locale search capability
@@ -1476,7 +1485,7 @@ jobs:
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/public-catalog-after.json"
           cmp _release_validation/candidate/sitemap.xml "$RUNNER_TEMP/public-sitemap-after.xml"
           python3 -B scripts/verify_portal_member_index.py --origin "$origin" \
-            --public "$RUNNER_TEMP/public-catalog-after.json" --previous _release_validation/previous/catalog.json \
+            --public "$RUNNER_TEMP/public-catalog-after.json" --previous "$RUNNER_TEMP/live-catalog-before.json" \
             --sitemap "$RUNNER_TEMP/public-sitemap-after.xml"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/release-semantics-after.json"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/public-semantics-after.json"
@@ -1846,9 +1855,9 @@ jobs:
           python3 -B scripts/fetch_release_asset.py \
             --url "$origin/data/catalog.json" --output "$RUNNER_TEMP/rollback-public-catalog.json" \
             --label "rollback-public-catalog" --max-time 180 --max-total-time 420 --json \
-            --expected-file "_release_validation/previous/catalog.json"
+            --expected-file "$RUNNER_TEMP/live-catalog-before.json"
           cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/rollback-edge-state.json"
-          cmp _release_validation/previous/catalog.json "$RUNNER_TEMP/rollback-public-catalog.json"
+          cmp "$RUNNER_TEMP/live-catalog-before.json" "$RUNNER_TEMP/rollback-public-catalog.json"
           EDGE_SCRIPT_NAME="$EDGE_PRIVATE_SCRIPT_NAME" python3 -B scripts/edge_route_cutover.py verify
           rollback_brand_root="$RUNNER_TEMP/public-brand-rollback"
           mkdir -p "$rollback_brand_root/assets"
@@ -1876,7 +1885,7 @@ jobs:
           import os
           from pathlib import Path
 
-          expected = json.loads(Path("_release_validation/previous/catalog.json").read_text(encoding="utf-8"))
+          expected = json.loads(Path(os.environ["RUNNER_TEMP"], "live-catalog-before.json").read_text(encoding="utf-8"))
           health = json.loads(Path(os.environ["RUNNER_TEMP"]).joinpath("runtime-health-rollback.json").read_text(encoding="utf-8"))
           runtime = health.get("runtime_data") or {}
           if health.get("ok") is not True:

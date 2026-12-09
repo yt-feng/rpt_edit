@@ -238,6 +238,15 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
             self.assertNotIn('continue-on-error', step)
             self.assertNotIn('|| true', step)
 
+    def test_previous_catalog_details_stay_on_the_runner(self):
+        self.assertNotIn("_release_validation/previous/catalog.json", self.workflow)
+        self.assertNotIn("_release_validation/previous/sitemap.xml", self.workflow)
+        self.assertIn(" > _release_validation/previous/catalog.sha256", self.workflow)
+        self.assertIn("cmp _release_validation/previous/catalog.sha256 <(sha256sum", self.workflow)
+        self.assertIn('--previous "$RUNNER_TEMP/live-catalog-before.json"', self.workflow)
+        self.assertIn("jq '{schema_version,required_count,required_sha256,sources}'", self.workflow)
+        self.assertIn('for key in catalog) or any(member_only_report(row)', self.workflow)
+
     def test_actual_restore_step_forbids_automatic_historical_override(self):
         block = self.workflow.split("      - name: Inherit published report catalog before Dropbox refresh\n", 1)[1].split("      - name:", 1)[0]
         script = textwrap.dedent(block.split("        run: |\n", 1)[1])
@@ -334,7 +343,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('&& STATE_PATH=', acceptance)
         rollback = self.workflow.split("Verify exact previous release after rollback", 1)[1]
         rollback = rollback.split("Enforce transactional outcome", 1)[0]
-        self.assertIn('--expected-file "_release_validation/previous/catalog.json"', rollback)
+        self.assertIn('--expected-file "$RUNNER_TEMP/live-catalog-before.json"', rollback)
         self.assertIn('--attempts 8', rollback)
         self.assertNotIn('|| true', rollback)
 
@@ -403,7 +412,8 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn("scripts/validate_portal_locale_checkpoint.py --kind title", self.workflow[detect:save])
         self.assertLess(self.workflow[detect:save].index("scripts/validate_portal_locale_checkpoint.py --kind title"),
                         self.workflow[detect:save].index('echo "present=true"'))
-        self.assertIn("if: always() && steps.title_checkpoint.outputs.present == 'true'", self.workflow[save:locale])
+        self.assertIn("if: always() && steps.public_title_checkpoint.outcome == 'success'", self.workflow[save:locale])
+        self.assertIn("scripts/project_portal_title_checkpoint.py portal_suite/data/catalog.json", self.workflow[detect:save])
         self.assertIn("uses: actions/cache/save@v4", self.workflow[save:locale])
         self.assertIn("python3 -B scripts/test_translate_portal_titles.py", self.workflow)
 
@@ -821,7 +831,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('cp "_neutral_site/data/i18n/cache-v1.json.gz"', checkpoint)
         self.assertIn('echo "present=true" >> "$GITHUB_OUTPUT"', checkpoint)
         self.assertIn("uses: actions/cache/save@v4", checkpoint)
-        self.assertIn("if: always() && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'", checkpoint)
+        self.assertIn("if: always() && github.event.repository.private == true && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'", checkpoint)
         self.assertIn("${{ runner.temp }}/portal-locale-cache/cache-v1.json.gz", checkpoint)
         self.assertIn(
             "key: portal-locale-cache-${{ hashFiles('scripts/build_portal_locales.py') }}-"
@@ -1117,7 +1127,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
             rollback,
         )
         self.assertIn(
-            'cmp _release_validation/previous/catalog.json "$RUNNER_TEMP/rollback-public-catalog.json"',
+            'cmp "$RUNNER_TEMP/live-catalog-before.json" "$RUNNER_TEMP/rollback-public-catalog.json"',
             rollback,
         )
         self.assertNotIn('"$origin/$locale/"', rollback)
@@ -1417,14 +1427,14 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
             step = preparation.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
             self.assertIn("steps.release_delta.outputs.changed == 'true'", step)
         self.assertIn('install -m 0600 "$RUNNER_TEMP/previous-edge-state.json"', preparation)
-        self.assertIn('install -m 0600 "$RUNNER_TEMP/previous-public-catalog.json"', preparation)
+        self.assertIn('sha256sum < "$RUNNER_TEMP/previous-public-catalog.json"', preparation)
 
     def test_reduced_preflight_preserves_full_post_cutover_and_rollback_acceptance(self) -> None:
         preflight = self.workflow.split("Prove live release is unchanged before cutover", 1)[1].split(
             "Require live Portal Worker locale search capability", 1)[0]
         self.assertIn('EDGE_VERIFY_CONSECUTIVE: "1"', preflight)
         self.assertIn("cmp _release_validation/previous/edge-state.json", preflight)
-        self.assertIn("cmp _release_validation/previous/catalog.json", preflight)
+        self.assertIn("cmp _release_validation/previous/catalog.sha256", preflight)
         acceptance = self.workflow.split("Accept prepared release through the live edge", 1)[1].split(
             "Roll back failed release or completed rehearsal", 1)[0]
         rollback = self.workflow.split("Verify exact previous release after rollback", 1)[1].split(
