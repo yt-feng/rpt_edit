@@ -99,7 +99,7 @@ class EnglishUITests(unittest.TestCase):
     def test_english_boot_reuses_account_ui_without_original_catalog_or_newsfeed(self):
         app = (ROOT/'portal_suite/site_src/assets/app.js').read_text()
         start = app.index('async function initEnglishCommentaryAccount()')
-        section = app[start:app.index('\n  const boot', start)]
+        section = app[start:app.index('\n  }', start)]
         self.assertIn('initAccountGate("/api")', section)
         for forbidden in ('initIndex(', 'initNewsfeedNav(', 'loadCatalog(', 'initReport(', 'initBlog('):
             self.assertNotIn(forbidden, section)
