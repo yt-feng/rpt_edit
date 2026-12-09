@@ -280,16 +280,22 @@
     return timestamp >= recentMonthCutoff(count, now) && timestamp <= now + 24 * 60 * 60 * 1000;
   }
 
-  // Old bookmarks and browser caches can predate the public/private catalog split.
+  // Discard withdrawn publisher records in queued requests, old bookmarks and browser caches.
   function isMemberReport(item) {
     if (!item) return false;
     if (item.member_only === true) return true;
     const publisher = /(?:^|[^a-z0-9])(?:jefferies|jef)(?![a-z0-9])|富瑞/iu;
     const byline = /^[\s\d._()[\]【-]*(?:jefferies|jef|[杰傑]?富瑞)(?![a-z0-9])/iu;
     const clean = (value) => String(value || "").normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/gu, "").trim();
-    return [item.bank_code, item.bank_name, item.institution, item.institution_name, item.org, item.orgName, item.publisher, item.broker, item.institution_cn, item.institution_en, item.securities]
+    return [item.bank_code, item.bank_name, item.bank, item.institution, item.institution_name, item.org, item.orgName, item.publisher, item.broker, item.institution_cn, item.institution_en, item.securities]
       .some((value) => publisher.test(clean(value)))
-      || [item.filename, item.title, item.title_zh, item.title_cn, item.title_en, item.report_title].some((value) => byline.test(clean(value)));
+      || [item.filename, item.title, item.title_zh, item.title_cn, item.title_en, item.report_title, item.display_title, item.source_report_name].some((value) => byline.test(clean(value)));
+  }
+
+  function reportUnavailableMarkup() {
+    const language = String(document.documentElement?.lang || "zh").split("-")[0];
+    const message = { en: "Report unavailable.", ko: "이 보고서는 제공되지 않습니다.", ja: "このレポートはご利用いただけません。", ar: "هذا التقرير غير متاح." }[language] || "该报告不可用。";
+    return '<div class="empty-state">' + message + '</div>';
   }
 
   function hotReportLocalStorage() {
@@ -8223,9 +8229,9 @@
       initAccountGate(workerBaseUrl(value));
       return value;
     });
-    const [previewCatalog, config, { readHotReportFirstPageCache = () => null, writeHotReportFirstPageCache = () => false }] = await Promise.all([
+    const [previewCatalog, config] = await Promise.all([
       loadOptionalJson("data/catalog_preview.json", null),
-      configPromise, memberReports?.catch(() => ({})) || {},
+      configPromise,
     ]);
     let fullCatalogPromise = null;
     let fullCatalogRetryAfter = 0;
@@ -8256,8 +8262,6 @@
     let localizedBackgroundStarted = !deferLocalizedHomeCatalog;
     let deferredHotReportLocalization = null;
     const workerUrl = workerBaseUrl(config);
-    let memberItems = [];
-    let updateMemberTextMatches = () => {}, memberTextMatches = new Set();
     let items = mergeCatalogPdfOverrides(catalog.items.filter((row) => !isMemberReport(row)), []);
     let catalogById = new Map(items.map((item) => [String(item.id || ""), item]));
     let metadataById = new Map(items.map((item) => [String(item.id || ""), metadataText(item)]));
@@ -8410,10 +8414,8 @@
 
     async function ensureChartSearchIndex() {
       if (chartSearchPromise) return chartSearchPromise;
-      chartSearchPromise = Promise.all([
-        loadOptionalJson("data/chart_search_index.json", { reports: [] }), window.PortalMemberCharts?.reports() || [],
-      ]).then(([payload, memberReports]) => {
-          chartSearchReports = [...(Array.isArray(payload && payload.reports) ? payload.reports.filter((row) => !isMemberReport(row)) : []), ...memberReports]
+      chartSearchPromise = loadOptionalJson("data/chart_search_index.json", { reports: [] }).then((payload) => {
+          chartSearchReports = (Array.isArray(payload && payload.reports) ? payload.reports.filter((row) => !isMemberReport(row)) : [])
             .filter((report) => Boolean(String(report && report.report_id || "")));
           chartTextById.clear();
           chartSearchReports.forEach((report) => {
@@ -8585,7 +8587,7 @@
       const translationPending = Boolean(data && data.locale_translation_pending === true);
       const hotReportGeneration = String(data.generation || "").trim().slice(0, 32);
       const responseItems = (Array.isArray(data.items) ? data.items : [])
-        .filter((item) => item && item.id)
+        .filter((item) => item && item.id && !isMemberReport(item))
         .map((item) => publicSearchItem({
           ...item,
           source: HOT_REPORT_SOURCE,
@@ -8797,7 +8799,7 @@
     function createCatalogDerivedState(nextCatalog, overrides = []) {
       return {
         catalog: nextCatalog,
-        items: mergeCatalogPdfOverrides([...nextCatalog.items.filter((row) => !isMemberReport(row)), ...memberItems], overrides),
+        items: mergeCatalogPdfOverrides(nextCatalog.items.filter((row) => !isMemberReport(row)), overrides),
         catalogById: new Map(),
         metadataById: new Map(),
         titleSearchById: new Map(),
@@ -9047,8 +9049,7 @@
       if (options.resetPage) currentPage = 1;
       const query = normalize(input.value);
       const rawQuery = input.value.trim();
-      updateMemberTextMatches(rawQuery, scopeFilter.value);
-      if (scopeFilter.value === "fulltext" && query && historyTextState === "loading" && searchTextById.size === 0 && !memberTextMatches.size) {
+      if (scopeFilter.value === "fulltext" && query && historyTextState === "loading" && searchTextById.size === 0) {
         // Keep current results visible until the first text shard is searchable.
         results.classList.add("is-updating");
         results.setAttribute("aria-busy", "true");
@@ -9067,7 +9068,7 @@
         .filter((item) => passesFilters(item, filters))
         .map((item) => ({
           item,
-          score: Math.max(memberTextMatches.has(item.id) ? 1 : -1, scoreItem(item, query, scopeFilter.value, metadataById, searchTextById, chartTextById, titleSearchById)),
+          score: scoreItem(item, query, scopeFilter.value, metadataById, searchTextById, chartTextById, titleSearchById),
         }))
         .filter((entry) => !query || entry.score >= 0);
 
@@ -9580,7 +9581,7 @@
         const data = await response.json();
         if (!isCurrent()) return;
         const items = Array.isArray(data.items)
-          ? data.items.map((item) => publicSearchItem(item, THINKTANK_SOURCE))
+          ? data.items.filter((item) => !isMemberReport(item)).map((item) => publicSearchItem(item, THINKTANK_SOURCE))
           : [];
         const partialSources = Array.isArray(data.partial_sources)
           ? data.partial_sources.length > 0
@@ -9685,7 +9686,7 @@
         const data = await response.json();
         if (!isCurrent()) return; // a newer query superseded this one
         const items = Array.isArray(data.items)
-          ? data.items.map((item) => publicSearchItem(item, EXTERNAL_SOURCE))
+          ? data.items.filter((item) => !isMemberReport(item)).map((item) => publicSearchItem(item, EXTERNAL_SOURCE))
           : [];
         const sourceUnavailable = data.cache_status === "miss" && items.length === 0;
         externalItems.clear();
@@ -9761,7 +9762,7 @@
         const data = await response.json();
         if (!isCurrent()) return;
         const items = Array.isArray(data.items)
-          ? data.items.map((item) => publicSearchItem(item, REPORT_A_SOURCE))
+          ? data.items.filter((item) => !isMemberReport(item)).map((item) => publicSearchItem(item, REPORT_A_SOURCE))
           : [];
         searchResultCounts.reportA = items.length;
         reportAItems.clear();
@@ -9851,7 +9852,7 @@
         const data = await response.json();
         if (!isCurrent()) return;
         const items = Array.isArray(data.items)
-          ? data.items.map((item) => publicSearchItem(item, AUTHORITY_SOURCE))
+          ? data.items.filter((item) => !isMemberReport(item)).map((item) => publicSearchItem(item, AUTHORITY_SOURCE))
           : [];
         authorityItems.clear();
         items.forEach((item) => authorityItems.set(String(item.id), item));
@@ -10178,21 +10179,6 @@
     };
     updateMeta();
     render();
-    if (loadAuthSession()) {
-      void memberReports.then(async (api) => {
-        const result = await api.readMemberReports(workerUrl);
-        if (!result.items?.length) return;
-        memberItems = result.items;
-        updateMemberTextMatches = api.textSearch(workerUrl, (matches, refresh) => {
-          memberTextMatches = matches;
-          if (refresh) render();
-        });
-        catalogOverrideVersion += 1;
-        rebuildCatalogDerived(catalog, catalogPdfOverrides);
-        updateMeta();
-        render();
-      }).catch(() => {});
-    }
     const initialHotReportQuery = scopeFilter.value === "charts" ? "" : input.value.trim();
     if (!initialHotReportQuery) {
       const cachedFirstPage = readHotReportFirstPageCache(hotReportLocalStorage());
@@ -10268,7 +10254,7 @@
     const keywords = importantTokens(`${current.title} ${current.title_zh || ""} ${(searchTextById.get(current.id) || "").slice(0, 6000)}`);
 
     const scored = items
-      .filter((item) => item.id !== current.id)
+      .filter((item) => item.id !== current.id && !isMemberReport(item))
       .map((item) => {
         let score = 0;
         if (inferIndustry(item) === currentIndustry) score += 34;
@@ -10614,7 +10600,7 @@
       if (!rowsBySource.has(source)) rowsBySource.set(source, bucket);
       for (const sourceItem of sourceItems) {
         const key = `${source}:${sourceItem.id}`;
-        if (!sourceItem.id || seen.has(key)) continue;
+        if (!sourceItem.id || seen.has(key) || isMemberReport(sourceItem)) continue;
         seen.add(key);
         bucket.push({ ...sourceItem, source });
       }
@@ -11382,7 +11368,7 @@
     const sourceCatalog = typeof document !== "undefined" && document.body?.dataset.extendedUi;
     const url = new URL(sourceCatalog ? "/report.html" : "report.html", window.location.href);
     url.searchParams.set("id", id);
-    if (isMemberReport(options.preview)) { url.searchParams.set("member", "1"); return url.toString(); }
+    if (isMemberReport(options.preview)) return new URL(".", url).href;
     if (options.password) url.searchParams.set("password", options.password);
     const preview = options.password ? null : reportPreviewItem(options.preview);
     if (preview) {
@@ -11484,7 +11470,7 @@
     const sourceCatalog = typeof document !== "undefined" && document.body?.dataset.extendedUi;
     const url = new URL(sourceCatalog ? "/doc.html" : "doc.html", window.location.href);
     url.searchParams.set("id", item.id);
-    if (isMemberReport(item)) { url.searchParams.set("source", item.source || EXTERNAL_SOURCE); return url.toString(); }
+    if (isMemberReport(item)) return new URL(".", url).href;
     if (password) url.searchParams.set("password", password);
     if (password) return url.toString();
     const compact = options.compact === true;
@@ -11597,7 +11583,7 @@
       <div>
         <h1 class="detail-title">${escapeHtml(titleText(item))}</h1>
         ${zh ? `<p class="detail-title-zh">${escapeHtml(zh)}</p>` : ""}
-        <p class="subtle">${isMemberReport(item) ? "有效订阅会员专享。" : "Indexed report record with password-protected PDF access when available."}</p>
+        <p class="subtle">Indexed report record with password-protected PDF access when available.</p>
       </div>
     `;
   }
@@ -11708,8 +11694,7 @@
         </section>
       `
       : "";
-    const restricted = isMemberReport(item);
-    const unlockMarkup = available && restricted ? accountAccessMarkup(item) : available
+    const unlockMarkup = available
       ? `
         ${setupWarning}
         ${workerUrl ? accountAccessMarkup(item) : ""}
@@ -11738,7 +11723,7 @@
       ${unlockMarkup}
       ${textOnlyTextAccess}
       ${textOnlyUpload}
-      ${workerUrl && !restricted ? adminPanelMarkup() : ""}
+      ${workerUrl ? adminPanelMarkup() : ""}
       ${relatedMarkup}
     `;
     if (options.trackPageView !== false) {
@@ -11772,7 +11757,7 @@
       downloadCatalogWithAccount(workerUrl, item, statusTarget)
     ));
 
-    if (!available || restricted) return;
+    if (!available) return;
 
     const form = document.getElementById("unlockForm");
     const input = document.getElementById("passwordInput");
@@ -11874,14 +11859,17 @@
   async function initReport() {
     const params = new URLSearchParams(window.location.search);
     const id = params.get("id");
+    if (!id || params.get("member") === "1" || isMemberReport(Object.fromEntries(params))) {
+      document.getElementById("detail").innerHTML = reportUnavailableMarkup();
+      return;
+    }
     const started = Date.now();
     const configPromise = loadDetailJson("data/config.json", 3000).catch(() => ({})).then((value) => {
       if (!earlyDownload) initAccountGate(workerBaseUrl(value));
       return value;
     });
     initNewsfeedNav();
-    const privateLink = params.get("member") === "1";
-    const previewItem = privateLink ? null : (reportPreviewFromParams(params, id) || cachedReportPreview(id));
+    const previewItem = reportPreviewFromParams(params, id) || cachedReportPreview(id);
     const earlyDownload = previewItem?.available === true;
     if (earlyDownload) initAccountGate("/api");
     if (previewItem) {
@@ -11896,7 +11884,7 @@
       ...analyticsReportPayload(previewItem || { id }, "catalog"),
     });
     trackEvent("/api", "report_open", { report_id: id, source: "catalog", action: "detail_load_start", status: earlyDownload ? "interactive" : "pending" });
-    const detailRecord = privateLink ? null : await loadReportDetailRecord(id);
+    const detailRecord = await loadReportDetailRecord(id);
     let items;
     let item;
     let relatedItems = null;
@@ -11904,7 +11892,7 @@
       item = detailRecord.item;
       relatedItems = detailRecord.related;
       items = [item, ...relatedItems];
-    } else if (!privateLink) {
+    } else {
       const catalog = previewItem ? { items: [previewItem] }
         : await loadDetailJson("data/catalog.json").catch(() => null);
       items = Array.isArray(catalog?.items) ? catalog.items : [];
@@ -11912,15 +11900,8 @@
       trackEvent("/api", "report_open", { report_id: id, source: "catalog", action: "detail_load_fallback", status: item ? "recovered" : "not_found", duration_ms: Date.now() - started });
     }
     if (!item || isMemberReport(item)) {
-      const { readMemberReports, memberReportGate } = await memberReports;
-      const result = id ? await readMemberReports(workerBaseUrl(await configPromise), id) : { status: 404 };
-      if (!result.item) {
-        document.getElementById("detail").innerHTML = memberReportGate(result.status);
-        return;
-      }
-      item = result.item;
-      items = [item];
-      relatedItems = [];
+      document.getElementById("detail").innerHTML = reportUnavailableMarkup();
+      return;
     }
     const searchTextById = new Map();
     rememberReportPreview(item);
@@ -12455,6 +12436,7 @@
     let merged = mergeDocItemMetadata(cached, item);
     merged.id = item.id;
     merged.source = item.source;
+    if (isMemberReport(merged)) return null;
     if (!workerUrl || !validDocId(merged)) return fallback(merged);
     let endpoint = "";
     if (isHotReportItem(merged)) endpoint = "hot-reports/item";
@@ -12471,7 +12453,7 @@
       const response = await fetch(`${workerUrl}/${endpoint}?${params.toString()}`, {
         cache: "no-store", headers: readerHeaders(workerUrl),
       });
-      if (response.status === 401 || response.status === 403) return null;
+      if ([401, 403, 404, 410].includes(response.status)) return null;
       let data = await response.json().catch(() => ({}));
       if (!response.ok || !data.item || !data.item.id) return fallback(merged);
       if (isHotReportItem(merged)) {
@@ -12488,6 +12470,7 @@
       merged = mergeDocItemMetadata(merged, data.item, { __detail_fetched: true });
       merged.id = item.id;
       merged.source = item.source;
+      if (isMemberReport(merged)) return null;
       rememberDocItem(merged);
       return merged;
     } catch (_error) {
@@ -12616,11 +12599,11 @@
     }
     let item = externalItemFromParams(params);
     const target = document.getElementById("externalDetail");
-    if (!validDocId(item)) {
-      target.innerHTML = '<div class="error-state">Report not found.</div>';
+    if (!validDocId(item) || isMemberReport(item)) {
+      target.innerHTML = reportUnavailableMarkup();
       return;
     }
-    if (!isMemberReport(item)) renderExternalDetailFirstPaint(item, target);
+    renderExternalDetailFirstPaint(item, target);
     trackEvent("", "page_view", {
       page: "doc",
       ...analyticsReportPayload(item, item.source || EXTERNAL_SOURCE),
@@ -12634,7 +12617,7 @@
       recommendationCatalogPromise = new Promise((resolve) => {
         const start = () => {
           loadOptionalJson("data/catalog_recommendations.json", { items: [] })
-            .then((payload) => resolve(Array.isArray(payload.items) ? payload.items : []))
+            .then((payload) => resolve(Array.isArray(payload.items) ? payload.items.filter((row) => !isMemberReport(row)) : []))
             .catch(() => resolve([]));
         };
         const startAfterPaint = () => window.setTimeout(start, 0);
@@ -12651,14 +12634,14 @@
       loadOptionalJson("data/catalog_preview.json", { items: [] }),
     ]);
     const workerUrl = workerBaseUrl(config);
-    const catalogItems = Array.isArray(catalog.items) ? catalog.items : [];
+    const catalogItems = Array.isArray(catalog.items) ? catalog.items.filter((row) => !isMemberReport(row)) : [];
     const searchTextById = new Map();
     const searchIndexPromise = Promise.resolve();
     initAccountGate(workerUrl);
     initAdminGate(workerUrl);
     initNewsfeedNav();
     item = await fetchDocDetailItem(workerUrl, item);
-    if (!item) { target.innerHTML = (await memberReports).memberReportGate(loadAuthSession() ? 403 : 401); return; }
+    if (!item) { target.innerHTML = reportUnavailableMarkup(); return; }
     initReportDiscussion(item, workerUrl, item.source || EXTERNAL_SOURCE);
     const passwordFromLink = deliveryPasswordFromLocation(params);
     const shortUrl = externalPageUrl(item, passwordFromLink, {
@@ -12690,7 +12673,7 @@
       <div>
         <h1 class="detail-title">${escapeHtml(displayTitle)}</h1>
         ${zh ? `<p class="detail-title-zh">${escapeHtml(zh)}</p>` : ""}
-        <p class="subtle">${isMemberReport(item) ? "有效订阅会员专享。" : isContactOnlyItem(item)
+        <p class="subtle">${isContactOnlyItem(item)
           ? (contactAvailable ? "1个月及以上全站会员可下载全文。" : `${docSourceLabel(item)}检索线索。`)
           : (isHotReportItem(item) ? "1个月及以上全站会员可下载全文。" : "Password-protected report delivery.")}</p>
       </div>
@@ -12744,12 +12727,6 @@
       return;
     }
 
-    if (isMemberReport(item)) {
-      target.innerHTML = detailHeader + accountAccessMarkup(item) + externalRelatedMarkup();
-      initReportAccessControls(item, workerUrl, item.source, (statusTarget) => downloadExternalWithAccount(workerUrl, item, statusTarget));
-      void initExternalRelated(item, workerUrl, catalogItems, searchTextById, recommendationCatalogAfterPaint());
-      return;
-    }
     if (isHotReportItem(item)) {
       target.innerHTML = `
         ${detailHeader}
@@ -14353,15 +14330,120 @@
     initAccountGate("/api");
   }
 
-  // Preserved commentary and extended locales also use this shared bootstrap.
-  window.PortalMemberReport = isMemberReport;
-  const memberReports = ["index", "report", "external", "research"].includes(page)
-    ? import("/assets/member-reports.js?v=member-1").then((module) => module.createMemberReports({
-      loadAuthSession, readerHeaders, fetchRewardRequest, AUTH_SESSION_KEY, PUBLIC_BRAND, HOT_REPORT_FIRST_PAGE_CACHE_KEY,
-      HOT_REPORT_FIRST_PAGE_CACHE_VERSION, HOT_REPORT_FIRST_PAGE_CACHE_MAX_ITEMS, HOT_REPORT_FIRST_PAGE_CACHE_TTL_MS,
-      HOT_REPORT_SOURCE, isMemberReport, publicBrandText,
-    })) : null;
-  memberReports?.catch(() => {});
+  function normalizeHotReportFirstPageCache(payload, now = Date.now()) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (Number(payload.version) !== HOT_REPORT_FIRST_PAGE_CACHE_VERSION) return null;
+    const savedAt = Number(payload.saved_at || 0);
+    const age = now - savedAt;
+    if (!Number.isFinite(savedAt) || savedAt <= 0 || age < -5 * 60 * 1000 || age > HOT_REPORT_FIRST_PAGE_CACHE_TTL_MS) {
+      return null;
+    }
+    const rawPage = payload.page;
+    if (!rawPage || typeof rawPage !== "object" || Array.isArray(rawPage) || !Array.isArray(rawPage.items)) return null;
+    if (rawPage.items.length > HOT_REPORT_FIRST_PAGE_CACHE_MAX_ITEMS) return null;
+    const seen = new Set();
+    const items = [];
+    for (const rawItem of rawPage.items) {
+      const id = String(rawItem && rawItem.id || "").trim().toLowerCase();
+      if (!/^hot:[a-f0-9]{16}$/.test(id) || seen.has(id)) return null;
+      if (isMemberReport(rawItem)) return null;
+      seen.add(id);
+      const size = Number(rawItem.size_bytes || 0);
+      const sortOrder = Number(rawItem.sort_order || 0);
+      const requiredMonths = Number(rawItem.required_months || 0);
+      items.push({
+        id,
+        source: HOT_REPORT_SOURCE,
+        title: publicBrandText(String(rawItem.title || "").trim().slice(0, 320), "近期热门报告"),
+        title_cn: publicBrandText(String(rawItem.title_cn || "").trim().slice(0, 320)),
+        institution: publicBrandText(String(rawItem.institution || "").trim().slice(0, 160)),
+        date: String(rawItem.date || "").trim().slice(0, 10),
+        description: publicBrandText(String(rawItem.description || "").trim().slice(0, 1600)),
+        filename: publicBrandText(String(rawItem.filename || "").trim().slice(0, 320), "report.pdf", PUBLIC_BRAND),
+        size_bytes: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
+        sort_order: Number.isSafeInteger(sortOrder) ? sortOrder : 0,
+        created_at: String(rawItem.created_at || "").trim().slice(0, 64),
+        updated_at: String(rawItem.updated_at || "").trim().slice(0, 64),
+        hot_report_generation: String(rawItem.hot_report_generation || "").trim().slice(0, 32),
+        required_plan: publicBrandText(String(rawItem.required_plan || "").trim().slice(0, 64)),
+        required_months: Number.isFinite(requiredMonths) && requiredMonths > 0 ? Math.floor(requiredMonths) : 0,
+      });
+    }
+    const rawTotal = rawPage.total;
+    const total = rawTotal === null || rawTotal === undefined
+      ? null
+      : Number(rawTotal);
+    if (total !== null && (!Number.isSafeInteger(total) || total < items.length)) return null;
+    const nextCursor = String(rawPage.nextCursor || "").trim();
+    const hasMore = rawPage.hasMore === true;
+    if (nextCursor.length > 2048 || hasMore !== Boolean(nextCursor)) return null;
+    return {
+      items,
+      nextCursor,
+      hasMore,
+      total,
+      cachedAt: savedAt,
+    };
+  }
+
+  function readHotReportFirstPageCache(storage, now = Date.now()) {
+    if (!storage || typeof storage.getItem !== "function") return null;
+    try {
+      const parsed = JSON.parse(storage.getItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY) || "null");
+      const normalized = normalizeHotReportFirstPageCache(parsed, now);
+      if (!normalized && typeof storage.removeItem === "function") storage.removeItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY);
+      return normalized;
+    } catch (_error) {
+      try {
+        if (typeof storage.removeItem === "function") storage.removeItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY);
+      } catch (_removeError) {
+        // Ignore unavailable browser storage.
+      }
+      return null;
+    }
+  }
+
+  function writeHotReportFirstPageCache(page, storage, now = Date.now()) {
+    if (!storage || typeof storage.setItem !== "function") return false;
+    const normalized = normalizeHotReportFirstPageCache({
+      version: HOT_REPORT_FIRST_PAGE_CACHE_VERSION,
+      saved_at: now,
+      page,
+    }, now);
+    if (!normalized) return false;
+    try {
+      storage.setItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY, JSON.stringify({
+        version: HOT_REPORT_FIRST_PAGE_CACHE_VERSION,
+        saved_at: normalized.cachedAt,
+        page: {
+          items: normalized.items,
+          nextCursor: normalized.nextCursor,
+          hasMore: normalized.hasMore,
+          total: normalized.total,
+        },
+      }));
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function watchReportAccount() {
+    const initialOwner = loadAuthSession()?.user.id || "";
+    const refresh = (event) => {
+      if (event.type === "storage" && event.key !== null && event.key !== AUTH_SESSION_KEY) return;
+      if (!event.persisted && initialOwner === (loadAuthSession()?.user.id || "")) return;
+      document.querySelector("main")?.replaceChildren();
+      document.title = PUBLIC_BRAND;
+      window.location.reload();
+    };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("portal-auth-change", refresh);
+  }
+
+  window.PortalReportRetired = isMemberReport;
+  if (["index", "report", "external", "research"].includes(page)) watchReportAccount();
   initSiteFeedback();
   const boot = page === "english-commentary"
     ? initEnglishCommentaryAccount

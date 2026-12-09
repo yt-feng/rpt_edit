@@ -138,7 +138,7 @@ test("localized first paint defers the Hot overlay and atomically reapplies it a
 
 test("hot reports paint a validated last-good first page before refreshing in the background", async () => {
   const source = await readFile(appPath, "utf8");
-  const module = await readFile(new URL("../site_src/assets/member-reports.js", import.meta.url), "utf8");
+  const module = source;
   const helperStart = module.indexOf("function normalizeHotReportFirstPageCache(");
   const helperEnd = module.indexOf("function watchReportAccount(", helperStart);
   const brandStart = source.indexOf("const LEGACY_SOURCE_WORDS");

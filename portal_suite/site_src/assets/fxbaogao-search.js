@@ -102,7 +102,7 @@ export function mountFxbaogao(anchor, locale, escapeHtml) {
       const data = await response.json();
       if (!isCurrent()) return 0;
       if (!Array.isArray(data.items) || data.cache_status === "miss") throw new Error("Search unavailable");
-      const rows = data.items.map(reportRow).filter(Boolean);
+      const rows = data.items.filter((item) => !window.PortalReportRetired?.(item)).map(reportRow).filter(Boolean);
       count.textContent = rows.length ? labels.count(rows.length) : "";
       results.innerHTML = rows.length ? rows.join("") : `<div class="empty-state">${labels.empty}</div>`;
       setStatus(data.cache_status === "stale" ? labels.stale : "");
@@ -166,7 +166,7 @@ export async function initFReportDetail(id, {
       if (!response.ok) throw new Error("Detail unavailable");
       const { item, original_url: originalUrl } = await response.json();
       if (!isCurrent()) return;
-      if (!item?.title || String(item.id) !== id) throw new Error("Invalid report");
+      if (!item?.title || window.PortalReportRetired?.(item) || String(item.id) !== id) throw new Error("Invalid report");
       const report = { ...item, id, source: "fxbaogao", institution: publisherLabel(item.institution, "F 报告") };
       const pages = Number(report.page_count);
       const size = Number(report.size_bytes);
