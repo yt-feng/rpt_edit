@@ -1,6 +1,7 @@
 """Same-page, same-channel counts over adjacent, complete Beijing-date windows."""
 from collections import defaultdict
 from datetime import timedelta
+import re
 
 import summarize_portal_growth_range as growth
 
@@ -42,7 +43,121 @@ def landing_counts(sessions, paths, referral_channel, minimum):
     return counts
 
 
+HOME_MODES = ("home_research", "home_hero", "legacy_unclassified")
+HOME_MEASURES = ("verified_signed_in_at_entry_sessions", "research_start_sessions", "research_submit_sessions", "report_open_sessions",
+                 "registration_success_sessions", "membership_or_access_application_sessions")
+APPLICATION = "membership_or_access_application_sessions"
+REPORT_ENTRY = re.compile(r"/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?(?:reports/[a-f0-9]{24}\.html|report\.html|doc\.html)")
+HOME_SCOPE = "All referral sources; explicit sessions entering the Chinese root with an observed root page_view. Classify the first view by placement; signed-in requires a server-authenticated account on that same view. Missing authentication and membership are unclassified."
+HOME_RATES = "Observed action sessions divided by landing sessions in that group and window. Count each session once per action. Research starts at composer_start or prompt_selected; submits require submit. Rates are session associations, not sequential or causal conversion."
+HOME_PRIVACY = "Counts from 1 through the minimum minus one and their rates are withheld. No observed members of a group and unavailable application instrumentation have no outcome rate."
+
+
+def home_page_view(session):
+    # A catalog URL or generic 'home' session attribute alone cannot identify
+    # a layout. Exclude sessions without an actual view of the root document.
+    if session.landing_path not in {"/", "/index.html"}:
+        return None
+    for event in session.events:
+        if event.get("type") == "page_view" and event.get("path") and growth.normalize_path(event["path"]) in {"/", "/index.html"}:
+            return event
+    return None
+
+
+def observed_actions(sessions, home, signed_in):
+    counts = {APPLICATION: growth.membership_success_sessions(sessions, {"membership", "access"})}
+    if home:
+        counts.update(verified_signed_in_at_entry_sessions=signed_in, research_start_sessions=0, research_submit_sessions=0, report_open_sessions=0,
+                      registration_success_sessions=0)
+        for session in sessions:
+            chat = {event.get("action") for event in session.events if event.get("type") == "report_chat_interaction"}
+            counts["research_start_sessions"] += bool(chat & {"composer_start", "prompt_selected"})
+            counts["research_submit_sessions"] += "submit" in chat
+            counts["report_open_sessions"] += session.has("report_open")
+            counts["registration_success_sessions"] += session.successful_registration()
+    return counts
+
+
+def experience_group(sessions, minimum, home, signed_in=0):
+    size = len(sessions)
+    labels = HOME_MEASURES if home else (APPLICATION,)
+    retained = size >= minimum
+    result = {"state": "observed" if retained else "suppressed" if size else "no_observed_sessions",
+              "sessions": size if retained or not size else None}
+    counts = observed_actions(sessions, home, signed_in) if retained else {}
+    result["counts"] = {}
+    for label in labels:
+        count = counts.get(label)
+        result["counts"][label] = count if count == 0 or count is not None and count >= minimum else None
+    result["rates"] = {label: growth.safe_rate(value, size) for label, value in result["counts"].items()}
+    return result
+
+
+def experience_window(sessions, start, end, covered, minimum):
+    dates = {day.isoformat() for day in growth.date_range(start, end)}
+    groups = defaultdict(list)
+    signed_in = defaultdict(int)
+    seen = set()
+    for session in sessions:
+        if not session.key.startswith("session:") or session.key in seen:
+            continue
+        seen.add(session.key)
+        view = home_page_view(session)
+        if view:
+            placement = view.get("placement")
+            mode = placement if placement in HOME_MODES[:2] else "legacy_unclassified"
+            groups[mode].append(session)
+            account = view.get("user")
+            if isinstance(account, dict) and account.get("id"):
+                signed_in[mode] += 1
+        elif REPORT_ENTRY.fullmatch(session.landing_path):
+            groups["report_detail_entry"].append(session)
+    return {"start_date": start.isoformat(), "end_date": end.isoformat(), "days_with_events": len(dates & covered),
+            "complete": dates.issubset(covered),
+            "layouts": {layout: experience_group(groups[layout], minimum, True, signed_in[layout]) for layout in HOME_MODES},
+            "report_detail_entry": experience_group(groups["report_detail_entry"], minimum, False)}
+
+
+def validate_homepage_experience(value, start, end, minimum, current_days, comparable):
+    if (not isinstance(value, dict) or set(value) != {"scope", "rate_definition", "privacy_rule", "current", "previous"}
+            or (value["scope"], value["rate_definition"], value["privacy_rule"]) != (HOME_SCOPE, HOME_RATES, HOME_PRIVACY)):
+        raise ValueError("Invalid homepage experience scope")
+    length = (end - start).days + 1
+    for period in ("current", "previous"):
+        window = value[period]
+        if period == "previous" and window is None:
+            if comparable:
+                raise ValueError("Missing comparable homepage window")
+            continue
+        offset = timedelta(days=length if period == "previous" else 0)
+        if (not isinstance(window, dict) or set(window) != {"start_date", "end_date", "days_with_events", "complete", "layouts", "report_detail_entry"}
+                or (window["start_date"], window["end_date"]) != ((start-offset).isoformat(), (end-offset).isoformat())
+                or type(window["days_with_events"]) is not int or not 0 <= window["days_with_events"] <= length
+                or window["complete"] is not (window["days_with_events"] == length) or set(window["layouts"]) != set(HOME_MODES)
+                or period == "current" and window["days_with_events"] != current_days
+                or period == "previous" and comparable is not (window["complete"] and current_days == length)):
+            raise ValueError("Invalid homepage experience coverage")
+        rows = [(group, HOME_MEASURES) for group in window["layouts"].values()]
+        rows.append((window["report_detail_entry"], (APPLICATION,)))
+        for group, labels in rows:
+            if not isinstance(group, dict) or set(group) != {"state", "sessions", "counts", "rates"}:
+                raise ValueError("Invalid homepage aggregate")
+            n = group["sessions"]
+            if n is not None and (type(n) is not int or n != 0 and n < minimum):
+                raise ValueError("Invalid homepage session denominator")
+            state = "suppressed" if n is None else "no_observed_sessions" if n == 0 else "observed"
+            if group["state"] != state or set(group["counts"]) != set(labels) or set(group["rates"]) != set(labels):
+                raise ValueError("Invalid homepage measurements")
+            for label, count in group["counts"].items():
+                if count is not None and (type(count) is not int or not n or not 0 <= count <= n or 0 < count < minimum):
+                    raise ValueError("Invalid homepage outcome count")
+                if group["rates"][label] != growth.safe_rate(count, n):
+                    raise ValueError("Invalid homepage outcome rate")
+
+
 def landing_funnel(current, previous, paths, start, end, covered, referral_channel, minimum):
+    current = list(current)
+    previous = list(previous) if previous is not None else None
     length = end - start + timedelta(days=1)
     previous_start, previous_end = start - length, start - timedelta(days=1)
     dates = {d.isoformat() for d in growth.date_range(start, end)}
@@ -58,4 +173,7 @@ def landing_funnel(current, previous, paths, start, end, covered, referral_chann
                      "change": {k: now[key][k] - before[k] if before and before[k] is not None and now[key][k] is not None
                                 else None for k in MEASURES}})
     return {"previous_start": previous_start.isoformat(), "previous_end": previous_end.isoformat(),
-            "previous_comparable": comparable, "rows": rows}
+            "previous_comparable": comparable, "rows": rows, "homepage_experience": {
+                "scope": HOME_SCOPE, "rate_definition": HOME_RATES, "privacy_rule": HOME_PRIVACY,
+                "current": experience_window(current, start, end, covered, minimum),
+                "previous": experience_window(previous, previous_start, previous_end, covered, minimum) if previous is not None else None}}

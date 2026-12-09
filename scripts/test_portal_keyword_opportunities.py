@@ -117,6 +117,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(store.writes, 2)
         old = {**value, "start_date": "2026-10-01", "end_date": "2026-10-07",
                "landing_funnel": {**value["landing_funnel"], "previous_start": "2026-09-24", "previous_end": "2026-09-30"}}
+        old["landing_funnel"].pop("homepage_experience")  # Historical archive schema.
         kw.publish_report(old, store, "test")
         self.assertEqual(store.writes, 3)
         latest = json.loads(store.data["_analytics/keyword-opportunities/latest.json"][1])
@@ -147,6 +148,69 @@ class Tests(unittest.TestCase):
         ai = next(r for r in funnel["rows"] if r["source"] == "ai_referral_sessions")
         self.assertIsNone(ai["current"]["sessions"])
         self.assertIsNone(ai["change"]["ai_question_sessions"])
+
+    def test_home_layout_uses_observed_first_view_across_all_sources(self):
+        def visitor(name, path, ref, views, outcomes=()):
+            row = session("session:" + name, path, ref)
+            row.events = [dict(type="page_view", path=path, page="home", **view) for view in views] + list(outcomes)
+            return row
+
+        authenticated_view = {"placement": "home_research", "user": {"id": "private-account"}}
+        outcomes = [{"type": "report_chat_interaction", "action": action} for action in
+                    ("composer_impression", "composer_start", "composer_start", "submit")]
+        outcomes += [{"type": "account_auth", "action": "register", "status": "success"}, {"type": "report_open"}]
+        direct = visitor("direct", "/", "", [authenticated_view], outcomes)
+        social = visitor("social", "/index.html", "linkedin.com", [authenticated_view, {"placement": "home_hero"}], outcomes)
+        catalog = visitor("catalog", "/", "example.invalid", [{"placement": "home_hero"}])
+        legacy = [visitor("legacy" + str(i), "/", "other.example", [{}], [{"type": "report_open", "action": "loading_viewed"}]) for i in range(2)]
+        root_without_view = session("session:no-view", "/")
+        nested = visitor("nested", "/vi/", "", [authenticated_view])
+        reports = []
+        for i in range(2):
+            row = session(f"session:r{i}", PAGE if i else "/en/report.html")
+            row.events = [{"type": "membership_request", "request_kind": "membership", "action": "submitted", "session_id": row.key}]
+            reports.append(row)
+        current = [direct, direct, social, catalog, root_without_view, nested, *reports, *legacy]
+        result = report(current)
+        kw.validate_report(result)
+        experience = result["landing_funnel"]["homepage_experience"]
+        view = experience["current"]
+        research = view["layouts"]["home_research"]
+        self.assertIsNone(experience["previous"])
+        self.assertEqual(research["sessions"], 2)
+        for metric in ("verified_signed_in_at_entry_sessions", "research_start_sessions", "research_submit_sessions",
+                       "registration_success_sessions", "report_open_sessions"):
+            self.assertEqual(research["counts"][metric], 2)
+            self.assertEqual(research["rates"][metric], 1.0)
+        self.assertIsNone(research["counts"]["membership_or_access_application_sessions"])
+        self.assertEqual(view["layouts"]["home_hero"]["state"], "suppressed")
+        self.assertEqual(view["layouts"]["legacy_unclassified"]["sessions"], 2)
+        self.assertIsNone(view["layouts"]["home_hero"]["rates"]["registration_success_sessions"])
+        self.assertEqual(view["report_detail_entry"]["counts"]["membership_or_access_application_sessions"], 2)
+        self.assertNotIn("private-account", json.dumps(experience))
+        self.assertNotIn("linkedin", json.dumps(experience))
+
+    def test_home_layout_partial_coverage_and_small_outcomes(self):
+        current = [session("session:" + str(i), "/") for i in range(3)]
+        for row in current:
+            row.events = [{"type": "page_view", "placement": "home_hero", "path": "/"}]
+        current[0].events.append({"type": "account_auth", "action": "register", "status": "success"})
+        current[1].events.append({"type": "account_auth", "action": "register", "status": "error"})
+        covered = {DAY.isoformat(), (START - timedelta(days=1)).isoformat()}
+        result = kw.build_opportunities(current, CATALOG, START, DAY, covered, lambda p: True, previous=[])
+        kw.validate_report(result)
+        experience = result["landing_funnel"]["homepage_experience"]
+        for period in ("current", "previous"):
+            self.assertFalse(experience[period]["complete"])
+            self.assertEqual(experience[period]["days_with_events"], 1)
+        catalog = experience["current"]["layouts"]["home_hero"]
+        self.assertEqual(catalog["sessions"], 3)
+        self.assertEqual(catalog["counts"]["verified_signed_in_at_entry_sessions"], 0)
+        self.assertIsNone(catalog["counts"]["registration_success_sessions"])
+        self.assertIsNone(catalog["rates"]["registration_success_sessions"])
+        catalog["rates"]["registration_success_sessions"] = 1/3
+        with self.assertRaises(ValueError):
+            kw.validate_report(result)
 
     def test_large_chart_audit_counts_stream_tokens_instead_of_buffering_the_index(self):
         fixture = {"report_count": 2, "item_count": 3, "updated_at_bjt": "2026-12-07",

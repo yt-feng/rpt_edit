@@ -19,7 +19,7 @@ from build_portal_suite_site import (INSTITUTION_HUBS, TOPIC_HUBS, institution_d
 from portal_discovery_quality import COMPANY_ALIASES, research_entities
 from portal_report_visibility import retired_report_ids, retirement_floor
 from compare_hymt_translation import LANGUAGES
-from portal_keyword_funnels import CHANNELS, MEASURES, landing_funnel
+from portal_keyword_funnels import CHANNELS, MEASURES, landing_funnel, validate_homepage_experience
 from portal_catalog_entities import discover, validate_discovered
 import summarize_portal_growth_range as growth
 
@@ -329,11 +329,15 @@ def validate_report(report, catalog=None):
                         or not (re.fullmatch(r"/reports/[a-f0-9]{24}\.html", raw) or observed_path_allowed(raw, hubs, {}))):
                     raise ValueError("Invalid observed landing")
     funnel = report["landing_funnel"]
-    if (set(funnel) != {"previous_start", "previous_end", "previous_comparable", "rows"}
+    if (set(funnel) - {"homepage_experience"} != {"previous_start", "previous_end", "previous_comparable", "rows"}
             or type(funnel["previous_comparable"]) is not bool
             or date.fromisoformat(funnel["previous_start"]) != start - timedelta(days=days)
             or date.fromisoformat(funnel["previous_end"]) != start - timedelta(days=1)):
         raise ValueError("Invalid comparison window")
+    # Earlier private archives predate homepage placements and remain readable.
+    if "homepage_experience" in funnel:
+        validate_homepage_experience(funnel["homepage_experience"], start, end, report["minimum_signal_sessions"],
+                                     report["days_with_events"], funnel["previous_comparable"])
     allowed_paths = {"/", *(r["landing_path"] for r in report["opportunities"])}
     for row in [*report["opportunities"], *report["unmatched"]]:
         if row["gsc"]:
