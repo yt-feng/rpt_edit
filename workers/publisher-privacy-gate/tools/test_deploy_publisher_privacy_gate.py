@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -96,6 +97,23 @@ class Controls(unittest.TestCase):
         self.assertFalse(gate.verify_live(ORIGIN,m,control,lambda o,p:(200,{}) if '/.well-known/' in p else read(o,p)))
         self.assertFalse(gate.verify_live(ORIGIN,m,control,lambda o,p:(410,{}) if p==control else read(o,p)))
 
+    def test_live_shared_files_are_hashed_and_successor_requires_an_independently_clean_catalog(self):
+        m=manifest();m['replacements']={'data/catalog.json':{'sha256':SHA,'size':5},'sitemap-en.xml':{'sha256':SHA,'size':5}}
+        state={'schema_version':1,'release_id':VER,'slot':'a','tree_sha256':SHA}
+        catalog={'items':[{'id':'b'*24,'bank_code':'XYZ'}]}
+        def read(o,p):
+            return json.dumps(state if p.endswith('edge-state') else catalog).encode()
+        def obj(o,p):
+            return 200,{'x-publisher-privacy':'filtered','Cache-Control':'no-store'},SHA,5
+        self.assertTrue(gate.verify_replacements(ORIGIN,m,obj,read))
+        self.assertFalse(gate.verify_replacements(ORIGIN,m,lambda o,p:(200,{},SHA,5),read))
+        self.assertFalse(gate.verify_replacements(ORIGIN,m,lambda o,p:(*obj(o,p)[:2],'4'*64,5) if 'sitemap' in p else obj(o,p),read))
+        state['release_id']='5'*32
+        new=lambda o,p:(200,{'x-origin-class':'edge-static'},'3'*64,100)
+        self.assertTrue(gate.verify_replacements(ORIGIN,m,new,read))
+        catalog['items'][0]['bank_code']='JEF'
+        self.assertFalse(gate.verify_replacements(ORIGIN,m,new,read))
+
     def test_staging_allows_unique_run_prefix_content_addressed_conditional_put_only(self):
         data=b'clean';sha=hashlib.sha256(data).hexdigest();prefix=gate.PREFIX+'123-2/'
         with tempfile.TemporaryDirectory() as d:
@@ -110,6 +128,57 @@ class Controls(unittest.TestCase):
                 c=MagicMock();desc['key']=key
                 with self.assertRaises(gate.Stop): gate.stage_objects(out,m,prefix,'bucket',c)
                 c.put_object.assert_not_called()
+
+    def test_full_activation_and_verified_rollback_without_writing_origin_or_r2(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp, ExitStack() as patcher:
+                out=Path(tmp)/'generated'
+                archive=[dict(CANON)]
+                calls=[]
+                def api(method, path, **kwargs):
+                    calls.append((method,path,kwargs))
+                    if path.endswith('/settings'): return None
+                    if path.endswith('/workers/routes'):
+                        if method=='GET': return [dict(r) for r in archive]
+                        if method=='POST':
+                            row={**kwargs['json'],'id':'test-'+str(len(archive))}
+                            archive.append(row)
+                            return row
+                    if method=='DELETE':
+                        ident=path.rsplit('/',1)[1]
+                        archive[:]=[r for r in archive if r['id']!=ident]
+                        return {}
+                    if method=='PUT': return {}
+                    if path.endswith('/subdomain'): return {'enabled':False,'previews_enabled':False}
+                    raise AssertionError('unexpected call')
+                def build(o,p,prefix,phase,**kw):
+                    p.mkdir()
+                    m=manifest()
+                    m['blocked_report_ids']=[f'{i:024x}' for i in range(68)]
+                    m['managed_shared_paths']=[]
+                    (p/'manifest.json').write_text(json.dumps(m))
+                env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':'org/repo','GITHUB_EVENT_NAME':'workflow_dispatch',
+                     'GITHUB_REF':'refs/heads/main','GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'1',
+                     'GITHUB_WORKFLOW_REF':'org/repo/.github/workflows/publisher-privacy-gate.yml@refs/heads/main',
+                     'PORTAL_SITE_URL':ORIGIN,'CLOUDFLARE_ACCOUNT_ID':'f'*32}
+                patcher.enter_context(patch.dict('os.environ',env,clear=True))
+                for name,kwargs in [('build',{'side_effect':build}),('zone_for',{'return_value':'z'*32}),
+                                    ('source_state',{'return_value':manifest()}),('get_status',{'return_value':(200,{})}),
+                                    ('verify_live',{'return_value':not fail}),('time.sleep',{})]:
+                    patcher.enter_context(patch('deploy_publisher_privacy_gate.'+name,**kwargs))
+                if fail:
+                    with self.assertRaises(gate.Stop):
+                        gate.run('routes',out,api)
+                else:
+                    gate.run('routes',out,api)
+                self.assertTrue(all(r['id']=='keep' or r['script']==GATE for r in archive))
+                self.assertEqual((archive==[CANON]),fail)
+                uploads=[c for c in calls if c[0]=='PUT']
+                self.assertEqual(len(uploads),1)
+                self.assertTrue(uploads[0][1].endswith('/scripts/'+GATE))
+                bindings=json.loads(uploads[0][2]['files']['metadata'][1])['bindings']
+                self.assertFalse(any(b['type']=='r2_bucket' for b in bindings))
+                self.assertFalse(any(c[0]!='GET' and c[1].endswith('/keep') for c in calls))
 
     def test_local_execution_has_no_remote_side_effects(self):
         mock=MagicMock()

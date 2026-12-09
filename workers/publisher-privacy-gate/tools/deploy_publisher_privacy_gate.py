@@ -21,7 +21,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(1,str(ROOT/'scripts'))
 
-from build_jefferies_privacy_overlay import build, source_state, public_get
+from build_jefferies_privacy_overlay import build, source_state, public_get, catalog_ids
 from capture_edge_worker_deployment import active_rollback_target
 
 MODULE = ROOT / 'workers/publisher-privacy-gate/src/index.js'
@@ -218,6 +218,46 @@ def get_status(origin, path, method='HEAD'):
         return r.status_code, r.headers
 
 
+def object_digest(origin,path):
+    size=0
+    digest=hashlib.sha256()
+    with requests.get(origin+path,timeout=(8,90),allow_redirects=False,stream=True,
+                      headers={'Accept-Encoding':'identity'}) as r:
+        if r.status_code!=200:
+            return r.status_code,r.headers,'',0
+        for chunk in r.iter_content(1024*256):
+            size+=len(chunk)
+            if size>160*1024*1024: return 0,{},'',0
+            digest.update(chunk)
+        return r.status_code,r.headers,digest.hexdigest(),size
+
+
+def verify_replacements(origin,manifest,check=object_digest,read=public_get):
+    descriptors=manifest['replacements']
+    if not descriptors:
+        return True
+    state=lambda:source_state(lambda path:read(origin,path))
+    before=state()
+    successor=before['release_id']!=manifest['release_id']
+    def valid(entry):
+        key,d=entry
+        status,h,digest,n=check(origin,'/'+key)
+        if status!=200: return False
+        if h.get('x-publisher-privacy')=='filtered':
+            return 'no-store' in h.get('Cache-Control','') and (digest,n)==(d['sha256'],d['size'])
+        if not successor or h.get('x-origin-class')!='edge-static': return False
+        pin='/.well-known/edge-release/'+before['release_id']+'/'+key
+        status,_,pin_digest,pin_size=check(origin,pin)
+        return status==200 and (pin_digest,pin_size)==(digest,n)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        if not all(pool.map(valid,descriptors.items())): return False
+    if successor:
+        current=json.loads(read(origin,'/data/catalog.json'))
+        if catalog_ids(current) or set(manifest['blocked_report_ids']).intersection(row.get('id') for row in current['items']):
+            return False
+    return before==state()
+
+
 def verify_live(origin, manifest, control, getter=get_status):
     protected=list(manifest['blocked_paths'])
     first='/reports/'+manifest['blocked_report_ids'][0]+'.html'
@@ -236,14 +276,7 @@ def verify_live(origin, manifest, control, getter=get_status):
     status, h=getter(origin,control)
     if status != 200 or 'x-publisher-privacy' in h:
         return False
-    if manifest['replacements']:
-        for key in ('data/catalog.json','sitemap.xml'):
-            if key not in manifest['replacements']:
-                continue
-            status,h=getter(origin,'/'+key)
-            if status!=200 or h.get('x-publisher-privacy')!='filtered':
-                return False
-    return True
+    return verify_replacements(origin,manifest)
 
 
 def active_version(api, script):
@@ -285,8 +318,10 @@ def run(phase,out,api=request):
     require(previous is not None or all(r.get('script')!=name for r in initial),'unrecognized gate routes exist')
     if phase=='data':
         import boto3
+        from botocore.config import Config
         require(env.get('R2_ACCOUNT_ID')==account,'R2 account differs from gate account')
         client=boto3.client('s3',endpoint_url=f'https://{account}.r2.cloudflarestorage.com',region_name='auto',
+                            config=Config(request_checksum_calculation='when_required',response_checksum_validation='when_required'),
                             aws_access_key_id=env['R2_ACCESS_KEY_ID'],aws_secret_access_key=env['R2_SECRET_ACCESS_KEY'])
         stage_objects(out,manifest,prefix,env['R2_BUCKET'],client)
     control='/reports/institutions/bernstein/'
@@ -325,11 +360,11 @@ def run(phase,out,api=request):
         undo_created(created,routes,name,api)
         if previous and old_version:
             # A lost upload response can still mean the new version went live.
-            now=read_ownership(api('GET',script+'/settings'),host)
+            current=api('GET',script+'/settings')
+            now=read_ownership(current,host)
             if now is not None and active_version(api,script)!=old_version:
-                require(api('GET',script+'/settings').get('bindings') and
-                        any(b.get('name')=='PRIVACY_PREFIX' and b.get('text')==prefix
-                            for b in api('GET',script+'/settings')['bindings']), 'gate changed elsewhere; left untouched')
+                require(any(b.get('name')=='PRIVACY_PREFIX' and b.get('text')==prefix
+                            for b in current['bindings']), 'gate changed elsewhere; left untouched')
                 api('POST',script+'/deployments',json={'strategy':'percentage','versions':[{'version_id':old_version,'percentage':100}]})
                 require(active_version(api,script)==old_version,'previous independent gate version not restored')
         print('Rolled back newly created routes:',len(created),flush=True)
