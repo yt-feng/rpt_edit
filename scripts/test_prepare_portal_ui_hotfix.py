@@ -202,7 +202,8 @@ class HotfixTests(unittest.TestCase):
         detail = [key, 'ko/' + key, 'zh-Hant/' + key]
         already_patched = 'fr/' + key
         topic = 'reports/topics/equities.html'
-        self.replace_source_bodies({**dict.fromkeys([*detail, 'report.html', 'doc.html', topic], page),
+        retired = 'reports/' + min(hotfix.retirement_floor()) + '.html'
+        self.replace_source_bodies({**dict.fromkeys([*detail, 'report.html', 'doc.html', topic, retired], page),
                                     already_patched: hotfix.include_contributor_script(page)})
         result = hotfix.prepare(self.client, self.bucket, active_state=self.active, release=self.new_release,
                                 source_root=self.source, locale_assets=self.locale, assert_active=self.guard,
@@ -213,6 +214,7 @@ class HotfixTests(unittest.TestCase):
             self.assertEqual(new.replace(hotfix.CONTRIBUTOR_SCRIPT, b''), self.client.objects[self.source_prefix + path]['Body'])
             self.assertIn(path, result['changed_files'])
         self.assertNotIn(topic, result['changed_files'])
+        self.assertNotIn(retired, result['changed_files'])
         self.assertNotIn(already_patched, result['changed_files'])
         raw = self.client.objects[self.target_prefix+'data/i18n/manifest.json']['Body']
         row = json.loads(raw)['application_routes']['ar']['doc.html']

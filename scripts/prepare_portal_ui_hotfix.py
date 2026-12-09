@@ -9,7 +9,7 @@ dates, analytics fixes, bound locale descriptors and approved English previews c
 """
 from __future__ import annotations
 
-from portal_report_visibility import filtered_runtime_inputs, retirement_floor
+from portal_report_visibility import filtered_runtime_inputs, retired_report_ids, retirement_floor
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import hashlib
@@ -476,8 +476,11 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
         row = runtime['files'][name]
         source_head(client, bucket, source, row, active['release_id'])
         return read_verified_candidate_body(client, bucket, source, row, maximum=row['size'])
-    updates = filtered_runtime_inputs(read_source_runtime('catalog.json'),
-                                     lambda: read_source_runtime('search_index.json'), retirement_floor())
+    catalog_raw = read_source_runtime('catalog.json')
+    blocked_report_ids = retirement_floor()
+    if report_contributors:
+        blocked_report_ids.update(retired_report_ids(json.loads(catalog_raw)))
+    updates = filtered_runtime_inputs(catalog_raw, lambda: read_source_runtime('search_index.json'), blocked_report_ids)
     new_files = dict(runtime['files'])
     for name, content in updates.items():
         old = runtime['files'][name]
@@ -501,7 +504,8 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
         target = prefix + relative
         descriptor = files[relative]
         body = bodies.get(relative)
-        if report_contributors and REPORT_DETAIL_PAGE.fullmatch(relative):
+        if (report_contributors and REPORT_DETAIL_PAGE.fullmatch(relative)
+                and Path(relative).stem not in blocked_report_ids):
             # Process one verified historical HTML object per worker. A full
             # archive can be several GB and must never be buffered as one patch.
             raw = read_verified_candidate_body(client, bucket, source, descriptor, maximum=MAX_HTML_BYTES)
