@@ -163,7 +163,7 @@ test("user-facing brand positions use the canonical public brand", () => {
   for (const oldBrand of ["Portal Suite", "Portal Alternate", "Portal 娱乐", "Support Contact", "MacroGate", "Twotigers"]) {
     assert.equal(context.brandFns.publicBrandText(oldBrand), "KC桌面");
   }
-  // The user explicitly requested WeChat/WhatsApp in transactional receipts.
+  // Only receipts for submitted forms include the support contacts.
   // Keep the contact isolated from report metadata and account display names.
   const acknowledgement = extractFunction(workerSource, "formAcknowledgementEmailContent");
   assert.match(acknowledgement, /联系微信：macroGate/u);

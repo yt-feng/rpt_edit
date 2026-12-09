@@ -1,9 +1,15 @@
 # Reader community and form confirmations
 
-Successful new registrations and accepted membership, report, research-quota,
-Newsfeed, course and feedback submissions send a Chinese/English receipt from
-the public info mailbox. The fixed receipt provides WeChat `macroGate` and
-WhatsApp `+1 (740) 875-3400`. Owner notifications retain their existing routing.
+Production reads the registration domain list from the Worker secret
+`PORTAL_SIGNUP_DENIED_DOMAINS`. Supply bare domains separated by commas or
+whitespace. Public registration and admin account creation return “无法注册”
+for matching domains and their subdomains. Existing users can still log in.
+
+New registrations receive a Chinese/English account confirmation from the public
+info mailbox. Registration emails contain no WeChat or WhatsApp details.
+Accepted membership, report, research-quota, Newsfeed, course and feedback
+submissions retain their existing bilingual receipt and support contacts.
+Owner notifications retain their existing routing.
 Receipts use a separate private `_form-acknowledgements/v1` ledger. A receipt
 failure does not undo a saved application or account. Pending/unknown outcomes
 are not automatically resent. Existing expiry reminders retain their schedule.

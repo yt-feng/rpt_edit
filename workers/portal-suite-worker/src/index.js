@@ -1872,9 +1872,21 @@ function normalizeEmail(value) {
   return EMAIL_PATTERN.test(email) ? email : "";
 }
 
-function registrationEmailDomainBlocked(value) {
-  const domain = (normalizeEmail(value).split("@")[1] || "").replace(/\.+$/, "");
-  return domain === "mailinator.com" || domain.endsWith(".mailinator.com");
+function registrationEmailPolicy(env, normalizedEmail) {
+  const domain = (normalizedEmail.split("@")[1] || "").replace(/\.+$/, "");
+  if (!domain) return null;
+  const deniedDomains = String(env.PORTAL_SIGNUP_DENIED_DOMAINS || "").trim().toLowerCase().split(/[\s,]+/);
+  if (deniedDomains.some((entry) => entry && (domain === entry || domain.endsWith(`.${entry}`)))) {
+    return { blockRecovery: true, detail: "无法注册" };
+  }
+  if (domain === "mailinator.com" || domain.endsWith(".mailinator.com")) {
+    return { blockRecovery: false, detail: "暂不支持使用该邮箱域名注册，请使用其他邮箱。" };
+  }
+  return null;
+}
+
+function registrationDeniedResponse(request, env, policy) {
+  return jsonResponse(request, env, 400, { code: "EMAIL_DOMAIN_BLOCKED", detail: policy.detail });
 }
 
 function isSuperAccount(user) {
@@ -5179,6 +5191,9 @@ async function handleAuth(request, env) {
   if (!["login", "register"].includes(action)) {
     return jsonResponse(request, env, 400, { detail: "Unsupported auth action." });
   }
+  const email = action === "register" ? normalizeEmail(payload.email) : "";
+  const emailPolicy = email ? registrationEmailPolicy(env, email) : null;
+  if (emailPolicy?.blockRecovery) return registrationDeniedResponse(request, env, emailPolicy);
   if (!(await verifyCaptchaResponse(env, String(payload.captcha_token || ""), String(payload.captcha_answer || "")))) {
     return jsonResponse(request, env, 400, { detail: "验证码不正确或已过期。" });
   }
@@ -5197,8 +5212,6 @@ async function handleAuth(request, env) {
         if (recovered) return recovered;
         return jsonResponse(request, env, 409, { detail: "用户名已被注册。" });
       }
-      const rawEmail = String(payload.email || "");
-      const email = normalizeEmail(rawEmail);
       if (!email) {
         return jsonResponse(request, env, 400, { detail: "注册必须填写有效邮箱。" });
       }
@@ -5211,12 +5224,7 @@ async function handleAuth(request, env) {
         if (recovered) return recovered;
         return jsonResponse(request, env, 409, { detail: "用户名或邮箱已被注册。" });
       }
-      if (registrationEmailDomainBlocked(email)) {
-        return jsonResponse(request, env, 400, {
-          code: "EMAIL_DOMAIN_BLOCKED",
-          detail: "暂不支持使用该邮箱域名注册，请使用其他邮箱。",
-        });
-      }
+      if (emailPolicy) return registrationDeniedResponse(request, env, emailPolicy);
       const now = new Date().toISOString();
       const passwordFields = await hashUserPassword(env, password);
       const fields = {
@@ -19327,9 +19335,10 @@ async function sendNewsfeedEmail(env, { to, subject, html, text, tags = ["portal
   return { sent: false, detail: "Cloudflare Email binding is not configured." };
 }
 
-function formAcknowledgementEmailContent() {
-  const subject = "已收到您的提交 / We received your submission";
-  const text = [
+function formAcknowledgementEmailContent(requestKind) {
+  const registration = requestKind === "registration";
+  const subject = registration ? "注册成功 / Registration confirmed" : "已收到您的提交 / We received your submission";
+  const text = registration ? "您的账号已注册成功。\n\nYour account has been created." : [
     "您好，我们已收到您提交的表单。",
     "任何疑问，请联系微信：macroGate，或者 WhatsApp：+1 (740) 875-3400。",
     "",
@@ -19378,6 +19387,10 @@ async function sendFormAcknowledgement(env, submissionKey, record) {
       httpMetadata: metadata,
     });
     if (claimed === null) return { status: "pending", deduplicated: true };
+    const requestKind = String(submissionKey).startsWith("registration:") ? "registration"
+      : /course/.test(submissionKey) ? "course" : /membership/.test(submissionKey) ? "membership"
+      : /feedback/.test(submissionKey) ? "feedback" : /newsfeed/.test(submissionKey) ? "newsfeed"
+      : /report-chat/.test(submissionKey) ? "research" : /report-requests/.test(submissionKey) ? "report" : "unknown";
     // A pending marker is terminal for automatic retry: a timeout or a Worker
     // interruption can occur after the provider has accepted the email.
     let result;
@@ -19385,7 +19398,7 @@ async function sendFormAcknowledgement(env, submissionKey, record) {
     try {
       result = await sendNewsfeedEmail(env, {
         to: recipient,
-        ...formAcknowledgementEmailContent(),
+        ...formAcknowledgementEmailContent(requestKind),
         sender: { email: CONTACT_EMAIL, name: PUBLIC_BRAND },
         tags: ["portal-form-acknowledgement"],
       });
@@ -19408,10 +19421,6 @@ async function sendFormAcknowledgement(env, submissionKey, record) {
       ...(claimed && claimed.etag ? { onlyIf: { etagMatches: claimed.etag } } : {}),
       httpMetadata: metadata,
     });
-    const requestKind = String(submissionKey).startsWith("registration:") ? "registration"
-      : /course/.test(submissionKey) ? "course" : /membership/.test(submissionKey) ? "membership"
-      : /feedback/.test(submissionKey) ? "feedback" : /newsfeed/.test(submissionKey) ? "newsfeed"
-      : /report-chat/.test(submissionKey) ? "research" : /report-requests/.test(submissionKey) ? "report" : "unknown";
     await persistAnalyticsEvent(new Request("https://portal.example.invalid/form-confirmation"), env, {
       type: "form_confirmation", path: "/form-confirmation", data: {
         measurement_version: "journey-v1", request_kind: requestKind, action: "provider_result",
@@ -24551,17 +24560,13 @@ async function handleAccountAdminUserCreate(request, env) {
   const username = normalizeUsername(payload.username);
   const email = normalizeEmail(payload.email);
   const password = String(payload.password || "");
+  const emailPolicy = registrationEmailPolicy(env, email);
+  if (emailPolicy) return registrationDeniedResponse(request, env, emailPolicy);
   if (!USERNAME_PATTERN.test(username)) {
     return jsonResponse(request, env, 400, { detail: "用户名需为 3-32 位小写字母、数字、点、短横线或下划线。" });
   }
   if (!email) {
     return jsonResponse(request, env, 400, { detail: "请输入有效邮箱。" });
-  }
-  if (registrationEmailDomainBlocked(email)) {
-    return jsonResponse(request, env, 400, {
-      code: "EMAIL_DOMAIN_BLOCKED",
-      detail: "暂不支持使用该邮箱域名注册，请使用其他邮箱。",
-    });
   }
   if (password.length < 4 || password.length > 128) {
     return jsonResponse(request, env, 400, { detail: "密码需为 4-128 位。" });
