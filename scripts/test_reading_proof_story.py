@@ -33,6 +33,12 @@ class StoryTests(unittest.TestCase):
                 [],
             )
 
+    def test_review_flags_rating_and_editorial_aside(self):
+        got = writer.editorial_notes(
+            "# 某机构：两家公司获相反评级\n一家买入，一家持有。\n说完这个对比，报告的主要判断已经完整。"
+        )
+        self.assertEqual([x["line"] for x in got], [1, 3])
+
     def test_incomplete_planning_keeps_usage_without_paid_retry(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(
             os.environ, DEEPSEEK_API_KEY="test"
@@ -119,6 +125,9 @@ class StoryTests(unittest.TestCase):
 
             def fake(stage, prompt, *a, **kw):
                 self.assertNotIn("泛林财报", prompt)
+                if stage in ("charts", "draft"):
+                    self.assertIn("附件1 [[FIG1]]", prompt)
+                    self.assertIn("仓储成本", prompt)
                 if stage == "draft":
                     self.assertIn("库存流向", prompt)
                     self.assertIn("禁止辩论句式", prompt)

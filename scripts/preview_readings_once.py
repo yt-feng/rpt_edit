@@ -130,7 +130,7 @@ STYLE = (
     ),
     (
         "讲课式过渡",
-        r"真正的(?:核心|关键)|这才是|读者(?:可以|应该|若想)|接下来我们|我们来看看|值得亲自比较|底层逻辑|本质上是",
+        r"说完这个|判断已经完整|这个反差贯穿|真正留下的取舍|真正的(?:核心|关键)|这才是|读者(?:可以|应该|若想)|接下来我们|我们来看看|值得亲自比较|底层逻辑|本质上是",
     ),
 )
 
@@ -139,6 +139,8 @@ def editorial_notes(source):
     lines = [x.replace("**", "").strip() for x in source.splitlines()]
     title = lines[0].removeprefix("# ").partition("：")[2] if lines else ""
     notes = []
+    if "相反评级" in title or "评级相反" in title:
+        notes.append(dict(line=1, reason="核对评级方向，买入与持有只是偏好不同"))
     if not title:
         notes.append(dict(line=1, reason="机构名后用全角冒号，补上读者能看懂的判断"))
     if len(re.findall(r"\d+(?:\.\d+)?亿", title)) > 1:
@@ -403,9 +405,18 @@ def run(root=None, meta=None):
             sop_sha256=hashlib.sha256(sop.encode()).hexdigest(),
         ),
     )
+    # Keep the same figure identity through selection, vision and prose. A plot
+    # may have its axis title only in the surrounding PDF caption.
+    contexts = captions if sample else [candidates[i]["context"] for i in ids]
+    bindings = "\n".join(
+        f"附件{n} [[FIG{n}]] 原图注及邻文 "
+        + re.sub(r"[0-9a-f]{32,}", "", context, flags=re.I)[:1100]
+        for n, context in enumerate(contexts, 1)
+    )
     charts = call(
         "charts",
-        "逐图抄录关键数字和单位、列对应、来源、最容易误读的比较。核清同一变量的不同口径。编号按附件顺序，区分图自身印刷编号。限1600字。",
+        "逐图抄录关键数字和单位、列对应、来源、最容易误读的比较。核清同一变量的不同口径。附件编号仅供排版。下附原图注和邻文，可能混入相邻图注。按图例、曲线和数字交叉确认指标，尤其分清份额、毛利率、净利率、净利润。图中只有百分比时不能凭形状猜指标。有冲突须标明，单位不明不猜。限1600字。\n"
+        + bindings,
         paths,
     )
     queries = [
@@ -437,6 +448,8 @@ def run(root=None, meta=None):
                 ][:6]
             )
         )
+        + "\n图表对应关系（邻文可能含其他图表）\n"
+        + bindings
         + "\n原图核读"
         + charts
         + "\n核算"
@@ -456,7 +469,7 @@ def run(root=None, meta=None):
         + "\n"
         + spec
         + """
-一次写完。开头交代一件市场上已经发生的事。禁止辩论句式、步骤式讲解和教读者看表。用公司动作、实际金额和时间把原因讲清。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
+一次写完。开头交代一件市场上已经发生的事。禁止辩论句式、步骤式讲解和教读者看表。用公司动作、实际金额和时间把原因讲清。评级、目标价和盈利预测各自说明。买入和持有不能说成相反评级，维持评级不能说成调级。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文避免用图1、图2等内部序号，直接说图中哪家公司、哪一年。无需逐格复述；指标无法核实时不做推论。禁止“说完这个对比”“判断已经完整”等写作旁白。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
     )
     (OUT / "article.md").write_text(draft)
     dump(
