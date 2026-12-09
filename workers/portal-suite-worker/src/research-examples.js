@@ -3,6 +3,8 @@ import { knownRetiredReport } from "./publisher-retirement.js";
 const OBJECT = "_analytics/keyword-opportunities/latest.json";
 const DAY = 86_400_000;
 const CACHE_MS = 300_000;
+// Canonical exchange suffixes emitted by the public-title company extractor.
+const CATALOG_TICKER = /^(?!0+\.)(?:[A-Z]{1,5}(?:\.[A-Z])?\.US|(?:[0-9]{4}|[1-9][0-9]{4})\.HK|[0-9]{4}\.(?:TW|JP)|6[0-9]{5}\.SH|[03][0-9]{5}\.SZ|[0-9]{6}\.(?:KS|KQ))$/u;
 const cache = new WeakMap();
 
 // Public copy is reviewed here. The aggregate selects a key and a published
@@ -36,13 +38,36 @@ function dayNumber(value) {
   return Number.isFinite(time) && new Date(time).toISOString().startsWith(value) ? time / DAY : NaN;
 }
 
-function publicPath(key, path) {
-  if (typeof path !== "string" || /\s/u.test(path)) return false;
+function publicReport(path) {
+  if (typeof path !== "string") return false;
   const report = /^\/reports\/([a-f0-9]{24})\.html$/u.exec(path);
-  if (report) return !knownRetiredReport(report[1]);
+  return Boolean(report && !knownRetiredReport(report[1]));
+}
+
+function publicPath(key, path) {
+  if (publicReport(path)) return true;
   const [type, slug] = key.split(":");
   return (type === "topic" && path === `/reports/topics/${slug}/`)
     || (type === "institution" && path === `/reports/institutions/${slug}/`);
+}
+
+// This branch admits a catalog identifier, never the candidate's display name
+// or an analytics string. Both sources must be public report detail pages.
+function discoveredExample(rows, firstPath) {
+  if (!Array.isArray(rows)) return null;
+  for (const row of rows) {
+    if (row?.kind !== "catalog_company" || row.provenance !== "public_catalog_title"
+      || !Number.isSafeInteger(row.signal_sessions) || row.signal_sessions < 5
+      || !Number.isSafeInteger(row.public_reports) || row.public_reports < 2
+      || typeof row.ticker !== "string" || !CATALOG_TICKER.test(row.ticker)
+      || !Array.isArray(row.verified_paths) || row.verified_paths.length < 2
+      || !row.verified_paths.includes(row.landing_path) || !row.verified_paths.every(publicReport)) continue;
+    const sources = new Set(row.verified_paths);
+    if (sources.size < 2 || sources.size > row.public_reports) continue;
+    const path = row.landing_path === firstPath ? row.verified_paths.find(value => value !== firstPath) : row.landing_path;
+    return { label: `${row.ticker} 公司研究`, question: `比较公开报告对 ${row.ticker} 所对应公司主营业务、收入和盈利的判断，哪些结论有数据支持，哪些依赖预测假设？请列出资料出处。`, path };
+  }
+  return null;
 }
 
 function examplesFrom(snapshot, now) {
@@ -60,6 +85,10 @@ function examplesFrom(snapshot, now) {
     keys.add(row.key); paths.add(row.landing_path);
     examples.push({ label: copy[0], question: copy[1], path: row.landing_path });
     if (examples.length === 2) break;
+  }
+  if (snapshot.privacy?.raw_queries_included === false && snapshot.privacy?.account_identifiers_included === false) {
+    const discovery = discoveredExample(snapshot.discovered_entities, examples[0]?.path);
+    if (discovery) examples.splice(1, 1, discovery);
   }
   return examples;
 }

@@ -20,6 +20,7 @@ from portal_discovery_quality import COMPANY_ALIASES, research_entities
 from portal_report_visibility import retired_report_ids, retirement_floor
 from compare_hymt_translation import LANGUAGES
 from portal_keyword_funnels import CHANNELS, MEASURES, landing_funnel
+from portal_catalog_entities import discover, validate_discovered
 import summarize_portal_growth_range as growth
 
 
@@ -260,12 +261,15 @@ def build_opportunities(sessions, catalog, start, end, covered, verify, min_sess
     for row in rows + gaps:
         if row["gsc"]:
             paths.update(item["path"] for item in row["gsc"]["observed_landing_pages"])
+    def verify_discovered(path):
+        return verified[path] if path in verified else verify(path)
+    discovered = discover(catalog, reports, sessions, referral_channel, match_landing, verify_discovered)
     funnels = landing_funnel(sessions, previous, paths, start, end, set(covered), referral_channel, min_sessions)
     dates = {d.isoformat() for d in growth.date_range(start, end)}
     return {"schema": SCHEMA, "start_date": start.isoformat(), "end_date": end.isoformat(),
             "complete": dates.issubset(covered), "days_with_events": len(dates & set(covered)),
             "minimum_signal_sessions": min_sessions, "opportunities": rows, "unmatched": gaps, "gsc_window": gsc_window,
-            "landing_funnel": funnels, "evidence_scope": SCOPE,
+            "landing_funnel": funnels, "discovered_entities": discovered, "evidence_scope": SCOPE,
             "privacy": {"raw_queries_included": False, "account_identifiers_included": False}}
 
 
@@ -274,10 +278,10 @@ def valid_metrics(row):
     return type(row.get("clicks")) is int and type(row.get("impressions")) is int and 0 <= row["clicks"] <= row["impressions"]
 
 
-def validate_report(report):
+def validate_report(report, catalog=None):
     growth.validate_aggregate_review(report)
     labels, hubs = vocabulary()
-    if (set(report) != {"schema", "start_date", "end_date", "complete", "days_with_events", "minimum_signal_sessions",
+    if (set(report) - {"discovered_entities"} != {"schema", "start_date", "end_date", "complete", "days_with_events", "minimum_signal_sessions",
                         "opportunities", "unmatched", "gsc_window", "evidence_scope", "landing_funnel", "privacy"}
             or report["schema"] != SCHEMA or report["evidence_scope"] != SCOPE
             or report["privacy"] != {"raw_queries_included": False, "account_identifiers_included": False}):
@@ -344,6 +348,7 @@ def validate_report(report):
                 continue
             if set(metrics) != set(MEASURES) or any(v is not None and type(v) is not int for v in metrics.values()):
                 raise ValueError("Invalid acquisition metrics")
+    validate_discovered(report.get("discovered_entities", []), catalog)
     return start, end
 
 
@@ -377,8 +382,8 @@ def put_snapshot(client, bucket, key, payload, latest=False):
     raise RuntimeError("Keyword opportunity archive is busy")
 
 
-def publish_report(report, client, bucket):
-    start, end = validate_report(report)
+def publish_report(report, client, bucket, catalog=None):
+    start, end = validate_report(report, catalog)
     payload = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     if len(payload) > 1024 * 1024:
         raise ValueError("Keyword report exceeds maximum size")
@@ -391,9 +396,10 @@ def publish_report(report, client, bucket):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--publish", type=Path, required=True)
+    parser.add_argument("--catalog", type=Path, help="Public catalog used to verify discovered company names and evidence")
     args = parser.parse_args()
     report = json.loads(args.publish.read_text(encoding="utf-8"))
-    publish_report(report, growth.r2_client(), os.environ["R2_BUCKET"])
+    publish_report(report, growth.r2_client(), os.environ["R2_BUCKET"], json.loads(args.catalog.read_bytes()) if args.catalog else None)
     print(f"Verified keyword opportunities: {len(report['opportunities'])}. Complete window: {report['complete']}.")
 
 

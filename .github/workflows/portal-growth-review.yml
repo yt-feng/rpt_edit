@@ -50,6 +50,8 @@ jobs:
             scripts/collect_portal_search_console.py
             scripts/test_collect_portal_search_console.py
             scripts/portal_keyword_funnels.py
+            scripts/portal_catalog_entities.py
+            scripts/test_portal_catalog_entities.py
             scripts/test_portal_keyword_opportunities.py
             scripts/audit_portal_seo_live.py
             scripts/compare_hymt_translation.py
@@ -90,6 +92,7 @@ jobs:
           node --test scripts/test_export_portal_growth_users.mjs
           python -B scripts/test_portal_growth_users_r2_bridge.py
           python -B scripts/test_portal_keyword_opportunities.py
+          python -B scripts/test_portal_catalog_entities.py
           python -B scripts/test_collect_portal_search_console.py
           python -B scripts/test_summarize_portal_growth_range.py
           python -B scripts/test_summarize_portal_member_cohort.py
@@ -216,7 +219,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
-        run: python scripts/portal_keyword_opportunities.py --publish private-summary/keyword-opportunities.json
+        run: python scripts/portal_keyword_opportunities.py --publish private-summary/keyword-opportunities.json --catalog private-input/catalog.json
 
       - name: Read research and chart index coverage
         if: ${{ !inputs.archive_context_only && !inputs.keyword_opportunities_only }}

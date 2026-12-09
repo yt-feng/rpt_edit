@@ -2111,11 +2111,12 @@ def main() -> int:
                                      0 if e.get("type") == "page_view" else 1, event_fingerprint(e)))
         sessions, _ = build_sessions(distinct, first, end)
         previous, _ = build_sessions(distinct, prior, first - timedelta(days=1))
-        keywords = build_opportunities(sessions.values(), json.loads(args.catalog.read_bytes()), first, end,
+        catalog = json.loads(args.catalog.read_bytes())
+        keywords = build_opportunities(sessions.values(), catalog, first, end,
                                        set(covered), live_page_check("https://" + args.site_host), max(2, args.min_count),
                                        json.loads(args.keyword_gsc_input.read_bytes()) if args.keyword_gsc_input else None,
                                        previous=previous.values())
-        validate_report(keywords)
+        validate_report(keywords, catalog)
         args.keyword_output.parent.mkdir(parents=True, exist_ok=True)
         args.keyword_output.write_text(json.dumps(keywords, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if args.keywords_only:

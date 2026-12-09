@@ -84,3 +84,49 @@ test("GPU, gold, memory and HBM each have their own public copy; no mutation rou
   }
   assert.deepEqual(f.reads, []);
 });
+
+const privacy = { raw_queries_included: false, account_identifiers_included: false };
+function discovery(overrides = {}) {
+  return { kind: "catalog_company", provenance: "public_catalog_title", name: "Private label must never be used",
+    keyword: "private visitor text", ticker: "QLYS.US", signal_sessions: 5, public_reports: 2,
+    landing_path: report("d"), verified_paths: [report("d"), report("e")], ...overrides };
+}
+
+test("newly discovered company becomes a public research prompt from a canonical ticker and two verified reports", async () => {
+  const curated = [row("subject:hbm", report("d")), row("subject:memory", report("b"))];
+  const f = fixture(snapshot(curated, { privacy, discovered_entities: [discovery()] }));
+  const body = await (await f.request()).json();
+  assert.equal(body.examples.length, 2);
+  assert.ok(body.examples[0].label.includes("HBM"));
+  const example = body.examples[1];
+  assert.deepEqual(Object.keys(example).sort(), ["label", "path", "question"]);
+  assert.equal(example.path, report("e"), "the second public evidence path avoids repeating the first curated example");
+  assert.ok(example.label.includes("QLYS.US") && example.question.includes("QLYS.US"));
+  assert.doesNotMatch(JSON.stringify(body), /private|signal_sessions|provenance|public_reports|verified_paths|user text/iu);
+  assert.deepEqual(f.reads, [objectKey]);
+  for (const ticker of ["BRK.B.US", "9903.HK", "12345.HK", "6515.TW", "7203.JP", "600000.SH", "000001.SZ", "005930.KS", "247540.KQ"]) {
+    const result = await (await fixture(snapshot([], { privacy, discovered_entities: [discovery({ ticker })] })).request()).json();
+    assert.ok(result.examples[0].question.includes(ticker));
+  }
+});
+
+test("discovery fails closed on missing provenance, insufficient independent evidence or unsupported identifiers", async () => {
+  const invalid = [
+    { kind: "keyword" }, { provenance: "visitor_search" }, { ticker: "Company Name" }, { ticker: " reader.US" },
+    { ticker: "QUERYS.US" }, { ticker: "QLYS" }, { ticker: "QLYS.US\n" }, { ticker: "A1.US" }, { ticker: "0123.TW?q=user" }, { ticker: "0000.HK" }, { ticker: "01234.HK" }, { ticker: "000123.SH" }, { ticker: "900001.SZ" },
+    { signal_sessions: 4 }, { signal_sessions: "5" }, { public_reports: 1 }, { public_reports: "2" },
+    { verified_paths: [] }, { verified_paths: [report("d"), report("d")] }, { landing_path: report("a") },
+    { verified_paths: [report("d"), "/reports/topics/metals-mining/"] }, { verified_paths: [report("d"), `/reports/${retired[0]}.html`] },
+    { verified_paths: [report("d"), "https://example.invalid/"] },
+  ];
+  const curated = [row("subject:hbm", report("a")), row("subject:memory", report("b"))];
+  const expected = await (await fixture(snapshot(curated)).request()).json();
+  let f = fixture(snapshot(curated, { privacy, discovered_entities: invalid.map(discovery) }));
+  assert.deepEqual(await (await f.request()).json(), expected);
+  for (const mask of [undefined, { ...privacy, raw_queries_included: true }, { ...privacy, account_identifiers_included: true }]) {
+    f = fixture(snapshot(curated, { privacy: mask, discovered_entities: [discovery()] }));
+    assert.deepEqual(await (await f.request()).json(), expected);
+  }
+  f = fixture(snapshot(curated, { privacy, complete: false, discovered_entities: [discovery()] }));
+  assert.deepEqual(await (await f.request()).json(), { examples: [] });
+});
