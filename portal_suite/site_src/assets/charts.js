@@ -159,7 +159,7 @@
 
   function reportUrl(reportId, preview = {}) {
     const params = new URLSearchParams({ id: String(reportId || "") });
-    if (window.PortalReportRetired?.(preview)) return "./";
+    if (globalThis.window?.PortalReportRetired?.(preview)) return "./";
     const previewKeys = [
       "title", "title_zh", "filename", "date_folder", "bank_code", "bank_name",
       "size_bytes", "available", "industry", "sector", "category", "pdf_archived",
@@ -311,7 +311,7 @@
     const rows = [];
     const reports = Array.isArray(payload && payload.reports) ? payload.reports : [];
     reports.forEach((report) => {
-      if (!report || typeof report !== "object" || window.PortalReportRetired?.(report)) return;
+      if (!report || typeof report !== "object" || globalThis.window?.PortalReportRetired?.(report)) return;
       const reportId = clean(report.report_id, 80);
       const reportTitle = publicText(clean(report.title, 300), "来源报告");
       const dateFolder = clean(report.date_folder, 16);
@@ -525,7 +525,7 @@
       // The private index may be newer than the public static snapshot.
       const payload = await loadJson(state.workerBase + "/charts?image=" + imageId, null);
       const item = payload && Array.isArray(payload.items) && payload.items.find((value) => value.image_id === imageId);
-      if (item && !window.PortalReportRetired?.(item) && item.analysis_version === "chart-search-v2" && Number(item.quality_score) >= 60) {
+      if (item && !globalThis.window?.PortalReportRetired?.(item) && item.analysis_version === "chart-search-v2" && Number(item.quality_score) >= 60) {
         row = { imageId, id: clean(item.id, 80), title: publicText(item.title),
           description: publicText(item.description), trend: publicText(item.trend_summary),
           reportId: clean(item.report_id, 80), reportTitle: publicText(item.report_title),
