@@ -1475,6 +1475,9 @@ jobs:
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/release-catalog.json"
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/public-catalog-after.json"
           cmp _release_validation/candidate/sitemap.xml "$RUNNER_TEMP/public-sitemap-after.xml"
+          python3 -B scripts/verify_portal_member_index.py --origin "$origin" \
+            --public "$RUNNER_TEMP/public-catalog-after.json" --previous _release_validation/previous/catalog.json \
+            --sitemap "$RUNNER_TEMP/public-sitemap-after.xml"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/release-semantics-after.json"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/public-semantics-after.json"
           mkdir -p _release_acceptance

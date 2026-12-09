@@ -73,7 +73,8 @@
       const url = method === "GET" ? `${endpoint}?${new URLSearchParams(item)}` : endpoint;
       const response = await fetcher(url, {
         method, credentials: "omit", cache: "no-store", signal: controller.signal,
-        ...(method === "POST" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) } : {}),
+        headers: { ...(window.PortalLocaleReaderHeaders?.() || {}), ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+        ...(method === "POST" ? { body: JSON.stringify(item) } : {}),
       });
       const text = await response.text();
       if (text.length > 65536) throw new Error("Translation response too large");

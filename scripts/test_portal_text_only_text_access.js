@@ -506,7 +506,7 @@ async function responseJson(response) {
   assert.match(handlerSource, /reportAccessForUser\(env, user, reportId, "catalog"\)/);
   assert.match(handlerSource, /catalogReportPdfDescriptor\(env, report, \{ verifyObject: true \}\)/);
   assert.ok(handlerSource.indexOf("loadReportTextHistoryIndex") < handlerSource.indexOf("loadReportTextCurrentIndex"));
-  assert.match(handlerSource, /isJefferiesReport\(report\) \? await loadSearchIndex\(env\) : await loadReportTextHistoryIndex/, "Only protected text is read from the private runtime index");
+  assert.doesNotMatch(handlerSource, /loadSearchIndex\(/, "Text-only reads must not parse the monolithic current index");
   assert.match(worker, /pathname === "\/report-text"[\s\S]*?handleReportText\(request, env\)/);
   assert.match(
     builder,

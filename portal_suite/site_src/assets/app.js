@@ -280,62 +280,6 @@
     return timestamp >= recentMonthCutoff(count, now) && timestamp <= now + 24 * 60 * 60 * 1000;
   }
 
-  function normalizeHotReportFirstPageCache(payload, now = Date.now()) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
-    if (Number(payload.version) !== HOT_REPORT_FIRST_PAGE_CACHE_VERSION) return null;
-    const savedAt = Number(payload.saved_at || 0);
-    const age = now - savedAt;
-    if (!Number.isFinite(savedAt) || savedAt <= 0 || age < -5 * 60 * 1000 || age > HOT_REPORT_FIRST_PAGE_CACHE_TTL_MS) {
-      return null;
-    }
-    const rawPage = payload.page;
-    if (!rawPage || typeof rawPage !== "object" || Array.isArray(rawPage) || !Array.isArray(rawPage.items)) return null;
-    if (rawPage.items.length > HOT_REPORT_FIRST_PAGE_CACHE_MAX_ITEMS) return null;
-    const seen = new Set();
-    const items = [];
-    for (const rawItem of rawPage.items) {
-      const id = String(rawItem && rawItem.id || "").trim().toLowerCase();
-      if (!/^hot:[a-f0-9]{16}$/.test(id) || seen.has(id)) return null;
-      if (isMemberReport(rawItem)) return null;
-      seen.add(id);
-      const size = Number(rawItem.size_bytes || 0);
-      const sortOrder = Number(rawItem.sort_order || 0);
-      const requiredMonths = Number(rawItem.required_months || 0);
-      items.push({
-        id,
-        source: HOT_REPORT_SOURCE,
-        title: publicBrandText(String(rawItem.title || "").trim().slice(0, 320), "近期热门报告"),
-        title_cn: publicBrandText(String(rawItem.title_cn || "").trim().slice(0, 320)),
-        institution: publicBrandText(String(rawItem.institution || "").trim().slice(0, 160)),
-        date: String(rawItem.date || "").trim().slice(0, 10),
-        description: publicBrandText(String(rawItem.description || "").trim().slice(0, 1600)),
-        filename: publicBrandText(String(rawItem.filename || "").trim().slice(0, 320), "report.pdf", PUBLIC_BRAND),
-        size_bytes: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
-        sort_order: Number.isSafeInteger(sortOrder) ? sortOrder : 0,
-        created_at: String(rawItem.created_at || "").trim().slice(0, 64),
-        updated_at: String(rawItem.updated_at || "").trim().slice(0, 64),
-        hot_report_generation: String(rawItem.hot_report_generation || "").trim().slice(0, 32),
-        required_plan: publicBrandText(String(rawItem.required_plan || "").trim().slice(0, 64)),
-        required_months: Number.isFinite(requiredMonths) && requiredMonths > 0 ? Math.floor(requiredMonths) : 0,
-      });
-    }
-    const rawTotal = rawPage.total;
-    const total = rawTotal === null || rawTotal === undefined
-      ? null
-      : Number(rawTotal);
-    if (total !== null && (!Number.isSafeInteger(total) || total < items.length)) return null;
-    const nextCursor = String(rawPage.nextCursor || "").trim();
-    const hasMore = rawPage.hasMore === true;
-    if (nextCursor.length > 2048 || hasMore !== Boolean(nextCursor)) return null;
-    return {
-      items,
-      nextCursor,
-      hasMore,
-      total,
-      cachedAt: savedAt,
-    };
-  }
-
   // Old bookmarks and browser caches can predate the public/private catalog split.
   function isMemberReport(item) {
     if (!item) return false;
@@ -353,48 +297,6 @@
       return window.localStorage;
     } catch (_error) {
       return null;
-    }
-  }
-
-  function readHotReportFirstPageCache(storage, now = Date.now()) {
-    if (!storage || typeof storage.getItem !== "function") return null;
-    try {
-      const parsed = JSON.parse(storage.getItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY) || "null");
-      const normalized = normalizeHotReportFirstPageCache(parsed, now);
-      if (!normalized && typeof storage.removeItem === "function") storage.removeItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY);
-      return normalized;
-    } catch (_error) {
-      try {
-        if (typeof storage.removeItem === "function") storage.removeItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY);
-      } catch (_removeError) {
-        // Ignore unavailable browser storage.
-      }
-      return null;
-    }
-  }
-
-  function writeHotReportFirstPageCache(page, storage, now = Date.now()) {
-    if (!storage || typeof storage.setItem !== "function") return false;
-    const normalized = normalizeHotReportFirstPageCache({
-      version: HOT_REPORT_FIRST_PAGE_CACHE_VERSION,
-      saved_at: now,
-      page,
-    }, now);
-    if (!normalized) return false;
-    try {
-      storage.setItem(HOT_REPORT_FIRST_PAGE_CACHE_KEY, JSON.stringify({
-        version: HOT_REPORT_FIRST_PAGE_CACHE_VERSION,
-        saved_at: normalized.cachedAt,
-        page: {
-          items: normalized.items,
-          nextCursor: normalized.nextCursor,
-          hasMore: normalized.hasMore,
-          total: normalized.total,
-        },
-      }));
-      return true;
-    } catch (_error) {
-      return false;
     }
   }
 
@@ -606,47 +508,6 @@
     try {
       return new URL(base, window.location.href).origin === new URL(window.location.href).origin ? authHeaders() : {};
     } catch (_error) { return {}; }
-  }
-
-  async function readMemberReports(base, id = "", textQuery = "") {
-    const headers = readerHeaders(base);
-    if (!headers.Authorization) return { status: 401 };
-    const owner = loadAuthSession()?.user.id;
-    try {
-      const response = await fetchRewardRequest(
-        base + "/member/reports" + (id ? "?id=" + encodeURIComponent(id) : textQuery ? "?scope=text&q=" + encodeURIComponent(textQuery) : ""),
-        { headers, cache: "no-store", redirect: "error" }, "暂时无法核验会员权限。", 12000,
-      );
-      if (owner !== loadAuthSession()?.user.id) return { status: 401 };
-      if (!response.ok) return { status: response.status };
-      const data = await response.json();
-      if (owner !== loadAuthSession()?.user.id) return { status: 401 };
-      if (id) return data.item && String(data.item.id) === id
-        ? { status: 200, item: { ...data.item, member_only: true } } : { status: 404 };
-      return { status: 200, items: (Array.isArray(data.items) ? data.items : []).map((row) => ({ ...row, member_only: true })) };
-    } catch (_error) { return { status: 503 }; }
-  }
-
-  function memberReportGate(status) {
-    if (status === 404) return '<div class="empty-state">未找到报告。</div>';
-    if (status !== 401 && status !== 403) return '<div class="error-state">暂时无法核验报告权限，请稍后刷新重试。</div>';
-    const action = status === 401 ? '<button class="secondary-button" type="button" data-auth-open="login">会员登录</button>'
-      : '<button class="secondary-button" type="button" data-membership-request-open="membership">申请会员</button>';
-    return '<div class="empty-state">仅有效订阅会员可查看此报告。 ' + action + '</div>';
-  }
-
-  function watchReportAccount() {
-    const initialOwner = loadAuthSession()?.user.id || "";
-    const refresh = (event) => {
-      if (event.type === "storage" && event.key !== null && event.key !== AUTH_SESSION_KEY) return;
-      if (!event.persisted && initialOwner === (loadAuthSession()?.user.id || "")) return;
-      document.querySelector("main")?.replaceChildren();
-      document.title = PUBLIC_BRAND;
-      window.location.reload();
-    };
-    window.addEventListener("storage", refresh);
-    window.addEventListener("pageshow", refresh);
-    document.addEventListener("portal-auth-change", refresh);
   }
 
   function publicDisplayName(value) {
@@ -8480,9 +8341,9 @@
       initAccountGate(workerBaseUrl(value));
       return value;
     });
-    const [previewCatalog, config] = await Promise.all([
+    const [previewCatalog, config, { readHotReportFirstPageCache = () => null, writeHotReportFirstPageCache = () => false }] = await Promise.all([
       loadOptionalJson("data/catalog_preview.json", null),
-      configPromise,
+      configPromise, memberReports?.catch(() => ({})) || {},
     ]);
     let fullCatalogPromise = null;
     let fullCatalogRetryAfter = 0;
@@ -8514,7 +8375,7 @@
     let deferredHotReportLocalization = null;
     const workerUrl = workerBaseUrl(config);
     let memberItems = [];
-    let memberTextQuery = "", memberTextMatches = new Set();
+    let updateMemberTextMatches = () => {}, memberTextMatches = new Set();
     let items = mergeCatalogPdfOverrides(catalog.items.filter((row) => !isMemberReport(row)), []);
     let catalogById = new Map(items.map((item) => [String(item.id || ""), item]));
     let metadataById = new Map(items.map((item) => [String(item.id || ""), metadataText(item)]));
@@ -9300,24 +9161,11 @@
       activeFilters.textContent = labels.length ? labels.join(" · ") : "No filters";
     }
 
-    function updateMemberTextMatches(rawQuery) {
-      const query = memberItems.length && ["fulltext", "all"].includes(scopeFilter.value) ? rawQuery.slice(0, 200) : "";
-      if (memberTextQuery === query) return;
-      memberTextQuery = query;
-      memberTextMatches = new Set();
-      if (!query) return;
-      void readMemberReports(workerUrl, "", query).then((result) => {
-        if (memberTextQuery !== query || !Array.isArray(result.items)) return;
-        memberTextMatches = new Set(result.items.map((item) => item.id));
-        render();
-      });
-    }
-
     function render(options = {}) {
       if (options.resetPage) currentPage = 1;
       const query = normalize(input.value);
       const rawQuery = input.value.trim();
-      updateMemberTextMatches(rawQuery);
+      updateMemberTextMatches(rawQuery, scopeFilter.value);
       if (scopeFilter.value === "fulltext" && query && historyTextState === "loading" && searchTextById.size === 0 && !memberTextMatches.size) {
         // Keep current results visible until the first text shard is searchable.
         results.classList.add("is-updating");
@@ -10449,14 +10297,19 @@
     updateMeta();
     render();
     if (loadAuthSession()) {
-      void readMemberReports(workerUrl).then((result) => {
+      void memberReports.then(async (api) => {
+        const result = await api.readMemberReports(workerUrl);
         if (!result.items?.length) return;
         memberItems = result.items;
+        updateMemberTextMatches = api.textSearch(workerUrl, (matches, refresh) => {
+          memberTextMatches = matches;
+          if (refresh) render();
+        });
         catalogOverrideVersion += 1;
         rebuildCatalogDerived(catalog, catalogPdfOverrides);
         updateMeta();
         render();
-      });
+      }).catch(() => {});
     }
     const initialHotReportQuery = scopeFilter.value === "charts" ? "" : input.value.trim();
     if (!initialHotReportQuery) {
@@ -12178,6 +12031,7 @@
       trackEvent("/api", "report_open", { report_id: id, source: "catalog", action: "detail_load_fallback", status: item ? "recovered" : "not_found", duration_ms: Date.now() - started });
     }
     if (!item || isMemberReport(item)) {
+      const { readMemberReports, memberReportGate } = await memberReports;
       const result = id ? await readMemberReports(workerBaseUrl(await configPromise), id) : { status: 404 };
       if (!result.item) {
         document.getElementById("detail").innerHTML = memberReportGate(result.status);
@@ -12923,7 +12777,7 @@
     initAdminGate(workerUrl);
     initNewsfeedNav();
     item = await fetchDocDetailItem(workerUrl, item);
-    if (!item) { target.innerHTML = memberReportGate(loadAuthSession() ? 403 : 401); return; }
+    if (!item) { target.innerHTML = (await memberReports).memberReportGate(loadAuthSession() ? 403 : 401); return; }
     initReportDiscussion(item, workerUrl, item.source || EXTERNAL_SOURCE);
     const passwordFromLink = deliveryPasswordFromLocation(params);
     const shortUrl = externalPageUrl(item, passwordFromLink, {
@@ -14619,9 +14473,15 @@
   }
 
   // Preserved commentary and extended locales also use this shared bootstrap.
-  initSiteFeedback();
   window.PortalMemberReport = isMemberReport;
-  if (["index", "report", "external", "research"].includes(page)) watchReportAccount();
+  const memberReports = ["index", "report", "external", "research"].includes(page)
+    ? import("/assets/member-reports.js?v=member-1").then((module) => module.createMemberReports({
+      loadAuthSession, readerHeaders, fetchRewardRequest, AUTH_SESSION_KEY, PUBLIC_BRAND, HOT_REPORT_FIRST_PAGE_CACHE_KEY,
+      HOT_REPORT_FIRST_PAGE_CACHE_VERSION, HOT_REPORT_FIRST_PAGE_CACHE_MAX_ITEMS, HOT_REPORT_FIRST_PAGE_CACHE_TTL_MS,
+      HOT_REPORT_SOURCE, isMemberReport, publicBrandText,
+    })) : null;
+  memberReports?.catch(() => {});
+  initSiteFeedback();
   const boot = page === "english-commentary"
     ? initEnglishCommentaryAccount
     : page === "research"

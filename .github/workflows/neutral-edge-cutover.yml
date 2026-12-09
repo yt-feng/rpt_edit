@@ -744,6 +744,7 @@ jobs:
             --catalog-path portal_suite/data/catalog.json
             --previous-edge-state "$RUNNER_TEMP/previous-edge-state.json"
             --previous-public-catalog "$RUNNER_TEMP/previous-public-catalog.json"
+            --output-member-text "$RUNNER_TEMP/previous-member-text.json"
             --output-manifest "$RUNNER_TEMP/catalog-inheritance.json"
             --r2-prefix "$R2_OBJECT_PREFIX")
           if [ -n "$CATALOG_RECOVERY_RELEASE" ]; then
@@ -954,6 +955,7 @@ jobs:
             --site-src portal_suite/site_src \
             --wechat-drafts-root wechat_drafts \
             --blog-archive-root portal_suite/data/blog_archive \
+            --previous-member-text "$RUNNER_TEMP/previous-member-text.json" \
             --private-runtime-dir "$RUNNER_TEMP/portal-private-runtime" \
             --output-dir _neutral_site --worker-base-url "$PORTAL_WORKER_URL"
           python3 scripts/merge_chart_search_index.py \
@@ -1227,7 +1229,7 @@ jobs:
 
       - name: Detect multilingual translation checkpoint
         id: locale_checkpoint
-        if: always() && steps.operation.outputs.multilingual_enabled == 'true' && steps.operation.outputs.publication_mode != 'catalog'
+        if: always() && steps.operation.outputs.multilingual_enabled == 'true' && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true')
         run: |
           set -euo pipefail
           if [ -s "_neutral_site/data/i18n/cache-v1.json.gz" ] && \
@@ -1246,7 +1248,7 @@ jobs:
 
       - name: Save multilingual translation checkpoint
         id: locale_cache_save
-        if: always() && steps.operation.outputs.publication_mode != 'catalog' && steps.locale_checkpoint.outputs.present == 'true'
+        if: always() && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -3335,6 +3337,9 @@ jobs:
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/release-catalog.json"
           cmp _release_validation/candidate/catalog.json "$RUNNER_TEMP/public-catalog-after.json"
           cmp _release_validation/candidate/sitemap.xml "$RUNNER_TEMP/public-sitemap-after.xml"
+          python3 -B scripts/verify_portal_member_index.py --origin "$origin" \
+            --public "$RUNNER_TEMP/public-catalog-after.json" --previous _release_validation/previous/catalog.json \
+            --sitemap "$RUNNER_TEMP/public-sitemap-after.xml"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/release-semantics-after.json"
           cmp _release_validation/candidate/release-semantics.json "$RUNNER_TEMP/public-semantics-after.json"
           mkdir -p _release_acceptance

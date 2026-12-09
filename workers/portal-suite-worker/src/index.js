@@ -1569,6 +1569,15 @@ async function restrictedReportDenial(request, env, ...rows) {
     ? jefferiesDenied(request, env) : null;
 }
 
+// Only the private release manifest binds this compact text projection. Never
+// parse the complete search index in an interactive Worker or read public shards
+// for restricted reports, including while an older release remains active.
+function memberTextIndex(catalog) {
+  const index = catalog?.member_only_text;
+  if (index?.schema_version !== 1 || !Array.isArray(index.items)) throw new Error("Private report text unavailable.");
+  return index;
+}
+
 function memberCatalogItem(row) {
   const result = { member_only: true };
   for (const field of ["id","title","title_zh","title_en","filename","date_folder","date_folders",
@@ -1589,7 +1598,7 @@ async function handleMemberReports(request, env) {
       const terms = String(url.searchParams.get("q") || "").normalize("NFKC").trim().toLowerCase().slice(0, 200).split(/\s+/u).filter(Boolean);
       if (!terms.length) return privateJsonResponse(request, env, 200, {items: []});
       const ids = new Set(restricted.map(row => row.id));
-      const matches = (await loadSearchIndex(env)).items.filter(entry => {
+      const matches = memberTextIndex(catalog).items.filter(entry => {
         if (!ids.has(entry.id) || typeof entry.text !== "string") return false;
         const text = entry.text.normalize("NFKC").toLowerCase();
         return terms.every(term => text.includes(term));
@@ -7842,12 +7851,11 @@ async function handleReportText(request, env) {
   let selectedIndex = null;
   let resolved = null;
   try {
-    let historyIndex = null;
-    try {
-      // The public month/date shards omit private report text.
-      historyIndex = isJefferiesReport(report) ? await loadSearchIndex(env) : await loadReportTextHistoryIndex(env, report);
-    } catch (_error) {
-      historyIndex = null;
+    const restricted = isJefferiesReport(report);
+    let historyIndex = restricted ? memberTextIndex(catalog) : null;
+    if (!restricted) {
+      try { historyIndex = await loadReportTextHistoryIndex(env, report); }
+      catch { /* Check current date shards for ordinary reports. */ }
     }
     if (historyIndex) {
       const historyResolved = resolveReportTextEntry(catalog, historyIndex, report);
@@ -7856,7 +7864,7 @@ async function handleReportText(request, env) {
         resolved = historyResolved;
       }
     }
-    if (!resolved || !resolved.has_body) {
+    if (!restricted && (!resolved || !resolved.has_body)) {
       for (const date of reportTextCurrentDates(report)) {
         const currentIndex = await loadReportTextCurrentIndex(env, report, date);
         if (!currentIndex) continue;
@@ -28035,7 +28043,7 @@ async function customerContentText(env, report, { strictReportId = false } = {})
   const accepts = (resolved) => resolved?.has_body && (!strictReportId
     || (!resolved.aliased && String(resolved.entry?.id || "") === String(report.id)));
   if (isJefferiesReport(report)) {
-    const restricted = (await loadSearchIndex(env)).items?.find(row => row.id === report.id);
+    const restricted = memberTextIndex(catalog).items.find(row => row.id === report.id);
     return restricted?.text ? { text: publicBrandDocumentText(restricted.text), text_scope: "partial_excerpt" } : null;
   }
   let history = null;

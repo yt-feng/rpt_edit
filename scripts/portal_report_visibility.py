@@ -23,4 +23,4 @@ def member_only_report(row):
 
 def public_catalog_projection(catalog):
     items = [item for item in catalog["items"] if not member_only_report(item)]
-    return {**{k: v for k, v in catalog.items() if k != "member_only_blog_slugs"}, "items": items, "item_count": len(items)}
+    return {**{k: v for k, v in catalog.items() if k not in {"member_only_blog_slugs", "member_only_text"}}, "items": items, "item_count": len(items)}

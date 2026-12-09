@@ -821,7 +821,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('cp "_neutral_site/data/i18n/cache-v1.json.gz"', checkpoint)
         self.assertIn('echo "present=true" >> "$GITHUB_OUTPUT"', checkpoint)
         self.assertIn("uses: actions/cache/save@v4", checkpoint)
-        self.assertIn("if: always() && steps.operation.outputs.publication_mode != 'catalog' && steps.locale_checkpoint.outputs.present == 'true'", checkpoint)
+        self.assertIn("if: always() && (steps.operation.outputs.publication_mode != 'catalog' || steps.previous_state.outputs.rebuild_locales == 'true') && steps.locale_checkpoint.outputs.present == 'true'", checkpoint)
         self.assertIn("${{ runner.temp }}/portal-locale-cache/cache-v1.json.gz", checkpoint)
         self.assertIn(
             "key: portal-locale-cache-${{ hashFiles('scripts/build_portal_locales.py') }}-"

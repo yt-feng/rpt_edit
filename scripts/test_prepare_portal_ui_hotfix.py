@@ -360,7 +360,7 @@ class HotfixTests(unittest.TestCase):
             hotfix.retire_public_locale_search(old.replace(b'fxbaogao: 0,', b'unknownShape: 0,'))
 
     def test_new_refresh_and_search_modules_are_added_and_versioned_without_touching_reports(self):
-        added = ('assets/admin-report-refresh.js', 'assets/fxbaogao-search.js')
+        added = ('assets/admin-report-refresh.js', 'assets/fxbaogao-search.js', 'assets/member-reports.js')
         for relative in added:
             self.client.objects.pop(self.source_prefix + relative)
             self.manifest['files'].pop(relative)

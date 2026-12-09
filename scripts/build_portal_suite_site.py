@@ -4931,6 +4931,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--site-src", default="portal_suite/site_src")
     parser.add_argument("--output-dir", default="_portal_suite_pages")
+    parser.add_argument("--previous-member-text", type=Path, help="Verified prior private text retained by report ID")
     parser.add_argument("--private-runtime-dir", type=Path, help="Separate directory for authenticated Worker data")
     parser.add_argument("--wechat-drafts-root", default="wechat_drafts")
     parser.add_argument("--blog-start-date", default=BLOG_START_DATE)
@@ -5002,6 +5003,25 @@ def main() -> int:
         current_index=current_search_index,
         catalog=catalog,
     )
+    # The public aggregate has a rolling size cap. Keep reader text for
+    # restricted records before it drops old dates. Only private, current IDs
+    # can contribute, even when a previous private release supplies the body.
+    if args.private_runtime_dir:
+        restricted_ids = {row["id"] for row in catalog["items"] if member_only_report(row)}
+        member_bodies = {}
+        prior = load_json(args.previous_member_text) if args.previous_member_text else {"items": []}
+        for source in (prior["items"], search_index["items"]):
+            for row in source:
+                rid = row.get("id")
+                body = str(row.get("text") or "")
+                if rid in restricted_ids and len(body) > len(member_bodies.get(rid, "")):
+                    member_bodies[rid] = body
+        for rid in restricted_ids.intersection(history_texts):
+            body = public_source_text(history_texts[rid])
+            if len(body) > len(member_bodies.get(rid, "")):
+                member_bodies[rid] = body
+        member_text = {"schema_version": 1, "updated_at_bjt": catalog.get("updated_at_bjt", ""),
+                       "items": [{"id": rid, "text": member_bodies[rid]} for rid in sorted(member_bodies)]}
     search_index = limit_search_index_by_size(
         index=search_index,
         catalog=catalog,
@@ -5065,6 +5085,11 @@ def main() -> int:
     )
     if args.private_runtime_dir:
         private_catalog["member_only_blog_slugs"] = sorted(withheld_slugs)
+        private_catalog["member_only_text"] = member_text
+        # The immutable runtime catalog is also checked by restore_published_catalog.
+        # Fail before publishing any release that could not be restored intact.
+        if len((json.dumps(private_catalog, ensure_ascii=False, indent=2) + "\n").encode()) > 64 * 1024 * 1024:
+            raise ValueError("Private catalog exceeds its 64 MiB restore limit; shard member text before publishing")
         write_json(private_data / "catalog.json", private_catalog)
         write_json(args.private_runtime_dir / "restricted_paths.json", {
             "reports": sorted({item["id"] for item in private_catalog["items"]} - public_ids),

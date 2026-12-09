@@ -53,12 +53,14 @@ class MemberOnlyPublication(unittest.TestCase):
             site.write_json(root/"history", {"items":[historical]})
             site.write_json(root/"search", {"items":[{"id":records[0]["id"], "text":"public sample"},
                                                      {"id":records[1]["id"], "text":"privatecurrenttext"}]})
+            site.write_json(root/"prior", {"items":[{"id":"cb1101", "text":"neverexport"},
+                                                   {"id":"aa1102", "text":"longer verified privatecurrenttext"}]})
             site.write_json(root/"rules", {"groups":[]})
             (root/"text").mkdir()
             (root/"text"/"shard_a.json.gz").write_bytes(gzip.compress(json.dumps({
                 "fe1103":"privatehistorytext", "orphan":"orphansentinel"}).encode()))
             args = ["build", "--catalog-path", str(root/"catalog"), "--site-src", str(root/"src"),
-                    "--output-dir", str(public), "--private-runtime-dir", str(private),
+                    "--output-dir", str(public), "--private-runtime-dir", str(private),"--previous-member-text",str(root/"prior"),
                     "--archive-catalog-path", str(root/"archive"), "--bank-catalog-root", str(root/"none"),
                     "--history-catalog", str(root/"history"), "--history-text-dir", str(root/"text"),
                     "--mineru-root", str(root/"none"), "--search-index-path", str(root/"search"),
@@ -75,6 +77,10 @@ class MemberOnlyPublication(unittest.TestCase):
             self.assertEqual(json.loads((public/"data/catalog.json").read_bytes()),
                              public_catalog_projection(json.loads((private/"data/catalog.json").read_bytes())))
             self.assertEqual(set(json.loads((private/"restricted_paths.json").read_bytes())["reports"]), {"aa1102","fe1103"})
+            compact = json.loads((private/"data/catalog.json").read_bytes())["member_only_text"]
+            self.assertEqual({r["id"]:r["text"] for r in compact["items"]},
+                             {"aa1102":"longer verified privatecurrenttext", "fe1103":"privatehistorytext"})
+            self.assertNotIn("member_only_text",(public/"data/catalog.json").read_text())
             self.assertIn("privatehistorytext", (private/"data/search_index.json").read_text())
             self.assertIn("privatecurrenttext", (root/"search").read_text())
             release = "a"*32

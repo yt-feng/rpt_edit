@@ -40,7 +40,9 @@ function fixture() {
     {id:other,title:"UBS research about Jefferies stock",bank_name:"UBS",filename:"public.pdf", available:true,r2_key:"reports/"+other+".pdf"},
   ]});
   const body = "Publisher-specific analysis of enterprise earnings. A detailed view of pricing trends, unit sales and margins with sufficient evidence across sectors. ".repeat(4);
-  store("edge-static/runtime-data/search_index.json",{items:[{id:textOnly,text:body},{id:other,text:body}]});
+  const catalogKey = "edge-static/runtime-data/catalog.json";
+  store(catalogKey,{...JSON.parse(rows.get(catalogKey)),member_only_text:{schema_version:1,items:[{id:textOnly,text:body}]}});
+  store("edge-static/runtime-data/search_index.json",{items:[{id:other,text:body}]});
   for (const id of [report,other]) store("reports/"+id+".pdf","%PDF-synthetic");
   const chart = id => ({image_id:id,title:"Synthetic figure",description:"Annual sales",analysis_version:"chart-search-v2",quality_score:90,content_kind:"chart"});
   store("_chart-search/v1/index.json",{reports:[
@@ -85,6 +87,7 @@ test("member catalog, full text, PDF, chart metadata and chart bytes enforce the
   assert.equal((await f.call("member/reports",u)).status,403);
   assert.equal((await f.call("charts/image?id="+pic,u)).status,403);
   assert.equal((await f.call("charts/image?id="+publicPic)).status,200);
+  assert.equal(f.reads.includes("edge-static/runtime-data/search_index.json"),false);
 });
 
 test("roles, passwords, one-report ownership, trials and revoked subscriptions cannot grant Jefferies access", async () => {
@@ -138,4 +141,13 @@ test("external discovery, direct detail and single-page previews exclude nonmemb
   assert.equal((await f.call("external/item?id="+id,f.user)).status,200);
   const again=await (await f.call("external/search?q=research",null)).json();
   assert.equal(again.items.some(x=>x.id===id),false);
+});
+
+
+test("older releases do not fall back to the full index for protected text", async () => {
+  const f=fixture(), key="edge-static/runtime-data/catalog.json";
+  const catalog=JSON.parse(f.rows.get(key)); delete catalog.member_only_text; f.store(key,catalog); f.membership();
+  assert.equal((await f.call("member/reports?scope=text&q=private",f.user)).status,503);
+  assert.equal((await f.call("report-text?report_id="+textOnly,f.user)).status,503);
+  assert.equal(f.reads.includes("edge-static/runtime-data/search_index.json"),false);
 });

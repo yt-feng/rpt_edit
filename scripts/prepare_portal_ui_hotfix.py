@@ -33,8 +33,8 @@ from resume_portal_locale_candidate import live_state, read_pinned_manifest
 from verify_prepared_static_slot import read_json_object, read_verified_candidate_body, static_tree_sha256
 import verify_portal_locale_routes as locale_routes
 
-ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js'))
-ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-app.js', 'styles.css', 'analytics.js', 'course-full.js', 'site-feedback.js', 'report-discussion.js', 'english-commentary.js'))
+ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js'))
+ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-app.js', 'styles.css', 'analytics.js', 'course-full.js', 'site-feedback.js', 'report-discussion.js', 'english-commentary.js', 'site-runtime.js', 'charts.js', 'report-chat.js', 'report-research-export.js'))
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_HTML_BYTES = 8 * 1024 * 1024
 WORKERS = 8

@@ -172,12 +172,17 @@ def verify_prepared_ledger(store, source_store, identity, workspace):
     assembly = read_static_assembly(store, identity); require(assembly is not None)
     ledger = read_ledger(store, assembly['ledger_sha256'])
     items = {}
+    public_ids = {row['id'] for row in ledger['items']}
     def verify_batch(entry):
         index, row = entry
         directory = workspace/str(index)
         _, candidate, source = restore_candidate(store, source_store, row['generation'], row['candidate_id'], directory)
         docs = {doc['id']: doc for doc in source['documents']}
         for item in candidate['items']:
+            # Only delivered English commentary has a site-level body. Below,
+            # any omission must match the pinned catalog's excluded blog IDs.
+            if item['id'] not in public_ids:
+                continue
             raw = (directory/'private'/'bodies'/f'{item["body_sha256"]}.json').read_bytes()
             verify_body(raw, item, docs[item['id']])
             require(store._get(store.key('bodies', item['body_sha256']+'.json'), maximum=MAX_BODY) == raw,

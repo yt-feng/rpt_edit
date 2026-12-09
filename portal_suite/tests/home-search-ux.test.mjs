@@ -138,8 +138,9 @@ test("localized first paint defers the Hot overlay and atomically reapplies it a
 
 test("hot reports paint a validated last-good first page before refreshing in the background", async () => {
   const source = await readFile(appPath, "utf8");
-  const helperStart = source.indexOf("function normalizeHotReportFirstPageCache(");
-  const helperEnd = source.indexOf("function recentDateBounds(", helperStart);
+  const module = await readFile(new URL("../site_src/assets/member-reports.js", import.meta.url), "utf8");
+  const helperStart = module.indexOf("function normalizeHotReportFirstPageCache(");
+  const helperEnd = module.indexOf("function watchReportAccount(", helperStart);
   const brandStart = source.indexOf("const LEGACY_SOURCE_WORDS");
   const brandEnd = source.indexOf("function publicMessageText(", brandStart);
   assert.ok(helperStart >= 0 && helperEnd > helperStart, "the first-page cache helpers must exist");
@@ -153,7 +154,8 @@ test("hot reports paint a validated last-good first page before refreshing in th
     const HOT_REPORT_FIRST_PAGE_CACHE_MAX_ITEMS = 24;
     const HOT_REPORT_FIRST_PAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
     const HOT_REPORT_SOURCE = "hot";
-    ${source.slice(helperStart, helperEnd)}
+    ${source.slice(source.indexOf("  function isMemberReport("), source.indexOf("  function recentDateBounds("))}
+    ${module.slice(helperStart, helperEnd)}
     globalThis.cacheHelpers = {
       normalizeHotReportFirstPageCache,
       hotReportLocalStorage,

@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const app = await readFile(new URL("../site_src/assets/app.js", import.meta.url), "utf8");
+const member = await readFile(new URL("../site_src/assets/member-reports.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../site_src/report.html", import.meta.url), "utf8");
 const media = await readFile(new URL("../site_src/assets/site-runtime.js", import.meta.url), "utf8");
 
@@ -28,7 +29,7 @@ function context(fixture = {}) {
     },
   });
   for (const name of ["isMemberReport", "readerHeaders", "readMemberReports", "reportPreviewItem", "rememberDocItem", "rememberReportPreview", "reportPageUrl", "externalPageUrl"]) {
-    vm.runInContext(code(name), ctx);
+    vm.runInContext(code(name, name === "readMemberReports" ? member : app), ctx);
   }
   return { ctx, calls, logout() { session = null; } };
 }
