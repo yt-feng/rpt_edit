@@ -2047,6 +2047,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-count", type=int, default=2)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--markdown-output", type=Path)
+    parser.add_argument("--keyword-output", type=Path)
+    parser.add_argument("--keyword-gsc-input", type=Path)
+    parser.add_argument("--keywords-only", action="store_true")
     parser.add_argument("--users-snapshot", type=Path)
     parser.add_argument("--cohort-output", type=Path)
     parser.add_argument("--cohort-markdown-output", type=Path)
@@ -2089,7 +2092,38 @@ def main() -> int:
         context = read_previous_aggregate_reviews(limit=args.archive_context_limit, exclude_window=(start.isoformat(), end.isoformat()))
         args.archive_context_output.parent.mkdir(parents=True, exist_ok=True)
         args.archive_context_output.write_text(json.dumps(context, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    events, covered = load_r2_range_events(start, end, progress=lambda row: print("analytics-read: " + json.dumps(row), flush=True))
+    if args.keywords_only and not args.keyword_output:
+        raise SystemExit("--keywords-only requires --keyword-output")
+    read_start = start
+    if args.keyword_output:
+        if not args.catalog:
+            raise SystemExit("--keyword-output requires a public catalog")
+        first = start if args.keywords_only else max(start, end - timedelta(days=6))
+        prior = first - (end - first + timedelta(days=1))
+        read_start = min(start, prior)
+    events, covered = load_r2_range_events(read_start, end, progress=lambda row: print("analytics-read: " + json.dumps(row), flush=True))
+    if args.keyword_output:
+        from portal_keyword_opportunities import build_opportunities, live_page_check, validate_report
+        distinct, _ = deduplicate_events(e for e in events if (d := event_date(e)) and prior <= d <= end)
+        # UTC offsets can differ across historical clients; ties prefer the
+        # landing page view before interaction events in the same instant.
+        distinct.sort(key=lambda e: ((t.timestamp() if (t := parse_instant(e.get("ts"))) else float("inf")),
+                                     0 if e.get("type") == "page_view" else 1, event_fingerprint(e)))
+        sessions, _ = build_sessions(distinct, first, end)
+        previous, _ = build_sessions(distinct, prior, first - timedelta(days=1))
+        catalog = json.loads(args.catalog.read_bytes())
+        keywords = build_opportunities(sessions.values(), catalog, first, end,
+                                       set(covered), live_page_check("https://" + args.site_host), max(2, args.min_count),
+                                       json.loads(args.keyword_gsc_input.read_bytes()) if args.keyword_gsc_input else None,
+                                       previous=previous.values())
+        validate_report(keywords, catalog)
+        args.keyword_output.parent.mkdir(parents=True, exist_ok=True)
+        args.keyword_output.write_text(json.dumps(keywords, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if args.keywords_only:
+            return 0
+        if read_start < start:
+            events = [e for e in events if (d := event_date(e)) and start <= d <= end]
+            covered = [d for d in covered if start.isoformat() <= d <= end.isoformat()]
     review = build_growth_review(
         events,
         start.isoformat(),

@@ -202,6 +202,9 @@ COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
     "fedex-freight": ("FedEx Freight", "联邦快递货运"),
     "alibaba": ("Alibaba", "阿里巴巴"), "tencent": ("Tencent", "腾讯"),
     "apple": ("Apple", "苹果公司"), "asml": ("ASML", "阿斯麦"),
+    "yutong-bus": ("Yutong Bus", "郑州宇通巴士", "宇通客车"),
+    "china-coal-xinji-energy": ("China Coal Xinji Energy", "国投新集", "新集能源"),
+    "songcheng-performance": ("Songcheng Performance", "宋城演艺"),
 }
 TICKERS = {"micron": "MU", "nvidia": "NVDA", "tsmc": "TSM", "smic": "0981.HK",
            "microsoft": "MSFT", "amazon": "AMZN", "alphabet": "GOOGL", "amd": "AMD",
