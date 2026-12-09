@@ -10,6 +10,29 @@ import reading_proof_restore as restore
 
 
 class StoryTests(unittest.TestCase):
+    def test_editorial_review_is_local_and_preserves_meaning(self):
+        self.assertEqual(writer.headline_prefix("大摩研报"), "摩根士丹利")
+        self.assertEqual(writer.headline_prefix("高盛研报"), "高盛")
+        self.assertEqual(writer.headline_prefix("小摩"), "摩根大通")
+        lines = [
+            "# 大摩研报：守2550亿，按2020亿定价",
+            "**不是**需求，而是估值。",
+            "先看订单，再看利润。",
+            "首先看这个。",
+            "真正的核心在于盈利。",
+        ]
+        with patch.object(writer.requests, "post", side_effect=AssertionError):
+            self.assertEqual(
+                [x["line"] for x in writer.editorial_notes("\n".join(lines))],
+                list(range(1, 6)),
+            )
+            self.assertEqual(
+                writer.editorial_notes(
+                    "# 高盛：铜矿供应收紧，明年铜价或将上涨\n先进制程的订单再度增加。泛林下调了预测，科天却上调了。"
+                ),
+                [],
+            )
+
     def test_no_rewrite_on_failure(self):
         with patch.dict(os.environ, DEEPSEEK_API_KEY="test"), patch.object(
             writer.requests, "post", side_effect=TimeoutError
@@ -61,14 +84,18 @@ class StoryTests(unittest.TestCase):
             (root / "source_mineru.md").write_text("铜库存\n![仓储成本](chart.png)")
             Image.new("RGB", (600, 400), "blue").save(root / "chart.png")
             responses = dict(
-                plan='{"picks":[0],"queries":[],"brief":"库存"}',
+                plan='{"picks":[0],"queries":[],"brief":"库存","headline":"示例：铜去了哪里","angles":["库存流向"]}',
                 charts="铜库存",
-                draft="# 示例研报：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n运价下降后，买家才有利润。",
+                draft="# 示例：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n运价下降后，买家才有利润。",
             )
             stages = []
 
             def fake(stage, prompt, *a, **kw):
                 self.assertNotIn("泛林财报", prompt)
+                if stage == "draft":
+                    self.assertIn("库存流向", prompt)
+                    self.assertIn("禁止辩论句式", prompt)
+                    self.assertIn("# 示例：", prompt)
                 stages.append((stage, kw.get("fast", False) or bool(a)))
                 return responses[stage]
 

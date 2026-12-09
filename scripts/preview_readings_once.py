@@ -111,6 +111,47 @@ def structured(text):
     return json.JSONDecoder().raw_decode(text[start:])[0]
 
 
+def headline_prefix(name):
+    short = name.removesuffix("研报").strip()
+    return {"大摩": "摩根士丹利", "小摩": "摩根大通"}.get(short, short)
+
+
+# Review hints only. Never pay for another draft or silently delete factual text.
+STYLE = (
+    (
+        "辩论腔",
+        r"(?:不是|并非|不在于|与其|表面上)[^。！？]{0,75}?(?:而是|在于|不如|实际上|实则)",
+    ),
+    (
+        "步骤腔",
+        r"(?:首先|其次|第一把尺子|第二把尺子|(?<![优领率预事抢祖])先(?!前|生|进|导)[^。！？]{0,55}?(?:再|然后|接着))",
+    ),
+    (
+        "讲课式过渡",
+        r"真正的(?:核心|关键)|这才是|读者(?:可以|应该|若想)|接下来我们|我们来看看|值得亲自比较|底层逻辑|本质上是",
+    ),
+)
+
+
+def editorial_notes(source):
+    lines = [x.replace("**", "").strip() for x in source.splitlines()]
+    title = lines[0].removeprefix("# ").partition("：")[2] if lines else ""
+    notes = []
+    if not title:
+        notes.append(dict(line=1, reason="机构名后用全角冒号，补上读者能看懂的判断"))
+    if len(re.findall(r"\d+(?:\.\d+)?亿", title)) > 1:
+        notes.append(
+            dict(line=1, reason="两组金额挤在标题里，考虑把行业变化和投行取舍写出来")
+        )
+    for n, line in enumerate(lines, 1):
+        if not line or line.startswith("[[FIG"):
+            continue
+        for label, pattern in STYLE:
+            if re.search(pattern, line):
+                notes.append(dict(line=n, reason=label, text=line))
+    return notes
+
+
 def issues(s, count, prefix):
     import reading_proof_layout as layout
 
@@ -124,8 +165,8 @@ def issues(s, count, prefix):
         return [
             "首行# 标题，## 小标题，标记每图各一次单独成行，加粗必须配对，去掉网址和附注"
         ]
-    if not h.startswith(prefix) or len(h) > 35:
-        errors.append("标题以指定机构开头，至多35字符")
+    if not h.startswith(prefix + "："):
+        errors.append("标题使用机构名和全角冒号")
     sections = re.split(r"(?m)^## ", s)
     if not 4 <= len(sections) - 1 <= 7:
         errors.append("请按内容分成4至7节")
@@ -258,7 +299,7 @@ def run(root=None, meta=None):
         meta = dict(
             report=layout.REPORT,
             author="Mia",
-            institution="大摩研报",
+            institution="摩根士丹利",
             as_of="2026-12-09",
         )
     else:
@@ -290,7 +331,15 @@ def run(root=None, meta=None):
             for i, c in enumerate(candidates[:45])
         ]
     )
-    scope = "本期研报 " + meta["report"] + "，资料截止 " + meta["as_of"]
+    prefix = headline_prefix(meta["institution"])
+    scope = (
+        "标题机构名 "
+        + prefix
+        + "。本期研报 "
+        + meta["report"]
+        + "，资料截止 "
+        + meta["as_of"]
+    )
     passages = [src[i : i + 1600] for i in range(0, len(src), 1600)]
     plan = structured(
         call(
@@ -303,7 +352,7 @@ def run(root=None, meta=None):
             + "\n图表候选"
             + json.dumps(hints, ensure_ascii=False)
             + f"""
-只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。brief为约1200字的编前笔记，比较三个有实质区别的卖点后选定标题。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks为按叙述顺序选出的最多{limit}张互补原图的整数id数组，候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。仅当外部案例可以解释关键机制时检索。""",
+只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。headline为选定的完整标题。angles为三个不同选题的简短比较，各写题目、读者关心的变化、导语用什么事实兑现。比较行业前景、公司取舍和具体事件等角度，淘汰需要看表才能懂的题目。brief为约1200字的编前笔记。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks为按叙述顺序选出的最多{limit}张互补原图的整数id数组，候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。仅当外部案例可以解释关键机制时检索。""",
             fast=True,
         )
     )
@@ -368,6 +417,10 @@ def run(root=None, meta=None):
     dump("calculation.json", calc)
     facts = (
         scope
+        + "\n选题与标题（结合原图确认，只输出一个标题）"
+        + json.dumps([plan.get("headline"), plan.get("angles")], ensure_ascii=False)[
+            :1200
+        ]
         + "\n策划（以材料为准）"
         + str(plan["brief"])[:4500]
         + "\n原文节选"
@@ -390,9 +443,9 @@ def run(root=None, meta=None):
         + json.dumps(research["documents"], ensure_ascii=False)[:4300]
     )
     marks = "、".join("[[FIG" + str(i + 1) + "]]" for i in range(count))
-    spec = f"""只交中文成稿。首行 # {meta['institution']}：后接具体题材和有分量的变化，标题含机构不超过35字符。开头用四五段正面说清投行观点、数字、公司和最有价值的新意，让读者在进入第一节前就能复述判断。之后按题材用4至7个自然的 ## 小标题分节，每节有增量。正文约4100到4550字。各段空行隔开，少量**加粗**。在不同节里各插一张对应的原图，用独立一行的标记{marks}各一次。不要输出其他标记、表格、清单、尾注、网址。"""
+    spec = f"""只交中文成稿。首行 # {prefix}：后接读者熟悉的市场变化和投行判断。能用一句陈述讲清就少用问号，避免标题堆金额和术语。开头用四五段正面说清投行观点、数字、公司和最有价值的新意，让读者在进入第一节前就能复述判断。之后按题材用4至7个自然的 ## 小标题分节，每节有增量。正文约4100到4550字。各段空行隔开，少量**加粗**。在不同节里各插一张对应的原图，用独立一行的标记{marks}各一次。不要输出其他标记、表格、清单、尾注、网址。"""
     if sample:
-        spec += "标题点明半导体设备，优先写投行的取舍或前景。结尾优先比较报告偏爱的两家公司，给出经营改善怎样影响盈利的实例。解释大摩对行业及公司的实质判断。如果完整材料中有具体公司预测调整，要写清哪些预测变了、为什么。用两年泛林财报地区变化做外部核验。图文数字冲突按原图，给出两种承压情景差额和估值，不编历史纪录。"
+        spec += "标题点明半导体设备，突出下跌之后的前景和投行偏爱的公司。结尾优先比较报告偏爱的两家公司，给出经营改善怎样影响盈利的实例。解释大摩对行业及公司的实质判断。如果完整材料中有具体公司预测调整，要写清哪些预测变了、为什么。用两年泛林财报地区变化做外部核验。图文数字冲突按原图，给出两种承压情景差额和估值，不编历史纪录。"
     draft = call(
         "draft",
         sop
@@ -401,13 +454,14 @@ def run(root=None, meta=None):
         + "\n"
         + spec
         + """
-一次写完。用具体的公司动作开场，先让人看懂投行判断里的反差。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
+一次写完。开头交代一件市场上已经发生的事。禁止辩论句式、步骤式讲解和教读者看表。用公司动作、实际金额和时间把原因讲清。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
     )
     (OUT / "article.md").write_text(draft)
     dump(
         "decision.json",
         dict(
-            format_issues=issues(draft, count, meta["institution"]),
+            format_issues=issues(draft, count, prefix),
+            editorial_notes=editorial_notes(draft),
             review_only=True,
             automatic_rewrites=0,
             sha256=hashlib.sha256(draft.encode()).hexdigest(),
@@ -415,6 +469,7 @@ def run(root=None, meta=None):
     )
     usage = [c.get("usage") or {} for c in CALLS]
     summary = dict(
+        editorial_flags=len(editorial_notes(draft)),
         model_calls=len(CALLS),
         pro_calls=sum(c["stage"] == "draft" for c in CALLS),
         tool_attempts=len(research.get("attempts", [])),
