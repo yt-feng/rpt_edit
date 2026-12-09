@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("build_report_chat_index.py")
@@ -200,6 +201,19 @@ class ReportChatIndexTests(unittest.TestCase):
             self.assertEqual(first_manifest, second_manifest)
             for filename in ("manifest.json", "tokens.tbl", "tokens.dat", "items.tbl", "items.dat"):
                 self.assertEqual((first_output / filename).read_bytes(), (second_output / filename).read_bytes())
+
+    def test_retired_input_cannot_reuse_old_immutable_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch("portal_report_visibility.retirement_floor", return_value=set()):
+                _, initial = self.build(root)
+            with patch("portal_report_visibility.retirement_floor", return_value={"a" * 24}):
+                output, filtered = self.build(root)
+            self.assertNotEqual(initial["item_table"]["data_key"], filtered["item_table"]["data_key"])
+            self.assertEqual(filtered["item_count"], 1)
+            self.assertIsNone(lookup(output, filtered["token_table"], "mlcc"))
+            self.assertIsNone(lookup(output, filtered["item_table"], "a" * 24))
+            self.assertIsNotNone(lookup(output, filtered["item_table"], "b" * 24))
 
     def test_manifest_is_published_last_and_only_after_verification(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

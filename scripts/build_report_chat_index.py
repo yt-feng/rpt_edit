@@ -238,8 +238,15 @@ def build_index(
     if not prefix or not re.fullmatch(r"[A-Za-z0-9_./-]+", prefix) or ".." in prefix.split("/"):
         raise ValueError("invalid private index prefix")
 
+    from portal_report_visibility import retired_report_ids, retirement_floor
+    blocked = retired_report_ids(catalog) | retirement_floor()
+    removed = sorted({row["id"] for row in catalog["items"] if isinstance(row, dict)
+                      and isinstance(row.get("id"), str) and row["id"] in blocked})
+    release_input = BUILD_FORMAT + raw_catalog
+    if removed:
+        release_input += b"\0publisher-retired\0" + ",".join(removed).encode("ascii")
     output_dir.mkdir(parents=True, exist_ok=True)
-    release = hashlib.sha256(BUILD_FORMAT + raw_catalog).hexdigest()[:32]
+    release = hashlib.sha256(release_input).hexdigest()[:32]
     release_prefix = f"{prefix}/releases/{release}"
 
     item_rows: dict[str, dict[str, Any]] = {}
@@ -250,7 +257,7 @@ def build_index(
         if not isinstance(report, dict):
             continue
         item = public_item(report)
-        if item is None or item["id"] in seen_ids:
+        if item is None or item["id"] in seen_ids or item["id"] in blocked:
             continue
         seen_ids.add(item["id"])
         item_rows[item["id"]] = item

@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from portal_report_visibility import member_only_report
+from portal_report_visibility import member_only_report, retired_report_ids
 
 
 MARKER = "\n[[CHART_SEARCH_V1]]\n"
@@ -207,15 +207,26 @@ def main() -> int:
         raise RuntimeError("Unsupported chart-search index schema")
     restricted_sources = {id(row) for row in chart_index.get("reports", []) if member_only_report(row)}
     reconciled = reconcile_report_ids(chart_index, catalog)
-    if args.private_search_index:
-        private = load_json(args.private_search_index)
-        merge_indexes(private, chart_index)
-        atomic_write(args.private_search_index, private)
-    restricted_ids = {str(row["id"]) for row in catalog.get("items", []) if row.get("id") and member_only_report(row)}
+    restricted_ids = retired_report_ids(catalog)
     reports = [row for row in chart_index.get("reports", [])
                if id(row) not in restricted_sources and str(row.get("report_id")) not in restricted_ids and not member_only_report(row)]
+    if args.private_search_index:
+        visible_objects = {id(row) for row in reports}
+        removed_charts = {chart["image_id"] for row in chart_index.get("reports", []) if id(row) not in visible_objects
+                          for chart in row.get("charts", []) if isinstance(chart, dict) and
+                          isinstance(chart.get("image_id"), str) and re.fullmatch(r"[a-f0-9]{64}", chart["image_id"])}
+        if removed_charts:
+            catalog["retired_chart_ids"] = sorted(set(catalog.get("retired_chart_ids", [])) | removed_charts)
+            # Catalog integrity/projection retains the producer's indentation and key order.
+            Path(args.catalog).write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     chart_index.update(reports=reports, report_count=len(reports),
                        item_count=sum(int(row.get("chart_count") or 0) for row in reports))
+    search_index["items"] = [item for item in search_index.get("items", []) if item.get("id") not in restricted_ids]
+    if args.private_search_index:
+        private = load_json(args.private_search_index)
+        private["items"] = [item for item in private.get("items", []) if item.get("id") not in restricted_ids]
+        merge_indexes(private, chart_index)
+        atomic_write(args.private_search_index, private)
     counts = merge_indexes(search_index, chart_index)
     atomic_write(search_path, search_index)
     atomic_write(chart_output, chart_index)

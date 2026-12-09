@@ -10,7 +10,7 @@ from unittest.mock import patch
 import build_portal_suite_site as site
 import merge_chart_search_index as charts
 import publish_static_slot as publisher
-from portal_report_visibility import member_only_report, public_catalog_projection
+from portal_report_visibility import member_only_report, public_catalog_projection, retirement_floor, filtered_runtime_inputs
 from restore_portal_private_runtime import restore
 from test_publish_static_slot import FakeR2
 
@@ -112,13 +112,18 @@ class MemberOnlyPublication(unittest.TestCase):
             self.assertTrue((public/"reports/cb1101.html").exists())
             self.assertEqual(json.loads((public/"data/catalog.json").read_bytes()),
                              public_catalog_projection(json.loads((private/"data/catalog.json").read_bytes())))
-            self.assertEqual(set(json.loads((private/"restricted_paths.json").read_bytes())["reports"]), {"aa1102","fe1103"})
+            self.assertEqual(set(json.loads((private/"restricted_paths.json").read_bytes())["reports"]), {"aa1102","fe1103"} | retirement_floor())
             compact = json.loads((private/"data/catalog.json").read_bytes())["member_only_text"]
-            self.assertEqual({r["id"]:r["text"] for r in compact["items"]},
-                             {"aa1102":"longer verified privatecurrenttext", "fe1103":"privatehistorytext"})
+            self.assertEqual(compact["items"], [])
+            private_catalog=json.loads((private/"data/catalog.json").read_bytes())
+            self.assertEqual({r["id"] for r in private_catalog["items"]}, {"cb1101"})
+            self.assertEqual(set(private_catalog["retired_report_ids"]),{"aa1102","fe1103"} | retirement_floor())
             self.assertNotIn("member_only_text",(public/"data/catalog.json").read_text())
-            self.assertIn("privatehistorytext", (private/"data/search_index.json").read_text())
-            self.assertIn("privatecurrenttext", (root/"search").read_text())
+            self.assertNotIn("retired_report_ids",(public/"data/catalog.json").read_text())
+            for file in (private/"data/catalog.json",private/"data/search_index.json",root/"search"):
+                for term in ("Hist exclusive","Current exclusive","privatehistorytext","privatecurrenttext","neverexport"):
+                    self.assertNotIn(term, file.read_text())
+            self.assertIn("public sample", (private/"data/search_index.json").read_text())
             release = "a"*32
             client = FakeR2()
             _,_,manifest = publisher.sync_runtime_data(client,"bucket",private,release,public_root=public)
@@ -129,6 +134,34 @@ class MemberOnlyPublication(unittest.TestCase):
             (public/"data/search_index.json").write_text("{}")
             with self.assertRaisesRegex(ValueError,"public file differs"):
                 restore(client,"bucket",release,root/"restored", public)
+
+    def test_locale_only_restore_migrates_verified_old_private_runtime_without_copying_member_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); public=root/"pub"; private=root/"private"; restored=root/"restored"
+            old={"schema_version":1,"items":[{"id":"safe","bank_code":"GS"},{"id":"old","bank_name":"富瑞"}],
+                 "item_count":2,"member_only_blog_slugs":["old-blog"],"member_only_text":{"items":[{"id":"old","text":"private report"}]}}
+            index={"item_count":2,"items":[{"id":"old","text":"private report"},{"id":"safe","text":"ordinary"}]}
+            for dest,cat,idx in [(private,old,index),(public,public_catalog_projection(old),{"items":[index["items"][1]]})]:
+                site.write_json(dest/"data/catalog.json",cat);site.write_json(dest/"data/search_index.json",idx);site.write_json(dest/"data/password_rules.json",{})
+            r2=FakeR2();release="a"*32
+            publisher.sync_runtime_data(r2,"test",private,release,public_root=public)
+            restore(r2,"test",release,restored,public)
+            actual=json.loads((restored/"data/catalog.json").read_bytes())
+            self.assertEqual(actual["items"],old["items"][:1]);self.assertEqual(actual["member_only_text"]["items"],[])
+            self.assertIn("old",actual["retired_report_ids"]);self.assertEqual(actual["member_only_blog_slugs"],["old-blog"])
+            self.assertNotIn("private report",(restored/"data/search_index.json").read_text())
+            self.assertIn("private report",(private/"data/search_index.json").read_text())
+
+    def test_retired_source_id_never_remaps_body_or_republishes_old_blog_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);text=p/"texts";text.mkdir()
+            site.write_json(p/"history",{"items":[{"id":"retired","title":"Identical report","bank_code":"GS"}]})
+            (text/"shard_00.json.gz").write_bytes(gzip.compress(json.dumps({"retired":"removed body"}).encode()))
+            out,bodies,_=site.merge_history_catalog({"items":[{"id":"safe","title":"Identical report","bank_code":"GS"}]},
+                                                    p/"history",text,{"retired"})
+            self.assertEqual([x["id"] for x in out["items"]],["safe"]);self.assertEqual(bodies,{})
+        self.assertEqual(site.prepare_blog_discovery([{"slug":"old","title":"No issuer label","source_report_id":"retired"}],[],set(),{"retired"}),[])
+        self.assertEqual(site.prepare_blog_discovery([{"slug":"renamed","title":"No issuer label","legacy_slugs":["old"]}],[],{"old"}),[])
 
     def test_blog_source_and_chart_visibility(self):
         jeff={"id":"abc","title":"Generic note","bank_name":"杰富瑞"}
@@ -142,7 +175,7 @@ class MemberOnlyPublication(unittest.TestCase):
             base=Path(temp)
             for path,data in {"search":{"items":[]}, "catalog":{"items":[jeff]}, "private":{"items":[{"id":"abc","text":"base"}]},
                               "charts":{"schema_version":1,"reports":[
-                                  {"report_id":"abc","title":"Metadata-free","chart_count":1,"search_text":"privatemetric"},
+                                  {"report_id":"abc","title":"Metadata-free","chart_count":1,"search_text":"privatemetric","charts":[{"image_id":"f"*64}]},
                                   {"title":"JEF - unlinked","chart_count":1},
                                   {"title":"Economic news","chart_count":1}]}}.items():
                 site.write_json(base/path,data)
@@ -152,7 +185,10 @@ class MemberOnlyPublication(unittest.TestCase):
             chart=json.loads((base/"out").read_bytes())
             self.assertEqual([r["title"] for r in chart["reports"]], ["Economic news"])
             self.assertEqual(chart["item_count"],1)
-            self.assertIn("privatemetric",(base/"private").read_text())
+            self.assertEqual(json.loads((base/"catalog").read_bytes())["retired_chart_ids"],["f"*64])
+            self.assertNotIn("f"*64,(base/"out").read_text())
+            self.assertNotIn("privatemetric",(base/"private").read_text())
+            self.assertEqual(json.loads((base/"private").read_bytes())["items"],[])
             self.assertNotIn("privatemetric",(base/"search").read_text())
 
 

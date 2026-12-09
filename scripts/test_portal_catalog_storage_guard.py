@@ -76,6 +76,17 @@ class CatalogStorageGuardTests(unittest.TestCase):
     REPORT_A = "0123456789abcdef01234567"
     REPORT_B = "abcdef0123456789abcdef01"
 
+    def test_publisher_retirement_excluded_before_sync_storage_cleanup_and_deletion(self):
+        from portal_suite_catalog import exclude_retired_from_sync
+        old={"items":[{"id":"retired","bank":"Jefferies","pdf_delete_pending":True},
+                      {"id":"prior","bank":"Other","r2_synced":True},{"id":"ordinary","bank":"GS"}]}
+        current={r["id"]:r for r in [{"id":"retired","bank":"Unknown"},{"id":"future","filename":"JEF - research.pdf"},
+                                     {"id":"ordinary","title":"GS on Jefferies"}]}
+        catalog,incoming,blocked=exclude_retired_from_sync(old,current,{"retired_report_ids":["prior"]})
+        self.assertEqual([r["id"] for r in catalog["items"]],["ordinary"]);self.assertEqual(set(incoming),{"ordinary"})
+        self.assertTrue({"retired","prior","future"} <= blocked)
+        self.assertTrue(old["items"][0]["pdf_delete_pending"])  # Offline source is never changed.
+
     def test_storage_cleanup_is_disabled_without_explicit_opt_in(self) -> None:
         cleanup_limit = catalog.storage_cleanup_limit_bytes(7, False)
         self.assertEqual(cleanup_limit, 0)

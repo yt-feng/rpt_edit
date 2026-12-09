@@ -429,9 +429,16 @@ def merge_corpus_rows(
     previous_rows: dict[str, dict[str, Any]],
     min_text_chars: int,
     partial_ids: set[str] | None = None,
+    retired_ids: set[str] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int, int]:
+    from portal_report_visibility import member_only_report, retirement_floor
+    blocked = set(retired_ids or ()) | retirement_floor()
+    blocked.update(rid for rid, row in catalog_by_id.items() if member_only_report(row))
+    blocked.update(rid for rid, row in previous_rows.items() if isinstance(row, dict) and member_only_report(row.get("item")))
     merged: dict[str, dict[str, Any]] = {}
     for report_id in sorted(previous_rows):
+        if report_id in blocked:
+            continue
         row = previous_rows[report_id]
         if not isinstance(row, dict) or set(row) != {"id", "item", "text"}:
             raise CorpusError("previous research corpus row is invalid")
@@ -447,6 +454,8 @@ def merge_corpus_rows(
 
     current_full_text_count = 0
     for report_id in sorted(catalog_by_id):
+        if report_id in blocked:
+            continue
         current_item = public_research_item(catalog_by_id[report_id], 0)
         if current_item is None:
             continue
@@ -475,7 +484,11 @@ def text_rank(text: str, partial: bool) -> tuple[bool, int, str]:
 def research_inputs(catalog: dict, search_index: dict, *, min_text_chars: int,
                     history_catalog_path: Path | None = None,
                     history_text_dir: Path | None = None,
-                    history_index_path: Path | None = None) -> tuple[dict, dict[str, str], set[str]]:
+                    history_index_path: Path | None = None, retired_ids: set[str] | None = None) -> tuple[dict, dict[str, str], set[str]]:
+    from portal_report_visibility import retired_report_ids, retirement_floor
+    if retired_ids is None:
+        retired_ids = set()
+    retired_ids.update(retired_report_ids(catalog) | retirement_floor())
     history_rows: list[dict] = []
     if (history_catalog_path is None) != (history_text_dir is None):
         raise ValueError("history catalog and text directory must be supplied together")
@@ -487,7 +500,7 @@ def research_inputs(catalog: dict, search_index: dict, *, min_text_chars: int,
         # Use the exact title deduplication and history-to-live ID reconciliation
         # already used by the report pages. Never invent a second report identity.
         from build_portal_suite_site import merge_history_catalog
-        catalog, texts, _stats = merge_history_catalog(catalog, history_catalog_path, history_text_dir)
+        catalog, texts, _stats = merge_history_catalog(catalog, history_catalog_path, history_text_dir, retired_ids=retired_ids)
         history_rows.extend({"id": key, "text": value} for key, value in texts.items())
     if history_index_path is not None:
         history_index = json.loads(history_index_path.read_bytes())
@@ -496,7 +509,8 @@ def research_inputs(catalog: dict, search_index: dict, *, min_text_chars: int,
         history_rows.extend(history_index["items"])
     catalog_by_id = {
         str(row.get("id", "")).strip().lower(): row for row in catalog["items"]
-        if isinstance(row, dict) and chat_index.CATALOG_ID_RE.fullmatch(str(row.get("id", "")).strip().lower())
+        if isinstance(row, dict) and str(row.get("id", "")).strip().lower() not in retired_ids
+        and chat_index.CATALOG_ID_RE.fullmatch(str(row.get("id", "")).strip().lower())
     }
     selected: dict[str, tuple[str, bool]] = {}
     for rows, historical in ((history_rows, True), (search_index["items"], False)):
@@ -707,6 +721,7 @@ def build_index(
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
     min_text_chars: int = DEFAULT_MIN_TEXT_CHARS,
     previous_corpus: dict[str, dict[str, Any]] | None = None,
+    retired_ids: set[str] | None = None,
     history_catalog_path: Path | None = None,
     history_text_dir: Path | None = None,
     history_index_path: Path | None = None,
@@ -725,10 +740,11 @@ def build_index(
     # Validate the chunking contract before doing any material work.
     split_chunks("validation text", chunk_chars, chunk_overlap)
 
+    blocked = set(retired_ids or ())
     catalog_by_id, search_by_id, partial_ids = research_inputs(
         catalog, search_index, min_text_chars=min_text_chars,
         history_catalog_path=history_catalog_path, history_text_dir=history_text_dir,
-        history_index_path=history_index_path,
+        history_index_path=history_index_path, retired_ids=blocked,
     )
 
     corpus_rows, _current_full_text_count, _retained_from_previous_count = merge_corpus_rows(
@@ -736,7 +752,7 @@ def build_index(
         search_by_id,
         previous_corpus or {},
         min_text_chars,
-        partial_ids,
+        partial_ids, blocked,
     )
     qualified = {}
     for report_id, row in corpus_rows.items():
@@ -953,6 +969,7 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Merge the last atomically committed private corpus before building",
     )
+    parser.add_argument("--active-release-state", type=Path, help="Verify this published private catalog to inherit its retirement IDs")
     parser.add_argument("--upload-r2", action="store_true")
     return parser.parse_args(argv)
 
@@ -962,9 +979,16 @@ def main(argv: Iterable[str] | None = None) -> int:
     client = None
     bucket = ""
     previous_corpus: dict[str, dict[str, Any]] = {}
-    if args.merge_r2_corpus or args.upload_r2:
+    if args.merge_r2_corpus or args.upload_r2 or args.active_release_state:
         client = chat_index.build_r2_client()
         bucket = os.environ["R2_BUCKET"]
+    blocked = set()
+    if args.active_release_state:
+        from restore_published_catalog import load_release_catalog
+        from portal_report_visibility import retired_report_ids
+        release = json.loads(args.active_release_state.read_bytes())["release_id"]
+        active, _ = load_release_catalog(client, bucket, release)
+        blocked = retired_report_ids(active)
     if args.merge_r2_corpus:
         previous_corpus = load_stable_corpus(client, bucket, args.r2_prefix)
     manifest = build_index(
@@ -972,7 +996,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         args.search_index_path,
         args.output_dir,
         args.r2_prefix,
-        previous_corpus=previous_corpus,
+        previous_corpus=previous_corpus, retired_ids=blocked,
         history_catalog_path=args.history_catalog_path,
         history_text_dir=args.history_text_dir,
         history_index_path=args.history_index_path,
