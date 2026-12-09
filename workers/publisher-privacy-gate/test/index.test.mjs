@@ -18,13 +18,14 @@ function fixture(m=payload()){
   put(desc.key,text);
   put(privatePrefix+"catalog.json",privateData);
   put(privatePrefix+"manifest.json",JSON.stringify({schema_version:1,release_id:NEW,prefix:privatePrefix,files:{"catalog.json":{sha256:digest(privateData),size:enc.encode(privateData).length}}}));
-  const make=(key,get)=>{
+  const make=(key,get,range)=>{
     const row=objects.get(key);if(!row)return null;
     const obj={size:enc.encode(row.s).length,customMetadata:{sha256:row.sha},json:async()=>JSON.parse(row.s)};
-    if(get)obj.body=byteBody(row.s);return obj;
+    if(get && range){obj.range=range;obj.body=byteBody(enc.encode(row.s).slice(range.offset,range.offset+range.length));}
+    else if(get)obj.body=byteBody(row.s);return obj;
   };
   const env={SITE_HOST:HOST,PRIVACY_PREFIX:P,PRIVACY_MANIFEST:m,PRIVACY_BUCKET:{
-    async get(k){calls.push(["get",k]);return make(k,true);},async head(k){calls.push(["head",k]);return make(k,false);}},
+    async get(k,options){calls.push(["get",k,options]);return make(k,true,options?.range);},async head(k){calls.push(["head",k]);return make(k,false);}},
     ORIGIN:{async fetch(r){originCalls.push(r);const u=new URL(r.url),path=u.pathname;
       const body=(s,opts={})=>new Response(r.method==="HEAD"?null:s,{headers:{"content-length":String(enc.encode(s).length),"etag":'"origin-fresh"',...opts.headers},status:opts.status||200});
       if(path==="/.well-known/edge-state") return Response.json({schema_version:1,release_id:active});
@@ -81,12 +82,74 @@ test("shared replacements ignore all old conditional/range validators, preserve 
   for(const p of ["/data/catalog.json?old", "/data/report_details/as.json","/.well-known/edge-release/"+OLD+"/data/catalog.json","/ja/", "/ja/index.html"]){
     for(const method of ["HEAD","GET"]){
       const r=await f.fetch(p,{method,headers:{range:"bytes=0-2","if-none-match":'"old"',"if-modified-since":"Thu, 01 Jan 2099 00:00:00 GMT"}});
-      assert.equal(r.status,200,p);assert.equal(r.headers.get("x-publisher-privacy"),"filtered");assert.equal(r.headers.get("etag"),null);assert.equal(r.headers.get("content-length"),String(desc.size));assert.equal(r.headers.get("accept-ranges"),"none");assert.equal(await r.text(),method==="HEAD"?"":text);
+      assert.equal(r.status,200,p);assert.equal(r.headers.get("x-publisher-privacy"),"filtered");assert.equal(r.headers.get("etag"),null);assert.equal(r.headers.get("content-length"),String(desc.size));assert.equal(r.headers.get("accept-ranges"),"bytes");assert.equal(await r.text(),method==="HEAD"?"":text);
       if(p.startsWith("/ja"))assert.equal(r.headers.get("content-language"),"ja");
     }
   }
   assert.equal((await f.fetch("/.well-known/edge-release/"+NEW+"/data/catalog.json")).status,404);
   assert.equal(f.originCalls.filter(r=>!r.url.endsWith("/.well-known/edge-state")).length,0);
+});
+test("only checked sanitized bytes satisfy single fixed ranges on the public and pinned search index",async()=>{
+  const s='A界B'.repeat(600),raw=enc.encode(s),h=digest(s),path='data/search_index.json';
+  const d={...desc,sha256:h,key:P+'objects/'+h,size:raw.length};
+  const m=payload();m.replacements[path]=d;
+  const f=fixture(m);f.put(d.key,s);
+  for(const prefix of ['/', '/.well-known/edge-release/'+OLD+'/']){
+    const r=await f.fetch(prefix+path,{headers:{range:"bytes=0-1023"}});
+    assert.equal(r.status,206);assert.equal(r.headers.get("content-range"),'bytes 0-1023/'+raw.length);
+    assert.equal(r.headers.get("content-length"),'1024');assert.equal(r.headers.get("x-origin-class"),'edge-static');
+    assert.equal(r.headers.get("cache-control"),'no-store');assert.equal(r.headers.get("x-publisher-privacy"),'filtered');
+    assert.deepEqual(new Uint8Array(await r.arrayBuffer()),raw.slice(0,1024));
+    assert.deepEqual(f.calls.at(-1),['get',d.key,{range:{offset:0,length:1024}}]);
+  }
+  const last=await f.fetch('/'+path,{headers:{range:'bytes='+(raw.length-1)+'-999999'}});
+  assert.equal(last.status,206);assert.deepEqual(new Uint8Array(await last.arrayBuffer()),raw.slice(-1));
+  for(const value of ['bytes='+raw.length+'-99999','bytes=7-2']){
+    const r=await f.fetch('/'+path,{headers:{range:value}});
+    assert.equal(r.status,416);assert.equal(r.headers.get("content-range"),'bytes */'+raw.length);assert.equal(await r.text(),'');
+  }
+  for(const value of ['bytes=-5','bytes=0-','bytes=0-3,7-9','bytes=999999999999999999999-123']){
+    assert.equal((await f.fetch('/'+path,{headers:{range:value}})).status,200);
+  }
+  for(const key of ['If-Range','If-Match','If-None-Match','If-Modified-Since','If-Unmodified-Since']){
+    const r=await f.fetch('/'+path,{headers:{range:'bytes=0-3',[key]:'stale'}});
+    assert.equal(r.status,200);assert.equal(r.headers.get('content-range'),null);assert.equal(await r.text(),s);
+  }
+  const head=await f.fetch('/'+path,{method:'HEAD',headers:{range:'bytes=0-1'}});
+  assert.equal(head.status,200);assert.equal(head.headers.get('content-length'),String(raw.length));assert.equal(await head.text(),'');
+  f.put(d.key,s,'f'.repeat(64));
+  for(const range of ['bytes=0-3','bytes=99999-99999'])assert.equal((await f.fetch('/'+path,{headers:{range}})).status,503);
+  assert.equal(f.originCalls.filter(r=>!r.url.endsWith('/.well-known/edge-state')).length,0);
+});
+test("encoded replacements ignore ranges, and wrong R2 range metadata is never served",async()=>{
+  const a=payload(),key='data/catalog.json';a.replacements[key]={...desc,content_encoding:'gzip'};
+  const compressed=fixture(a);const r=await compressed.fetch('/'+key,{headers:{range:'bytes=0-2'}});
+  assert.equal(r.status,200);assert.equal(r.headers.get('accept-ranges'),'none');assert.equal(r.headers.get('content-range'),null);
+  const f=fixture(),get=f.env.PRIVACY_BUCKET.get.bind(f.env.PRIVACY_BUCKET);
+  f.env.PRIVACY_BUCKET.get=(k)=>get(k); // Storage returned the full object for a requested slice.
+  assert.equal((await f.fetch('/'+key,{headers:{range:'bytes=0-2'}})).status,503);
+});
+test("valid ranges and 416 use only the verified immutable successor's offsets",async()=>{
+  const f=fixture(),path='data/search_index.json',s='safe-new!'.repeat(250);
+  f.env.PRIVACY_MANIFEST.replacements[path]=desc;f.setActive(NEW);f.setClean(true);
+  const original=f.env.ORIGIN.fetch.bind(f.env.ORIGIN);const calls=[];
+  f.env.ORIGIN.fetch=async r=>{
+    if(new URL(r.url).pathname!==('/.well-known/edge-release/'+NEW+'/'+path))return original(r);
+    calls.push(r);const range=r.headers.get('range');
+    if(range==='bytes=0-1023')return new Response(s.slice(0,1024),{status:206,headers:{'content-range':'bytes 0-1023/'+s.length,'content-length':'1024','x-origin-class':'edge-static'}});
+    if(range==='bytes=99999-100000')return new Response(null,{status:416,headers:{'content-range':'bytes */'+s.length}});
+    return new Response(s);
+  };
+  const query={headers:{range:'bytes=0-1023',authorization:'Bearer fixture',cookie:'fixture=1'}};
+  const r=await f.fetch('/'+path,query);assert.equal(r.status,206);assert.equal(await r.text(),s.slice(0,1024));
+  assert.equal(calls[0].headers.get('accept-encoding'),'identity');
+  assert.equal(calls[0].headers.get('authorization'),null);assert.equal(calls[0].headers.get('cookie'),null);
+  const past=await f.fetch('/'+path,{headers:{range:'bytes=99999-100000'}});
+  assert.equal(past.status,416);assert.equal(past.headers.get('content-range'),'bytes */'+s.length);
+  const stale=await f.fetch('/'+path,{headers:{range:'bytes=0-1023','if-range':'"old"'}});
+  assert.equal(stale.status,200);assert.equal(await stale.text(),s);assert.equal(calls.at(-1).headers.get('range'),null);
+  f.setActive(OLD);
+  assert.equal((await f.fetch('/'+path,{headers:{range:'bytes=0-2'}})).headers.get('x-publisher-privacy'),'filtered');
 });
 test("missing descriptor, escaped key, missing object or mismatched checksum fails only the declared asset",async()=>{
   for(const mode of ["absent","bad key","bad metadata","bad length"]){

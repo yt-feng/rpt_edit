@@ -165,6 +165,16 @@ class Controls(unittest.TestCase):
         catalog['items'][0]['bank_code']='JEF'
         self.assertFalse(gate.verify_replacements(ORIGIN,m,new,read))
 
+    def test_static_release_search_range_checks_exact_status_headers_and_length(self):
+        get=MagicMock();r=get.return_value.__enter__.return_value
+        r.status_code=206;r.headers={'x-origin-class':'edge-static','Content-Range':'bytes 0-1023/4096'}
+        r.raw.read.return_value=b'x'*1024
+        self.assertTrue(gate.check_search_range(ORIGIN,4096,get))
+        self.assertEqual(get.call_args.kwargs['headers'],{'Accept-Encoding':'identity','Range':'bytes=0-1023'})
+        self.assertFalse(gate.check_search_range(ORIGIN,4095,get))
+        r.status_code=200;self.assertFalse(gate.check_search_range(ORIGIN,4096,get))
+        r.status_code=206;r.raw.read.return_value=b'x'*1023;self.assertFalse(gate.check_search_range(ORIGIN,4096,get))
+
     def test_staging_allows_unique_run_prefix_content_addressed_conditional_put_only(self):
         data=b'clean';sha=hashlib.sha256(data).hexdigest();prefix=gate.PREFIX+'123-2/'
         with tempfile.TemporaryDirectory() as d:
