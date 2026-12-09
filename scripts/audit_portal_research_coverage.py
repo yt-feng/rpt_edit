@@ -11,13 +11,42 @@ from pathlib import Path
 from summarize_portal_growth_range import r2_client
 
 
-def coverage_summary(catalog: dict, research: dict, charts: dict) -> dict:
+def chart_coverage(stream, catalog_ids):
+    # Chart descriptions and image data grow continuously. Parse the index
+    # once and retain only the counters and the current report ID.
+    import ijson
+
+    counts = dict(measured_reports=0, measured_images=0, reports_with_report_id=0,
+                  reports_matching_catalog=0, reports_missing_report_id=0, images_with_id=0)
+    fields = {"updated_at_bjt": "updated_at", "report_count": "declared_reports", "item_count": "declared_images"}
+    report_id = None
+    saw_reports = False
+    for path, event, value in ijson.parse(stream):
+        if path in fields and event in {"string", "number", "null"}:
+            counts[fields[path]] = value
+        elif path == "reports" and event == "start_array":
+            saw_reports = True
+        elif path == "reports.item" and event == "start_map":
+            report_id = None
+        elif path == "reports.item.report_id" and event in {"string", "number"}:
+            report_id = str(value) if value else None
+        elif path == "reports.item" and event == "end_map":
+            counts["measured_reports"] += 1
+            counts["reports_with_report_id"] += bool(report_id)
+            counts["reports_missing_report_id"] += not report_id
+            counts["reports_matching_catalog"] += report_id in catalog_ids
+        elif path == "reports.item.charts.item" and event == "start_map":
+            counts["measured_images"] += 1
+        elif path == "reports.item.charts.item.id" and event in {"string", "number"}:
+            counts["images_with_id"] += bool(value)
+    if not saw_reports:
+        raise ValueError("Invalid chart index")
+    return counts
+
+
+def coverage_summary(catalog_ids, research, charts):
     if research.get("index_kind") != "report-research-random-access":
         raise ValueError("Unexpected research manifest kind")
-    catalog_ids = {str(row.get("id")) for row in catalog.get("items", []) if row.get("id")}
-    reports = [row for row in charts.get("reports", []) if isinstance(row, dict)]
-    linked = [row for row in reports if row.get("report_id")]
-    image_rows = [chart for row in reports for chart in row.get("charts", []) if isinstance(chart, dict)]
     return {
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "catalog_reports": len(catalog_ids),
@@ -29,17 +58,7 @@ def coverage_summary(catalog: dict, research: dict, charts: dict) -> dict:
             "min_full_text_chars": research.get("chunking", {}).get("min_full_text_chars"),
             "per_query_report_limit": research.get("report_limit"),
         },
-        "charts": {
-            "updated_at": charts.get("updated_at_bjt"),
-            "declared_reports": charts.get("report_count"),
-            "declared_images": charts.get("item_count"),
-            "measured_reports": len(reports),
-            "measured_images": len(image_rows),
-            "reports_with_report_id": len(linked),
-            "reports_matching_catalog": sum(str(row.get("report_id")) in catalog_ids for row in reports),
-            "reports_missing_report_id": len(reports) - len(linked),
-            "images_with_id": sum(bool(row.get("id")) for row in image_rows),
-        },
+        "charts": charts,
         "scope_note": "Catalog, research text corpus and chart corpus are separate inventories; counts do not establish full-text or chart coverage for every source.",
     }
 
@@ -60,11 +79,11 @@ def main():
     args = parser.parse_args()
     client = r2_client()
     bucket = os.environ["R2_BUCKET"]
-    result = coverage_summary(
-        json.loads(args.catalog.read_text()),
-        read_json(client, bucket, "_report-research/v1/manifest.json", 1024 * 1024),
-        read_json(client, bucket, "_chart-search/v1/index.json", 64 * 1024 * 1024),
-    )
+    catalog = json.loads(args.catalog.read_text())
+    catalog_ids = {str(row["id"]) for row in catalog["items"] if row.get("id")}
+    research = read_json(client, bucket, "_report-research/v1/manifest.json", 1024 * 1024)
+    with client.get_object(Bucket=bucket, Key="_chart-search/v1/index.json")["Body"] as stream:
+        result = coverage_summary(catalog_ids, research, chart_coverage(stream, catalog_ids))
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(result, ensure_ascii=False))
 

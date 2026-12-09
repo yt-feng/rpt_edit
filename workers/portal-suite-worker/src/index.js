@@ -27926,6 +27926,11 @@ export default {
       return handleCustomerContentApi(request, env, ctx);
     }
 
+    if (pathname === "/research-examples") {
+      const { researchExamplesResponse } = await import("./research-examples.js");
+      return researchExamplesResponse(request, env.REPORT_BUCKET, corsHeaders(request, env));
+    }
+
     if (pathname === "/english/commentary" || pathname === "/english/commentary/read") {
       const { handleEnglishCommentary } = await import("./english-commentary.js");
       return handleEnglishCommentary(request, env, {
