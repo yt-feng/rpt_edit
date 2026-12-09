@@ -33,6 +33,33 @@ class StoryTests(unittest.TestCase):
                 [],
             )
 
+    def test_incomplete_planning_keeps_usage_without_paid_retry(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(
+            os.environ, DEEPSEEK_API_KEY="test"
+        ), patch.object(writer, "OUT", Path(td)), patch.object(
+            writer, "CALLS", []
+        ), patch.object(
+            writer.requests, "post"
+        ) as post:
+            post.return_value.json.return_value = dict(
+                status="incomplete",
+                incomplete_details={"reason": "max_output_tokens"},
+                usage={"output_tokens": 123},
+                output=[],
+            )
+            with self.assertRaisesRegex(RuntimeError, "Incomplete plan"):
+                writer.call("plan", "example", fast=True)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(
+                post.call_args.kwargs["json"]["reasoning"]["effort"], "none"
+            )
+            record = json.loads((Path(td) / "calls.json").read_text())[0]
+            self.assertEqual(record["usage"]["output_tokens"], 123)
+            self.assertEqual(
+                record["incomplete_details"]["reason"], "max_output_tokens"
+            )
+            self.assertFalse((Path(td) / "article.md").exists())
+
     def test_no_rewrite_on_failure(self):
         with patch.dict(os.environ, DEEPSEEK_API_KEY="test"), patch.object(
             writer.requests, "post", side_effect=TimeoutError
