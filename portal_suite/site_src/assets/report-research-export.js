@@ -265,12 +265,14 @@
   }
 
   async function fetchChart(chart, runtime = {}) {
-    if (chartCache.has(chart.image_id)) return chartCache.get(chart.image_id);
+    const imageUrl = "/api/charts/image?id=" + encodeURIComponent(chart.image_id);
+    const headers = window.PortalMemberCharts?.headers(imageUrl) || {};
+    if (!headers.Authorization && chartCache.has(chart.image_id)) return chartCache.get(chart.image_id);
     const task = (async () => {
       const fetchRef = runtime.fetch || (typeof fetch === "function" ? fetch : null);
       if (!fetchRef) throw new Error("当前浏览器无法读取图表。");
-      const { response, bytes } = await readExportResponse(fetchRef, `/api/charts/image?id=${encodeURIComponent(chart.image_id)}`, {
-        method: "GET", cache: "force-cache", credentials: "same-origin",
+      const { response, bytes } = await readExportResponse(fetchRef, imageUrl, {
+        method: "GET", cache: "no-store", credentials: "same-origin", redirect: "error", headers,
       }, "图表");
       const contentType = String(response && response.headers && response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
       if (response && [401, 403].includes(response.status)) throw new Error(`图表“${chart.title}”访问权限已变化，请重新登录后导出。`);
@@ -278,7 +280,7 @@
       if (!bytes.length || bytes.length > MAX_CHART_BYTES) throw new Error(`图表“${chart.title}”文件大小异常。`);
       return { ...chart, bytes, ...parseJpeg(bytes) };
     })();
-    chartCache.set(chart.image_id, task);
+    if (!headers.Authorization) chartCache.set(chart.image_id, task);
     try {
       return await task;
     } catch (error) {

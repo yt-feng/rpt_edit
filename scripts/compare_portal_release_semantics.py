@@ -187,9 +187,16 @@ def build_manifest(
     build_contract_paths: list[Path],
     public_root: Path,
     manifest_relative_path: str = "data/release-semantics.json",
+    private_runtime_dir: Path | None = None,
 ) -> dict[str, Any]:
     canonical_urls = sitemap_projection(sitemap, include_lastmod=False)
     public_paths = public_path_projection(public_root, manifest_relative_path)
+    contracts = file_tree_projection(build_contract_paths)
+    if private_runtime_dir:
+        # An exclusively member-facing change still needs to publish. Preserve
+        # normal timestamp suppression and keep private content out of the manifest.
+        for name, projection in (("catalog", catalog_projection), ("search_index", json_projection)):
+            contracts.append(("private-" + name, digest(projection(private_runtime_dir / "data" / (name + ".json")))))
     components = {
         "catalog": digest(catalog_projection(catalog)),
         "search_index": digest(json_projection(search_index)),
@@ -198,7 +205,7 @@ def build_manifest(
         "runtime_config": digest(json_projection(runtime_config)),
         "blog_archive": digest(file_tree_projection([blog_archive_root], json_only=True)),
         "materialized_site_source": digest(file_tree_projection([site_source_root])),
-        "build_contract": digest(file_tree_projection(build_contract_paths)),
+        "build_contract": digest(contracts),
         "public_paths": digest(public_paths),
         "canonical_urls": digest(canonical_urls),
     }
@@ -295,6 +302,7 @@ def main() -> int:
     parser.add_argument("--current-runtime-config", type=Path, required=True)
     parser.add_argument("--blog-archive-root", type=Path, required=True)
     parser.add_argument("--site-source-root", type=Path, required=True)
+    parser.add_argument("--private-runtime-dir", type=Path)
     parser.add_argument("--build-contract", type=Path, action="append", required=True)
     parser.add_argument("--public-root", type=Path, required=True)
     parser.add_argument("--write-current-manifest", type=Path, required=True)
@@ -312,6 +320,7 @@ def main() -> int:
         blog_archive_root=args.blog_archive_root,
         site_source_root=args.site_source_root,
         build_contract_paths=args.build_contract,
+        private_runtime_dir=args.private_runtime_dir,
         public_root=args.public_root,
     )
     args.write_current_manifest.parent.mkdir(parents=True, exist_ok=True)

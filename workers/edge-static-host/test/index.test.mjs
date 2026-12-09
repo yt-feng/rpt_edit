@@ -616,3 +616,16 @@ test("neutral deployment keeps the canonical gateway cache disabled and verifies
   assert.match(workflow, /vars\.NEUTRAL_SCHEDULE_ENABLED == 'true'/);
   assert.match(workflow, /release-semantics\.json/);
 });
+
+test("retired publisher hubs and internal translation checkpoints are never served from a slot", async () => {
+  for (const path of ["reports/institutions/jefferies/index.html", "ja/reports/institutions/jefferies/page-2.html", "data/i18n/cache-v1.json.gz"]) {
+    for (const prefix of ["/", `/.well-known/edge-release/${RELEASE}/`]) {
+      const env = fixture();
+      env.STATIC_BUCKET.seed(path, "old indexed material");
+      const response = await worker.fetch(new Request(`https://static.example.invalid${prefix}${path}`, {headers: {Range:"bytes=0-1"}}), env);
+      assert.equal(response.status, 410);
+      assert.match(response.headers.get("x-robots-tag"), /noindex/);
+      assert.equal(await response.text(), "");
+    }
+  }
+});

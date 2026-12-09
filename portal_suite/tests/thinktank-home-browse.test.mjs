@@ -173,6 +173,7 @@ function home({ query = "", scope = "all", ignoreAbort = false, session, verifie
     ${functionSource("saveAuthSession")}
     ${functionSource("clearAuthSession")}
     ${functionSource("authHeaders")}
+    ${functionSource("readerHeaders")}
     ${functionSource("fReportToken")}
     ${functionSource("watchFReportSession")}
     ${functionSource("escapeHtml")}

@@ -159,6 +159,7 @@
 
   function reportUrl(reportId, preview = {}) {
     const params = new URLSearchParams({ id: String(reportId || "") });
+    if (preview.member_only) { params.set("member", "1"); return "report.html?" + params; }
     const previewKeys = [
       "title", "title_zh", "filename", "date_folder", "bank_code", "bank_name",
       "size_bytes", "available", "industry", "sector", "category", "pdf_archived",
@@ -315,6 +316,7 @@
       const reportTitle = publicText(clean(report.title, 300), "来源报告");
       const dateFolder = clean(report.date_folder, 16);
       const reportPreview = {
+        member_only: report.member_only === true,
         title: reportTitle,
         title_zh: publicText(clean(report.title_zh, 300)),
         filename: publicText(clean(report.filename, 300), "report.pdf", PUBLIC_BRAND),
@@ -499,7 +501,8 @@
 
   async function loadJson(url, fallback) {
     try {
-      const response = await fetch(url, { cache: "no-cache" });
+      const headers = window.PortalMemberCharts?.headers(url) || {};
+      const response = await fetch(url, { cache: headers.Authorization ? "no-store" : "no-cache", headers });
       if (!response.ok) return fallback;
       const value = await response.json();
       return value && typeof value === "object" ? value : fallback;
@@ -527,7 +530,7 @@
         row = { imageId, id: clean(item.id, 80), title: publicText(item.title),
           description: publicText(item.description), trend: publicText(item.trend_summary),
           reportId: clean(item.report_id, 80), reportTitle: publicText(item.report_title),
-          dateFolder: clean(item.date_folder, 16), reportPreview: {},
+          dateFolder: clean(item.date_folder, 16), reportPreview: { member_only: item.member_only === true },
           chartType: clean(item.chart_type, 60), contentKind: clean(item.content_kind, 60),
           metrics: publicList(item.metrics), entities: publicList(item.entities), periods: publicList(item.periods),
           geographies: publicList(item.geographies), units: publicList(item.units), keywords: publicList(item.keywords),
@@ -545,23 +548,24 @@
   }
 
   async function start() {
-    const [config, payload] = await Promise.all([
+    const [config, payload, memberReports] = await Promise.all([
       loadJson("data/config.json", {}),
       loadJson("data/chart_search_index.json", null),
+      window.PortalMemberCharts?.reports() || [],
     ]);
     state.workerBase = normalizeWorkerBase(config.worker_base_url);
-    if (!payload) {
+    if (!payload && !memberReports.length) {
       elements.resultStatus.textContent = "图表索引暂时无法读取，请稍后刷新。";
       elements.empty.hidden = false;
       elements.results.setAttribute("aria-busy", "false");
       await openLinkedChart();
       return;
     }
-    state.rows = flattenIndex(payload);
+    state.rows = flattenIndex({ reports: [...(payload?.reports || []), ...memberReports] });
     state.filtered = state.rows.slice();
     elements.itemCount.textContent = state.rows.length.toLocaleString(CONTENT_INTL_LOCALE);
     elements.reportCount.textContent = new Set(state.rows.map((row) => row.reportId || row.reportTitle)).size.toLocaleString(CONTENT_INTL_LOCALE);
-    elements.updatedAt.textContent = updatedLabel(payload.updated_at_bjt);
+    elements.updatedAt.textContent = updatedLabel(payload?.updated_at_bjt);
     populateFilters();
     render();
     await openLinkedChart();

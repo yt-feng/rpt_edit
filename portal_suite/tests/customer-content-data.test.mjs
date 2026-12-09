@@ -11,7 +11,7 @@ function fixture() {
     return { size: bytes.length, etag: "v1", text: async () => raw, body: new Response(bytes).body };
   } };
   let commit = 0;
-  const deps = { bucket: () => bucket,
+  const deps = { bucket: () => bucket, isJefferiesReport: row => row.institution === "Jefferies", hasSubscription: async () => false,
     loadCatalog: async () => ({ items: [{ id: reportId, title: "Energy outlook", date_folder: "261012", r2_key: "PRIVATE", password: "SECRET", available: true }] }),
     loadCharts: async () => ({ items: [{ report_id: reportId, image_id: sha, title: "Energy chart", date_folder: "261012" }] }),
     chartImagePrefix: "_chart-search/v1/images",
@@ -204,4 +204,24 @@ test("requested chart and fallback-text failures still propagate instead of sile
   await assert.rejects(api.downloadArtifact({}, { reportId, artifactId: "extracted-text" }, state.context), /Synthetic text outage/u);
   await assert.rejects(api.listArtifacts({}, { reportId, limit: 10, kind: "metadata" }, state.context), /Synthetic chart outage/u);
   await assert.rejects(api.listArtifacts({}, { reportId, limit: 10, kind: "text" }, state.context), /Synthetic text outage/u);
+});
+
+test("restricted publisher requires a current subscription even with API corpus or explicit report grants", async () => {
+  const { deps, rows } = fixture();
+  rows.set(`${prefix}/index.json`, JSON.stringify({ schema_version: 1, items: [
+    { id: reportId, institution: "Jefferies" }, { id: otherId, title: "Other" }
+  ] }));
+  let member = false;
+  const api = createCustomerContentData({ ...deps, hasSubscription: async () => member,
+    canAccessReport: async () => true });
+  for (const access_mode of ["membership", "granted_corpus"]) {
+    const context = () => ({ user: { id: "account" }, grant: { report_ids: [reportId, otherId], access_mode } });
+    member = false;
+    assert.deepEqual((await api.listReports({}, {}, context())).items.map(row => row.id), [otherId]);
+    for (const fn of ["getReport","listArtifacts","downloadArtifact","downloadReport"]) {
+      await assert.rejects(api[fn]({}, { reportId, artifactId: "report-metadata" }, context()), /content_not_found/);
+    }
+    member = true;
+    assert.equal((await api.getReport({}, { reportId }, context())).id, reportId);
+  }
 });

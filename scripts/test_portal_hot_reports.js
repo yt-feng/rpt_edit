@@ -180,7 +180,7 @@ assert.match(indexHtml, /id="hotReportsSection"[\s\S]*?id="hotReportsResults"/, 
 assert.match(indexHtml, /1个月及以上全站会员可下载全文/);
 assert.match(indexHtml, /id="hotReportsPrev"[\s\S]*?id="hotReportsPageInfo"[\s\S]*?id="hotReportsNext"/, "hot reports must expose accessible page navigation");
 assert.match(indexHtml, /id="hotReportsRetry"[\s\S]*?重新加载/, "a failed page request must offer an explicit retry action");
-assert.match(app, /fetch\(hotReportRequestUrl\(cleanQuery, cursor, localeIds\), \{ signal: controller\.signal \}\)/, "the home UI must load indexed hot-report pages");
+assert.match(app, /fetch\(hotReportRequestUrl\(cleanQuery, cursor, localeIds\), \{ signal: controller\.signal, headers: readerHeaders\(workerUrl\), cache: "no-store" \}\)/, "the home UI must load indexed hot-report pages");
 assert.match(extractAsyncFunction(app, "fetchAdminHotReportPage"), /URLSearchParams\(\{ limit: "60" \}\)[\s\S]*?params\.set\("cursor", previous\.nextCursor\)/, "admin pages must retain the server's indexed cursor");
 assert.match(extractFunction(app, "openAdminHotReportList"), /addEventListener\("click"[\s\S]*?loadAdminHotReports\(workerUrl, targets, \{ append: true \}\)/, "the admin UI must load subsequent indexed pages on request");
 assert.match(app, /const HOT_REPORT_PAGE_SIZE = 24/, "the home page must request a small first page");
@@ -216,7 +216,7 @@ assert.match(
 );
 assert.match(
   extractAsyncFunction(app, "fetchDocDetailItem"),
-  /PortalLocale\.localizeHotReports[\s\S]*?generation: String\(merged\.hot_report_generation \|\| ""\)[\s\S]*?locale_translation_pending === true\) return merged;[\s\S]*?rememberDocItem\(merged\)/,
+  /PortalLocale\.localizeHotReports[\s\S]*?generation: String\(merged\.hot_report_generation \|\| ""\)[\s\S]*?locale_translation_pending === true\) return fallback\(merged\);[\s\S]*?rememberDocItem\(merged\)/,
   "Hot Report item responses must preserve localized merged data when translation is pending and only cache translated detail",
 );
 assert.match(app, /controller\.abort\(\);[\s\S]*?5_000/, "the first-page deadline must fail fast instead of waiting twelve seconds");
@@ -294,7 +294,7 @@ assert.match(commentOrderHandler, /await requireSuperUser\(request, env\)/, "onl
 assert.doesNotMatch(commentOrderHandler, /Promise\.all|hotReportCommentKey/, "reordering must not rewrite individual comment objects");
 assert.match(
   app,
-  /item = await fetchDocDetailItem\(workerUrl, item\);\s*initReportDiscussion\(item, workerUrl, item\.source \|\| EXTERNAL_SOURCE\)/,
+  /item = await fetchDocDetailItem\(workerUrl, item\);\s*if \(!item\) \{[^\n]+return; \}\s*initReportDiscussion\(item, workerUrl, item\.source \|\| EXTERNAL_SOURCE\)/,
   "resolved external reports must initialize their source-specific discussion context",
 );
 const discussionInitializer = extractFunction(app, "initReportDiscussion");
@@ -508,6 +508,8 @@ const commentOrderPromise = vm.runInNewContext(`(async () => {
   ${extractFunction(worker, "hotReportCommentDisplayName")}
   ${extractFunction(worker, "publicHotReportComment")}
   ${extractAsyncFunction(worker, "listHotReportCommentRows")}
+  ${extractFunction(worker, "isJefferiesReport")}
+  ${extractAsyncFunction(worker, "restrictedReportDenial")}
   ${extractAsyncFunction(worker, "handleHotReportComments")}
   ${extractAsyncFunction(worker, "handleHotReportCommentOrder")}
 

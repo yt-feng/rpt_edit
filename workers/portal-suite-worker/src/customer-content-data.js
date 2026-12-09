@@ -111,13 +111,17 @@ export function createCustomerContentData(deps) {
     const [base, processed] = await Promise.all([deps.loadCatalog(env), readJson(deps.bucket(env), `${CONTENT_DATA_PREFIX}/index.json`)]);
     if (processed && (processed.schema_version !== 1 || !Array.isArray(processed.items))) failure(503, "service_unavailable");
     const mapped = new Map((base.items || []).filter((row) => REPORT_ID.test(row?.id)).map((row) => [row.id, row]));
+    const restrictedIds = new Set([...mapped.values()].filter(deps.isJefferiesReport).map(row => row.id));
     for (const row of processed?.items || []) {
+      if (deps.isJefferiesReport(row)) restrictedIds.add(row.id);
       if (!REPORT_ID.test(row?.id)) failure(503, "service_unavailable");
       const previous = mapped.get(row.id);
       mapped.set(row.id, previous ? { ...previous, processed_updated_at: row.processed_updated_at }
         : { ...row, source: "processed", available: false });
     }
-    context.contentCatalog = [...mapped.values()];
+    // This gate precedes all API grants, per-report unlocks and artifact lookups.
+    const subscriber = restrictedIds.size && await deps.hasSubscription(env, context.user);
+    context.contentCatalog = [...mapped.values()].filter(row => subscriber || !restrictedIds.has(row.id));
     return context.contentCatalog;
   }
 

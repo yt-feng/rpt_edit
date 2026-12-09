@@ -123,7 +123,7 @@ async function main() {
     apply(item) { calls.push(['apply', item.title]); return { ...item, title: input.title, title_cn: '', title_zh: '' }; },
   };
   const window = {
-    location: { search: '?id=ab1&title=' + encodeURIComponent('未经验证的中文标题') },
+    location: { search: '?id=ab1&title=' + encodeURIComponent('未经验证的中文标题') + (input.mode.startsWith('member-') ? '&member=1' : '') },
     addEventListener(name, fn) { events.set(name, fn); },
     removeEventListener(name, fn) { if (events.get(name) === fn) events.delete(name); },
     setTimeout(fn, delay) { timers.push({ fn, delay, cleared: false }); return timers.length - 1; },
@@ -140,7 +140,15 @@ async function main() {
     reportPreviewFromParams() { calls.push(['queryPreview']); return { title: '未经验证的中文标题' }; },
     cachedReportPreview() { calls.push(['cachedPreview']); return { title: '浏览器缓存的中文标题' }; },
     externalItemFromParams() { calls.push(['externalParams']); return { id: 'ab1', source: 'external', title: '未经验证的中文标题' }; },
-    validDocId: () => true,
+    validDocId: () => true, isMemberReport: row => row?.member_only,
+    loadAuthSession: () => input.mode === 'legacy-member' ? { user: { id: 'm' } } : null,
+    memberReports: Promise.resolve({
+      readMemberReports: async (base, id) => {
+        calls.push(['memberLookup', id]);
+        return input.mode === 'member-denied' ? { status: 403 } : { item: { id, title: 'private original', member_only: true } };
+      },
+      memberReportGate: () => 'membership required',
+    }),
     renderReportFirstPaint: item => paints.push(item.title),
     renderExternalDetailFirstPaint: item => paints.push(item.title),
     titleText: item => item.title,
@@ -244,7 +252,7 @@ class LocaleDetailHookContracts(unittest.TestCase):
             "  async function initReport() {",
             "  async function initExternalDetail() {",
             "  async function initExternalRelated(item, workerUrl, catalogItems, searchTextById, catalogItemsPromise = null) {",
-            "    const detailRecord = await loadReportDetailRecord(id);",
+            "    const detailRecord = privateLink ? null : await loadReportDetailRecord(id);",
             "    item = await fetchDocDetailItem(workerUrl, item);",
         )
         for anchor in anchors:
@@ -377,6 +385,8 @@ class LocaleDetailHookContracts(unittest.TestCase):
         protected = {path: path.read_bytes() for path in protected_paths}
         chinese_app = fixture.site / "assets/app.js"
         chinese_app.write_bytes(protected[APP_PATH])
+        module_bytes = APP_PATH.with_name("member-reports.js").read_bytes()
+        (fixture.site / "assets/member-reports.js").write_bytes(module_bytes)
         counts = materializer.render_text_files(
             (materializer.Root(path=chinese_app, is_directory=False),),
             (materializer.Replacement(CACHE_KEYS["DOC_ITEM_CACHE_KEY"], DEPLOYMENT_DOC_KEY),),
@@ -397,6 +407,8 @@ class LocaleDetailHookContracts(unittest.TestCase):
             generated_path = fixture.site / locale / "assets/app.js"
             generated_before[locale] = generated_path.read_bytes()
             generated = generated_before[locale].decode()
+            self.assertIn('import("/assets/member-reports.js?', generated)
+            self.assertEqual((fixture.site / locale / "assets/member-reports.js").read_bytes(), module_bytes)
             values = cache_declarations(generated)
             for name, base in {**CACHE_KEYS, "DOC_ITEM_CACHE_KEY": DEPLOYMENT_DOC_KEY}.items():
                 self.assertEqual(values[name], f"{base}:{locale}")
@@ -517,6 +529,21 @@ class LocaleDetailHookContracts(unittest.TestCase):
         self.assertIn(["catalogRecord", "ab1"], result["calls"])
         self.assertEqual(result["timers"], [{"delay": 8000, "cleared": True}])
         self.assertEqual(result["eventCount"], 0)
+
+    @unittest.skipUnless(NODE, "Node.js is required for localized member links")
+    def test_explicit_and_legacy_member_links_use_authorized_catalog_metadata(self):
+        for locale in LOCALES:
+            denied = run_app(locale, "report", "member-denied")
+            self.assertEqual(denied["calls"], [["memberLookup", "ab1"]])
+            self.assertEqual(denied["target"]["innerHTML"], "membership required")
+            self.assertEqual(denied["paints"], [])
+            for mode in ("member-approved", "legacy-member"):
+                with self.subTest(locale=locale, mode=mode):
+                    approved = run_app(locale, "report", mode)
+                    self.assertIn(["memberLookup", "ab1"], approved["calls"])
+                    self.assertTrue(approved["paints"])
+                    self.assertNotIn("private original", approved["paints"])
+                    self.assertNotIn("queryPreview", str(approved["calls"]))
 
     def test_related_hook_changes_only_local_worker_parameter_and_preserves_catalog_logic(self):
         original = function_source(APP, "initExternalRelated")

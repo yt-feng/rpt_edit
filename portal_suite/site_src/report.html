@@ -74,7 +74,12 @@
         };
         const value = (key, limit = 320) => publicText(params.get(key)).slice(0, limit);
         const title = value("title");
-        if (!detail || !title) return;
+        const publisher = /(?:^|[^a-z0-9])(?:jefferies|jef)(?![a-z0-9])|富瑞/iu;
+        const byline = /^[\s\d._()[\]【-]*(?:jefferies|jef|[杰傑]?富瑞)(?![a-z0-9])/iu;
+        const clean = (value) => String(value || "").normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/gu, "").trim();
+        const privatePublisher = ["bank_code", "bank_name"].some((key) => publisher.test(clean(value(key))))
+          || ["filename", "title", "title_zh"].some((key) => byline.test(clean(value(key))));
+        if (!detail || !title || params.get("member") === "1" || privatePublisher) return;
 
         const appendText = (parent, tag, className, text) => {
           const element = document.createElement(tag);

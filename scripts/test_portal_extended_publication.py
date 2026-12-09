@@ -62,6 +62,21 @@ class PublicationTests(unittest.TestCase):
         workspace = Path(tempfile.mkdtemp(dir=self.base))
         return compose(self.root, self.store, batches, workspace)
 
+    def test_withheld_report_or_blog_never_replayed_to_an_additional_language(self):
+        banned = self.candidate('fr')
+        allowed = self.candidate('fr', ORIGIN+'/blog/20260925-public.html')
+        slug = Path(URL).stem
+        (self.root/file_for_url(URL)).unlink()
+        (self.base/'extension-work').mkdir()
+        result = compose(self.root, self.store, [banned, allowed], self.base/'extension-work',
+                         restricted={'reports': [], 'blog': [slug]})
+        self.assertTrue(result['ready'])
+        self.assertEqual(result['page_counts']['fr'], 1)
+        for relative in ['fr/index.html', 'fr/llms.txt', 'sitemap-extended-fr.xml', 'data/extended-locales/assembly.json']:
+            self.assertNotIn(URL, (self.root/relative).read_text())
+            self.assertNotIn(slug, (self.root/relative).read_text())
+        self.assertFalse((self.root/'fr'/file_for_url(URL)).exists())
+
     def test_candidate_progress_is_flushed_aggregate_only_with_actual_completion_counts(self):
         batches = [self.candidate('fr'), self.candidate('pt')]
         with mock.patch('builtins.print') as output:

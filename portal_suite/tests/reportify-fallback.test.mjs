@@ -64,7 +64,9 @@ function harness({ payload = fixture(), owner = false, session = null, status = 
     },
   };
   vm.createContext(context);
-  const names = ["isExternalId", "externalObjectKey", "externalStatusKey", "externalStoredStatus", "externalPutStatus",
+  context.jefferiesRequestMember = async () => false;
+  context.jefferiesDenied = () => new Response(null, {status: 403});
+  const names = ["isJefferiesReport","restrictedReportDenial","isExternalId", "externalObjectKey", "externalStatusKey", "externalStoredStatus", "externalPutStatus",
     "reportifyStoredSession", "reportifyStoredToken", "reportifyStoreToken", "reportifyLoginQr",
     "externalAdminRequest", "externalStatusAgeMs", "externalStatusIsActive", "externalStatusIsRecentFailure", "externalPreparationFailure", "externalPendingResponse",
     "externalIsoDate", "slimExternalItem", "slimExternalDetailItem", "externalDetailPayload", "externalDetailItem", "externalDirectPdfUrl",

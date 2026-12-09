@@ -12,6 +12,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from portal_report_visibility import member_only_report
+
 
 MARKER = "\n[[CHART_SEARCH_V1]]\n"
 BANK_ALIASES = (
@@ -189,6 +191,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--chart-index", required=True)
     parser.add_argument("--catalog", required=True)
     parser.add_argument("--chart-output", required=True)
+    parser.add_argument("--private-search-index", type=Path)
     return parser.parse_args()
 
 
@@ -202,7 +205,17 @@ def main() -> int:
     catalog = load_json(Path(args.catalog))
     if int(chart_index.get("schema_version") or 0) != 1:
         raise RuntimeError("Unsupported chart-search index schema")
+    restricted_sources = {id(row) for row in chart_index.get("reports", []) if member_only_report(row)}
     reconciled = reconcile_report_ids(chart_index, catalog)
+    if args.private_search_index:
+        private = load_json(args.private_search_index)
+        merge_indexes(private, chart_index)
+        atomic_write(args.private_search_index, private)
+    restricted_ids = {str(row["id"]) for row in catalog.get("items", []) if row.get("id") and member_only_report(row)}
+    reports = [row for row in chart_index.get("reports", [])
+               if id(row) not in restricted_sources and str(row.get("report_id")) not in restricted_ids and not member_only_report(row)]
+    chart_index.update(reports=reports, report_count=len(reports),
+                       item_count=sum(int(row.get("chart_count") or 0) for row in reports))
     counts = merge_indexes(search_index, chart_index)
     atomic_write(search_path, search_index)
     atomic_write(chart_output, chart_index)

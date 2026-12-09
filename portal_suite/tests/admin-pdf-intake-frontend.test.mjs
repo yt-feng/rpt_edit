@@ -376,6 +376,8 @@ test("contact request token survives search link, new page parsing, detail fetch
     },
   });
   vm.runInContext(`
+    ${extractFunction(app, "isMemberReport")}
+    ${extractFunction(app, "readerHeaders")}
     ${extractFunction(app, "hasMeaningfulDocTitle")}
     ${extractFunction(app, "mergeDocItemMetadata")}
     ${extractFunction(app, "reportRequestTitle")}

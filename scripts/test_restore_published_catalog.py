@@ -133,6 +133,25 @@ class PublishedCatalogTests(unittest.TestCase):
         self.assert_category("active_public_catalog_mismatch",
                              lambda: restore.load_sources(client, "bucket", state(), raw + b" "))
 
+    def test_restricted_runtime_projects_exact_public_catalog_and_preserves_only_member_text(self):
+        client = FakeR2()
+        snapshot = catalog(item(A, bank_code="GS"), item(B, bank_code="JEF"))
+        snapshot.update(member_only_blog_slugs=["private-note"],
+                        member_only_text={"items": [{"id": B, "text": "member archived body"},
+                                                    {"id": A, "text": "not a member-only row"}]})
+        stored = client.add_release(ACTIVE, snapshot)
+        projection = restore.public_catalog_projection(json.loads(stored))
+        public = (json.dumps(projection, ensure_ascii=False, indent=2) + "\n").encode()
+        texts = {}
+        rows, sources = restore.load_sources(client, "bucket", state(), public, member_bodies=texts)
+        self.assertEqual(set(rows), {A, B})
+        self.assertEqual(texts, {B: "member archived body"})
+        self.assertEqual(sources[0]["item_count"], 2)
+        self.assertNotIn("member_only_text", projection)
+        self.assertNotIn("member_only_blog_slugs", projection)
+        self.assert_category("active_public_catalog_mismatch",
+                             lambda: restore.load_sources(client, "bucket", state(), public + b" "))
+
     def test_active_state_wins_over_recovery_for_same_id(self):
         client = FakeR2()
         active = catalog(item(available=False, pdf_archived=True, title="Active title"))

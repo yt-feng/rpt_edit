@@ -647,6 +647,13 @@ def valid_runtime_manifest(
                 return None
             if descriptor.get("cache_control") != "no-store":
                 return None
+            projection = descriptor.get("public_projection")
+            if projection is not None and (
+                filename not in {"catalog.json", "search_index.json"} or not isinstance(projection, dict)
+                or set(projection) != {"size", "sha256"} or type(projection.get("size")) is not int
+                or projection["size"] < 0 or not SHA256_PATTERN.fullmatch(str(projection.get("sha256") or ""))
+            ):
+                return None
             normalized[filename] = descriptor
     except (TypeError, ValueError):
         return None
@@ -679,10 +686,18 @@ def sync_runtime_data(
     release_id: str,
     paths: Iterable[str] = DEFAULT_RUNTIME_PATHS,
     transfer_config: Any = None,
+    public_root: Path | None = None,
 ) -> tuple[int, int, dict[str, Any]]:
     release = validate_release(release_id)
     prefix = runtime_release_prefix(release)
     runtime_paths, entries, tree_sha256 = runtime_inventory(root, paths)
+    if public_root is not None:
+        for relative in paths:
+            filename = Path(relative).name
+            if filename in {"catalog.json", "search_index.json"}:
+                public = describe_file(public_root / relative)
+                entries[filename]["public_projection"] = {k: public[k] for k in ("sha256", "size")}
+        tree_sha256 = runtime_tree_sha256(entries)
     committed = valid_runtime_manifest(
         read_json_object(client, bucket, runtime_manifest_key(release)),
         release,
@@ -766,10 +781,13 @@ def publish_static_slot(
     transfer_config: Any = None,
     required: Iterable[str] | None = None,
     runtime_paths: Iterable[str] = DEFAULT_RUNTIME_PATHS,
+    private_runtime_root: Path | None = None,
 ) -> dict[str, Any]:
     release = validate_release(release_id)
     active = validate_slot(active_slot, allow_empty=True)
     root = Path(root)
+    if private_runtime_root is not None and private_runtime_root.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Private runtime data must remain outside the public static root")
     member_card = Path(member_contact_card)
     member_descriptor: dict[str, Any] | None = None
     if not skip_shared_private_assets:
@@ -940,9 +958,10 @@ def publish_static_slot(
     runtime_uploaded, runtime_skipped, runtime_manifest = sync_runtime_data(
         client,
         bucket,
-        root,
+        private_runtime_root or root,
         release,
         paths=runtime_paths,
+        public_root=root if private_runtime_root is not None else None,
         transfer_config=transfer_config,
     )
     progress.finish(uploaded=runtime_uploaded, skipped=runtime_skipped)
@@ -1039,6 +1058,7 @@ def append_github_values(path_value: str, values: dict[str, Any]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default="_neutral_site")
+    parser.add_argument("--private-runtime-dir", type=Path)
     parser.add_argument("--release", default=os.environ.get("STATIC_RELEASE", ""))
     parser.add_argument("--active-slot", default=os.environ.get("ACTIVE_STATIC_SLOT", ""))
     parser.add_argument("--member-contact-card", required=True)
@@ -1063,6 +1083,7 @@ def main() -> int:
             args.release,
             args.active_slot,
             member_contact_card=Path(args.member_contact_card),
+            private_runtime_root=args.private_runtime_dir,
             skip_shared_private_assets=args.skip_shared_private_assets,
             max_workers=args.max_workers,
             head_workers=args.head_workers,

@@ -79,6 +79,7 @@ def restore_and_assemble(
     evidence_out: Path,
     active_state: Path | None = None,
     handoff: str = '',
+    restricted: dict | None = None,
 ) -> dict:
     requested = bool(approved_locales or candidate_specs or source_generation)
     if requested:
@@ -96,7 +97,7 @@ def restore_and_assemble(
         batches.append({'generation': generation, 'candidates': candidates})
     with tempfile.TemporaryDirectory(prefix='extended-r2-restore-') as temporary:
         workspace = Path(temporary)
-        result = compose(root, store, batches, workspace, active_identity=identity)
+        result = compose(root, store, batches, workspace, active_identity=identity, restricted=restricted)
         evidence = {
             'schema_version': 1,
             'ready': result['ready'],
@@ -126,6 +127,7 @@ def main() -> int:
     parser.add_argument('--active-state', type=Path, help='Pinned active release identity for approved carry-forward')
     parser.add_argument('--handoff', default='', help='Optional immutable daily publication handoff receipt')
     parser.add_argument('--evidence-out', required=True, type=Path)
+    parser.add_argument('--restricted-paths', type=Path)
     args = parser.parse_args()
     result = restore_and_assemble(
         root=args.root,
@@ -136,6 +138,7 @@ def main() -> int:
         evidence_out=args.evidence_out,
         active_state=args.active_state,
         handoff=args.handoff,
+        restricted=json.loads(args.restricted_paths.read_bytes()) if args.restricted_paths else None,
     )
     print(json.dumps({
         'source_generation': result['source_generation'],

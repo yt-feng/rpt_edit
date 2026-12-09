@@ -1309,6 +1309,7 @@ async function runtimeDataHealthProbe(env) {
     catalog_versioned: Boolean(versionedCatalog.found),
     rules_versioned: Boolean(versionedRules.found),
     catalog_item_count: items.length,
+    public_catalog_item_count: items.filter(item => !isJefferiesReport(item)).length,
     catalog_updated_at_bjt: String(catalog && catalog.updated_at_bjt || ""),
     rules_loaded: Boolean(rules && typeof rules === "object"),
     rule_count: ruleRows.length,
@@ -1510,6 +1511,120 @@ async function loadRules(env) {
   rulesCacheBinding = binding;
   rulesCacheRelease = releaseBinding;
   return rulesCache;
+}
+
+// Publisher metadata and the publisher prefix used by catalog filenames. Mentions
+// in the body or a different publisher's report title are not attribution.
+function isJefferiesReport(row) {
+  if (!row || typeof row !== "object") return false;
+  const normalize = (v) => String(v || "").normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/gu, "").trim();
+  const issuer = /(?:^|[^a-z0-9])(?:jefferies|jef)(?![a-z0-9])|[杰傑]富瑞|富瑞/iu;
+  const prefix = /^(?:[\s\d._()【[\]-]*)(?:jefferies|jef|[杰傑]?富瑞)(?![a-z0-9])/iu;
+  return ["bank","bank_code","bank_name","institution","institution_name","institution_cn","institution_en","publisher","broker","org","orgName","securities"].some(k => issuer.test(normalize(row[k])))
+    || ["filename","title","title_zh","title_cn","title_en","report_title","display_title","source_report_name"].some(k => prefix.test(normalize(row[k])));
+}
+
+async function userHasJefferiesMembership(env, user) {
+  if (!user || accountDisabled(user)) return false;
+  const email = normalizeEmail(user.email);
+  if (!email) return false;
+  const [entitlement, access] = await Promise.all([findEntitlement(env, email), findAccessGrant(env, email)]);
+  return jefferiesMembershipFromRecords(user, entitlement, access);
+}
+
+function jefferiesMembershipFromRecords(user, entitlement, access) {
+  if (!user || accountDisabled(user) || !access || access.source === "error") return false;
+  // A role, a password, a one-report purchase, a trial and a reward never
+  // establish a subscription. Respect later explicit administrator revocations.
+  const annual = entitlementAccessForUser(user, entitlement);
+  return (publicEntitlement(entitlement).status === "active" && annual.active
+      && annual.source_plan_code !== "NOVA-3D"
+      && accessChoiceAllowedByAdminDecision(access, { kind: "entitlement", access: annual }))
+    || (access.active && access.status === "active" && access.access_mode === "all"
+      && access.download_limit === 0 && access.duration_value !== TRIAL_3D_DURATION_VALUE
+      && (access.lifetime || Number(accessDurationSpec(access.duration_value)?.months) >= 1));
+}
+
+const jefferiesDecisions = new WeakMap();
+async function jefferiesRequestMember(request, env) {
+  if (!bearerToken(request)) return false;
+  let pending = jefferiesDecisions.get(request);
+  if (!pending) {
+    pending = currentUserFromRequest(env, request)
+      .then(user => userHasJefferiesMembership(env, user))
+      .catch(() => false);
+    jefferiesDecisions.set(request, pending);
+  }
+  return pending;
+}
+
+function jefferiesDenied(request, env) {
+  return privateJsonResponse(request, env, bearerToken(request) ? 403 : 401, {
+    error_code: "membership_required", error: "此报告仅向有效订阅会员开放。",
+  });
+}
+
+async function restrictedReportDenial(request, env, ...rows) {
+  return rows.some(isJefferiesReport) && !await jefferiesRequestMember(request, env)
+    ? jefferiesDenied(request, env) : null;
+}
+
+// Only the private release manifest binds this compact text projection. Never
+// parse the complete search index in an interactive Worker or read public shards
+// for restricted reports, including while an older release remains active.
+function memberTextIndex(catalog) {
+  const index = catalog?.member_only_text;
+  if (index?.schema_version !== 1 || !Array.isArray(index.items)) throw new Error("Private report text unavailable.");
+  return index;
+}
+
+function memberCatalogItem(row) {
+  const result = { member_only: true };
+  for (const field of ["id","title","title_zh","title_en","filename","date_folder","date_folders",
+    "bank_code","bank_name","institution","industry","sector","category","summary","description","language",
+    "available","pdf_archived","size_bytes","page_count","first_seen_at_bjt","last_seen_at_bjt"]) {
+    if (Object.hasOwn(row, field)) result[field] = row[field];
+  }
+  return result;
+}
+
+async function handleMemberReports(request, env) {
+  if (!await jefferiesRequestMember(request, env)) return jefferiesDenied(request, env);
+  try {
+    const url = new URL(request.url);
+    const catalog = await loadCatalog(env);
+    const restricted = catalog.items.filter(isJefferiesReport);
+    if (url.searchParams.get("scope") === "text") {
+      const terms = String(url.searchParams.get("q") || "").normalize("NFKC").trim().toLowerCase().slice(0, 200).split(/\s+/u).filter(Boolean);
+      if (!terms.length) return privateJsonResponse(request, env, 200, {items: []});
+      const ids = new Set(restricted.map(row => row.id));
+      const matches = memberTextIndex(catalog).items.filter(entry => {
+        if (!ids.has(entry.id) || typeof entry.text !== "string") return false;
+        const text = entry.text.normalize("NFKC").toLowerCase();
+        return terms.every(term => text.includes(term));
+      });
+      return privateJsonResponse(request, env, 200, {items: matches.map(({id}) => ({id}))});
+    }
+    if (url.searchParams.has("id")) {
+      const row = restricted.find(item => item.id === url.searchParams.get("id"));
+      return row ? privateJsonResponse(request, env, 200, {item: memberCatalogItem(row)})
+        : privateJsonResponse(request, env, 404, {error: "Report not found."});
+    }
+    return privateJsonResponse(request, env, 200, {items: restricted.map(memberCatalogItem)});
+  } catch { return privateJsonResponse(request, env, 503, {error: "Member catalog temporarily unavailable."}); }
+}
+
+// All upstream and cached result pages pass through this final projection
+// before signing result links or returning data to any client.
+async function memberFilteredSearch(request, env, response) {
+  if (response.status !== 200) return response;
+  const payload = await response.json();
+  if (Array.isArray(payload.items) && payload.items.some(isJefferiesReport) && !await jefferiesRequestMember(request, env)) {
+    const items = payload.items.filter(item => !isJefferiesReport(item));
+    if (Number.isFinite(payload.total)) payload.total = Math.max(items.length, payload.total - (payload.items.length - items.length));
+    payload.items = items;
+  }
+  return privateJsonResponse(request, env, 200, payload);
 }
 
 function findReport(catalog, id) {
@@ -3626,6 +3741,8 @@ async function handleRewardClaim(request, env, ctx) {
   try {
     const catalog = await loadCatalog(env);
     const report = findReport(catalog, reportId);
+    const denied = await restrictedReportDenial(request, env, report);
+    if (denied) return denied;
     const descriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true });
     if (!report || !descriptor || !descriptor.available) {
       return jsonResponse(request, env, 409, { detail: "该报告当前没有可领取的 PDF。" });
@@ -4631,7 +4748,7 @@ function shouldConsumeAccessGrantDownload(accessResult) {
   return null;
 }
 
-async function reportAccessForUser(env, user, reportId, source) {
+async function reportAccessForUser(env, user, reportId, source, observeMembership = null) {
   const email = normalizeEmail(user.email);
   if (!email) {
     const noAccess = publicAccessGrant({ source: "none" });
@@ -4660,6 +4777,7 @@ async function reportAccessForUser(env, user, reportId, source) {
     findAccessGrant(env, email),
     findVid2PptTrialAccess(env, email),
   ]);
+  if (observeMembership) observeMembership(jefferiesMembershipFromRecords(user, entitlementRow, accessRow));
   const entitlement = publicEntitlement(entitlementRow);
   const access = publicAccessGrant(accessRow);
   const trialAccess = publicAccessGrant(trialAccessRow);
@@ -5195,6 +5313,10 @@ async function handleEntitlement(request, env) {
     const access = cleanContactReportSource(source)
       ? await hotReportAccessForUser(env, user)
       : await reportAccessForUser(env, user, reportId, source);
+    if (source === "catalog" && cleanCatalogReportId(reportId) && access.can_download) {
+      const row = findReport(await loadCatalog(env), reportId);
+      if (await restrictedReportDenial(request, env, row)) access.can_download = false;
+    }
     return jsonResponse(request, env, 200, {
       user: publicUser(user),
       ...access,
@@ -6427,7 +6549,7 @@ function resolvePaddleStatus(eventType, data) {
   if (eventType === "subscription.resumed") return "active";
   if (eventType.startsWith("subscription.")) {
     const status = String(data.status || "unknown").toLowerCase();
-    return ACTIVE_STATUSES.has(status) ? "active" : status;
+    return status;
   }
   return "active";
 }
@@ -7616,6 +7738,7 @@ function resolveReportTextEntry(catalog, searchIndex, report) {
     if (
       !candidate
       || candidate.id === report.id
+      || isJefferiesReport(candidate) !== isJefferiesReport(report)
       || reportTextDateKey(candidate) !== dateKey
       || reportTextCanonicalTitle(candidate) !== titleKey
     ) {
@@ -7715,6 +7838,8 @@ async function handleReportText(request, env) {
     if (report.available !== false) {
       return privateJsonResponse(request, env, 409, { detail: "This report has a downloadable PDF." });
     }
+    const denied = await restrictedReportDenial(request, env, report);
+    if (denied) return denied;
     const pdfDescriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true });
     if (pdfDescriptor) {
       return privateJsonResponse(request, env, 409, { detail: "This report has a downloadable PDF." });
@@ -7726,11 +7851,11 @@ async function handleReportText(request, env) {
   let selectedIndex = null;
   let resolved = null;
   try {
-    let historyIndex = null;
-    try {
-      historyIndex = await loadReportTextHistoryIndex(env, report);
-    } catch (_error) {
-      historyIndex = null;
+    const restricted = isJefferiesReport(report);
+    let historyIndex = restricted ? memberTextIndex(catalog) : null;
+    if (!restricted) {
+      try { historyIndex = await loadReportTextHistoryIndex(env, report); }
+      catch { /* Check current date shards for ordinary reports. */ }
     }
     if (historyIndex) {
       const historyResolved = resolveReportTextEntry(catalog, historyIndex, report);
@@ -7739,7 +7864,7 @@ async function handleReportText(request, env) {
         resolved = historyResolved;
       }
     }
-    if (!resolved || !resolved.has_body) {
+    if (!restricted && (!resolved || !resolved.has_body)) {
       for (const date of reportTextCurrentDates(report)) {
         const currentIndex = await loadReportTextCurrentIndex(env, report, date);
         if (!currentIndex) continue;
@@ -7835,7 +7960,12 @@ async function handleCatalogPdfOverrides(request, env) {
         }
       },
     );
-    const items = verified.filter(Boolean).sort((left, right) => left.id.localeCompare(right.id));
+    let items = verified.filter(Boolean).sort((left, right) => left.id.localeCompare(right.id));
+    if (items.length) {
+      const owners = new Map((await loadCatalog(env)).items.map(row => [row.id, row]));
+      const member = items.some(item => isJefferiesReport(owners.get(item.id))) && await jefferiesRequestMember(request, env);
+      items = items.filter(item => owners.has(item.id) && (member || !isJefferiesReport(owners.get(item.id))));
+    }
     return jsonResponse(request, env, 200, {
       items,
       total: items.length,
@@ -7881,6 +8011,8 @@ async function handleDownload(request, env, ctx = null) {
     return jsonResponse(request, env, 404, { error: "Report not found." });
   }
 
+  const denied = await restrictedReportDenial(request, env, report);
+  if (denied) return denied;
   if (!env.REPORT_BUCKET) {
     return jsonResponse(request, env, 503, { error: "Download service is temporarily unavailable." });
   }
@@ -8096,6 +8228,7 @@ async function handleAdminReportPassword(request, env) {
       return jsonResponse(request, env, 503, { error: "Hot report storage is unavailable." });
     }
     if (!found) return jsonResponse(request, env, 404, { error: "Report not found." });
+    if (isJefferiesReport(found.item)) return jefferiesDenied(request, env);
     try {
       return jsonResponse(request, env, 200, {
         id,
@@ -8112,6 +8245,7 @@ async function handleAdminReportPassword(request, env) {
   if (source === THINKTANK_SOURCE) {
     const row = await findThinkTankRow(env, id);
     if (!row) return jsonResponse(request, env, 404, { error: "Report not found." });
+    if (isJefferiesReport(row)) return jefferiesDenied(request, env);
     const canonicalId = thinkTankId(row);
     try {
       return jsonResponse(request, env, 200, {
@@ -8137,6 +8271,7 @@ async function handleAdminReportPassword(request, env) {
     return jsonResponse(request, env, 404, { error: "Report not found." });
   }
 
+  if (isJefferiesReport(report)) return jefferiesDenied(request, env);
   try {
     const pdfDescriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true });
     return jsonResponse(request, env, 200, {
@@ -11201,7 +11336,7 @@ function hotReportFirstPageCacheRequest(request, env) {
   }
   const key = new URL("/api/hot-reports", cacheOrigin);
   key.searchParams.set("limit", String(HOT_REPORT_PUBLIC_DEFAULT_PAGE_SIZE));
-  key.searchParams.set("portal_cache", `public-v${HOT_REPORT_PUBLIC_INDEX_VERSION}-first-v1`);
+  key.searchParams.set("portal_cache", `public-v${HOT_REPORT_PUBLIC_INDEX_VERSION}-first-v2`);
   return new Request(key.toString(), { method: "GET" });
 }
 
@@ -11231,7 +11366,7 @@ function hotReportResponseIsCacheable(response) {
 }
 
 async function handleHotReportsList(request, env, ctx = null) {
-  const cacheRequest = hotReportFirstPageCacheRequest(request, env);
+  const cacheRequest = bearerToken(request) ? null : hotReportFirstPageCacheRequest(request, env);
   const cache = cacheRequest ? hotReportCacheStorage() : null;
   if (cacheRequest && cache) {
     try {
@@ -11263,7 +11398,9 @@ async function handleHotReportsList(request, env, ctx = null) {
         index_repair_pending: true,
       });
     }
-    const page = listHotReportPageFromIndex(selected.index, {
+    const member = selected.index.items.some(isJefferiesReport) && await jefferiesRequestMember(request, env);
+    const visible = member ? selected.index : { ...selected.index, items: selected.index.items.filter(row => !isJefferiesReport(row)) };
+    const page = listHotReportPageFromIndex(visible, {
       limit: url.searchParams.get("limit"),
       cursor: url.searchParams.get("cursor"),
       query: url.searchParams.get("q"),
@@ -11280,7 +11417,7 @@ async function handleHotReportsList(request, env, ctx = null) {
       headers: {
         ...corsHeaders(request, env),
         "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": indexStale
+        "Cache-Control": member ? "private, no-store" : indexStale
           ? "public, max-age=5, stale-while-revalidate=300"
           : "public, max-age=30, stale-while-revalidate=300",
       },
@@ -11566,7 +11703,8 @@ async function handleHotReportItem(request, env) {
   try {
     const found = await findHotReportRow(env, id);
     if (!found) return jsonResponse(request, env, 404, { detail: "Hot report not found." });
-    return jsonResponse(request, env, 200, { item: found.item });
+    const denied = await restrictedReportDenial(request, env, found.row, found.item);
+    return denied || jsonResponse(request, env, 200, { item: found.item });
   } catch (error) {
     return jsonResponse(request, env, 503, { detail: error.message || "近期热门报告暂时无法读取。" });
   }
@@ -11768,6 +11906,8 @@ async function handleHotReportAccess(request, env) {
       if (!id) return privateJsonResponse(request, env, 400, { error: "Invalid hot report id." });
       const found = await findHotReportRow(env, id);
       if (!found) return privateJsonResponse(request, env, 404, { error: "Hot report not found." });
+      const denied = await restrictedReportDenial(request, env, found.row, found.item);
+      if (denied) return denied;
       const origin = await hotReportExternalOrigin(env, id, found);
       if (origin) {
         return privateJsonResponse(request, env, 200, {
@@ -11830,6 +11970,8 @@ async function handleHotReportPdf(request, env) {
     }
     const found = await findHotReportRow(env, id);
     if (!found) return jsonResponse(request, env, 404, { error: "Hot report not found." });
+    const denied = await restrictedReportDenial(request, env, found.row, found.item);
+    if (denied) return denied;
     const externalOrigin = await hotReportExternalOrigin(env, id, found);
     if (externalOrigin) {
       let signedDelivery = false;
@@ -11972,9 +12114,10 @@ async function handleHotReportComments(request, env) {
     const reportId = cleanHotReportId(url.searchParams.get("report_id"));
     if (!reportId) return jsonResponse(request, env, 400, { detail: "Invalid hot report id." });
     try {
-      if (!await findHotReportRow(env, reportId)) {
-        return jsonResponse(request, env, 404, { detail: "Hot report not found." });
-      }
+      const found = await findHotReportRow(env, reportId);
+      if (!found) return jsonResponse(request, env, 404, { detail: "Hot report not found." });
+      const denied = await restrictedReportDenial(request, env, found.row, found.item);
+      if (denied) return denied;
       const comments = await listHotReportCommentRows(env, reportId);
       return jsonResponse(request, env, 200, { comments: comments.map((entry) => entry.item) });
     } catch (error) {
@@ -12000,9 +12143,10 @@ async function handleHotReportComments(request, env) {
   if (!reportId) return jsonResponse(request, env, 400, { detail: "Invalid hot report id." });
   if (!body) return jsonResponse(request, env, 400, { detail: "评论内容不能为空。" });
   try {
-    if (!await findHotReportRow(env, reportId)) {
-      return jsonResponse(request, env, 404, { detail: "Hot report not found." });
-    }
+    const found = await findHotReportRow(env, reportId);
+    if (!found) return jsonResponse(request, env, 404, { detail: "Hot report not found." });
+    const denied = await restrictedReportDenial(request, env, found.row, found.item);
+    if (denied) return denied;
     const existing = await listHotReportCommentRows(env, reportId);
     if (existing.length >= HOT_REPORT_MAX_COMMENTS) {
       return jsonResponse(request, env, 409, { detail: `评论已达 ${HOT_REPORT_MAX_COMMENTS} 条上限。` });
@@ -15319,7 +15463,8 @@ async function chatLookupCandidates(env, question, context, options = {}) {
 }
 
 async function reportChatCandidates(env, question, options = {}) {
-  return chatLookupCandidates(env, question, "report", options);
+  return (await chatLookupCandidates(env, question, "report", options))
+    .filter(row => options.includeJefferies === true || !isJefferiesReport(row));
 }
 
 const REPORT_RESEARCH_QUERY_CONCEPTS = Object.freeze([
@@ -15674,7 +15819,7 @@ function reportResearchEvidence(value, expectedReportId, expectedChunkId, remain
   return text.length >= 40 ? Object.freeze({ id: chunkId, report_id: reportId, text }) : null;
 }
 
-async function reportResearchBundle(env, question, plan, budget) {
+async function reportResearchBundle(env, question, plan, budget, includeJefferies = false) {
   const manifest = await loadReportResearchManifest(env, budget);
   const conceptGroup = manifest.conceptTokens ? (plan.groups || []).find((group) => group.terms.includes("datacenter") || (group.terms.includes("data") && group.terms.includes("center"))) : null;
   const seenLookup = new Set();
@@ -15747,7 +15892,7 @@ async function reportResearchBundle(env, question, plan, budget) {
       .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
       .slice(0, REPORT_RESEARCH_MAX_CHUNKS_PER_REPORT)
       .map(([chunkId]) => chunkId),
-  })).filter((row) => row.source && row.chunkIds.length);
+  })).filter((row) => row.source && row.chunkIds.length && (includeJefferies || !isJefferiesReport(row.source)));
   if (!sources.length) {
     return {
       status: "partial_miss",
@@ -15840,7 +15985,7 @@ function reportResearchMatchedGroupTerms(text, group) {
   return terms.filter((term) => reportResearchChartTokenMatches(text, term));
 }
 
-async function reportResearchCharts(env, question, sourceIds, plan, budget) {
+async function reportResearchCharts(env, question, sourceIds, plan, budget, includeJefferies = false) {
   const sourcePriority = new Map((Array.isArray(sourceIds) ? sourceIds : []).map((value, index) => ({
     id: cleanCatalogReportId(value),
     index,
@@ -15870,7 +16015,7 @@ async function reportResearchCharts(env, question, sourceIds, plan, budget) {
   ].filter((term) => !reportResearchTermIsTimeOrNumber(term)))].slice(0, REPORT_RESEARCH_CHART_MAX_TERMS);
   const rawAsciiTokens = reportResearchAtomicTerms(question, REPORT_RESEARCH_CHART_MAX_TERMS)
     .filter((term) => /^[a-z][a-z0-9.+&-]*$/u.test(term));
-  const ranked = gallery.items.map((item) => {
+  const ranked = gallery.items.filter(row => includeJefferies || !(row.member_only || isJefferiesReport(row))).map((item) => {
     const reportId = cleanCatalogReportId(item.report_id);
     const sameSource = sourcePriority.has(reportId);
     const text = normalizeText([
@@ -16341,7 +16486,7 @@ function publicReportChatUsage(policy, count = 0) {
   };
 }
 
-async function reportChatPolicyForUser(env, user, visitorIdValue) {
+async function reportChatPolicyForUser(env, user, visitorIdValue, observeMembership = null) {
   if (user && isSuperAccount(user)) {
     return {
       version: REPORT_CHAT_POLICY_VERSION,
@@ -16370,7 +16515,7 @@ async function reportChatPolicyForUser(env, user, visitorIdValue) {
       qualifying_months: 0,
     };
   }
-  const access = await reportAccessForUser(env, user, "", "catalog");
+  const access = await reportAccessForUser(env, user, "", "catalog", observeMembership);
   const qualifyingMonths = hotReportAccessMonths(access);
   if (access.can_download && qualifyingMonths >= REPORT_CHAT_ADVANCED_MIN_MONTHS) {
     return {
@@ -16750,6 +16895,7 @@ async function writeReportChatArchive(env, details) {
     } : null,
     usage: details.usage || null,
     response: details.response ? reportChatSafePublicResponse(details.response) : null,
+    restricted_evidence: details.restricted_evidence === true,
     error_code: chatLookupSafeText(details.error_code, 80),
     error_detail: chatLookupSafeText(details.error_detail, 500),
     request_hint: chatLookupSafeText(details.request_hint, 24),
@@ -16781,11 +16927,17 @@ function reportChatExactPublicKey(questionHash) {
   return /^[a-f0-9]{64}$/u.test(hash) ? `${REPORT_CHAT_PUBLIC_PREFIX}/exact/${hash}.json` : "";
 }
 
+function reportChatRestrictedSnapshot(row) {
+  const r = row?.response || {};
+  return row?.restricted_evidence === true || [r.sources, r.recommendations, r.charts]
+    .some(list => Array.isArray(list) && list.some(isJefferiesReport));
+}
+
 async function loadReportChatPublicSnapshotById(env, idValue) {
   const id = String(idValue || "").trim().toLowerCase();
   if (!/^[a-f0-9]{32}$/u.test(id)) return null;
   const row = await safeR2GetJson(env, `${REPORT_CHAT_PUBLIC_PREFIX}/items/${id}.json`);
-  if (!row || row.id !== id || row.published !== true || !row.response) return null;
+  if (!row || row.id !== id || row.published !== true || !row.response || reportChatRestrictedSnapshot(row)) return null;
   return row;
 }
 
@@ -17030,6 +17182,7 @@ async function handleAccountAdminReportChatCuration(request, env) {
       total: index.items.length,
     });
   }
+  if (reportChatRestrictedSnapshot(archive)) return privateJsonResponse(request, env, 403, { detail: "该回答包含会员专属研报，无法公开。" });
   if (archive.status !== "success" || !archive.response) {
     return privateJsonResponse(request, env, 409, { detail: "Only successful archived answers can be published." });
   }
@@ -17609,7 +17762,7 @@ async function generateReportResearch(env, question, history, budget, options = 
   }) : { sources: [] };
   let bundle;
   try {
-    bundle = await reportResearchBundle(env, question, plan, budget);
+    bundle = await reportResearchBundle(env, question, plan, budget, options.includeJefferies === true);
   } catch (error) {
     if (!(error instanceof ChatLookupError)) throw error;
     if (error.stageCode === "RESEARCH_BUDGET") {
@@ -17620,8 +17773,9 @@ async function generateReportResearch(env, question, history, budget, options = 
   // Charts is a separate evidence collection. Search it even when no full-text
   // posting qualifies; otherwise chart-only reports are unreachable from RAG.
   const chartCandidates = await reportResearchCharts(
-    env, question, bundle.sources.map((source) => source.id), plan, budget,
+    env, question, bundle.sources.map((source) => source.id), plan, budget, options.includeJefferies === true,
   );
+  if (options.includeJefferies && [...bundle.sources, ...chartCandidates].some(row => row.member_only || isJefferiesReport(row))) options.restrictedEvidence = true;
   const linked = reportResearchWithChartEvidence(bundle, chartCandidates);
   bundle = linked.bundle;
   const linkedCharts = linked.charts;
@@ -17825,7 +17979,8 @@ async function handleReportChat(request, env, ctx) {
   let turnCommitted = false;
   try {
     questionHash = await reportChatQuestionHash(question);
-    policy = await reportChatPolicyForUser(env, user, payload.visitor_id);
+    let verifiedMember = user ? null : false;
+    policy = await reportChatPolicyForUser(env, user, payload.visitor_id, value => { verifiedMember = value; });
     // Reserve atomically before evidence retrieval or a paid model call so a
     // concurrent burst cannot fan out beyond the account/device allowance.
     // A downstream failure releases the reservation before returning.
@@ -17836,18 +17991,22 @@ async function handleReportChat(request, env, ctx) {
     const history = reportChatHistory(payload.history);
     const researchBudget = createReportResearchBudget();
     if (turnReservation?.accounting_overhead) reportResearchBudgetSpend(researchBudget, turnReservation.accounting_overhead, "usage-accounting");
-    const researchRun = await generateReportResearch(env, question, history, researchBudget, { includeNews: payload.include_news === true });
+    const includeJefferies = verifiedMember ?? await userHasJefferiesMembership(env, user);
+    const retrieval = { includeNews: payload.include_news === true, includeJefferies };
+    const researchRun = await generateReportResearch(env, question, history, researchBudget, retrieval);
     let response = researchRun.response;
     if (!response) {
       if (!researchRun.allow_discovery) {
         throw researchRun.error || new ChatLookupError("RESEARCH_BUDGET");
       }
       const candidates = await reportChatCandidates(env, question, {
+        includeJefferies,
         tokens: researchRun.plan && researchRun.plan.terms,
         maxTokens: REPORT_RESEARCH_DISCOVERY_MAX_QUERY_TOKENS,
         resultLimit: REPORT_RESEARCH_DISCOVERY_MAX_ITEMS,
         budget: researchBudget,
       });
+      if (candidates.some(isJefferiesReport)) retrieval.restrictedEvidence = true;
       const generated = await deepseekJson(env, [
         {
           role: "system",
@@ -17905,6 +18064,7 @@ async function handleReportChat(request, env, ctx) {
       policy,
       usage,
       response: publicResponse,
+      restricted_evidence: retrieval.restrictedEvidence === true,
       request_hint: requestHint,
       duration_ms: Date.now() - startedAt,
     });
@@ -18077,20 +18237,32 @@ async function loadChartGallery(env, budget = null) {
   const now = Date.now();
   const bucket = accountBucket(env);
   const cached = CHART_GALLERY_CACHE.get(bucket);
-  if (cached && now - cached.loadedAt < CACHE_TTL_MS) return cached.value;
+  const release = await activeRuntimeDataRelease(env);
+  if (cached && cached.release === release && now - cached.loadedAt < CACHE_TTL_MS) return cached.value;
   reportResearchBudgetSpend(budget, 1, "chart-index");
   const payload = await r2GetJsonStrict(env, CHART_SEARCH_INDEX_KEY);
   const reports = Array.isArray(payload && payload.reports) ? payload.reports : [];
   const items = [];
+  const bindings = new Map();
+  const hasLinked = reports.some(report => cleanCatalogReportId(report?.report_id));
+  const catalog = hasLinked ? await loadCatalog(env) : {items: []};
+  const byId = new Map(catalog.items.map(row => [row.id, row]));
   for (const report of reports) {
+    const linked = cleanCatalogReportId(report?.report_id);
+    const owner = linked && byId.get(linked);
+    const restricted = isJefferiesReport(report) || (linked && (!owner || isJefferiesReport(owner)));
     for (const chart of Array.isArray(report && report.charts) ? report.charts : []) {
       const row = publicChartGalleryRecord(report, chart);
-      if (row) items.push(row);
+      if (row) {
+        bindings.set(row.image_id, Boolean(restricted || bindings.get(row.image_id)));
+        items.push(row);
+      }
     }
   }
+  for (const row of items) if (bindings.get(row.image_id)) row.member_only = true;
   items.sort((left, right) => right.date_folder.localeCompare(left.date_folder) || left.title.localeCompare(right.title, "zh-CN"));
   const value = { items, updated_at_bjt: cleanCourseDirectoryText(payload && payload.updated_at_bjt, 64) };
-  CHART_GALLERY_CACHE.set(bucket, { loadedAt: now, value });
+  CHART_GALLERY_CACHE.set(bucket, { loadedAt: now, release, value });
   return value;
 }
 
@@ -18122,9 +18294,12 @@ async function handleChartGallery(request, env) {
     const pageSize = Math.max(1, Math.min(60, Math.floor(Number(url.searchParams.get("page_size")) || 24)));
     const tokens = reportChatQueryTokens(query);
     const gallery = await loadChartGallery(env);
-    const matched = gallery.items.filter((item) => (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
+    const privateOnly = url.searchParams.get("member_only") === "1";
+    const member = (privateOnly || gallery.items.some(item => item.member_only)) && await jefferiesRequestMember(request, env);
+    if (privateOnly && !member) return jefferiesDenied(request, env);
+    const matched = gallery.items.filter((item) => (!privateOnly || item.member_only) && (!item.member_only || member) && (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
     const start = (page - 1) * pageSize;
-    return jsonResponse(request, env, 200, {
+    return privateJsonResponse(request, env, 200, {
       items: matched.slice(start, start + pageSize),
       total: matched.length,
       page,
@@ -18143,11 +18318,16 @@ async function handleChartImage(request, env) {
   if (!CHART_SEARCH_IMAGE_ID_PATTERN.test(imageId)) {
     return jsonResponse(request, env, 400, { detail: "Invalid chart image id." });
   }
+  let row;
+  try { row = (await loadChartGallery(env)).items.find(item => item.image_id === imageId); }
+  catch { return privateJsonResponse(request, env, 503, { detail: "Chart permissions unavailable." }); }
+  if (!row) return privateJsonResponse(request, env, 404, { detail: "Chart image not found." });
+  if (row.member_only && !await jefferiesRequestMember(request, env)) return jefferiesDenied(request, env);
   const object = await accountBucket(env).get(`${CHART_SEARCH_IMAGE_PREFIX}/${imageId}.jpg`);
   if (!object) return jsonResponse(request, env, 404, { detail: "Chart image not found." });
   const headers = new Headers(corsHeaders(request, env));
   headers.set("Content-Type", "image/jpeg");
-  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("Cache-Control", row.member_only ? "private, no-store" : "public, max-age=31536000, immutable");
   headers.set("X-Content-Type-Options", "nosniff");
   if (object.etag) headers.set("ETag", object.etag);
   return new Response(object.body, { status: 200, headers });
@@ -20327,6 +20507,8 @@ async function handleReportRequest(request, env) {
       return privateJsonResponse(request, env, 400, { ok: false, detail: "报告信息未找到，请返回搜索结果后重新申请。" });
     }
   }
+  const restricted = await restrictedReportDenial(request, env, canonicalTarget || payload);
+  if (restricted) return restricted;
   const title = canonicalTarget
     ? cleanPublicReportText(canonicalTarget.title, 240)
     : submittedTitle;
@@ -21057,6 +21239,8 @@ async function handleContactReportItem(request, env, forcedSource = "") {
     if (!binding && !target) {
       return jsonResponse(request, env, 404, { error: "Report metadata was not found." });
     }
+    const denied = await restrictedReportDenial(request, env, binding?.row, target);
+    if (denied) return denied;
     const targetToken = await createContactReportTargetToken(env, source, originId, target || (binding && binding.row));
     return jsonResponse(request, env, 200, {
       item: {
@@ -21119,6 +21303,8 @@ async function handleContactReportPdf(request, env, forcedSource = "") {
       required_months: HOT_REPORT_MIN_MONTHS,
     });
   }
+  const denied = await restrictedReportDenial(request, env, binding.row);
+  if (denied) return denied;
   const object = await accountBucket(env).get(binding.row.object_key);
   if (!contactReportObjectMatches(binding.row, object)) {
     return jsonResponse(request, env, 404, { error: "PDF is not currently available.", archived: true });
@@ -24841,6 +25027,8 @@ async function handleAccountAdminReportPdf(request, env) {
   }
   const report = findReport(catalog, id);
   if (!report) return jsonResponse(request, env, 404, { detail: "Report not found." });
+  const denied = await restrictedReportDenial(request, env, report);
+  if (denied) return denied;
   let pdfDescriptor;
   try {
     pdfDescriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true, verifyNativeObject: true });
@@ -25649,7 +25837,8 @@ async function handleExternalItem(request, env) {
   if (!detail || !detail.item || !detail.item.id) {
     return jsonResponse(request, env, 404, { error: "Report not found." });
   }
-  return jsonResponse(request, env, 200, { item: detail.item });
+  const denied = await restrictedReportDenial(request, env, detail.item);
+  return denied || jsonResponse(request, env, 200, { item: detail.item });
 }
 
 async function createExternalPreviewPdf(bytes, expectedPages) {
@@ -25783,6 +25972,8 @@ async function handleExternalPreview(request, env) {
     });
     if (!detailResponse.ok) throw new Error("Preview detail unavailable.");
     const detail = JSON.parse(new TextDecoder().decode(await externalPreviewReadBytes(detailResponse, 2 * 1024 * 1024)));
+    const denied = await restrictedReportDenial(request, env, detail?.main);
+    if (denied) return denied;
     const previewImage = detail && detail.main && detail.main.preview_image;
     const pdfDetail = !previewImage && detail && detail.readable === true
       ? externalDetailPayload(detail, id) : null;
@@ -26237,12 +26428,20 @@ async function handleExternalPdf(request, env, ctx = null) {
   // Source access is checked here; full PDFs are parsed and page-count
   // verified by the acquisition workflow before this Worker serves them.
   const direct = await externalDirectPdfUrl(id, reportifyToken);
+  // A report-bound delivery cannot substitute for a subscription, even when
+  // validated bytes already exist in the local archive.
+
+  const denied = await restrictedReportDenial(request, env, direct.item);
+  if (denied) return denied;
   let cachedNeedsValidation = false;
 
   // 2) Already grabbed by the workflow and mirrored to R2.
   if (env.REPORT_BUCKET) {
     const object = await env.REPORT_BUCKET.get(externalObjectKey(id));
     if (object) {
+      if ((!direct.item?.title || direct.item.title === "Untitled report") && !await jefferiesRequestMember(request, env)) {
+        return privateJsonResponse(request, env, 503, { error: "Report publisher could not be verified." });
+      }
       const sanitized = await sanitizePdfExternalLinksBody(object.body);
       if (externalValidatedPdfMetadata(object, direct.item) && externalPdfHasHeader(sanitized)) {
         const consumed = await finalizeAccountDownloadDecision(env, request, accountDecision, id, "external");
@@ -27143,6 +27342,8 @@ async function handleThinkTankItem(request, env) {
   if (!row) {
     return jsonResponse(request, env, 404, { error: "Report not found." });
   }
+  const denied = await restrictedReportDenial(request, env, row);
+  if (denied) return denied;
   const wechatTitles = row.crs_report_id ? new Map() : await thinkTankWechatTitleMap(env).catch(() => new Map());
   return jsonResponse(request, env, 200, {
     item: slimThinkTankItem(row, wechatTitles),
@@ -27242,6 +27443,8 @@ async function handleThinkTankPdf(request, env, ctx = null) {
   if (!row) {
     return jsonResponse(request, env, 404, { error: "Report not found." });
   }
+  const denied = await restrictedReportDenial(request, env, row);
+  if (denied) return denied;
   const canonicalId = thinkTankId(row);
   const cacheKey = thinkTankObjectKeyForRow(row);
 
@@ -27660,6 +27863,8 @@ async function handleFxbaogaoDetail(request, env) {
   if (denied) return denied;
   try {
     const item = await loadFxbaogaoReport(env, new URL(request.url).searchParams.get("id"));
+    const restricted = await restrictedReportDenial(request, env, item);
+    if (restricted) return restricted;
     const detail = { item };
     // The administrator link belongs to this response alone, outside the shared metadata cache.
     if (canSeeFReportOriginalLink(env, user)) {
@@ -27837,6 +28042,10 @@ async function customerContentText(env, report, { strictReportId = false } = {})
   const catalog = await loadCatalog(env);
   const accepts = (resolved) => resolved?.has_body && (!strictReportId
     || (!resolved.aliased && String(resolved.entry?.id || "") === String(report.id)));
+  if (isJefferiesReport(report)) {
+    const restricted = memberTextIndex(catalog).items.find(row => row.id === report.id);
+    return restricted?.text ? { text: publicBrandDocumentText(restricted.text), text_scope: "partial_excerpt" } : null;
+  }
   let history = null;
   try { history = await loadReportTextHistoryIndex(env, report); } catch { /* current shard may still be available */ }
   if (history) {
@@ -27862,6 +28071,7 @@ async function handleCustomerContentApi(request, env, ctx) {
     import("./customer-content-api.js"), import("./customer-content-data.js"),
   ]);
   const data = createCustomerContentData({
+    isJefferiesReport, hasSubscription: userHasJefferiesMembership,
     bucket: accountBucket,
     loadCatalog,
     loadCharts: loadChartGallery,
@@ -27933,10 +28143,13 @@ async function discussionReportText(env, report) {
   return customerContentText(env, report, { strictReportId: true });
 }
 
-async function reportDiscussionService() {
+async function reportDiscussionService(request = null) {
   const { createReportDiscussion } = await import("./report-discussion.js");
   return createReportDiscussion({
-    bucket: accountBucket, resolveReport: discussionReport, currentUser: currentUserFromRequest,
+    bucket: accountBucket, resolveReport: async (runtime, source, id) => {
+      const row = await discussionReport(runtime, source, id);
+      return request && await restrictedReportDenial(request, runtime, row) ? null : row;
+    }, currentUser: currentUserFromRequest,
     publicName: (user) => publicAccountDisplayName(user.username, accountRole(user)),
     isAdmin: isSuperAccount, isDisabled: accountDisabled,
     json: privateJsonResponse, originAllowed: reportRequestOriginAllowed,
@@ -28065,7 +28278,10 @@ export default {
     if (pathname === "/locale/report-detail") {
       const { handleLocaleReportDetail } = await import("./locale-report-detail.js");
       return handleLocaleReportDetail(request, env, ctx, {
-        validId: validLocaleDetailId, resolve: resolveLocaleDetailPublicItem,
+        validId: validLocaleDetailId, resolve: async (runtime, source, id) => {
+          const row = await resolveLocaleDetailPublicItem(runtime, source, id);
+          return await restrictedReportDenial(request, runtime, row) ? null : row;
+        },
         translate: deepseekJson, sanitize: publicBrandDocumentText,
       });
     }
@@ -28219,6 +28435,8 @@ export default {
       return handleChartImage(request, env);
     }
 
+    if (pathname === "/member/reports" && request.method === "GET") return handleMemberReports(request, env);
+
     if (pathname === "/report-text" && request.method === "GET") {
       return handleReportText(request, env);
     }
@@ -28232,7 +28450,7 @@ export default {
     }
 
     if (pathname === "/report-discussion" && ["GET", "POST", "DELETE"].includes(request.method)) {
-      return (await reportDiscussionService()).handle(request, env);
+      return (await reportDiscussionService(request)).handle(request, env);
     }
 
     if (pathname === "/ops/report-discussions/generate" && request.method === "POST") {
@@ -28478,7 +28696,7 @@ export default {
     }
 
     if (pathname === "/external/search" && request.method === "GET") {
-      return handleExternalSearch(request, env);
+      return memberFilteredSearch(request, env, await handleExternalSearch(request, env));
     }
 
     if (pathname === "/external/pdf" && (request.method === "GET" || request.method === "POST")) {
@@ -28514,7 +28732,7 @@ export default {
         request,
         env,
         HIBOR_SOURCE,
-        await handleHiborSearch(request, env),
+        await memberFilteredSearch(request, env, await handleHiborSearch(request, env)),
       );
     }
 
@@ -28535,7 +28753,7 @@ export default {
     }
 
     if (pathname === "/thinktank/search" && request.method === "GET") {
-      return handleThinkTankSearch(request, env, ctx);
+      return memberFilteredSearch(request, env, await handleThinkTankSearch(request, env, ctx));
     }
 
     if (pathname === "/thinktank/item" && request.method === "GET") {
@@ -28547,7 +28765,7 @@ export default {
     }
 
     if (pathname === "/fxbaogao/search" && request.method === "GET") {
-      return handleFxbaogaoSearch(request, env);
+      return memberFilteredSearch(request, env, await handleFxbaogaoSearch(request, env));
     }
     if (pathname === "/fxbaogao/detail" && request.method === "GET") {
       return handleFxbaogaoDetail(request, env);
@@ -28558,7 +28776,7 @@ export default {
         request,
         env,
         AUTHORITY_SOURCE,
-        await handleAuthoritySearch(request, env),
+        await memberFilteredSearch(request, env, await handleAuthoritySearch(request, env)),
       );
     }
 

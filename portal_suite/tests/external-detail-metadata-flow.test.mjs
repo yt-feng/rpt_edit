@@ -121,6 +121,8 @@ function createRuntime(apiItem, options = {}) {
     ${extractFunction(appSource, "publicBrandText")}
     ${extractFunction(appSource, "publicDocItem")}
     ${extractFunction(appSource, "publicSearchItem")}
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
     ${extractFunction(appSource, "hasMeaningfulDocTitle")}
     ${extractFunction(appSource, "mergeDocItemMetadata")}
     ${extractFunction(appSource, "reportRequestTitle")}

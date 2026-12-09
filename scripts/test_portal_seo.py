@@ -280,7 +280,8 @@ class SeoOutputTests(unittest.TestCase):
             self.assertIn('href="topics/tech-ai-semis/"', navigation)
             for item in institution_items:
                 definition = builder.institution_hub_for_item(item)
-                self.assertTrue(
+                self.assertEqual(
+                    definition["slug"] != "jefferies",
                     (output / "reports" / "institutions" / definition["slug"] / "index.html").is_file(),
                     definition["slug"],
                 )
@@ -874,6 +875,8 @@ def legacy_blog_related_institution_hubs(
     fields = (title, digest, content_text)
     matches: list[tuple[int, int, dict[str, Any]]] = []
     for definition_index, definition in enumerate(builder.INSTITUTION_HUBS):
+        if definition["slug"] == "jefferies":
+            continue
         field_index = next(
             (
                 index
@@ -967,7 +970,7 @@ class BuildPerformanceParityTests(unittest.TestCase):
                 with mock.patch.object(builder, "normalize_search_text", wraps=builder.normalize_search_text) as normalize:
                     actual = builder.blog_related_institution_hubs(*fields)
                 self.assertEqual(actual, expected)
-                self.assertEqual(normalize.call_count, 3 + sum(len(row["aliases"]) for row in builder.INSTITUTION_HUBS))
+                self.assertEqual(normalize.call_count, 3 + sum(len(row["aliases"]) for row in builder.INSTITUTION_HUBS if row["slug"] != "jefferies"))
 
     def test_real_catalog_recommendations_are_deterministic_and_blog_alias_contract_is_stable(self) -> None:
         items = []

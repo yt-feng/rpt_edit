@@ -17,6 +17,7 @@ import tempfile
 from typing import Any
 
 from build_portal_suite_site import PUBLIC_ITEM_KEYS
+from portal_report_visibility import member_only_report, public_catalog_projection
 from portal_suite_catalog import (
     build_r2_client, catalog_r2_delete_key, catalog_size_bytes,
     validated_catalog_r2_prefix,
@@ -131,19 +132,36 @@ def load_release_catalog(client: Any, bucket: str, release: str) -> tuple[dict[s
 
 
 def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: bytes,
-                 recovery_release: str = "") -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+                 recovery_release: str = "", member_bodies: dict[str, str] | None = None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     require(state.get("schema_version") == 1 and state.get("slot") in {"a", "b"}
             and isinstance(state.get("tree_sha256"), str) and HASH_RE.fullmatch(state["tree_sha256"]),
             "previous_edge_state_invalid")
     active_release = state.get("release_id")
     active, active_raw = load_release_catalog(client, bucket, active_release)
-    require(active_raw == public_raw, "active_public_catalog_mismatch")
+    # Old releases published identical bytes. New releases retain restricted
+    # rows in the immutable catalog and publish its exact deterministic projection.
+    expected = active_raw
+    if "member_only_blog_slugs" in active:
+        expected = (json.dumps(public_catalog_projection(active), ensure_ascii=False, indent=2) + "\n").encode()
+    require(expected == public_raw, "active_public_catalog_mismatch")
     active_rows = catalog_rows(active)
+    def retain_member_text(snapshot, rows):
+        if member_bodies is None:
+            return
+        source = snapshot.get("member_only_text") or {"items": []}
+        for entry in source["items"]:
+            rid = entry.get("id")
+            body = entry.get("text")
+            if member_only_report(rows.get(rid)) and isinstance(body, str) and len(body) > len(member_bodies.get(rid, "")):
+                member_bodies[rid] = body
+
+    retain_member_text(active, active_rows)
     inherited: dict[str, dict[str, Any]] = {}
     sources = []
     if recovery_release and recovery_release != active_release:
         recovery, recovery_raw = load_release_catalog(client, bucket, recovery_release)
         inherited.update(catalog_rows(recovery))
+        retain_member_text(recovery, inherited)
         sources.append({"release_id": recovery_release, "catalog_sha256": sha256(recovery_raw),
                         "item_count": len(inherited), "role": "recovery"})
     # Historical folders are additive evidence. The active row still owns every
@@ -276,17 +294,22 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("--previous-edge-state", required=True, type=Path)
     restore.add_argument("--previous-public-catalog", required=True, type=Path)
     restore.add_argument("--output-manifest", required=True, type=Path)
+    restore.add_argument("--output-member-text", type=Path)
     restore.add_argument("--recovery-release", default="")
     restore.add_argument("--r2-prefix", default="reports")
     validate = commands.add_parser("validate")
     validate.add_argument("--catalog-path", required=True, type=Path)
     validate.add_argument("--manifest", required=True, type=Path)
+    validate.add_argument("--public-catalog-path", type=Path)
     args = parser.parse_args(argv)
     try:
         catalog = parse_json(args.catalog_path.read_bytes(), "local_catalog_invalid")
         if args.command == "validate":
             manifest = parse_json(args.manifest.read_bytes(), "inheritance_manifest_invalid")
             result = validate_inheritance(catalog, manifest)
+            if args.public_catalog_path:
+                require(public_catalog_projection(catalog) == parse_json(args.public_catalog_path.read_bytes(), "public_catalog_invalid"),
+                        "public_catalog_visibility_mismatch")
         else:
             # Reject local malformed inputs before issuing any object requests.
             catalog_rows(catalog)
@@ -297,12 +320,16 @@ def main(argv: list[str] | None = None) -> int:
             bucket = os.environ.get("R2_BUCKET", "")
             require(bool(bucket), "r2_bucket_missing")
             client = build_r2_client()
-            inherited, sources = load_sources(client, bucket, state, public_raw, args.recovery_release)
+            member_bodies = {}
+            inherited, sources = load_sources(client, bucket, state, public_raw, args.recovery_release, member_bodies)
             restored, counts = inherit_catalog(catalog, inherited, client, bucket, prefix)
             manifest = inheritance_manifest(inherited, sources)
             validate_inheritance(restored, manifest)
             # No destination is written before all remote integrity/PDF checks pass.
             atomic_json(args.output_manifest, manifest)
+            if args.output_member_text:
+                atomic_json(args.output_member_text, {"items": [{"id": rid, "text": text}
+                                                               for rid, text in sorted(member_bodies.items())]})
             atomic_json(args.catalog_path, restored)
             result = {"complete": True, **counts, "required_sha256": manifest["required_sha256"]}
     except CatalogInheritanceError as error:

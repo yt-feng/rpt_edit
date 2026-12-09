@@ -82,6 +82,7 @@ test("old hot and contact report URLs use the current one-month full-site label"
     window: { location: { href: "https://kcdesk.com/doc.html" } },
   });
   vm.runInContext(`${extractFunction("externalItemFromParams")}
+    ${extractFunction("isMemberReport")}
     ${extractFunction("externalPageUrl")}
     globalThis.fromParams = externalItemFromParams;
     globalThis.buildUrl = externalPageUrl;

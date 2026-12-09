@@ -576,7 +576,8 @@ def validate_remote_slot(client: Any, bucket: str, slot: str, release: str, tree
     require(set(runtime["files"]) == {Path(path).name for path in publisher.DEFAULT_RUNTIME_PATHS},
             "Candidate immutable runtime file inventory is unexpected")
     for path in publisher.DEFAULT_RUNTIME_PATHS:
-        require(all(runtime["files"][Path(path).name][field] == (files.get(path) or {}).get(field) for field in ("sha256", "size")),
+        descriptor = runtime["files"][Path(path).name]
+        require(all(descriptor.get("public_projection", descriptor)[field] == (files.get(path) or {}).get(field) for field in ("sha256", "size")),
                 "Candidate immutable runtime content differs from the static candidate")
     for filename, descriptor in runtime["files"].items():
         metadata = client.head_object(Bucket=bucket, Key=runtime["prefix"] + filename)

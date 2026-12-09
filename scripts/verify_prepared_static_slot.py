@@ -488,7 +488,7 @@ def verify_prepared_static_slot(
         filename = PurePosixPath(relative).name
         descriptor = runtime["files"][filename]
         static_descriptor = files.get(relative) or {}
-        if any(descriptor[field] != static_descriptor.get(field) for field in ("sha256", "size")):
+        if any(descriptor.get("public_projection", descriptor)[field] != static_descriptor.get(field) for field in ("sha256", "size")):
             raise RuntimeError(f"Prepared runtime content does not match the static candidate: {filename}")
     verify_in_parallel("runtime-objects", runtime["files"].items(), lambda row: verify_object_body(
         client, bucket, runtime["prefix"] + row[0], row[1], runtime_release=release), progress)

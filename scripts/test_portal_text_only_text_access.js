@@ -136,6 +136,8 @@ vm.runInNewContext(`
   ${extractFunction(worker, "reportTextCanonicalTitle")}
   ${extractFunction(worker, "reportTextEntryHasBody")}
   ${extractFunction(worker, "findReportTextEntry")}
+  ${extractFunction(worker, "isJefferiesReport")}
+  ${extractFunction(worker, "restrictedReportDenial")}
   ${extractFunction(worker, "resolveReportTextEntry")}
   ${extractFunction(worker, "reportTextIndexVersion")}
   ${extractFunction(worker, "reportTextChunk")}

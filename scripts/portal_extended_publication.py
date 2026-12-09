@@ -201,7 +201,7 @@ def prove_approved_baseline(corpus, locale, work, seed, approved_manifest, *, al
     return proof
 
 
-def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_identity: dict | None = None) -> dict:
+def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_identity: dict | None = None, restricted: dict | None = None) -> dict:
     batches = checked_batches(batches)
     active_ledger = read_active_ledger(store, active_identity) if active_identity is not None else {'batches': []}
     active = checked_batches(active_ledger['batches'])
@@ -212,6 +212,8 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
         return {'ready': False, 'locales': [], 'paid_provider_requests': 0}
     if not (root/'index.html').is_file() or not (root/'robots.txt').is_file() or (root/LEDGER).exists():
         raise ExpansionError('Publication requires a fresh complete inactive tree')
+    excluded = {f'{ORIGIN}/{kind}/{slug}.html' for kind in ('reports', 'blog')
+                for slug in (restricted or {}).get(kind, [])}
     corpora, owners = [], {}
     for index, row in enumerate(batches):
         path = workspace/f'source-{index}.json'
@@ -223,14 +225,17 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
         corpora.append(corpus)
         for locale in row['candidates']:
             for doc in docs:
-                owners[locale, doc['url']] = index
+                if doc['url'] not in excluded:
+                    owners[locale, doc['url']] = index
+    if not owners:
+        return {'ready': False, 'locales': [], 'paid_provider_requests': 0}
     if len(owners) > 20000:
         raise ExpansionError('Extended publication exceeds its page bound')
     pages, sources, candidate_ids, replays = {}, {}, {}, []
     progress = CandidateProgress(len({(index, locale) for (locale, _url), index in owners.items()}), len(owners))
     for index, (row, corpus) in enumerate(zip(batches, corpora, strict=True)):
         for locale, candidate_id in row['candidates'].items():
-            docs = [doc for doc in corpus['documents'] if owners[locale, doc['url']] == index]
+            docs = [doc for doc in corpus['documents'] if owners.get((locale, doc['url'])) == index]
             if not docs:
                 continue
             with progress.candidate(locale, len(docs)):

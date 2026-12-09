@@ -49,6 +49,7 @@ def inject_locale_detail_hooks(source: str, asset_name: str, locale: str) -> str
     source = _once(source, "  async function initExternalDetail() {", "  async function initExternalDetail() {")
     pending, failed, retry = (json.dumps(text, ensure_ascii=False) for text in _COPY[locale])
     helper = f'''  {MARKER}
+  window.PortalLocaleReaderHeaders = () => readerHeaders("/api");
   async function requireLocaleDetail(target) {{
     if (target) {{ target.textContent = {pending}; target.setAttribute("role", "status"); }}
     if (window.PortalLocaleDetail) return window.PortalLocaleDetail;
@@ -81,19 +82,31 @@ def inject_locale_detail_hooks(source: str, asset_name: str, locale: str) -> str
         '  async function initReport() {\n    const params = new URLSearchParams(window.location.search);\n    const id = params.get("id");\n'
         '    const target = document.getElementById("detail");\n'
         '    const localeDetail = await requireLocaleDetail(target);\n'
-        '    if (!localeDetail || !await localeDetail.prepare({ source: "catalog", id }, target, initReport)) return;')
-    source = _once(source, '    const previewItem = reportPreviewFromParams(params, id) || cachedReportPreview(id);',
+        '    if (!localeDetail) return;\n'
+        '    let privateResult;\n'
+        '    if (params.get("member") === "1") {\n'
+        '      const api = await memberReports; privateResult = await api.readMemberReports("/api", id);\n'
+        '      if (!privateResult.item) { initAccountGate("/api"); target.innerHTML = api.memberReportGate(privateResult.status); return; }\n'
+        '    }\n'
+        '    if (!await localeDetail.prepare({ source: "catalog", id }, target, initReport)) { initAccountGate("/api"); return; }')
+    source = _once(source, '    const previewItem = privateLink ? null : (reportPreviewFromParams(params, id) || cachedReportPreview(id));',
                    '    const previewItem = null; // Never first-paint unverified URL or browser-cache text.')
-    source = _once(source, '    const detailRecord = await loadReportDetailRecord(id);',
-        '    const detailRecord = await localeDetail.catalogRecord(id);\n'
-        '    if (!detailRecord) { localeDetail.failed(target, initReport); return; }')
-    source = _once(source, '    renderExternalDetailFirstPaint(item, target);',
+    source = _once(source, '    const detailRecord = privateLink ? null : await loadReportDetailRecord(id);',
+        '    let detailRecord = privateLink ? null : await localeDetail.catalogRecord(id);\n'
+        '    if (!detailRecord) {\n'
+        '      if (!privateResult && loadAuthSession()) privateResult = await (await memberReports).readMemberReports("/api", id);\n'
+        '      if (!privateResult?.item) { localeDetail.failed(target, initReport); return; }\n'
+        '      detailRecord = {item: localeDetail.apply(privateResult.item), related: []};\n'
+        '    }')
+    source = _once(source, '    if (!item || isMemberReport(item)) {',
+                   '    if (!item || (isMemberReport(item) && !privateResult?.item)) {')
+    source = _once(source, '    if (!isMemberReport(item)) renderExternalDetailFirstPaint(item, target);',
         '    const localeDetail = await requireLocaleDetail(target);\n'
-        '    if (!localeDetail || !await localeDetail.prepare(item, target, initExternalDetail)) return;\n'
+        '    if (!localeDetail || !await localeDetail.prepare(item, target, initExternalDetail)) { initAccountGate("/api"); return; }\n'
         '    item = localeDetail.apply(item);\n'
-        '    renderExternalDetailFirstPaint(item, target);')
+        '    if (!isMemberReport(item)) renderExternalDetailFirstPaint(item, target);')
     source = _once(source, '    item = await fetchDocDetailItem(workerUrl, item);',
-                   '    item = localeDetail.apply(await fetchDocDetailItem(workerUrl, item));')
+                   '    item = await fetchDocDetailItem(workerUrl, item); if (item) item = localeDetail.apply(item);')
     related = "  async function initExternalRelated(item, workerUrl, catalogItems, searchTextById, catalogItemsPromise = null) {"
     source = _once(source, related, related + '\n    workerUrl = ""; // Keep published catalog recommendations; do not render untranslated remote lists.')
     return source

@@ -335,6 +335,7 @@ test("runtime health probe proves the selected release and active catalog withou
   });
   context.loadRules = async () => ({ rules: [{ id: "one" }] });
   vm.runInContext(`
+    ${extractFunction(workerSource, "isJefferiesReport")}
     ${extractFunction(workerSource, "runtimeDataHealthProbe")}
     globalThis.runtimeProbe = runtimeDataHealthProbe;
   `, context);
@@ -347,6 +348,7 @@ test("runtime health probe proves the selected release and active catalog withou
       catalog_versioned: true,
       rules_versioned: true,
       catalog_item_count: 2,
+      public_catalog_item_count: 2,
       catalog_updated_at_bjt: "2026-08-31 09:30:00 +0800",
       rules_loaded: true,
       rule_count: 1,

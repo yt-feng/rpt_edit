@@ -497,6 +497,14 @@ const productionWorker = {
       });
     }
 
+    const local = localePath("/" + relative).pathname;
+    if (/^\/reports\/institutions\/(?:jefferies|jef|杰富瑞|傑富瑞|富瑞)(?:\/|$)/iu.test(local)
+        || /^\/data\/i18n\/cache-v1\.json\.gz$/i.test(local)) {
+      return new Response(null, { status: 410, headers: {
+        "cache-control": "no-store", "cloudflare-cdn-cache-control": "no-store",
+        "x-robots-tag": "noindex, nofollow, noarchive", "x-origin-class": "edge-static",
+      } });
+    }
     const headOnly = request.method === "HEAD";
     let resolved = await resolveObject(env, prefix, relative, headOnly, request);
     if (!releaseCheck) {
