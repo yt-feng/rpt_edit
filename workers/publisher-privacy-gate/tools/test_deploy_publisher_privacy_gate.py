@@ -204,7 +204,7 @@ class Controls(unittest.TestCase):
                 patcher.enter_context(patch.dict('os.environ',env,clear=True))
                 for name,kwargs in [('build',{'side_effect':build}),('zone_for',{'return_value':'z'*32}),
                                     ('source_state',{'return_value':manifest()}),('get_status',{'return_value':(200,{})}),
-                                    ('verify_live',{'return_value':not fail}),('time.sleep',{})]:
+                                    ('current_gate_inputs',{}),('verify_live',{'return_value':not fail}),('time.sleep',{})]:
                     patcher.enter_context(patch('deploy_publisher_privacy_gate.'+name,**kwargs))
                 if fail:
                     with self.assertRaises(gate.Stop):
@@ -222,6 +222,52 @@ class Controls(unittest.TestCase):
                 bindings=json.loads(uploads[0][2]['files']['metadata'][1])['bindings']
                 self.assertFalse(any(b['type']=='r2_bucket' for b in bindings))
                 self.assertFalse(any(c[0]!='GET' and c[1].endswith('/keep') for c in calls))
+
+    def test_dashboard_prepares_without_any_route_api_or_public_protected_probe(self):
+        env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':'org/repo','GITHUB_EVENT_NAME':'workflow_dispatch',
+             'GITHUB_REF':'refs/heads/main','GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'1',
+             'GITHUB_WORKFLOW_REF':'org/repo/.github/workflows/publisher-privacy-gate.yml@refs/heads/main',
+             'PORTAL_SITE_URL':ORIGIN,'CLOUDFLARE_ACCOUNT_ID':'f'*32}
+        m=manifest();m['blocked_report_ids']=[f'{i:024x}' for i in range(68)]
+        with tempfile.TemporaryDirectory() as tmp,ExitStack() as mocks:
+            out=Path(tmp)/'candidate'
+            def build(*args,**kwargs):
+                out.mkdir();(out/'manifest.json').write_text(json.dumps(m))
+            calls=[]
+            installed={}
+            def api(method,path,**kw):
+                calls.append((method,path))
+                assert '/workers/routes' not in path
+                if path.endswith('/workers/scripts'): return [{'id':gate.ORIGIN_SERVICE}]
+                if method=='PUT':
+                    installed.update(json.loads(kw['files']['metadata'][1]))
+                    return {}
+                if path.endswith('/settings'):return installed
+                if path.endswith('/subdomain'):return {'enabled':False,'previews_enabled':False}
+                raise AssertionError('unexpected API call')
+            mocks.enter_context(patch.dict('os.environ',env,clear=True))
+            for name,kw in [('build',{'side_effect':build}),('zone_for',{'return_value':'z'*32}),
+                            ('current_gate_inputs',{}),('source_state',{'return_value':m}),
+                            ('verify_live',{'side_effect':AssertionError}),('get_status',{'side_effect':AssertionError})]:
+                mocks.enter_context(patch('deploy_publisher_privacy_gate.'+name,**kw))
+            gate.run('routes',out,api,routing='dashboard')
+            receipt=out/'dashboard-routing.json'
+            self.assertEqual(receipt.stat().st_mode&0o777,0o600)
+            result=json.loads(receipt.read_bytes())
+            self.assertEqual(result['status'],'prepared_awaiting_routes')
+            self.assertEqual(result['gate'],GATE);self.assertNotIn(HOST+'/*',result['patterns'])
+            self.assertTrue(any(m=='POST' and p.endswith('/subdomain') for m,p in calls))
+            self.assertTrue(any(m=='GET' and p.endswith('/subdomain') for m,p in calls))
+
+    def test_dashboard_existing_mediation_must_survive_update(self):
+        m=manifest();first='/reports/'+RID+'.html'
+        def getter(o,p):
+            if p==first: return 410,{'x-publisher-privacy':'blocked','Cache-Control':'no-store'}
+            return 200,{}
+        seen=gate.coverage_before_update(ORIGIN,m,getter)
+        self.assertEqual(seen,{first:'blocked'})
+        self.assertTrue(gate.verify_existing_coverage(ORIGIN,m,seen,'/control',getter))
+        self.assertFalse(gate.verify_existing_coverage(ORIGIN,m,seen,'/control',lambda *a:(200,{})))
 
     def test_local_execution_has_no_remote_side_effects(self):
         mock=MagicMock()
