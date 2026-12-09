@@ -1,4 +1,5 @@
 """Issuer-based publication policy shared by the static site and release tools."""
+import json
 import re
 import unicodedata
 
@@ -24,3 +25,7 @@ def member_only_report(row):
 def public_catalog_projection(catalog):
     items = [item for item in catalog["items"] if not member_only_report(item)]
     return {**{k: v for k, v in catalog.items() if k not in {"member_only_blog_slugs", "member_only_text"}}, "items": items, "item_count": len(items)}
+
+
+def public_catalog_bytes(catalog):
+    return (json.dumps(public_catalog_projection(catalog), ensure_ascii=False, indent=2) + "\n").encode("utf-8")

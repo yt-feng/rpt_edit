@@ -133,6 +133,19 @@ class PublishedCatalogTests(unittest.TestCase):
         self.assert_category("active_public_catalog_mismatch",
                              lambda: restore.load_sources(client, "bucket", state(), raw + b" "))
 
+    def test_gate_projection_on_legacy_slot_retains_members_and_rejects_an_unrelated_edit(self):
+        client = FakeR2()
+        snapshot = catalog(item(A, bank_code="GS"), item(B, bank_code="JEF"))
+        raw = client.add_release(ACTIVE, snapshot)
+        public = restore.public_catalog_bytes(json.loads(raw))
+        self.assertNotIn(B.encode(), public)
+        for representation in (raw, public):
+            rows, _ = restore.load_sources(client, "bucket", state(), representation)
+            self.assertEqual(set(rows), {A, B})
+        wrong = catalog(item(A, bank_code="GS", title="Changed after capture"))
+        self.assert_category("active_public_catalog_mismatch", lambda: restore.load_sources(
+            client, "bucket", state(), restore.public_catalog_bytes(wrong)))
+
     def test_restricted_runtime_projects_exact_public_catalog_and_preserves_only_member_text(self):
         client = FakeR2()
         snapshot = catalog(item(A, bank_code="GS"), item(B, bank_code="JEF"))
@@ -149,6 +162,7 @@ class PublishedCatalogTests(unittest.TestCase):
         self.assertEqual(sources[0]["item_count"], 2)
         self.assertNotIn("member_only_text", projection)
         self.assertNotIn("member_only_blog_slugs", projection)
+        self.assert_category("active_public_catalog_mismatch", lambda: restore.load_sources(client, "bucket", state(), stored))
         self.assert_category("active_public_catalog_mismatch",
                              lambda: restore.load_sources(client, "bucket", state(), public + b" "))
 

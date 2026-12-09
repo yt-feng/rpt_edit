@@ -1,0 +1,60 @@
+name: Publisher privacy gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Block report URLs first or additionally publish clean shared indexes
+        type: choice
+        required: true
+        default: routes
+        options:
+          - routes
+          - data
+
+permissions:
+  contents: read
+
+# Owns one independent gate, its more-specific routes and an immutable isolated object prefix.
+# Normal releases continue using the existing catch-all, release objects and private API service.
+concurrency:
+  group: portal-publisher-privacy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  activate:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install control client
+        run: python3 -m pip install --disable-pip-version-check 'requests>=2.31,<3'
+      - name: Install object client for clean data only
+        if: inputs.phase == 'data'
+        run: python3 -m pip install --disable-pip-version-check -c requirements-neutral-release-constraints.txt boto3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify local controls
+        run: |
+          python3 -B workers/publisher-privacy-gate/tools/test_build_jefferies_privacy_overlay.py
+          python3 -B workers/publisher-privacy-gate/tools/test_deploy_publisher_privacy_gate.py
+          node --test workers/publisher-privacy-gate/test/index.test.mjs
+      - name: Activate and verify independent gate
+        env:
+          PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          R2_ACCOUNT_ID: ${{ inputs.phase == 'data' && secrets.R2_ACCOUNT_ID || '' }}
+          R2_BUCKET: ${{ inputs.phase == 'data' && secrets.R2_BUCKET || '' }}
+          R2_ACCESS_KEY_ID: ${{ inputs.phase == 'data' && secrets.R2_ACCESS_KEY_ID || '' }}
+          R2_SECRET_ACCESS_KEY: ${{ inputs.phase == 'data' && secrets.R2_SECRET_ACCESS_KEY || '' }}
+          GATE_PHASE: ${{ inputs.phase }}
+        run: python3 -B workers/publisher-privacy-gate/tools/deploy_publisher_privacy_gate.py --phase "$GATE_PHASE" --out "$RUNNER_TEMP/publisher-policy"

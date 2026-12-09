@@ -12,6 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 GROUP_MARKERS = (
     'portal-production-release',
+    'portal-publisher-privacy',
     'extended-locales-r2-pipeline',
     'extended-locales-source-admission',
     'extended-locale-${{ matrix.locale }}',
@@ -19,6 +20,7 @@ GROUP_MARKERS = (
 )
 EXPECTED_OWNERS = {
     ('neutral-edge-cutover.yml', 'workflow'),
+    ('publisher-privacy-gate.yml', 'workflow'),
     ('neutral-locale-resume.yml', 'workflow'),
     ('manual-edge-canonical-redirect-hotfix.yml', 'workflow'),
     ('manual-cloudflare-url-cache-purge.yml', 'workflow'),

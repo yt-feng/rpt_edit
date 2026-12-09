@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {createHash} from "node:crypto";
+import gate from "../src/index.js";
+
+const HOST="publisher.test",BASE="https://"+HOST,OLD="1".repeat(32),NEW="2".repeat(32),ID="asset-07";
+const P="policy/test/",text="sanitized fixture",hash=createHash("sha256").update(text).digest("hex");
+const enc=new TextEncoder(), byteBody=s=>new Response(s).body, digest=s=>createHash("sha256").update(s).digest("hex");
+const desc={key:P+"objects/"+hash,content_type:"application/json",sha256:hash,size:enc.encode(text).length};
+function payload(){
+  return {schema_version:1,release_id:OLD,blocked_report_ids:[ID],blocked_paths:["/reports/"+ID+".html","/blog/old-private.html"],managed_shared_paths:["data/catalog.json","data/report_details/as.json","sitemap-baidu.xml","ja/index.html","data/unprepared.json"],replacements:{"data/catalog.json":desc,"data/report_details/as.json":desc,"sitemap-baidu.xml":desc,"ja/index.html":desc}};
+}
+function fixture(m=payload()){
+  let active=OLD, clean=false, hidden=true;
+  const calls=[], originCalls=[], objects=new Map(), originBodies=new Map(),
+      privatePrefix="edge-static/runtime-data/releases/"+NEW+"/", privateData=JSON.stringify({items:[{id:ID}],member_only_blog_slugs:[],member_only_text:{items:[{id:ID}]}},null,2)+"\n";
+  const put=(k,s,sha=digest(s))=>objects.set(k,{s,sha});
+  put(desc.key,text);
+  put(privatePrefix+"catalog.json",privateData);
+  put(privatePrefix+"manifest.json",JSON.stringify({schema_version:1,release_id:NEW,prefix:privatePrefix,files:{"catalog.json":{sha256:digest(privateData),size:enc.encode(privateData).length}}}));
+  const make=(key,get)=>{
+    const row=objects.get(key);if(!row)return null;
+    const obj={size:enc.encode(row.s).length,customMetadata:{sha256:row.sha},json:async()=>JSON.parse(row.s)};
+    if(get)obj.body=byteBody(row.s);return obj;
+  };
+  const env={SITE_HOST:HOST,PRIVACY_PREFIX:P,PRIVACY_MANIFEST:m,PRIVACY_BUCKET:{
+    async get(k){calls.push(["get",k]);return make(k,true);},async head(k){calls.push(["head",k]);return make(k,false);}},
+    ORIGIN:{async fetch(r){originCalls.push(r);const u=new URL(r.url),path=u.pathname;
+      const body=(s,opts={})=>new Response(r.method==="HEAD"?null:s,{headers:{"content-length":String(enc.encode(s).length),"etag":'"origin-fresh"',...opts.headers},status:opts.status||200});
+      if(path==="/.well-known/edge-state") return Response.json({schema_version:1,release_id:active});
+      const known=path.match(/^\/.well-known\/edge-release\/([a-f0-9]+)\/(.*)$/);
+      if(known){
+        if(known[1]!==active)return body("",{status:404});
+        if(originBodies.has(known[2]))return body(originBodies.get(known[2]));
+        if(known[2]==="data/catalog.json")return body(JSON.stringify({schema_version:1,items:clean?[{id:"other",bank:"Other",title:"Coverage of Jefferies"}]:[{id:ID,bank:"JEF"}]},null,2)+"\n");
+        if(known[2].includes("reports/institutions/jefferies/")||known[2].includes("/"+ID+".html"))return body("",{status:hidden?410:200});
+      }
+      return body("ordinary origin");}}};
+  return {env,calls,originCalls,objects,put,privatePrefix,originBodies,setActive:v=>active=v,setClean:v=>clean=v,setHidden:v=>hidden=v,
+    fetch:(p,options)=>gate.fetch(new Request(BASE+p,options),env)};
+}
+test("retired locale page, institution, static text and metadata aliases are 410 without consulting origin",async()=>{
+  const f=fixture();
+  for(const path of ["/reports/"+ID+".html?x=1","/ja/reports/"+ID,"/ko/reports/%61sset-07/index.html","/zh-Hant/reports/institutions/富瑞/","/reports/institutions/JEFFERIES.html","/data/reports/"+ID+"/metadata.json","/fr/data/report_text/"+ID+".txt","/data/i18n/ja/report_details/"+ID+".json","/.well-known/edge-release/"+OLD+"/ar/reports/"+ID+".html","/es/blog/old-private","/blog/old-private.html","/data/i18n/cache-v1.json.gz"]) {
+    for(const method of ["GET","HEAD"]){
+      const resp=await f.fetch(path,{method,headers:{range:"bytes=1-2","if-none-match":'"legacy"'}});
+      assert.equal(resp.status,410,path);assert.equal(resp.headers.get("x-publisher-privacy"),"blocked");assert.match(resp.headers.get("x-robots-tag"),/noindex/);assert.equal(resp.headers.get("cache-control"),"no-store");assert.equal(await resp.text(),"");
+    }
+  }
+  assert.equal(f.originCalls.length,0);assert.equal(f.calls.length,0);
+});
+test("unrelated reports, subject mentions, other data and membership pass through without modification",async()=>{
+  const f=fixture();
+  for(const p of ["/reports/control.html","/reports/institutions/other/","/data/report_details/zz.json","/reports/jefferies-industry-subject.html","/report.html?id="+ID,"/ja/report.html?id="+ID,"/api/member/reports","/api/download?id="+ID,"/en/blog/control.html","/data/other.json"]){
+    const r=await f.fetch(p,{headers:{authorization:"Bearer fictional"}});assert.equal(await r.text(),"ordinary origin");assert.equal(r.headers.get("x-publisher-privacy"),null);assert.equal(f.originCalls.at(-1).headers.get("authorization"),"Bearer fictional");
+  }
+  assert.equal(f.calls.length,0);
+});
+test("decoded path validation, dedicated host and untouched method behavior",async()=>{
+  const f=fixture();
+  for(const p of ["/reports/%FF","/reports/a%2fb%2f%2f","/reports/%5Ctest","/reports/%00x"])assert.equal((await f.fetch(p)).status,400);
+  assert.equal((await gate.fetch(new Request("https://gate.workers.dev/reports/control.html"),f.env)).status,404);assert.equal(f.originCalls.length,0);
+  assert.equal(await(await f.fetch("/api/member/reports",{method:"POST"})).text(),"ordinary origin");
+});
+test("shared replacements ignore all old conditional/range validators, preserve HEAD parity and pin protection",async()=>{
+  const f=fixture();
+  for(const p of ["/data/catalog.json?old", "/data/report_details/as.json","/.well-known/edge-release/"+OLD+"/data/catalog.json","/ja/", "/ja/index.html"]){
+    for(const method of ["HEAD","GET"]){
+      const r=await f.fetch(p,{method,headers:{range:"bytes=0-2","if-none-match":'"old"',"if-modified-since":"Thu, 01 Jan 2099 00:00:00 GMT"}});
+      assert.equal(r.status,200,p);assert.equal(r.headers.get("x-publisher-privacy"),"filtered");assert.equal(r.headers.get("etag"),null);assert.equal(r.headers.get("content-length"),String(desc.size));assert.equal(r.headers.get("accept-ranges"),"none");assert.equal(await r.text(),method==="HEAD"?"":text);
+      if(p.startsWith("/ja"))assert.equal(r.headers.get("content-language"),"ja");
+    }
+  }
+  assert.equal((await f.fetch("/.well-known/edge-release/"+NEW+"/data/catalog.json")).status,404);
+  assert.equal(f.originCalls.filter(r=>!r.url.endsWith("/.well-known/edge-state")).length,0);
+});
+test("missing descriptor, escaped key, missing object or mismatched checksum fails only the declared asset",async()=>{
+  for(const mode of ["absent","bad key","bad metadata","bad length"]){
+    const m=payload();if(mode==="bad key")m.replacements["data/catalog.json"]={...desc,key:"elsewhere/objects/"+hash};
+    const f=fixture(m);
+    if(mode==="absent")f.objects.delete(desc.key);
+    if(mode==="bad metadata")f.put(desc.key,text,"0".repeat(64));
+    if(mode==="bad length")f.put(desc.key,text+"new",hash);
+    assert.equal((await f.fetch("/data/catalog.json")).status,503,mode);
+    assert.equal((await f.fetch("/data/unprepared.json")).status,503);
+    assert.equal((await f.fetch("/reports/control.html")).status,200);
+  }
+});
+test("a clean successor passes exact release bytes, stale conditions are discarded and rollback returns the overlay",async()=>{
+  const f=fixture();f.setClean(true);f.setActive(NEW);
+  const p="/sitemap-baidu.xml";f.originBodies.set("sitemap-baidu.xml","new clean sitemap");
+  const r=await f.fetch(p,{headers:{"if-none-match":'"pre-policy"',range:"bytes=0-2"}});assert.equal(await r.text(),"new clean sitemap");assert.equal(r.headers.get("etag"),'"origin-fresh"');assert.equal(f.originCalls.at(-1).headers.get("range"),null);assert.equal(f.originCalls.at(-1).headers.get("if-none-match"),null);
+  const privateReads=f.calls.length;assert.equal(await(await f.fetch("/.well-known/edge-release/"+NEW+"/sitemap-baidu.xml")).text(),"new clean sitemap");assert.equal(f.calls.length,privateReads);
+  f.setActive(OLD);assert.equal(await(await f.fetch(p)).text(),text);assert.equal((await f.fetch("/reports/"+ID+".html")).status,410);
+});
+test("a new slot without the privacy build, a dirty public catalog or a surviving detail stays sanitized",async()=>{
+  for(const mode of ["old writer","dirty","retained page"]){
+    const f=fixture();f.setActive(NEW);f.setClean(mode!=="dirty");f.setHidden(mode!=="retained page");
+    if(mode==="old writer")f.objects.delete(f.privatePrefix+"catalog.json");
+    assert.equal(await(await f.fetch("/sitemap-baidu.xml")).text(),text,mode);
+  }
+});
+test("R2-only manifest, route-only embedded manifest and failure do not allow raw protected content",async()=>{
+  const f=fixture();f.put(P+"manifest.json",JSON.stringify(payload()));delete f.env.PRIVACY_MANIFEST;
+  assert.equal((await f.fetch("/reports/"+ID+".html")).status,410);
+  const phase1=fixture({...payload(),managed_shared_paths:[],replacements:{}});delete phase1.env.PRIVACY_BUCKET;
+  assert.equal((await phase1.fetch("/reports/"+ID+".html")).status,410);assert.equal((await phase1.fetch("/data/catalog.json")).headers.get("x-publisher-privacy"),null);
+  const broken=fixture({});assert.equal((await broken.fetch("/reports/"+ID+".html")).status,503);assert.equal((await broken.fetch("/api/member/reports")).status,200);
+});
+test("successor rejects new issuer IDs, unknown catalogs, embedded private fields and retained localized pages",async()=>{
+  for(const candidate of [
+    {items:[{id:"unseen",bank:"Other",filename:"０１ 【ＪＥＦ】 provider.pdf"}]},
+    {items:[{id:"unseen",institution_name:"富瑞证券"}]},
+    {items:[{id:"other"}],member_only_text:{items:[]}},
+    {unexpected:[]}
+  ]){
+    const f=fixture();f.setActive(NEW);f.setClean(true);f.originBodies.set("data/catalog.json",JSON.stringify(candidate,null,2)+"\n");
+    assert.equal(await(await f.fetch("/sitemap-baidu.xml")).text(),text);
+  }
+  const retained=fixture();retained.setActive(NEW);retained.setClean(true);retained.originBodies.set("ja/reports/"+ID+".html","old");
+  assert.equal(await(await retained.fetch("/sitemap-baidu.xml")).text(),text);
+});

@@ -17,7 +17,7 @@ import tempfile
 from typing import Any
 
 from build_portal_suite_site import PUBLIC_ITEM_KEYS
-from portal_report_visibility import member_only_report, public_catalog_projection
+from portal_report_visibility import member_only_report, public_catalog_projection, public_catalog_bytes
 from portal_suite_catalog import (
     build_r2_client, catalog_r2_delete_key, catalog_size_bytes,
     validated_catalog_r2_prefix,
@@ -138,12 +138,12 @@ def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: by
             "previous_edge_state_invalid")
     active_release = state.get("release_id")
     active, active_raw = load_release_catalog(client, bucket, active_release)
-    # Old releases published identical bytes. New releases retain restricted
-    # rows in the immutable catalog and publish its exact deterministic projection.
-    expected = active_raw
-    if "member_only_blog_slugs" in active:
-        expected = (json.dumps(public_catalog_projection(active), ensure_ascii=False, indent=2) + "\n").encode()
-    require(expected == public_raw, "active_public_catalog_mismatch")
+    # The operational privacy gate can publish the official projection while
+    # the immutable slot still contains the legacy catalog. Keep all private
+    # records when restoring; accept only the two exact known representations.
+    legacy = not any(key.startswith("member_only_") for key in active)
+    require((legacy and public_raw == active_raw) or public_raw == public_catalog_bytes(active),
+            "active_public_catalog_mismatch")
     active_rows = catalog_rows(active)
     def retain_member_text(snapshot, rows):
         if member_bodies is None:

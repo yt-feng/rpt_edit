@@ -758,9 +758,12 @@ jobs:
           # Bind the already-downloaded live bytes to this receipt before any cutover.
           sha256sum < "$RUNNER_TEMP/previous-public-catalog.json" | cut -d ' ' -f 1 > _release_validation/previous/catalog.sha256
           PYTHONPATH=scripts python3 -B - <<'PYCODE'
-          import json
+          import hashlib, json, os
           from pathlib import Path
-          from portal_report_visibility import member_only_report
+          from portal_report_visibility import member_only_report, public_catalog_bytes
+          previous = json.loads((Path(os.environ["RUNNER_TEMP"]) / "previous-public-catalog.json").read_bytes())
+          digest = hashlib.sha256(public_catalog_bytes(previous)).hexdigest()
+          Path("_release_validation/previous/catalog-public.sha256").write_text(digest + "\n")
           catalog = json.loads(Path("_neutral_site/data/catalog.json").read_bytes())
           if any(key.startswith("member_only_") for key in catalog) or any(member_only_report(row) for row in catalog["items"]):
               raise SystemExit("A public candidate catalog must apply the current membership policy before packaging")
@@ -1269,7 +1272,8 @@ jobs:
             --url "$origin/data/catalog.json" --output "$RUNNER_TEMP/live-catalog-before.json" \
             --label "live-catalog-before" --max-time 180 --max-total-time 420 --json
           cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/live-state-before.json"
-          cmp _release_validation/previous/catalog.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
+          cmp _release_validation/previous/catalog.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1) || \
+            cmp _release_validation/previous/catalog-public.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
           python3 -B scripts/edge_route_cutover.py verify
 
       - name: Require live Portal Worker locale search capability
