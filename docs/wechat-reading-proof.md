@@ -5,8 +5,8 @@
 ## 编辑顺序
 
 1. 按 [写作规程](../prompts/reading_longform_sop.md) 找三种值得点开的题材。先决定开篇直接给出的结论和读者看完后还会去找的那一处原始比较。标题保留机构。
-2. 普通稿从 MinerU 正文、图注和图片对应关系筛选图表，DeepSeek 再看原图。长报告按原顺序合并分段笔记并保留开头。DeepSeek 拟检索词，调用搜索与网页读取，只把可用的补充材料交给写作。输入资料和检索记录只进加密包。
-3. 一份提纲分配六节的材料，三次写作各负责相邻两节。合稿后按段修改，保留其余内容。末段邀请要接着本期的具体问题。没有确认交付就不声称原文已上传。
+2. 普通稿从 MinerU 正文、图注和图片对应关系筛选图表，DeepSeek 再看原图。长报告在本地保留开头并按分段挑选含判断的材料。DeepSeek 拟检索词，调用搜索与网页读取，只把可用的补充材料交给写作。输入资料和检索记录只进加密包。
+3. Flash 一次做选题和选图，一次读原图。Pro 一次完成全文。搜索最多两次，读取最多三次，无需补查时跳过。只在本地检查格式，问题留给审阅，不自动返工或重复提交超时请求。每次手动启动独立计费。末段邀请要接着本期的具体问题。没有确认交付就不声称原文已上传。
 4. 程序把中卡放在第二或第三节后较接近文章中点的节间，末尾使用原图和原署名格式。核对文字、原图字节和顺序。任何一张指定图片缺失都不能通过排版。HTML 内嵌图片供离线审阅。微信体积测算按替换成图床地址估计，最终展示仍需平台验证。
 5. 人工看标题是否在开头兑现、是否学到一种判断方法、是否想翻另一张表。decision.json 记录编辑提示，工作流成功仅表示拿到审阅包。没有自动发布步骤。
 
@@ -18,6 +18,6 @@
 
 本地已有解析目录时也可在隔离目录配置 DEEPSEEK_API_KEY，运行 scripts/preview_readings_once.py --mineru 目录 --metadata 元数据文件。元数据使用上述编辑字段。准备好 review/mid.jpg 与 review/footer.jpg 后运行 scripts/reading_proof_layout.py。输出含私有资料，妥善保存。
 
-云端包 sealed-review 保留一天，使用与工作流内收件人证书匹配的私钥解密 CMS，得到 tar.gz。article.html 是审阅稿，article.md 是合稿。plan.txt、part*.txt、edit*.txt、calls.json 用于回查模型及修改过程。layout.json 记载图片顺序、校验和、正文长度和估算体积。
+云端包 sealed-review 保留一天，使用与工作流内收件人证书匹配的私钥解密 CMS，得到 tar.gz。article.html 是审阅稿，article.md 是模型原稿。plan.txt、charts.txt、draft.txt、calls.json 和 usage.json 用于回查模型及修改过程。layout.json 记载图片顺序、校验和、正文长度和估算体积。
 
 本地回归命令为 python3 -m unittest discover -s scripts -p 'test_reading_proof*.py'。测试使用模拟模型覆盖通用路径，真实文风仍要逐稿审阅。

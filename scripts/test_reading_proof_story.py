@@ -10,21 +10,32 @@ import reading_proof_restore as restore
 
 
 class StoryTests(unittest.TestCase):
-    def test_local_edits_preserve_unrelated_evidence(self):
-        self.assertEqual(
-            writer.patch_lines(
-                ["a", "b", "c", "[[FIG1]]"],
-                [dict(line=1, replace=["x", "y"]), dict(line=0, replace=[])],
-            ).split(),
-            ["x", "y", "c", "[[FIG1]]"],
-        )
-        for edits in [
-            [dict(line=-1, replace=[])],
-            [dict(line=0, replace="str")],
-            [dict(line=0, replace=[])] * 2,
-        ]:
-            with self.assertRaises(ValueError):
-                writer.patch_lines(["a"], edits)
+    def test_no_rewrite_on_failure(self):
+        with patch.dict(os.environ, DEEPSEEK_API_KEY="test"), patch.object(
+            writer.requests, "post", side_effect=TimeoutError
+        ) as post:
+            with self.assertRaises(TimeoutError):
+                writer.call("draft", "example")
+            self.assertEqual(post.call_count, 1)
+
+    def test_tool_ceiling_includes_failed_fetch(self):
+        seen = []
+
+        def tool(name, *args):
+            seen.append(name)
+            return dict(
+                results=[dict(url="https://example.org/" + str(i)) for i in range(10)]
+            )
+
+        with patch("reading_proof_evidence._tool", side_effect=tool):
+            writer.generic_research(
+                "test", ["one", "two", "three"], ["example.org"], "2026-12-01"
+            )
+            self.assertEqual(seen.count("fetch"), 3)
+            self.assertLessEqual(seen.count("search"), 2)
+            seen.clear()
+            writer.generic_research("test", [], ["example.org"], "2026-12-01")
+            self.assertFalse(seen)
 
     def test_report_match(self):
         self.assertTrue(
@@ -41,7 +52,7 @@ class StoryTests(unittest.TestCase):
         with patch.object(writer, "call", side_effect=lambda stage, *a, **kw: stage):
             t = writer.digest_source("start" + "a" * 74000)
             self.assertTrue(t.startswith("start"))
-            self.assertTrue(t.endswith("extract0\nextract36000\nextract72000"))
+            self.assertLess(len(t), 48000)
 
     def test_one_unrelated_report_through_render(self):
         with tempfile.TemporaryDirectory() as td:
@@ -50,22 +61,15 @@ class StoryTests(unittest.TestCase):
             (root / "source_mineru.md").write_text("铜库存\n![仓储成本](chart.png)")
             Image.new("RGB", (600, 400), "blue").save(root / "chart.png")
             responses = dict(
-                shortlist0='{"picks":[{"id":1,"caption":"成本"}]}',
-                inspect0='{"picks":[{"id":1,"caption":"成本","facts":"铜"}]}',
-                select='{"ids":[1]}',
+                plan='{"picks":[0],"queries":[],"brief":"库存"}',
                 charts="铜库存",
-                questions='{"queries":["copper stocks"]}',
-                plan="库存",
-                part0="# 示例研报：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储",
-                part1="## 到港\n到港\n## 买家\n买家",
-                part2="## 期限\n期限\n## 运价\n扫码加入知识星球一起读铜的运价表。",
-                edit0='{"edits":[]}',
-                edit1='{"edits":[]}',
-                reader="待审",
+                draft="# 示例研报：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n扫码加入知识星球一起读铜的运价表。",
             )
+            stages = []
 
             def fake(stage, prompt, *a, **kw):
                 self.assertNotIn("泛林财报", prompt)
+                stages.append((stage, kw.get("fast", False) or bool(a)))
                 return responses[stage]
 
             with patch.dict(os.environ, DEEPSEEK_API_KEY="test"), patch.object(
@@ -85,6 +89,9 @@ class StoryTests(unittest.TestCase):
                         domains=["example.org"],
                     ),
                 )
+            self.assertEqual(
+                stages, [("plan", True), ("charts", True), ("draft", False)]
+            )
             for name, color in [("mid", "red"), ("footer", "green")]:
                 Image.new("RGB", (40, 30), color).save(out / (name + ".jpg"))
             result = layout.build(out)
