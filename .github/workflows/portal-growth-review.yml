@@ -18,6 +18,10 @@ on:
         required: false
         default: false
         type: boolean
+      recipient_certificate:
+        description: Optional public X.509 certificate to receive an encrypted keyword report
+        type: string
+        required: false
       archive_context_only:
         description: Read up to four existing aggregate archives without scanning raw analytics
         required: false
@@ -272,21 +276,28 @@ jobs:
       - name: Publish authenticated run summary
         shell: bash
         run: |
-          if [[ -f private-summary/keyword-opportunities.json ]]; then
-            python - <<'PYWORDS' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          from pathlib import Path
-          r = json.loads(Path("private-summary/keyword-opportunities.json").read_text())
-          print(f"### Keyword opportunities · {r['start_date']} – {r['end_date']}\n")
-          print("| Approved term | Verified landing | On-site sessions | Search referrals | AI referrals |\n|---|---|---:|---:|---:|")
-          for row in r["opportunities"][:20]:
-              print(f"| {row['keyword']} | {row['landing_path']} | {row['onsite_search_sessions']} | {row['search_referral_sessions']} | {row['ai_referral_sessions']} |")
-          PYWORDS
-          fi
           if [[ -f private-summary/growth-review.md ]]; then cat private-summary/growth-review.md >> "$GITHUB_STEP_SUMMARY"; fi
           if [[ -f private-summary/member-cohort.md ]]; then
             cat private-summary/member-cohort.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Encrypt keyword report for the requesting owner
+        if: ${{ inputs.recipient_certificate && !inputs.archive_context_only }}
+        env:
+          RECIPIENT: ${{ inputs.recipient_certificate }}
+        run: |
+          printf '%s\n' "$RECIPIENT" | openssl x509 -out "$RUNNER_TEMP/keyword-recipient.pem"
+          openssl cms -encrypt -binary -aes256 -outform DER -in private-summary/keyword-opportunities.json \
+            -out "$RUNNER_TEMP/keyword-opportunities.cms" "$RUNNER_TEMP/keyword-recipient.pem"
+
+      - name: Upload encrypted keyword report
+        if: ${{ inputs.recipient_certificate && !inputs.archive_context_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyword-opportunities-encrypted-${{ github.run_id }}
+          path: ${{ runner.temp }}/keyword-opportunities.cms
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Remove runner-local account snapshot
         if: always()
@@ -297,12 +308,12 @@ jobs:
           PY
 
       - name: Upload short-lived aggregate review
+        if: ${{ !inputs.keyword_opportunities_only || inputs.archive_context_only }}
         uses: actions/upload-artifact@v4
         with:
           name: portal-growth-review-${{ github.run_id }}
           path: |
             private-summary/growth-review.json
-            private-summary/keyword-opportunities.json
             private-summary/growth-review.md
             private-summary/research-coverage.json
             private-summary/member-cohort.json
