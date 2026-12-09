@@ -269,6 +269,43 @@ class Controls(unittest.TestCase):
         self.assertTrue(gate.verify_existing_coverage(ORIGIN,m,seen,'/control',getter))
         self.assertFalse(gate.verify_existing_coverage(ORIGIN,m,seen,'/control',lambda *a:(200,{})))
 
+    def test_dashboard_restores_owned_live_version_if_prior_coverage_regresses(self):
+        env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':'org/repo','GITHUB_EVENT_NAME':'workflow_dispatch',
+             'GITHUB_REF':'refs/heads/main','GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'1',
+             'GITHUB_WORKFLOW_REF':'org/repo/.github/workflows/publisher-privacy-gate.yml@refs/heads/main',
+             'PORTAL_SITE_URL':ORIGIN,'CLOUDFLARE_ACCOUNT_ID':'f'*32}
+        version='01234567-89ab-4cde-9111-000000000001'
+        newer='01234567-89ab-4cde-9111-000000000002'
+        active=version
+        m=manifest();m['blocked_report_ids']=[RID]+[f'{i:024x}' for i in range(68)]
+        with tempfile.TemporaryDirectory() as d,ExitStack() as mocks:
+            out=Path(d)/'candidate'
+            settings=owned()
+            def api(method,path,**kw):
+                nonlocal active,settings
+                self.assertNotIn('/workers/routes',path)
+                if path.endswith('/workers/scripts'):return [{'id':gate.ORIGIN_SERVICE},{'id':GATE}]
+                if path.endswith('/settings'):return settings
+                if path.endswith('/deployments'):
+                    if method=='POST': active=kw['json']['versions'][0]['version_id'];return {}
+                    return {'deployments':[{'id':version,'versions':[{'version_id':active,'percentage':100}]}]}
+                if method=='PUT':
+                    settings=json.loads(kw['files']['metadata'][1]);active=newer;return {}
+                if path.endswith('/subdomain'):return {'enabled':False,'previews_enabled':False}
+                raise AssertionError('unexpected API call')
+            def build(*a,**kw):
+                out.mkdir();(out/'manifest.json').write_text(json.dumps(m))
+            mocks.enter_context(patch.dict('os.environ',env,clear=True))
+            for name,kw in [('build',{'side_effect':build}),('zone_for',{'return_value':'z'*32}),
+                            ('current_gate_inputs',{}),('source_state',{'return_value':m}),('time.sleep',{}),
+                            ('get_status',{'return_value':(200,{})}),('coverage_before_update',{'return_value':{'/known':'blocked'}}),
+                            ('verify_existing_coverage',{'return_value':False})]:
+                mocks.enter_context(patch('deploy_publisher_privacy_gate.'+name,**kw))
+            with self.assertRaisesRegex(gate.Stop,'previously mediated public traffic regressed'):
+                gate.run('routes',out,api,routing='dashboard')
+            self.assertEqual(active,version)
+            self.assertFalse((out/'dashboard-routing.json').exists())
+
     def test_local_execution_has_no_remote_side_effects(self):
         mock=MagicMock()
         with patch.dict('os.environ',{},clear=True),self.assertRaises(gate.Stop):
