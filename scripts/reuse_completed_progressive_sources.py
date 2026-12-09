@@ -18,6 +18,7 @@ from private_workflow_handoff import build_r2_client, r2_bucket, download_direct
 from recovered_article_delivery import api, jobs, DAILY, DeliveryError
 from report_extraction_source import resolve_extraction_source
 from wechat_editorial_binding import read_bound_article
+from wechat_generation_result import valid_wechat_skip
 
 RECEIPT = 'completed_primary_source_receipt.json'
 PROOF = '_completed_primary_proof'
@@ -148,7 +149,7 @@ def validate_complete_handoff(root, source_run_id, date_folder, manifest_sha256,
         status = progressive.read_json(directory / 'status.json')
         require(not status.get('error') and status.get('original_pdf_sha256') == source['content_sha256']
                 and Path(str(status.get('source_pdf', ''))).name in {source['source_pdf'], source['staged_name']}
-                and read_bound_article(directory) is not None, 'reuse_handoff_source_binding_invalid')
+                and (valid_wechat_skip(directory, status) or read_bound_article(directory) is not None), 'reuse_handoff_source_binding_invalid')
         extraction = resolve_extraction_source(directory)
         require(extraction.identity() == record.get('extraction'), 'reuse_handoff_extraction_changed')
         provenance = status.get('wechat_source_provenance')

@@ -254,6 +254,50 @@ class ProgressiveTests(unittest.TestCase):
                  for account in progressive.ACCOUNT_NAMES]
         self.assertEqual(sizes, [[6, 6, 6, 7], [8, 8, 8], [8, 8, 8]])
 
+    def test_authenticated_article_free_source_is_delivered_as_policy_skip(self):
+        self.plan = self.make_plan(date_folder='261201')
+        self.source_root = self.root / 'xhs' / self.plan['date_folder']
+        first = self.plan['groups'][0]
+        source = first['source_ids'][0]
+        record = next(row for row in self.plan['sources'] if row['source_id'] == source)
+        dirs = self.materialize([record])
+        report = dirs[source]
+        (report / 'wechat_article.md').unlink()
+        status = progressive.read_json(report / 'status.json')
+        del status['wechat_article']
+        raw = b'Other bank cites Jefferies in its last section.'
+        (report / 'source_mineru.md').write_bytes(raw)
+        status.update(wechat_skip_reason='jefferies_report', wechat_skip_evidence={
+            'field': 'source', 'matched_text': 'Jefferies', 'source_sha256': progressive.digest(raw)})
+        progressive.write_json(report / 'status.json', status)
+        directories = progressive.source_directories(self.plan, self.source_root)
+        self.assertEqual(dirs, directories)
+        receipt = progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, 'private',
+            ['--dropbox-output-root', str(self.source_root.parent), '--dry-run'])
+        self.assertEqual(receipt['skipped_title_policy'][0]['skip_reason'], 'jefferies_report')
+        self.assertEqual((receipt['selected_count'], receipt['draft_count']), (0, 0))
+        (report / 'source_mineru.md').write_bytes(b'Changed source')
+        self.assertEqual({}, progressive.source_directories(self.plan, self.source_root))
+
+    def test_unsubmitted_old_preparation_cannot_bypass_new_source_content_exclusion(self):
+        self.plan = self.make_plan(date_folder='261201')
+        self.source_root = self.root / 'xhs' / self.plan['date_folder']
+        first = self.plan['groups'][0]
+        source = first['source_ids'][0]
+        record = next(row for row in self.plan['sources'] if row['source_id'] == source)
+        dirs = self.materialize([record])
+        report = dirs[source]
+        prepared_dir = progressive.group_directory(self.root, self.plan, first)
+        prepared_dir.mkdir(parents=True)
+        old = uploader.xhs_article_title_metadata(report)
+        progressive.write_json(prepared_dir / 'progressive_prepared.json', {
+            'articles': {}, 'audits': {}, 'metadata': {source: {'metadata': old}}})
+        (report / 'source_mineru.md').write_text('Newly available source quotes Jefferies.')
+        result = progressive.upload_ready_groups(self.plan, dirs, self.output, self.root, self.store, 'private',
+            ['--dropbox-output-root', str(self.source_root.parent), '--dry-run'])
+        self.assertEqual('jefferies_report', result['skipped_title_policy'][0]['skip_reason'])
+        self.assertEqual(0, result['draft_count'])
+
     def test_excluded_fixed_group_keeps_its_receipt_and_counts_only_delivered_drafts(self):
         self.plan = self.make_plan(date_folder='261201')
         self.source_root = self.root / 'xhs' / self.plan['date_folder']

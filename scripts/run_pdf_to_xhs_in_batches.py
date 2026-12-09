@@ -6,9 +6,8 @@ can return non-standard responses or hit service limits when too many files are
 submitted at once. The wrapper can also process a deterministic shard so GitHub
 Actions can run many shards in parallel.
 
-It also skips already-converted PDFs by default. If an expected output folder
-already has source_mineru.md and wechat_article.md, the PDF is not sent
-to MinerU again.
+It also skips completed PDFs by default. The source must have either an eligible
+article or a validated editorial exclusion before the report can be reused.
 """
 from __future__ import annotations
 
@@ -25,8 +24,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from wechat_generation_result import eligible_existing_article, valid_wechat_skip
+
 PDFRecord = tuple[int, Path]
-REPORT_MARKERS = {"wechat_article.md"}
 CHART_SOURCE_MARKERS = {"source_mineru.md", "status.json"}
 
 
@@ -91,13 +91,13 @@ def is_already_converted(item_dir: Path, *, chart_source_only: bool = False, gen
         source = resolve_extraction_source(item_dir)
         status = json.loads((item_dir / "status.json").read_bytes())
         return source.method == "ocr" and status.get("chart_source_only") is True and not status.get("error")
-    required = CHART_SOURCE_MARKERS if chart_source_only else {"source_mineru.md", *REPORT_MARKERS}
+    required = CHART_SOURCE_MARKERS if chart_source_only else {"source_mineru.md"}
     if generate_xhs and not chart_source_only:
         required = {*required, "note.md"}
     if not item_dir.is_dir() or not all((item_dir / name).exists() for name in required):
         return False
     if not chart_source_only:
-        return True
+        return eligible_existing_article(item_dir) or valid_wechat_skip(item_dir)
     try:
         status = json.loads((item_dir / "status.json").read_bytes())
     except (OSError, ValueError):
@@ -111,13 +111,8 @@ def count_generated_report_dirs(output_dir: Path, *, chart_source_only: bool = F
     if chart_source_only:
         return sum(is_already_converted(path, chart_source_only=True)
                    for path in output_dir.iterdir() if path.is_dir())
-    markers = CHART_SOURCE_MARKERS if chart_source_only else REPORT_MARKERS
-    if generate_xhs and not chart_source_only:
-        markers = {*markers, "note.md"}
-    return sum(
-        1 for path in output_dir.iterdir()
-        if path.is_dir() and all((path / marker).exists() for marker in markers)
-    )
+    return sum(is_already_converted(path, generate_xhs=generate_xhs)
+               for path in output_dir.iterdir() if path.is_dir())
 
 
 def split_existing(

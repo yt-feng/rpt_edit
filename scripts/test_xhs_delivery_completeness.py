@@ -112,6 +112,20 @@ class DeliveryCompletenessTests(unittest.TestCase):
             self.assertEqual("skipped_title_policy", summary["status"])
             self.assertEqual((1, 0, 0), (summary["skipped_title_policy_count"], summary["skipped_generation_failure_count"], summary["draft_count"]))
 
+    def test_other_reports_in_a_mixed_jefferies_batch_still_form_a_draft(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocked = self.add_report(root, 1, "# 高盛：价格变化\n有数据支撑的完整正文。")
+            (blocked / "source_mineru.md").write_text("调查数据来源为杰富瑞。")
+            good = self.add_report(root, 2, "# 高盛：基础设施订单增长\n有数据支撑的完整正文。")
+            with patch.object(sys, "argv", self.arguments(root, "--expected-source-count", "2", "--dry-run")), \
+                    patch.object(uploader, "build_article", side_effect=self.build_article) as build, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, uploader.main())
+            self.assertEqual([good], [call.args[0] for call in build.call_args_list])
+            summary = self.summary(root)
+            self.assertEqual((2, 1, 1), (summary["source_report_count"], summary["selected_count"], summary["draft_count"]))
+            self.assertEqual(["jefferies_report"], [row["skip_reason"] for row in summary["skipped_title_policy"]])
+
     def test_expected_source_count_is_checked_before_limit_and_offset(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

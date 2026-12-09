@@ -80,6 +80,24 @@ class ArticleRecoveryTests(unittest.TestCase):
         self.assertTrue(all(row["editorial_binding"]["version"] == 2 for row in receipt["reports"]))
         self.assertEqual(fixture.provider.posts, [])
 
+    def test_recovery_counts_generated_only_exclusions_without_creating_or_requiring_an_article(self):
+        fixture = self.mineru()
+        with self.paid(), patch.object(producer, "safe_generate_text", side_effect=[BODY + "\nJefferies Research", *([BODY] * 6)]):
+            receipt = self.recover(fixture)
+        self.assertEqual(7, receipt["report_count"])
+        skipped = [r for r in receipt["reports"] if r.get("wechat_skip_reason") == "jefferies_report"]
+        self.assertEqual(1, len(skipped))
+        directory = self.root / "articles" / skipped[0]["directory"]
+        self.assertFalse((directory / "wechat_article.md").exists())
+        self.assertNotIn("editorial_binding", skipped[0])
+        with self.paid():
+            self.assertEqual(self.recover(fixture), receipt)
+        # The same package cannot hide a missing eligible article behind an exclusion marker.
+        skipped[0]["wechat_skip_evidence"]["source_sha256"] = "f" * 64
+        articles.write_json(self.root / "articles" / articles.RECEIPT, receipt)
+        with self.assertRaisesRegex(articles.ArticleRecoveryError, "article_skip_evidence_invalid"):
+            articles.validate_articles(self.root / "articles", 7, "261003")
+
     def test_real_fractional_pdf_figures_survive_generation_and_strict_validation(self):
         fixture = self.mineru(figures=True)
         with self.paid():

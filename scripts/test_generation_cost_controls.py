@@ -7,6 +7,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 import hashlib
+import json
 import io
 import zipfile
 from pathlib import Path
@@ -179,6 +180,58 @@ class DisabledOutputTests(unittest.TestCase):
             self.assertEqual(skipped, [])
             self.assertEqual(len(included), 1)
             self.assertEqual(find_report_dirs(date), [item])
+
+    def test_policy_only_and_mixed_shards_preserve_other_products_and_reject_false_markers(self):
+        from wechat_generation_result import valid_wechat_skip
+        from check_completed_shard import completed_shard_reason
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            date = root / "260920"
+            shard = date / "shard_0"
+            excluded = shard / "0001-neutral"
+            excluded.mkdir(parents=True)
+            text = "According to Jefferies, orders grew."
+            (excluded / "source_mineru.md").write_text(text)
+            status = {"source_pdf": "0001-neutral.pdf", "wechat_skip_reason": "jefferies_report",
+                      "wechat_skip_evidence": {"field": "source", "matched_text": "Jefferies",
+                                               "source_sha256": hashlib.sha256(text.encode()).hexdigest()}}
+            def update():
+                (excluded / "status.json").write_text(json.dumps(status))
+            update()
+            self.assertTrue(valid_wechat_skip(excluded))
+            self.assertEqual(1, batches.count_generated_report_dirs(shard))
+            self.assertFalse(batches.is_already_converted(excluded, generate_xhs=True))
+            def complete(names):
+                (shard / "shard_run_summary.md").write_text(
+                    f"- Selected PDFs available to shards: {len(names)}\n- Shard index: 0\n"
+                    f"- Reports per shard: 5\n- Report directories generated: {len(names)}")
+                manifest = root / "selected.json"
+                manifest.write_text(json.dumps([{"name": name} for name in names]))
+                return completed_shard_reason(shard, manifest, 0, len(names), 5)[0]
+            self.assertTrue(complete(["neutral.pdf"]))
+            self.assertEqual(0, package.build_package(date, root / "zips", True, 90, True)["zip_count"])
+            ordinary = shard / "0002-ordinary"
+            ordinary.mkdir()
+            (ordinary / "source_mineru.md").write_text("Order trends.")
+            (ordinary / "wechat_article.md").write_text("Updated order trends.")
+            (ordinary / "status.json").write_text(json.dumps({"source_pdf": "ordinary.pdf"}))
+            (excluded / "zhihu_article.md").write_text("Jefferies on Zhihu.")
+            self.assertTrue(complete(["neutral.pdf", "ordinary.pdf"]))
+            self.assertEqual(2, batches.count_generated_report_dirs(shard))
+            # Archived WeChat material cannot enter new publish-ready ZIPs, even next to a valid Zhihu article.
+            (excluded / "wechat_article_en.md").write_text("Legacy WeChat article.")
+            self.assertFalse(valid_wechat_skip(excluded))
+            self.assertEqual({item.source.name for item in package.collect_package_files(date, True)[0]},
+                             {"wechat_article.md", "zhihu_article.md"})
+            (excluded / "wechat_article_en.md").unlink()
+            (excluded / "source_mineru.md").write_text("Different source with no broker.")
+            self.assertFalse(valid_wechat_skip(excluded))
+            self.assertFalse(complete(["neutral.pdf", "ordinary.pdf"]))
+            self.assertEqual(1, batches.count_generated_report_dirs(shard))
+            status["wechat_skip_evidence"]["source_sha256"] = hashlib.sha256((excluded / "source_mineru.md").read_bytes()).hexdigest()
+            update()
+            self.assertFalse(valid_wechat_skip(excluded))
 
     def test_postprocess_default_is_free_and_preserves_existing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

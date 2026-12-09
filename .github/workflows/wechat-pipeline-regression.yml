@@ -406,5 +406,6 @@ jobs:
           python scripts/test_wechat_relocated_articles.py
           python scripts/test_audit_wechat_article_presence.py
           python scripts/test_restore_missing_wechat_drafts.py
+          python -m unittest discover -s scripts -p 'test_*jefferies*.py'
           python scripts/test_sensitive_title_guard.py
           python scripts/test_update_blog_archive_from_wechat_drafts.py

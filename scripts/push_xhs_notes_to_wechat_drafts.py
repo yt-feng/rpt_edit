@@ -101,6 +101,9 @@ from push_portal_translated_to_wechat_drafts import (  # noqa: E402
     write_fallback_cover,
 )
 
+from wechat_generation_result import valid_wechat_skip
+from wechat_jefferies import (SKIP_REASON as JEFFERIES_SKIP, report_reason as jefferies_report_reason,
+                             skip_record as jefferies_skip_record)
 from institution_names import ensure_title_has_institution, infer_institution_name  # noqa: E402
 from sensitive_content_guard import (  # noqa: E402
     hard_blocked_wechat_title_reason,
@@ -138,16 +141,20 @@ def shard_sort_key(path: Path) -> tuple[int, str]:
     return (int(match.group(1)) if match else 10**9, path.name)
 
 
+def has_wechat_selection(item: Path) -> bool:
+    return (item / "wechat_article.md").is_file() or valid_wechat_skip(item)
+
+
 def find_report_dirs(date_dir: Path) -> list[Path]:
     report_dirs: list[Path] = []
     for shard in sorted(date_dir.glob("shard_*"), key=shard_sort_key):
         if not shard.is_dir():
             continue
         for item in sorted(shard.iterdir(), key=lambda p: p.name):
-            if item.is_dir() and (item / "wechat_article.md").exists():
+            if item.is_dir() and has_wechat_selection(item):
                 report_dirs.append(item)
     for item in sorted(date_dir.iterdir(), key=lambda p: p.name):
-        if item.is_dir() and (item / "wechat_article.md").exists():
+        if item.is_dir() and has_wechat_selection(item):
             report_dirs.append(item)
 
     seen: set[str] = set()
@@ -254,13 +261,21 @@ def xhs_article_title(markdown: str, fallback: str, institution_name: str) -> st
 
 def xhs_article_title_metadata(report_dir: Path) -> dict[str, Any]:
     markdown_path = report_dir / "wechat_article.md"
+    status = read_json(report_dir / "status.json")
+    if not markdown_path.is_file() and not valid_wechat_skip(report_dir, status):
+        raise ValueError(f"Missing WeChat article or verified exclusion for {report_dir.name}")
+    if jefferies_report_reason(report_dir, status):
+        source_name = source_report_name_from_xhs_dir(report_dir)
+        return {"report_dir": str(report_dir), "wechat_markdown": str(markdown_path),
+                "source_report_name": source_name, "title": source_name,
+                "wechat_title": source_name, "institution_name": status.get("institution_name") or infer_institution_name(source_name),
+                "wechat_skip_reason": JEFFERIES_SKIP}
     markdown, stock_changes = sanitize_wechat_stock_language(
         clean_xhs_markdown(markdown_path.read_text(encoding="utf-8", errors="ignore")),
         strict_h1_wording=False,
     )
     if stock_changes:
         log(f"Sanitized stock wording for {report_dir.name}: {len(stock_changes)} change(s).")
-    status = read_json(report_dir / "status.json")
     institution_name = infer_institution_name(
         report_dir.name,
         status.get("source_pdf"),
@@ -309,6 +324,8 @@ def xhs_article_title_metadata(report_dir: Path) -> dict[str, Any]:
 
 def hard_blocked_xhs_title_record(metadata: dict[str, Any]) -> dict[str, Any] | None:
     """Return an auditable skip record for any original or final XHS title."""
+    if record := jefferies_skip_record(metadata):
+        return record
     seen: set[str] = set()
     for field in ("raw_title", "source_report_name", "wechat_title"):
         candidate = re.sub(r"\s+", " ", str(metadata.get(field) or "")).strip()

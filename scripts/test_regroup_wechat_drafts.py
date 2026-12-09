@@ -149,6 +149,14 @@ class RegroupTests(unittest.TestCase):
         }))
         self.checkpoint = Checkpoint()
 
+    def test_excluded_article_in_replacement_preserves_all_original_drafts(self):
+        state = self.fixture({"kc": 8})
+        state["accounts"]["kc"]["groups"][-1]["articles"][0]["content"] = "Jefferies"
+        with self.assertRaisesRegex(regroup.EditionHeld, "jefferies_report"):
+            regroup.apply_account(state, "kc", "kc", None, 60, self.checkpoint, daily_edition=True)
+        self.assertEqual(self.api.adds, [])
+        self.assertEqual(self.api.deletes, [])
+
     def fixture(self, counts):
         drafts = []
         for account, count in counts.items():

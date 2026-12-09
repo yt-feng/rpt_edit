@@ -17,6 +17,8 @@ import sys
 import traceback
 
 import pdf_to_xhs_batch as producer
+from wechat_generation_result import valid_wechat_skip
+from wechat_jefferies import SKIP_REASON, jefferies_wechat_report_reason
 from wechat_editorial_binding import FIELD, read_bound_article
 from wechat_article_quality import WECHAT_ARTICLE_BLOCKERS, audit_wechat_article_markdown
 
@@ -285,7 +287,7 @@ def load_sources(source_dir, source_kind, expected_reports, date_folder, *, sour
 
 
 def generation_contract(args):
-    files = ("pdf_to_xhs_batch.py", "wechat_editorial_binding.py", "wechat_article_quality.py",
+    files = ("wechat_jefferies.py", "wechat_generation_result.py", "pdf_to_xhs_batch.py", "wechat_editorial_binding.py", "wechat_article_quality.py",
              "wechat_title_optimizer.py", "title_source_claim_support.py", "sensitive_content_guard.py", "institution_names.py",
              "article_generation_progress.py", "legacy_article_title_resume.py")
     file_hashes = {name: digest((Path(__file__).parent / name).read_bytes()) for name in files}
@@ -526,21 +528,31 @@ def validate_articles(output_dir, expected_reports, date_folder, *, source_kind=
     directories = set()
     for ordinal, (row, original) in enumerate(zip(reports, source["sources"]), 1):
         try:
-            require(isinstance(row, dict) and set(row) == {"directory", "source_pdf", "content_sha256", "source_markdown",
-                "source_markdown_sha256", "article_sha256", "editorial_binding"}, "article_report_contract")
+            common = {"directory", "source_pdf", "content_sha256", "source_markdown", "source_markdown_sha256"}
+            require(isinstance(row, dict) and (set(row) == common | {"article_sha256", "editorial_binding"}
+                    or set(row) == common | {"wechat_skip_reason", "wechat_skip_evidence"}), "article_report_contract")
             name = row["directory"]
             require(isinstance(name, str) and re.fullmatch(r"report_[0-9]{4}_[a-f0-9]{12}", name)
                     and name not in directories and name == original["directory"], "article_report_directory")
             directories.add(name)
             directory = root / name
             status = read_json(directory / "status.json")
-            bound = usable_article(directory)
-            require(bound is not None and status.get("wechat_source_provenance") == original["provenance"]
-                    and row["editorial_binding"] == bound.binding and row["article_sha256"] == bound.binding["article_sha256"]
-                    and row["source_markdown_sha256"] == original["source_markdown_sha256"] == bound.binding["source_sha256"]
-                    and row["source_markdown"] == original["source_markdown"] == bound.binding["source_markdown"]
+            require(status.get("wechat_source_provenance") == original["provenance"]
+                    and row["source_markdown_sha256"] == original["source_markdown_sha256"]
+                    and row["source_markdown"] == original["source_markdown"]
                     and row["source_pdf"] == original["provenance"]["source_pdf"]
                     and row["content_sha256"] == original["provenance"]["content_sha256"], "article_binding")
+            if "wechat_skip_reason" in row:
+                require(valid_wechat_skip(directory, status) and row["wechat_skip_reason"] == SKIP_REASON
+                        and row["wechat_skip_evidence"] == status["wechat_skip_evidence"]
+                        and row["source_markdown_sha256"] == status["wechat_skip_evidence"]["source_sha256"],
+                        "article_skip_evidence_invalid")
+            else:
+                bound = usable_article(directory)
+                require(bound is not None and row["editorial_binding"] == bound.binding
+                        and row["article_sha256"] == bound.binding["article_sha256"]
+                        and row["source_markdown_sha256"] == bound.binding["source_sha256"]
+                        and row["source_markdown"] == bound.binding["source_markdown"], "article_binding")
         except ArticleRecoveryError as error:
             error.source_ordinal = ordinal
             raise
@@ -588,14 +600,17 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
         try:
             existing = read_json(directory / "status.json") if (directory / "status.json").exists() else {}
             bound = usable_article(directory)
-            if (bound is not None and existing.get("wechat_source_provenance") == plan["provenance"]
-                    and bound.binding["source_sha256"] == digest(plan["source_bytes"])
+            excluded_source = jefferies_wechat_report_reason(plan["original_filename"], plan["source_pdf"],
+                plan["source_bytes"].decode("utf-8"), plan["status"].get("institution_name"))
+            if ((valid_wechat_skip(directory, existing) or (bound is not None and not excluded_source
+                    and bound.binding["source_sha256"] == digest(plan["source_bytes"])))
+                    and existing.get("wechat_source_provenance") == plan["provenance"]
                     and existing.get("article_recovery", {}).get("policy") == POLICY):
                 status = existing
                 print(f"RECOVERED_ARTICLE ordinal={ordinal} reused=true", flush=True)
             else:
                 progress, previous_decision = None, None
-                if checkpoint_progress:
+                if checkpoint_progress and not excluded_source:
                     from article_generation_progress import Progress
                     identity = {key:metadata[key] for key in ("source_run_id","source_execution_sha","source_handoff_run_id",
                         "source_handoff_execution_sha","source_kind","manifest_sha256","source_receipt_sha256")}
@@ -621,12 +636,14 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                     **({"progress":progress,"previous_decision":previous_decision} if checkpoint_progress else {}))
                 write_json(directory / "status.json", status)
                 bound = usable_article(directory)
-                require(bound is not None, "generated_article_unbound")
+                require(bound is not None or valid_wechat_skip(directory, status), "generated_article_unbound")
                 print(f"RECOVERED_ARTICLE ordinal={ordinal} reused=false", flush=True)
+            outcome = ({"article_sha256": bound.binding["article_sha256"], "editorial_binding": bound.binding}
+                       if bound is not None else {"wechat_skip_reason": status["wechat_skip_reason"],
+                                                  "wechat_skip_evidence": status["wechat_skip_evidence"]})
             reports.append({"directory": plan["directory"], "source_pdf": plan["source_pdf"],
                 "content_sha256": plan["content_sha256"], "source_markdown": plan["source_markdown"],
-                "source_markdown_sha256": digest(plan["source_bytes"]), "article_sha256": bound.binding["article_sha256"],
-                "editorial_binding": bound.binding})
+                "source_markdown_sha256": digest(plan["source_bytes"]), **outcome})
         except Exception as error:
             if checkpoint_progress:
                 # Independent reports may finish; the batch cannot be delivered until every report binds.

@@ -776,6 +776,8 @@ def canonical_policy_record(record):
 def guarded_add_draft(client, bucket, prefix, session, token, articles, timeout, *, account=None):
     """Never retry an unknown POST; preserve the existing known-rejection repair."""
     import push_portal_translated_to_wechat_drafts as api_module
+    from wechat_jefferies import SKIP_REASON, draft_article_reason
+    require(not any(draft_article_reason(article) for article in articles), SKIP_REASON)
     group = api_module.draft_group_key(articles, account=account)
     key = prefix + '/wechat-intents/' + group + '.json'
     intent = {'schema_version': 1, 'group_sha256': group, 'state': 'submitting'}
