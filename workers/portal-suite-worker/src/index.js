@@ -2516,6 +2516,7 @@ async function failAdminUploadRecord(env, reservation, error, stage = "failed") 
 function adminUploadReplayResponse(request, env, reservation) {
   const upload = publicAdminUpload(reservation && reservation.record);
   if (!reservation || reservation.action === "reserved") return null;
+  if (isJefferiesReport(reservation.record?.result?.item) || isJefferiesReport({id:reservation.record?.target_id})) return jefferiesDenied(request,env);
   if (reservation.action === "completed") {
     return jsonResponse(request, env, 200, {
       ok: true,
@@ -2579,6 +2580,7 @@ async function handleAccountAdminUploadStatus(request, env) {
     if (adminUploadLeaseExpired(current.row)) {
       current = await expireStaleAdminUpload(env, current) || current;
     }
+    if (isJefferiesReport(current.row.result?.item) || isJefferiesReport({id:current.row.target_id})) return jefferiesDenied(request,env);
     return jsonResponse(request, env, 200, { ok: true, upload: publicAdminUpload(current.row) });
   } catch (error) {
     return jsonResponse(request, env, 503, { detail: error.message || "上传状态暂时无法读取。" });
@@ -11395,6 +11397,10 @@ async function handleAccountAdminHotReportUpload(request, env, ctx = null) {
       uploaded_by: normalizeEmail(adminUser.email),
       upload_id: uploadId,
     };
+    if (isJefferiesReport(row)) {
+      await failAdminUploadRecord(env, reservation, "发布方已下架。", "validating");
+      return jefferiesDenied(request, env);
+    }
     await updateAdminUploadRecord(env, reservation, "uploading", {
       stage: "uploading",
       target_source: HOT_REPORT_SOURCE,
@@ -11507,16 +11513,19 @@ async function hotReportExternalOrigin(env, id, found) {
 
 async function handleHotReportAccess(request, env) {
   try {
-    const user = await currentUserFromRequest(env, request);
     const requestedId = new URL(request.url).searchParams.get("report_id");
-    if (requestedId && !isSuperAccount(user)) {
+    let found = null;
+    if (requestedId) {
       const id = cleanHotReportId(requestedId);
       if (!id) return privateJsonResponse(request, env, 400, { error: "Invalid hot report id." });
-      const found = await findHotReportRow(env, id);
-      if (!found) return privateJsonResponse(request, env, 404, { error: "Hot report not found." });
-      const denied = await restrictedReportDenial(request, env, found.row, found.item);
+      found = await findHotReportRow(env, id);
+      const denied = await restrictedReportDenial(request, env, found?.row, found?.item);
       if (denied) return denied;
-      const origin = await hotReportExternalOrigin(env, id, found);
+    }
+    const user = await currentUserFromRequest(env, request);
+    if (requestedId && !isSuperAccount(user)) {
+      if (!found) return privateJsonResponse(request, env, 404, { error: "Hot report not found." });
+      const origin = await hotReportExternalOrigin(env, cleanHotReportId(requestedId), found);
       if (origin) {
         return privateJsonResponse(request, env, 200, {
           user: publicUser(user), can_download: false,
@@ -11555,6 +11564,11 @@ async function handleHotReportPdf(request, env) {
   }
   const id = cleanHotReportId(payload.id);
   if (!id) return jsonResponse(request, env, 400, { error: "Invalid hot report id." });
+  let found;
+  try { found = await findHotReportRow(env, id); }
+  catch { return privateJsonResponse(request, env, 503, {error:"Report metadata is temporarily unavailable."}); }
+  const retired = await restrictedReportDenial(request, env, found?.row, found?.item);
+  if (retired) return retired;
   const password = String(payload.password || "");
   let passwordAllowed = false;
   if (password) {
@@ -11576,10 +11590,7 @@ async function handleHotReportPdf(request, env) {
         });
       }
     }
-    const found = await findHotReportRow(env, id);
     if (!found) return jsonResponse(request, env, 404, { error: "Hot report not found." });
-    const denied = await restrictedReportDenial(request, env, found.row, found.item);
-    if (denied) return denied;
     const externalOrigin = await hotReportExternalOrigin(env, id, found);
     if (externalOrigin) {
       let signedDelivery = false;
@@ -11806,6 +11817,10 @@ async function handleHotReportCommentOrder(request, env) {
     return jsonResponse(request, env, 400, { detail: "评论顺序无效。" });
   }
   try {
+    const found = await findHotReportRow(env, reportId);
+    if (!found) return jsonResponse(request, env, 404, {detail:"Report not found."});
+    const denied = await restrictedReportDenial(request, env, found.row, found.item);
+    if (denied) return denied;
     const rows = await listHotReportCommentRows(env, reportId);
     const currentIds = new Set(rows.map((entry) => entry.item.id));
     if (orderedIds.length !== rows.length || orderedIds.some((id) => !currentIds.has(id))) {
@@ -13702,7 +13717,7 @@ function publicNewsfeedUrl(value) {
 function retiredNewsSource(row) {
   if (!row || typeof row!=="object") return false;
   const publisher=row.publisher || row.source_name || row.source || row.domain || "";
-  const domain=String(row.domain || domainFromUrl(row.url) || "").toLowerCase();
+  const domain=String(row.domain || domainFromUrl(row.source_url || row.url) || "").toLowerCase();
   return /(?:^|\.)jefferies\.com$/u.test(domain) || isJefferiesReport({...row,publisher});
 }
 
@@ -15632,7 +15647,7 @@ async function reportResearchCharts(env, question, sourceIds, plan, budget) {
   ].filter((term) => !reportResearchTermIsTimeOrNumber(term)))].slice(0, REPORT_RESEARCH_CHART_MAX_TERMS);
   const rawAsciiTokens = reportResearchAtomicTerms(question, REPORT_RESEARCH_CHART_MAX_TERMS)
     .filter((term) => /^[a-z][a-z0-9.+&-]*$/u.test(term));
-  const ranked = gallery.items.filter(row => !(row.member_only || isJefferiesReport(row))).map((item) => {
+  const ranked = gallery.items.filter(row => !row.member_only && !gallery.retiredIds?.has(row.image_id)).map((item) => {
     const reportId = cleanCatalogReportId(item.report_id);
     const sameSource = sourcePriority.has(reportId);
     const text = normalizeText([
@@ -16547,7 +16562,7 @@ function reportChatExactPublicKey(questionHash) {
 function reportChatRestrictedSnapshot(row) {
   const r = row?.response || {};
   return row?.restricted_evidence === true || [r.sources, r.recommendations, r.charts]
-    .some(list => Array.isArray(list) && list.some(item=>item?.member_only === true || isJefferiesReport(item)));
+    .some(list => Array.isArray(list) && list.some(item=>item?.member_only === true || (String(item?.id || "").startsWith("news:") ? retiredNewsSource(item) : isJefferiesReport(item))));
 }
 
 async function reportChatRetiredEvidence(env, row) {
@@ -17427,7 +17442,7 @@ async function generateReportResearch(env, question, history, budget, options = 
       if (reportResearchBudgetRemaining(budget) <= count) return false;
       reportResearchBudgetSpend(budget, count, stage);
     } });
-    newsSources = [...newsSources, ...official.sources];
+    newsSources = [...newsSources, ...official.sources.filter(row => !retiredNewsSource(row))];
   }
   const seenNews = new Set();
   newsSources = newsSources.filter((source) => !seenNews.has(source.id) && seenNews.add(source.id)).slice(0, 4);
@@ -17882,11 +17897,11 @@ async function loadChartGallery(env, budget = null) {
   for (const report of reports) {
     const linked = cleanCatalogReportId(report?.report_id);
     const owner = linked && byId.get(linked);
-    const restricted = isJefferiesReport(report) || (linked && (!owner || isJefferiesReport(owner)));
+    const restricted = (linked && !owner) || isJefferiesReport(owner) || isJefferiesReport({...owner,...report});
     for (const chart of Array.isArray(report && report.charts) ? report.charts : []) {
       const row = publicChartGalleryRecord(report, chart);
       if (row) {
-        bindings.set(row.image_id, Boolean(restricted || isJefferiesReport(chart) || bindings.get(row.image_id)));
+        bindings.set(row.image_id, Boolean(restricted || isJefferiesReport({...owner,...report,...chart}) || bindings.get(row.image_id)));
         items.push(row);
       }
     }
@@ -17929,7 +17944,7 @@ async function handleChartGallery(request, env) {
     const gallery = await loadChartGallery(env);
     if (imageId && (gallery.retiredIds.has(imageId) || gallery.items.some(item=>item.image_id===imageId && item.member_only)
       || !gallery.retiredIdsComplete && !gallery.items.some(item=>item.image_id===imageId) && (await loadCatalog(env)).retired_chart_ids?.includes(imageId))) return jefferiesDenied(request, env);
-    const matched = gallery.items.filter((item) => !item.member_only && (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
+    const matched = gallery.items.filter((item) => !item.member_only && !gallery.retiredIds.has(item.image_id) && (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
     const start = (page - 1) * pageSize;
     return privateJsonResponse(request, env, 200, {
       items: matched.slice(start, start + pageSize),
@@ -20910,6 +20925,8 @@ async function handleContactReportPdf(request, env, forcedSource = "") {
   } catch (_error) {
     return jsonResponse(request, env, 503, { error: "Report availability is temporarily unavailable." });
   }
+  const denied = await restrictedReportDenial(request, env, binding?.row || await readContactReportTarget(env, source, originId));
+  if (denied) return denied;
   if (!binding) {
     return jsonResponse(request, env, 403, {
       error: accessContactMessage(request, "该报告尚未入库。", "This report is not yet available. "),
@@ -20939,8 +20956,6 @@ async function handleContactReportPdf(request, env, forcedSource = "") {
       required_months: HOT_REPORT_MIN_MONTHS,
     });
   }
-  const denied = await restrictedReportDenial(request, env, binding.row);
-  if (denied) return denied;
   const object = await accountBucket(env).get(binding.row.object_key);
   if (!contactReportObjectMatches(binding.row, object)) {
     return jsonResponse(request, env, 404, { error: "PDF is not currently available.", archived: true });
@@ -21067,10 +21082,15 @@ async function handleAccountAdminContactReportUpload(request, env, ctx = null) {
     const pdf = form.get("pdf");
     if (!source || !originId) throw new TypeError("报告来源或编号无效。");
     if (!title) throw new TypeError("报告标题不能为空。");
+    const tokenProof = await inspectContactReportTargetToken(env, targetToken, source, originId);
+    if (isJefferiesReport({title,institution,filename:pdf?.name}) || isJefferiesReport(tokenProof.target)) {
+      await failAdminUploadRecord(env, reservation, "发布方已下架。", "validating");
+      return jefferiesDenied(request, env);
+    }
     if (requestId) {
       if (!/^[a-f0-9]{64}$/.test(requestId)) throw new TypeError("申请记录编号无效。");
       await verifyLegacyReportRequestForUpload(env, requestId, source, originId, targetToken);
-    } else if (!await verifyContactReportTargetToken(env, targetToken, source, originId)) {
+    } else if (!tokenProof.valid) {
       throw new TypeError("报告线索已失效，请重新搜索后上传。");
     }
     if (!pdf || typeof pdf.arrayBuffer !== "function" || typeof pdf.slice !== "function") {
@@ -21323,7 +21343,7 @@ async function listAdminReportRequestQueue(env, sourceValue, queryValue, limitVa
     else repair.catch(() => null);
   }
   const rows = current.index.items.filter((raw) => {
-    if (source && raw.source !== source) return false;
+    if (isJefferiesReport(raw) || (source && raw.source !== source)) return false;
     const searchable = normalizeText([raw.title, raw.institution, raw.report_id, raw.requester_email].join(" "));
     if (query && !query.split(" ").filter(Boolean).every((token) => searchable.includes(token))) return null;
     return true;
@@ -21427,7 +21447,7 @@ async function catalogPdfIntakeCandidates(env, queryValue, pageValue) {
   const page = Math.max(1, Math.floor(Number(pageValue) || 1));
   const catalog = await loadCatalog(env);
   const matched = (Array.isArray(catalog && catalog.items) ? catalog.items : [])
-    .filter((report) => tokens.every((token) => catalogIntakeSearchText(report).includes(token)));
+    .filter((report) => !isJefferiesReport(report) && tokens.every((token) => catalogIntakeSearchText(report).includes(token)));
   const pageSize = 30;
   const pageRows = matched.slice((page - 1) * pageSize, page * pageSize);
   const items = await mapWithConcurrency(pageRows, 8, async (report) => {
@@ -21484,7 +21504,8 @@ async function contactReportSearchCandidates(request, env, source) {
   const response = source === HIBOR_SOURCE
     ? await handleHiborSearch(request, env)
     : await handleAuthoritySearch(request, env);
-  const data = await response.json().catch(() => ({}));
+  const safeResponse = await memberFilteredSearch(request, env, response);
+  const data = await safeResponse.json().catch(() => ({}));
   if (!response.ok) return { status: response.status, data };
   const index = (await readContactReportIndexObject(env)).index;
   const indexed = new Map(index.items.map((item) => [`${item.source}\u001f${item.origin_id}`, item]));
@@ -21494,6 +21515,7 @@ async function contactReportSearchCandidates(request, env, source) {
     const bound = originId
       ? await readContactReportBinding(env, source, originId, { verifyObject: true })
       : null;
+    if (isJefferiesReport(indexedItem) || isJefferiesReport(bound?.row)) return null;
     return {
       ...item,
       id: originId || String(item && item.id || ""),
@@ -21505,7 +21527,7 @@ async function contactReportSearchCandidates(request, env, source) {
       target_token: await createContactReportTargetToken(env, source, originId, item),
     };
   }));
-  return { status: 200, data: { ...data, items } };
+  return { status: 200, data: { ...data, items:items.filter(Boolean) } };
 }
 
 async function handleAccountAdminPdfIntakeSearch(request, env) {
@@ -24430,6 +24452,10 @@ async function handleAccountAdminTextOnlyPdf(request, env, ctx = null) {
     return jsonResponse(request, env, 503, { detail: "Catalog is unavailable.", upload: publicAdminUpload(failed) });
   }
   const report = findReport(catalog, id);
+  if (isJefferiesReport({id}) || isJefferiesReport(report)) {
+    await failAdminUploadRecord(env, reservation, "发布方已下架。", "validating");
+    return jefferiesDenied(request, env);
+  }
   if (!report) {
     const failed = await failAdminUploadRecord(env, reservation, new Error("Report not found."), "validating");
     return jsonResponse(request, env, 404, { detail: "Report not found.", upload: publicAdminUpload(failed) });
@@ -24636,6 +24662,7 @@ async function handleAccountAdminTextOnlyPdf(request, env, ctx = null) {
 }
 
 async function handleAccountAdminReportPdf(request, env) {
+  if (isJefferiesReport({id:new URL(request.url).searchParams.get("id")})) return jefferiesDenied(request,env);
   try {
     await requireOperationsUser(request, env);
   } catch (error) {
@@ -26164,6 +26191,9 @@ async function handleExternalStatus(request, env) {
   if (!isExternalId(id)) {
     return jsonResponse(request, env, 400, { error: "Invalid report id." });
   }
+  const detail = await externalDetailItem(id, "");
+  const retired = await restrictedReportDenial(request, env, detail?.item);
+  if (retired) return retired;
   let ready = false;
   let invalidCache = false;
   if (env.REPORT_BUCKET) {
@@ -27605,6 +27635,7 @@ async function resolveLocaleDetailPublicItem(env, source, id) {
   if (source === "catalog") {
     const item = findReport(await loadCatalog(env), id);
     if (!item) return null;
+    if (isJefferiesReport(item)) return {publisher_retired:true};
     return {
       title: publicSourceText(item.title), title_zh: publicSourceText(item.title_zh),
       bank_name: publicSourceText(reportBankLabel(item)), industry: publicBrandText(inferReportIndustry(item)),

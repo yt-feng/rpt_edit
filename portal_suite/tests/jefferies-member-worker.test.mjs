@@ -38,7 +38,7 @@ function fixture() {
   store("edge-static/runtime-data/catalog.json", {items:[
     {id:report, title:"A private title",bank_code:"ＪＥＦ",filename:"private.pdf", available:true, r2_key:"reports/"+report+".pdf", source_hash:"never-expose"},
     {id:textOnly,title:"012-杰富瑞：私有报告",filename:"archive.pdf",available:false,date_folder:"260201"},
-    {id:other,title:"UBS research about Jefferies stock",bank_name:"UBS",filename:"public.pdf", available:true,r2_key:"reports/"+other+".pdf"},
+    {id:other,title:"Jefferies earnings outlook",bank_name:"UBS",filename:"public.pdf", available:true,r2_key:"reports/"+other+".pdf"},
   ]});
   const body = "Publisher-specific analysis of enterprise earnings. A detailed view of pricing trends, unit sales and margins with sufficient evidence across sectors. ".repeat(4);
   const catalogKey = "edge-static/runtime-data/catalog.json";
@@ -47,7 +47,7 @@ function fixture() {
   for (const id of [report,other]) store("reports/"+id+".pdf","%PDF-synthetic");
   const chart = id => ({image_id:id,title:"Synthetic figure",description:"Annual sales",analysis_version:"chart-search-v2",quality_score:90,content_kind:"chart"});
   store("_chart-search/v1/index.json",{reports:[
-    {report_id:report,title:"A private title",charts:[chart(pic)]},{report_id:other,title:"UBS research about Jefferies stock",charts:[chart(publicPic)]}
+    {report_id:report,title:"A private title",charts:[chart(pic)]},{report_id:other,title:"Jefferies earnings outlook",charts:[chart(publicPic)]}
   ]});
   for (const id of [pic,publicPic]) store("_chart-search/v1/images/"+id+".jpg","synthetic-image");
   const membership = (status="active", days=3, u=user) => store(accountKey("entitlements",u.email),
@@ -117,7 +117,7 @@ test("old AI responses with a retired source ID or restricted evidence are unava
   await gone(await f.call("report-chat/popular?id="+id,f.user));
 });
 
-test("external discovery, direct detail and single-page previews exclude nonmembers without fetching their preview asset", async t => {
+test("external discovery, direct detail, preparation status and previews exclude every account without fetching their preview asset", async t => {
   const f = fixture(); const id="1256239582803005440"; const attempts=[];
   t.mock.method(globalThis,"fetch",async url=>{
     attempts.push(String(url));
@@ -132,6 +132,7 @@ test("external discovery, direct detail and single-page previews exclude nonmemb
   await gone(await f.call("external/preview?id="+id,f.user));
   await gone(await f.call("external/preview?id="+id));
   await gone(await f.call("external/pdf?id="+id));
+  await gone(await f.call("external/status?id="+id));
   assert.equal(attempts.some(x=>x.includes("fixture.jpeg")),false);
   f.membership();
   const member=await (await f.call("external/search?q=research",f.user)).json();
@@ -148,4 +149,15 @@ test("older releases do not fall back to the full index for protected text", asy
   await gone(await f.call("member/reports?scope=text&q=private",f.user));
   await gone(await f.call("report-text?report_id="+textOnly,f.user));
   assert.equal(f.reads.includes("edge-static/runtime-data/search_index.json"),false);
+});
+
+
+test("news published by Jefferies is gone, while independent coverage of its shares remains available", async()=>{
+  const f=fixture();
+  const article={title:"Jefferies earnings outlook",summary:"Analysts discuss an earnings release."};
+  await gone(await f.call("newsfeed/article",null,{article:{...article,source:"Jefferies Research"}}));
+  await gone(await f.call("newsfeed/article",null,{article:{...article,source:"Finance",url:"https://research.jefferies.com/story"}}));
+  const allowed=await f.call("newsfeed/article",null,{article:{...article,source:"Independent Press",url:"https://news.example.invalid/story"}});
+  assert.equal(allowed.status,200);
+  assert.match(await allowed.text(),/"type":"done"/);
 });

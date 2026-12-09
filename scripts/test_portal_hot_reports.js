@@ -398,6 +398,8 @@ const uploadPromise = vm.runInNewContext(`(async () => {
   ${extractFunction(worker, "safeFilename")}
   ${extractFunction(worker, "safePdfFilename")}
   ${extractFunction(worker, "cleanHotReportText")}
+  ${extractFunction(worker, "isJefferiesReport")}
+  function jefferiesDenied() { return { status: 410 }; }
   ${extractAsyncFunction(worker, "handleAccountAdminHotReportUpload")}
 
   function pdfFile(name, type) {
@@ -443,6 +445,8 @@ const uploadPromise = vm.runInNewContext(`(async () => {
   }
 
   uploadResults = {};
+  uploadResults.retiredEnv = testEnv();
+  uploadResults.retired = await handleAccountAdminHotReportUpload(requestFor(pdfFile("Jefferies 2026.pdf", "application/pdf")), uploadResults.retiredEnv);
   uploadResults.wrongMimeEnv = testEnv();
   uploadResults.wrongMime = await handleAccountAdminHotReportUpload(
     requestFor(pdfFile("report.pdf", "text/plain")),
@@ -597,6 +601,8 @@ for (const source of ["external", "reportA", "authority"]) {
 }
 
 Promise.all([uploadPromise, commentOrderPromise]).then(([uploadResults, commentOrderResults]) => {
+  assert.equal(uploadResults.retired.status, 410);
+  assert.equal(uploadResults.retiredEnv.calls.puts.length, 0);
   assert.equal(uploadResults.wrongMime.status, 400, "a non-PDF MIME type must be rejected");
   assert.equal(uploadResults.wrongMimeEnv.calls.puts.length, 0, "rejected MIME types must not be stored");
   assert.equal(uploadResults.txtName.status, 201);
