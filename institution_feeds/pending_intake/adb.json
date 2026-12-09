@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "",
+  "retry_at": "2026-12-10T00:00:00+08:00",
   "items": {
     "1192451": {
       "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
@@ -58,6 +58,30 @@
       "observed_at": "2026-11-30T03:27:26.381065+00:00",
       "since_days": 7,
       "run_id": "46346923380"
+    },
+    "1197701": {
+      "source_url": "https://www.adb.org/adbi/publications/from-railway-modernization-to-high-speed-rail-a-phased-development-strategy-for-uzbekistan",
+      "published": "2026-12-09",
+      "title": "From Railway Modernization to High-speed Rail: A Phased Development Strategy for Uzbekistan",
+      "observed_at": "2026-12-09T06:20:10.249109+00:00",
+      "since_days": 7,
+      "run_id": "48242641287"
+    },
+    "1195141": {
+      "source_url": "https://www.adb.org/publications/strengthening-competition-productivity-kazakshstan",
+      "published": "2026-12-08",
+      "title": "Strengthening Competition and Productivity in Kazakhstan",
+      "observed_at": "2026-12-09T06:20:10.249109+00:00",
+      "since_days": 7,
+      "run_id": "48242641287"
+    },
+    "1195146": {
+      "source_url": "https://www.adb.org/publications/bbin-rail-based-cargo-movement-study",
+      "published": "2026-12-08",
+      "title": "Bangladesh–Bhutan–India–Nepal Rail-Based Cargo Movement Study",
+      "observed_at": "2026-12-09T06:20:10.249109+00:00",
+      "since_days": 7,
+      "run_id": "48242641287"
     }
   }
 }
