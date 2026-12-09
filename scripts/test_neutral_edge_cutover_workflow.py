@@ -1630,10 +1630,9 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, self.workflow)
 
-    def test_all_production_mutators_share_one_non_cancelling_lock(self) -> None:
+    def test_static_edge_production_mutators_share_one_non_cancelling_lock(self) -> None:
         workflows = (
             WORKFLOW,
-            ROOT / ".github/workflows/portal-worker-emergency-deploy.yml",
             ROOT / ".github/workflows/manual-edge-canonical-redirect-hotfix.yml",
             ROOT / ".github/workflows/manual-cloudflare-url-cache-purge.yml",
         )

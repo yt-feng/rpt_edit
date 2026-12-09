@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import tempfile
 from textwrap import dedent
 import unittest
 from unittest.mock import Mock, patch
@@ -66,6 +68,55 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
             "bootstrap=1",
         ):
             self.assertNotIn(forbidden, self.workflow)
+
+    def test_only_api_versions_share_the_api_queue_and_activation_uses_current_inputs(self) -> None:
+        queue = self.workflow.split('concurrency:',1)[1].split('jobs:',1)[0]
+        self.assertIn('group: portal-api-worker-production', queue)
+        self.assertIn('cancel-in-progress: false', queue)
+        self.assertIn('queue: max', queue)
+        self.assertNotIn('portal-production-release', queue)
+        name = 'Verify current main API release inputs before activation'
+        guard = self.workflow.split('- name: '+name,1)[1].split('\n      - name:',1)[0]
+        self.assertLess(self.workflow.index('Upload Cloudflare Worker version'), self.workflow.index(name))
+        self.assertLess(self.workflow.index(name), self.workflow.index('Deploy Cloudflare Worker version at 100 percent'))
+        script = dedent(guard.split('run: |\n',1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin, checkout = root/'source', root/'ci'
+            origin.mkdir()
+            def git(cwd,*args):
+                return subprocess.run(['git',*args],cwd=cwd,text=True,capture_output=True,check=True).stdout.strip()
+            git(origin,'init','-q','-b','main')
+            git(origin,'config','user.email','test@example.invalid')
+            git(origin,'config','user.name','Workflow test')
+            git(origin,'config','uploadpack.allowFilter','true')
+            worker = Path('workers/portal-suite-worker/src/index.js')
+            (origin/worker).parent.mkdir(parents=True)
+            (origin/worker).write_text('v1')
+            def commit(file,value):
+                path=origin/file
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_text(value)
+                git(origin,'add','.')
+                git(origin,'commit','-qm','Change')
+            commit('unrelated','one')
+            head=git(origin,'rev-parse','HEAD')
+            git(root,'clone','--quiet',origin.as_uri(),str(checkout))
+            (checkout/worker).write_text('rendered runtime content')
+            def check(code):
+                result=subprocess.run(['bash','-c',script],cwd=checkout,text=True,capture_output=True,
+                                      env={**os.environ,'GITHUB_REF':'refs/heads/main','GITHUB_SHA':head})
+                self.assertEqual(result.returncode,code,result.stderr)
+            check(0)
+            commit('unrelated','two')
+            check(0)
+            for f in (worker,'scripts/render_private_config.py','portal_suite/site_src/assets/app.js',
+                      '.github/workflows/portal-worker-emergency-deploy.yml','scripts/portal_smoke_get.py'):
+                with self.subTest(input=f):
+                    commit(f,'new input')
+                    check(1)
+                    git(origin,'revert','--no-edit','HEAD')
+                    check(0)
 
     def test_exact_rollback_target_is_captured_before_deploy(self) -> None:
         resolve_name = self.workflow.index("Resolve private Portal Worker name")
@@ -240,7 +291,7 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         required = {"workers/daily-source-wakeup/src"}
         required.update("scripts/" + name + ".py" for name in (
             "test_publish_customer_content", "test_reuse_completed_progressive_sources",
-            "test_progressive_wechat_delivery", "progressive_wechat_delivery",
+            "test_progressive_wechat_delivery", "progressive_wechat_delivery", "wechat_generation_result", "wechat_jefferies",
             "reuse_completed_progressive_sources", "recovered_article_delivery",
             "market_views_partial_sources", "report_extraction_source", "portal_translation_shards",
             "run_pdf_to_xhs_in_batches", "private_workflow_handoff", "publish_customer_content",

@@ -132,10 +132,10 @@ def build(origin, out, prefix, phase='routes', *, read=None, previous_catalog=No
                 'managed_shared_paths': [], 'replacements': {}}
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     if phase == 'data':
-        build_data(origin, read, catalog, ids, out, prefix, manifest)
         if include_research:
             from filter_public_research import build_research_overlay
             print(json.dumps(build_research_overlay(read=read, ids=ids, out=out, prefix=prefix, manifest=manifest, workers=4)), flush=True)
+        build_data(origin, read, catalog, ids, out, prefix, manifest)
     elif phase != 'routes':
         raise ValueError('Unknown overlay phase')
     check(source_state(read) == state,'Public release changed during collection; discard this candidate')
@@ -207,7 +207,7 @@ def filter_translation(raw, ids):
 
 
 def build_data(origin, read, catalog, ids, out, prefix, manifest):
-    objects=out/'objects';objects.mkdir(mode=0o700)
+    objects=out/'objects';objects.mkdir(mode=0o700,exist_ok=True)
     replacements=manifest['replacements']
     def save(path, raw, typ):
         digest=hashlib.sha256(raw).hexdigest()

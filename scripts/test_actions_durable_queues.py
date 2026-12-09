@@ -12,6 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 GROUP_MARKERS = (
     'portal-production-release',
+    'portal-api-worker-production',
     'portal-publisher-privacy',
     'extended-locales-r2-pipeline',
     'extended-locales-source-admission',

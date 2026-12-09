@@ -12,7 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: portal-production-release
+  # This workflow alone activates the private API Worker. Static and asset publication
+  # use different Workers and keep their existing writer queues.
+  group: portal-api-worker-production
   cancel-in-progress: false
   queue: max
 
@@ -118,6 +120,8 @@ jobs:
             scripts/wechat_draft_grouping.py
             scripts/wechat_editorial_binding.py
             scripts/wechat_editorial_output.py
+            scripts/wechat_generation_result.py
+            scripts/wechat_jefferies.py
             scripts/wechat_image_quality.py
             scripts/wechat_title_optimizer.py
 
@@ -452,6 +456,36 @@ jobs:
             --secrets-file "${{ runner.temp }}/portal-worker-version-secrets.json"
             --tag "run-${{ github.run_id }}-${{ github.run_attempt }}"
             --message "Portal Worker ${{ github.sha }}"
+
+      - name: Verify current main API release inputs before activation
+        id: source-freshness
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fetched=false
+          for delay in 1 2 4; do
+            if git fetch --quiet --no-tags --depth=1 --filter=blob:none origin refs/heads/main; then
+              fetched=true
+              break
+            fi
+            sleep "$delay"
+          done
+          test "$fetched" = true
+          # Compare committed trees, never runner files containing rendered private values.
+          # Unrelated publications may advance main without changing these deployment inputs.
+          if ! git diff --quiet --no-ext-diff --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+              workers/portal-suite-worker/ portal_suite/site_src/ \
+              .github/workflows/portal-worker-emergency-deploy.yml \
+              scripts/build_portal_suite_site.py scripts/render_private_config.py \
+              scripts/portal_r2_prefix.py scripts/check_public_brand.py \
+              scripts/capture_edge_worker_deployment.py scripts/sync_portal_worker_schedules.py \
+              scripts/portal_smoke_get.py; then
+            echo "API deployment inputs differ from current main or could not be compared. This run will not activate its version." >&2
+            exit 1
+          fi
 
       - name: Deploy Cloudflare Worker version at 100 percent
         id: deploy-worker-version
