@@ -54,32 +54,78 @@ def site_host(value):
     return u.hostname
 
 
-def request(method, path, *, missing=False, **kwargs):
+def provider_codes(obj):
+    if not isinstance(obj,dict):
+        return []
+    entries=obj.get('errors')
+    entries=(entries[:8] if isinstance(entries,list) else []) + [obj.get('error'),obj]
+    codes=[]
+    for entry in entries:
+        value=entry.get('code') if isinstance(entry,dict) else None
+        if type(value) is int or isinstance(value,str) and re.fullmatch(r'[0-9]{1,7}',value):
+            code=int(value)
+            if 0<=code<10_000_000 and code not in codes:
+                codes.append(code)
+    return codes[:8]
+
+
+def request(method, path, *, stage, **kwargs):
+    # Only fixed operation labels, status and numeric provider codes may enter logs.
+    require(re.fullmatch(r'[a-z_]+',stage),'invalid API operation label')
     try:
         r = requests.request(method, CF + path, timeout=(8, 120), allow_redirects=False,
-                             headers={'Authorization':'Bearer ' + os.environ['CLOUDFLARE_API_TOKEN']}, **kwargs)
-        obj = r.json()
-        codes = [e.get('code') for e in obj.get('errors', []) if isinstance(e,dict)]
-        if missing and r.status_code == 404 and 10007 in codes:
-            return None
-        require(r.ok and obj.get('success') is True,
-                f'cloud API {method} failed (HTTP {r.status_code}, codes {[c for c in codes if type(c) is int]})')
-        return obj.get('result')
-    except (ValueError, requests.RequestException) as err:
-        raise Stop('cloud API response unavailable') from None
+                             headers={'Authorization':'Bearer ' + os.environ['CLOUDFLARE_API_TOKEN'],
+                                      'Accept':'application/json'}, **kwargs)
+    except requests.RequestException:
+        raise Stop(f'{stage}: cloud API {method} transport failed') from None
+    try:
+        obj=r.json()
+    except ValueError:
+        raise Stop(f'{stage}: cloud API {method} HTTP {r.status_code}, non-JSON response') from None
+    require(200<=r.status_code<300 and isinstance(obj,dict) and obj.get('success') is True,
+            f'{stage}: cloud API {method} HTTP {r.status_code}, provider codes {provider_codes(obj)}')
+    result=obj.get('result')
+    if stage in ('worker_inventory','worker_inventory_recheck'):
+        # This endpoint is documented as an unpaginated list. Never infer absence
+        # from a partial page should the provider start returning a paged result.
+        info=obj.get('result_info') or {}
+        require(isinstance(result,list) and isinstance(info,dict) and not info.get('cursor')
+                and not (info.get('cursors') or {}).get('after') and info.get('page',1)==1
+                and info.get('total_pages',1)<=1 and info.get('total_count',len(result))==len(result),
+                'worker inventory is incomplete')
+    return result
 
 
 def zone_for(host, account, api=request):
     labels = host.split('.')
     for idx in range(len(labels)-1):
         name = '.'.join(labels[idx:])
-        rows = api('GET','/zones?' + urlencode({'name':name,'status':'active','account.id':account}))
+        # Use the already deployed canonical route lookup and verify its result's account.
+        query=urlencode({'name':name,'status':'active','per_page':50})
+        rows=api('GET','/zones?'+query,stage='zone_lookup')
+        require(isinstance(rows,list),'zone lookup returned an invalid inventory')
         if rows:
-            require(len(rows)==1 and rows[0].get('account',{}).get('id') == account
+            require(len(rows)==1 and isinstance(rows[0],dict) and rows[0].get('account',{}).get('id') == account
                     and rows[0].get('name') == name and re.fullmatch('[a-f0-9]{32}', rows[0].get('id','')),
                     'cannot confirm zone ownership')
             return rows[0]['id']
     raise Stop('zone unavailable')
+
+
+def gate_settings(account, name, api=request, *, recheck=False):
+    scope='/accounts/'+account+'/workers/scripts'
+    stage='worker_inventory_recheck' if recheck else 'worker_inventory'
+    rows=api('GET',scope,stage=stage)
+    require(isinstance(rows,list) and all(isinstance(row,dict) and isinstance(row.get('id'),str)
+            and row['id'] for row in rows),'worker inventory returned an invalid record')
+    names=[row['id'] for row in rows]
+    require(len(names)==len(set(names)) and ORIGIN_SERVICE in names and name!=ORIGIN_SERVICE,
+            'worker inventory cannot confirm canonical service ownership')
+    if name not in names:
+        return None
+    settings=api('GET',scope+'/'+name+'/settings',stage='existing_gate_settings_recheck' if recheck else 'existing_gate_settings')
+    require(isinstance(settings,dict) and isinstance(settings.get('bindings'),list),'existing gate settings could not be verified')
+    return settings
 
 
 def gate_name(host):
@@ -194,22 +240,22 @@ def upload(script, manifest, bindings, api=request):
     require(len(source.encode())<8_000_000,'gate bundle too large')
     meta={'main_module':'index.js','compatibility_date':'2026-10-04',
           'bindings':bindings,'observability':{'enabled':False},'logpush':False}
-    api('PUT', script, files={
+    api('PUT', script, stage='gate_module_upload', files={
         'metadata':(None,json.dumps(meta),'application/json'),
         'index.js':('index.js',source,'application/javascript+module')})
-    api('POST',script+'/subdomain',json={'enabled':False,'previews_enabled':False})
-    sub=api('GET',script+'/subdomain')
+    api('POST',script+'/subdomain',stage='disable_public_previews',json={'enabled':False,'previews_enabled':False})
+    sub=api('GET',script+'/subdomain',stage='verify_public_previews')
     require(sub.get('enabled') is False and sub.get('previews_enabled') is False,'gate preview configuration unverified')
 
 
 def undo_created(created, route_url, gate, api=request):
     for pattern, ident in reversed(created):
-        rows=api('GET',route_url)
+        rows=api('GET',route_url,stage='rollback_route_lookup')
         live=next((r for r in rows if r.get('pattern')==pattern),None)
         if live is None:
             continue
         require(live.get('id')==ident and live.get('script')==gate,'created route changed owner; left untouched')
-        api('DELETE',route_url+'/'+ident)
+        api('DELETE',route_url+'/'+ident,stage='rollback_created_route')
 
 
 def get_status(origin, path, method='HEAD'):
@@ -280,7 +326,7 @@ def verify_live(origin, manifest, control, getter=get_status):
 
 
 def active_version(api, script):
-    d=api('GET',script+'/deployments')
+    d=api('GET',script+'/deployments',stage='active_gate_version')
     return active_rollback_target(d['deployments'])[1]
 
 
@@ -297,10 +343,12 @@ def run(phase,out,api=request):
     origin='https://'+host
     name=gate_name(host)
     prefix=PREFIX+serial+'/'
+    print('Checking canonical zone ownership.',flush=True)
     zone=zone_for(host,account,api)
     routes='/zones/'+zone+'/workers/routes'
     script='/accounts/'+account+'/workers/scripts/'+name
-    settings=api('GET',script+'/settings',missing=True)
+    print('Checking account Worker inventory and existing gate ownership.',flush=True)
+    settings=gate_settings(account,name,api)
     previous=read_ownership(settings,host)
     require(not previous or previous['phase']=='routes' or phase=='data','cannot downgrade an active data gate')
     old_version=active_version(api,script) if previous else None
@@ -323,7 +371,7 @@ def run(phase,out,api=request):
     floor=policy_floor(ids)
     require(len(floor.encode())<=4800,'policy floor exceeds settings size')
     plans=route_patterns(host,manifest)
-    initial=api('GET',routes)
+    initial=api('GET',routes,stage='route_inventory')
     to_create=route_plan(initial,host,name,plans)
     require(previous is not None or all(r.get('script')!=name for r in initial),'unrecognized gate routes exist')
     if phase=='data':
@@ -338,18 +386,19 @@ def run(phase,out,api=request):
     bindings.append({'name':'ORIGIN','type':'service','service':ORIGIN_SERVICE})
     if phase=='data':
         bindings.append({'name':'PRIVACY_BUCKET','type':'r2_bucket','bucket_name':env['R2_BUCKET']})
-    require(api('GET',script+'/settings',missing=True)==settings,'gate settings changed concurrently')
-    require(route_plan(api('GET',routes),host,name,plans)==to_create,'route ownership changed before activation')
+    require(route_plan(api('GET',routes,stage='route_inventory_recheck'),host,name,plans)==to_create,'route ownership changed before activation')
+    print('Rechecking account inventory immediately before upload.',flush=True)
+    require(gate_settings(account,name,api,recheck=True)==settings,'gate ownership changed before upload')
     print('Confirmed existing origin and independent gate ownership. New path routes:',len(to_create),flush=True)
     created=[]
     try:
         upload(script,manifest,bindings,api)
         for p in to_create:
-            outrow=api('POST',routes,json={'pattern':p,'script':name})
+            outrow=api('POST',routes,stage='route_create',json={'pattern':p,'script':name})
             ident=outrow.get('id','')
             require(re.fullmatch(r'[a-zA-Z0-9_-]+',ident),'provider did not return new route identity')
             created.append((p,ident))
-        require(not route_plan(api('GET',routes),host,name,plans),'activated route set incomplete')
+        require(not route_plan(api('GET',routes,stage='verify_routes'),host,name,plans),'activated route set incomplete')
         for attempt in range(8):
             try:
                 if verify_live(origin,manifest,control):
@@ -364,12 +413,12 @@ def run(phase,out,api=request):
         undo_created(created,routes,name,api)
         if previous and old_version:
             # A lost upload response can still mean the new version went live.
-            current=api('GET',script+'/settings')
+            current=api('GET',script+'/settings',stage='rollback_gate_ownership')
             now=read_ownership(current,host)
             if now is not None and active_version(api,script)!=old_version:
                 require(any(b.get('name')=='PRIVACY_PREFIX' and b.get('text')==prefix
                             for b in current['bindings']), 'gate changed elsewhere; left untouched')
-                api('POST',script+'/deployments',json={'strategy':'percentage','versions':[{'version_id':old_version,'percentage':100}]})
+                api('POST',script+'/deployments',stage='restore_gate_version',json={'strategy':'percentage','versions':[{'version_id':old_version,'percentage':100}]})
                 require(active_version(api,script)==old_version,'previous independent gate version not restored')
         print('Rolled back newly created routes:',len(created),flush=True)
         raise
