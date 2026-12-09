@@ -63,7 +63,8 @@ test("invitation mounts only after explicit show with honest receipt and registr
   h.show(); const card = h.container.children[0];
   assert.match(card.innerHTML, /PDF已接收并交给浏览器保存/u);
   assert.match(card.innerHTML, /免费注册，继续探索/u);
-  assert.match(card.innerHTML, /AI 研究额度、每日签到与报告券/u);
+  assert.match(card.innerHTML, /AI 研究额度/u);
+  assert.doesNotMatch(card.innerHTML, /报告券|签到|积分兑/u);
   assert.match(card.innerHTML, /全文下载以账号权益为准/u);
   assert.doesNotMatch(card.innerHTML, /3天|三天|自动开通|无限下载|<dialog|role="dialog"/u);
   assert.deepEqual(h.tracks.map((entry) => entry.event), ["shown"]);

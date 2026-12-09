@@ -6,19 +6,9 @@ the neutral Portal Suite identity and the existing contact placeholders.
 
 ## Daily rewards
 
-The active policy is defined in [Reward Engagement v2](reward-engagement-v2-architecture.md).
-The first check-in gives a 72-hour welcome report credit, the first three-day
-streak gives a second 72-hour credit, and ordinary later check-ins award points
-rather than a daily report. The Worker is the only authority for UTC+8 dates,
-balances, streaks, credits, and claims; the browser never submits a date or a
-points balance.
+The [check-in policy](reward-engagement-v2-architecture.md) explains how the Worker records points and streaks. The Worker determines the UTC+8 date. A signed-in reader can view their balance with `GET /rewards` and check in once per day with `POST /rewards`.
 
-API contract:
-
-- `GET /rewards`: current balance, effective streak, credits, today's check-in
-  and claim state.
-- `POST /rewards`: idempotent daily check-in.
-- `POST /rewards/claim`: `{ "reward_kind": "daily|points", "report_id": "..." }`.
+The report redemption endpoint `POST /rewards/claim` returns HTTP 410. Report access previously obtained through a check-in voucher or points redemption has ended. Independently purchased reports, valid subscriptions and manual access grants remain subject to their existing terms.
 
 ## Course gate
 

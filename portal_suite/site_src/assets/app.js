@@ -534,13 +534,11 @@
   }
 
   function registrationNoticeText(mode = "login") {
-    return mode === "register"
-      ? "免费创建账号，使用账号研究额度、每日签到与报告券。请填写常用邮箱；全文下载以账号权益为准。"
-      : "欢迎回来。登录后继续研究、查看账号权益或完成今日签到。";
+    return mode === "register" ? "免费创建账号，使用账号 AI 研究额度。全文下载以账号权益为准。" : "登录后可继续研究并查看账号权益。";
   }
 
   function registrationCompleteText() {
-    return "注册成功。现在可以开始 AI 研究，或完成首次签到。全文下载以账号权益为准。";
+    return "注册成功。现在可以开始 AI 研究。";
   }
 
   function localizedContactText(value) {
@@ -1199,23 +1197,12 @@
         ${reportHelp}
       </div>
     ` : "";
-    const rewardReportActions = context.item && String(context.source || "catalog") === "catalog"
-      ? `
-        <div class="account-reward-claim" id="accountRewardClaim">
-          <span>领取当前报告</span>
-          <div class="account-modal-actions">
-            <button class="secondary-button" id="accountRewardDailyClaim" type="button">使用报告券</button>
-            <button class="secondary-button" id="accountRewardPointsClaim" type="button">使用 70 积分</button>
-          </div>
-        </div>
-      `
-      : "";
     return `
       <div class="admin-modal account-modal" id="accountModal" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
         <div class="admin-dialog account-dialog${requestExpanded ? " is-request-view" : ""}" id="accountDialog">
           <button class="admin-close" id="accountClose" type="button" aria-label="Close">&times;</button>
           <h3 id="accountModalTitle">${requestExpanded ? escapeHtml(requestCopy.title) : signedIn ? "我的研究账号" : context.mode === "register" ? "免费创建研究账号" : "登录 KC桌面"}</h3>
-          <p class="account-welcome" id="accountWelcome" ${signedIn || requestExpanded ? "hidden" : ""}>一个账号，连接 AI 研究、每日签到与报告权益。</p>
+          <p class="account-welcome" id="accountWelcome" ${signedIn || requestExpanded ? "hidden" : ""}>使用账号管理研究和订阅。</p>
           <button class="membership-view-switch" id="membershipRequestBack" type="button" hidden>← 返回申请表</button>
           <form id="accountAuthForm" class="auth-form" ${signedIn || requestExpanded ? "hidden" : ""}>
             <div class="auth-grid">
@@ -1295,7 +1282,7 @@
               <div id="accountReminderStatus" class="status-line" role="status" aria-live="polite"></div>
             </details>
             <section class="account-rewards" id="accountRewards" hidden>
-              <div class="account-daily-goal"><span>今日小目标</span><strong id="accountRewardGoal">签到后，选择一个问题或读一份报告。</strong><a href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">开始今天的研究 →</a></div>
+              <div class="account-daily-goal"><span>今日小目标</span><strong id="accountRewardGoal">选择一个问题，开始今天的研究。</strong><a href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">开始今天的研究 →</a></div>
               <div class="account-rewards-heading">
                 <div>
                   <span>每日签到</span>
@@ -1305,17 +1292,9 @@
                   <span>可用积分</span>
                   <strong><b id="accountRewardPoints">0</b> 分</strong>
                 </div>
-                <div>
-                  <span>报告券</span>
-                  <strong><b id="accountRewardCredits">0</b> 张</strong>
-                </div>
               </div>
               <div id="accountRewardJourney" class="reward-journey" aria-label="连续签到进度"></div>
-              <p id="accountRewardProgress" class="reward-progress-label"></p>
-              <progress id="accountRewardProgressBar" class="reward-progress" max="70" value="0" aria-label="积分兑换进度"></progress>
-              <p id="accountRewardHint">首签立即得 1 张报告券，第 3 天再得 1 张；每日签到 +10 分，70 分可兑换 1 份报告。</p>
-              <button class="primary" id="accountRewardCheckin" type="button">今日签到 +10</button>
-              ${rewardReportActions}
+              <button class="primary" id="accountRewardCheckin" type="button">今日签到</button>
               <div id="accountRewardStatus" class="status-line" aria-live="polite"></div>
             </section>
           </div>
@@ -1624,11 +1603,7 @@
     const rewards = document.getElementById("accountRewards");
     const rewardPoints = document.getElementById("accountRewardPoints");
     const rewardStreak = document.getElementById("accountRewardStreak");
-    const rewardCredits = document.getElementById("accountRewardCredits");
-    const rewardHint = document.getElementById("accountRewardHint");
     const rewardCheckin = document.getElementById("accountRewardCheckin");
-    const rewardDailyClaim = document.getElementById("accountRewardDailyClaim");
-    const rewardPointsClaim = document.getElementById("accountRewardPointsClaim");
     const rewardStatus = document.getElementById("accountRewardStatus");
     let mode = context.mode === "register" ? "register" : "login";
     const startedAuthModes = new Set();
@@ -1862,13 +1837,6 @@
 
     modal.__portalCleanup = disposeAccountModal;
 
-    function formatRewardExpiry(value) {
-      const timestamp = Date.parse(String(value || ""));
-      if (!Number.isFinite(timestamp)) return "";
-      const hours = Math.max(1, Math.ceil((timestamp - Date.now()) / 3_600_000));
-      return hours < 24 ? `${hours} 小时后到期` : `${Math.ceil(hours / 24)} 天后到期`;
-    }
-
     function beginRewardAction(button, label) {
       if (rewardActionActive) return 0;
       rewardActionActive = true;
@@ -1876,7 +1844,7 @@
       rewardRefreshRequest += 1;
       window.clearInterval(rewardActionTimer);
       rewardActionStartedAt = Date.now();
-      rewardActionRestore = [rewardCheckin, rewardDailyClaim, rewardPointsClaim]
+      rewardActionRestore = [rewardCheckin]
         .filter(Boolean)
         .map((control) => ({
           control,
@@ -1933,50 +1901,21 @@
       currentRewardState = data || {};
       if (rewardPoints) rewardPoints.textContent = String(Math.max(0, Number(data && data.points || 0)));
       if (rewardStreak) rewardStreak.textContent = String(Math.max(0, Number(data && data.current_streak || 0)));
-      if (rewardCredits) rewardCredits.textContent = String(Math.max(0, Number(data && data.credits_available || 0)));
       const streak = Math.max(0, Number(data && data.current_streak || 0));
-      const points = Math.max(0, Number(data && data.points || 0));
-      const cost = Math.max(1, Number(data && data.points_report_cost || 70));
       const goal = document.getElementById("accountRewardGoal");
       const journey = document.getElementById("accountRewardJourney");
-      const progressLabel = document.getElementById("accountRewardProgress");
-      const progressBar = document.getElementById("accountRewardProgressBar");
-      if (goal) goal.textContent = data && data.checked_in_today ? "今日签到已完成。选一个问题，继续研究。" : "先完成今日签到，再读一份报告。";
+      if (goal) goal.textContent = data && data.checked_in_today ? "今日签到已完成。" : "选择一个问题，开始今天的研究。";
       if (journey) {
         const completed = streak > 0 && streak % 7 === 0 && data && data.checked_in_today ? 7 : streak % 7;
         const start = Math.max(0, streak - completed);
         journey.innerHTML = Array.from({ length: 7 }, (_, index) => `<span class="reward-journey-day${index < completed ? " is-complete" : ""}${index === completed && !(data && data.checked_in_today) ? " is-next" : ""}"><b aria-hidden="true">${index < completed ? "✓" : index + start + 1}</b><span>第 ${index + start + 1} 天</span></span>`).join("");
         journey.setAttribute("aria-label", `当前连续签到 ${streak} 天；${data && data.checked_in_today ? "今日已完成" : "今日待签到"}`);
       }
-      if (progressLabel) progressLabel.textContent = points >= cost ? `已达 ${cost} 积分，可在报告详情兑换一份符合条件的报告。` : `距离兑换一份报告还差 ${cost - points} 积分（${points} / ${cost}）。`;
-      if (progressBar) { progressBar.max = cost; progressBar.value = Math.min(points, cost); }
       if (!rewardActionActive || options.forceControls) {
         if (rewardCheckin) {
           rewardCheckin.disabled = Boolean(data && data.checked_in_today);
-          rewardCheckin.textContent = data && data.checked_in_today ? "今日已签到" : "今日签到 +10";
+          rewardCheckin.textContent = data && data.checked_in_today ? "今日已签到" : "今日签到";
         }
-        if (rewardDailyClaim) {
-          rewardDailyClaim.disabled = !data || !data.daily_available;
-          rewardDailyClaim.textContent = data && data.daily_claimed ? "今日报告券已使用" : "使用报告券";
-        }
-        if (rewardPointsClaim) {
-          const cost = Math.max(1, Number(data && data.points_report_cost || 70));
-          rewardPointsClaim.disabled = !data || data.points_claimed_today || Number(data.points || 0) < cost;
-          rewardPointsClaim.textContent = data && data.points_claimed_today ? "今日积分报告已领取" : `使用 ${cost} 积分`;
-        }
-      }
-      if (rewardHint) {
-        const milestone = data && data.next_milestone || {};
-        const creditExpiry = formatRewardExpiry(data && data.next_credit_expiry);
-        const creditCopy = Number(data && data.credits_available || 0) > 0
-          ? `现有 ${Number(data.credits_available)} 张报告券${creditExpiry ? `，最近一张${creditExpiry}` : ""}。`
-          : "";
-        let milestoneCopy = "";
-        if (milestone.type === "welcome_credit") milestoneCopy = "首次签到立即得 1 张 72 小时报告券。";
-        else if (milestone.type === "d3_credit") milestoneCopy = `再连续 ${Number(milestone.days || 1)} 天，到第 3 天再得 1 张报告券。`;
-        else if (milestone.type === "d7_freeze") milestoneCopy = `再连续 ${Number(milestone.days || 1)} 天完成 7 日里程碑。`;
-        else if (milestone.type === "bonus_points") milestoneCopy = `再连续 ${Number(milestone.days || 1)} 天可得额外 ${Number(milestone.bonus_points || 0)} 分。`;
-        rewardHint.textContent = `${creditCopy}${milestoneCopy} 每日 +10 分；${cost} 分可兑换 1 份报告。`.trim();
       }
     }
 
@@ -1995,65 +1934,12 @@
         if (!response.ok) throw new Error(data.detail || "签到状态读取失败。");
         if (request !== rewardRefreshRequest || rewardActionActive) return currentRewardState;
         renderRewards(data);
-        setRewardStatus(data.daily_available ? `有 ${Number(data.credits_available || 1)} 张报告券可用于当前目录报告。` : "");
+        setRewardStatus("");
         return data;
       } catch (error) {
         if (request !== rewardRefreshRequest || rewardActionActive) return currentRewardState;
         setRewardStatus(error.message || "签到状态读取失败。", "error");
         return null;
-      }
-    }
-
-    async function claimReward(kind) {
-      const item = context && context.item;
-      if (!item || !item.id) return;
-      const button = kind === "daily" ? rewardDailyClaim : rewardPointsClaim;
-      const actionToken = beginRewardAction(button, kind === "daily" ? "正在使用报告券…" : "正在兑换报告…");
-      if (!actionToken) return;
-      try {
-        const response = await fetchRewardRequest(
-          `${workerUrl}/rewards/claim`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({ reward_kind: kind, report_id: item.id }),
-          },
-          "报告领取请求超时，请重试。"
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || "报告领取失败。");
-        if (data.rewards) renderRewards(data.rewards);
-        if (data.already_claimed_today) {
-          trackEvent(workerUrl, "reward_claim", {
-            ...analyticsReportPayload(item, "catalog"),
-            action: kind,
-            status: "already_claimed_today",
-          });
-          setRewardStatus("今天的同类报告已经领取过，明天可以再领一份。", "error");
-          return;
-        }
-        if (data.already_owned) {
-          trackEvent(workerUrl, "reward_claim", {
-            ...analyticsReportPayload(item, "catalog"),
-            action: kind,
-            status: "already_owned",
-          });
-          setRewardStatus("当前账号已经拥有这份报告。", "ok");
-          return;
-        }
-        if (!data.claimed) throw new Error("报告未领取，请刷新签到状态后重试。");
-        trackEvent(workerUrl, "reward_claim", {
-          ...analyticsReportPayload(item, "catalog"),
-          action: kind,
-          status: "success",
-        });
-        setRewardStatus("领取成功，现在可直接账号下载。", "ok");
-        document.dispatchEvent(new CustomEvent("portal-reward-change", { detail: { report_id: item.id, reward_kind: kind } }));
-      } catch (error) {
-        setRewardStatus(error.message || "报告领取失败。", "error");
-        if (currentRewardState) renderRewards(currentRewardState);
-      } finally {
-        finishRewardAction(actionToken);
       }
     }
 
@@ -2347,7 +2233,6 @@
     }
     if (rewardCheckin) {
       rewardCheckin.addEventListener("click", async () => {
-        const creditsBefore = Number(currentRewardState && currentRewardState.credits_available || 0);
         const actionToken = beginRewardAction(rewardCheckin, "正在签到…");
         if (!actionToken) return;
         try {
@@ -2364,8 +2249,7 @@
           if (!response.ok) throw new Error(data.detail || "签到失败。");
           renderRewards(data);
           trackEvent(workerUrl, "reward_checkin", { action: "daily", status: "success", current_streak: data.current_streak });
-          const issuedCredit = Number(data.credits_available || 0) > creditsBefore;
-          setRewardStatus(issuedCredit ? "签到成功，已解锁一张 72 小时报告券。" : "签到成功，积分和连续天数已更新。", "ok");
+          setRewardStatus("签到成功。", "ok");
           rewards.classList.remove("reward-success-pop");
           void rewards.offsetWidth;
           rewards.classList.add("reward-success-pop");
@@ -2377,8 +2261,6 @@
         }
       });
     }
-    if (rewardDailyClaim) rewardDailyClaim.addEventListener("click", () => claimReward("daily"));
-    if (rewardPointsClaim) rewardPointsClaim.addEventListener("click", () => claimReward("points"));
     if (adminOpen) {
       adminOpen.addEventListener("click", () => showAccountAdminModal(workerUrl));
     }
@@ -11401,7 +11283,7 @@
       if (passwordForm) passwordForm.hidden = false;
       accountDownload.hidden = true;
       openAccount.hidden = false;
-      openAccount.textContent = session ? "签到 / 领取" : "注册 / 登录";
+      openAccount.textContent = session ? "查看账号" : "注册 / 登录";
       if (source === EXTERNAL_SOURCE && !isSuperSession(session)) {
         if (passwordForm) passwordForm.hidden = passwordForm.dataset.explicitDelivery !== "true";
         hint.textContent = session ? "此类报告普通会员可查看1页预览。" : "登录后可查看此类报告的1页预览。";
@@ -11492,7 +11374,6 @@
       }
     });
     document.addEventListener("portal-auth-change", refresh);
-    document.addEventListener("portal-reward-change", refresh);
     refresh();
   }
 

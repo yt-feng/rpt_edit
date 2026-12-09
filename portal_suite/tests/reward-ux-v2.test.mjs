@@ -33,23 +33,23 @@ async function rewardFetchHelper(fakeFetch) {
   );
 }
 
-test("reward center explains the D1 and D3 ramp instead of promising a report every day", async () => {
+test("check-in shows attendance and never offers a report voucher or points redemption", async () => {
   const source = await readFile(appPath, "utf8");
-  assert.match(source, /首签立即得 1 张报告券，第 3 天再得 1 张/);
-  assert.match(source, /70 分可兑换 1 份报告/);
-  assert.match(source, /id="accountRewardCredits"/);
-  assert.match(source, /data\.next_milestone/);
-  assert.doesNotMatch(source, /每日签到可领取一份报告/);
+  assert.match(source, /id="accountRewardStreak"/);
+  assert.match(source, /id="accountRewardJourney"/);
+  assert.match(source, /id="accountRewardPoints"/);
+  assert.match(source, /if \(rewardPoints\) rewardPoints.textContent/);
+  assert.match(source, /openAccount.textContent = session \? "查看账号"/);
+  assert.doesNotMatch(source, /报告券|rewardReportActions|accountReward(?:DailyClaim|PointsClaim|Credits|Progress)|credits_available|points_report_cost|claimReward|portal-reward-change|\/rewards\/claim/);
 });
 
-test("check-in and claims show immediate elapsed progress without a wait cursor", async () => {
+test("check-in shows immediate elapsed progress without a wait cursor", async () => {
   const [source, styles, worker] = await Promise.all([
     readFile(appPath, "utf8"),
     readFile(stylesPath, "utf8"),
     readFile(workerPath, "utf8"),
   ]);
   assert.match(source, /const actionToken = beginRewardAction\(rewardCheckin, "正在签到…"\)/);
-  assert.match(source, /const actionToken = beginRewardAction\(button, kind === "daily" \? "正在使用报告券…" : "正在兑换报告…"\)/);
   assert.match(source, /已用时 \$\{seconds\.toFixed\(1\)\} 秒/);
   assert.match(source, /data-reward-elapsed aria-hidden="true"/);
   assert.match(source, /window\.setInterval\(update, 1_000\)/);
@@ -73,7 +73,7 @@ test("reward actions are single-flight and stale GET responses cannot unlock con
 
 test("reward action cleanup restores the pre-action labels when no state is available", async () => {
   const source = await readFile(appPath, "utf8");
-  assert.match(source, /rewardActionRestore = \[rewardCheckin, rewardDailyClaim, rewardPointsClaim\]/);
+  assert.match(source, /rewardActionRestore = \[rewardCheckin\]/);
   assert.match(source, /disabled: control\.disabled/);
   assert.match(source, /text: control\.textContent/);
   assert.match(source, /function restoreRewardControls\(\)/);
@@ -82,11 +82,10 @@ test("reward action cleanup restores the pre-action labels when no state is avai
   assert.match(source, /restoreRewardControls\(\);\s*if \(currentRewardState\)/);
 });
 
-test("reward requests enforce an 18-second AbortController deadline on GET, check-in, and claim", async () => {
+test("reward requests enforce an 18-second AbortController deadline on GET and check-in", async () => {
   const source = await readFile(appPath, "utf8");
   assert.match(source, /async function fetchRewardRequest\([\s\S]*timeoutMs = 18_000\)/);
   assert.match(source, /fetchRewardRequest\(\s*`\$\{workerUrl\}\/rewards`[\s\S]*签到状态读取超时，请重试。/);
-  assert.match(source, /fetchRewardRequest\(\s*`\$\{workerUrl\}\/rewards\/claim`[\s\S]*报告领取请求超时，请重试。/);
   assert.match(source, /fetchRewardRequest\(\s*`\$\{workerUrl\}\/rewards`[\s\S]*签到请求超时，请重试。/);
   assert.match(source, /controller\.abort\(\)/);
   assert.match(source, /Promise\.race/);
@@ -103,7 +102,7 @@ test("reward request rejects a fetch that never resolves and exposes a retryable
 test("reward request normalizes AbortError into the same retryable timeout message", async () => {
   const fetchRewardRequest = await rewardFetchHelper(() => Promise.reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
   await assert.rejects(
-    fetchRewardRequest("/rewards/claim", {}, "报告领取请求超时，请重试。", 10),
-    (error) => error.name === "RewardTimeoutError" && error.message === "报告领取请求超时，请重试。"
+    fetchRewardRequest("/rewards", {}, "签到请求超时，请重试。", 10),
+    (error) => error.name === "RewardTimeoutError" && error.message === "签到请求超时，请重试。"
   );
 });

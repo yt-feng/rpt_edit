@@ -155,6 +155,18 @@ test("actual Worker denies private object locators, foreign report IDs, and acco
   assert.equal((await f.call("/api/content/v1/reports", key.secret)).status, 403);
 });
 
+test("customer content API refuses mirrored check-in purchases for catalog, PDF and text artifacts", async t => {
+  const f = setup(t); await f.grant({access_mode: "membership"}); const key = await f.key();
+  f.bucket.seed(accountKey("rewards", USER.email), {email:USER.email, grants:{[REPORT]:{report_id:REPORT,reward_kind:"points"}}});
+  f.bucket.seed(accountKey("purchases", "catalog", REPORT, USER.email), {
+    email: USER.email, report_id: REPORT, source: "catalog", status: "active",
+  });
+  for (const suffix of ["", "/download", "/artifacts", "/artifacts/extracted-text"]) {
+    const response = await f.call(`/api/content/v1/reports/${REPORT}${suffix}`, key.secret);
+    assert.equal(response.status, 404, suffix);
+  }
+});
+
 test("actual Worker honors a per-report purchase when bulk membership is absent", async t => {
   const f = setup(t); await f.grant({ access_mode: "membership" }); const key = await f.key();
   f.bucket.seed(accountKey("purchases", "catalog", REPORT, USER.email), {

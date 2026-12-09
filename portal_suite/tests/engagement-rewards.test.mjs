@@ -411,122 +411,112 @@ function v2RewardState(overrides = {}) {
   };
 }
 
-test("D1 check-in is idempotent, issues one 72-hour welcome credit, and grants exactly one catalog report", async () => {
-  const bucket = new MemoryR2();
-  const reportA = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  const reportB = "bbbbbbbbbbbbbbbbbbbbbbbb";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [
-      { id: reportA, title: "Report A", filename: "a.pdf", available: true, r2_key: `reports/${reportA}.pdf` },
-      { id: reportB, title: "Report B", filename: "b.pdf", available: true, r2_key: `reports/${reportB}.pdf` },
-    ],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-
+test("check-in is idempotent, still earns points and never issues a report voucher", async () => {
+  const bucket = new MemoryR2(), env = envFor(bucket), token = await register(env);
+  const options = { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: "{}" };
   const initial = await jsonRequest(env, "/rewards", { headers: bearer(token) });
   assert.equal(initial.response.status, 200);
-  assert.equal(initial.data.points, 0);
-  assert.equal(initial.data.checked_in_today, false);
-  assert.equal(initial.data.credits_available, 0);
-  assert.equal(initial.data.next_milestone.type, "welcome_credit");
-
-  const checkinWaits = [];
-  const rewardReadsBefore = bucket.getKeys.filter((key) => key === rewardStateKey()).length;
-  const checkedIn = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  }, {
-    waitUntil(promise) { checkinWaits.push(promise); },
-  });
-  assert.equal(checkedIn.response.status, 200);
-  assert.equal(checkedIn.data.points, 10);
-  assert.equal(checkedIn.data.current_streak, 1);
-  assert.equal(checkedIn.data.daily_available, true);
-  assert.equal(checkedIn.data.credits_available, 1);
-  assert.equal(checkedIn.data.credits[0].reason, "welcome_d1");
-  assert.ok(Date.parse(checkedIn.data.credits[0].expires_at) - Date.now() > 71 * 60 * 60 * 1000);
-  assert.ok(Date.parse(checkedIn.data.credits[0].expires_at) - Date.now() <= 72 * 60 * 60 * 1000);
-  assert.equal(checkedIn.data.next_credit_expiry, checkedIn.data.credits[0].expires_at);
-  assert.equal(checkedIn.data.next_milestone.type, "d3_credit");
-  assert.equal(checkedIn.data.next_milestone.days, 2);
-  assert.equal(checkinWaits.length, 1, "analytics must be deferred with waitUntil");
-  await Promise.all(checkinWaits);
-  assert.equal(
-    bucket.getKeys.filter((key) => key === rewardStateKey()).length - rewardReadsBefore,
-    1,
-    "a successful check-in must build its status without a second reward-state read",
-  );
-
-  const duplicateCheckin = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(duplicateCheckin.response.status, 200);
-  assert.equal(duplicateCheckin.data.points, 10, "duplicate check-ins must not add points");
-  assert.equal(duplicateCheckin.data.credits_available, 1, "duplicate check-ins must not issue another welcome credit");
-
-  const claimed = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportA }),
-  });
-  assert.equal(claimed.response.status, 200, JSON.stringify(claimed.data));
-  assert.equal(claimed.data.claimed, true);
-  assert.equal(claimed.data.rewards.daily_claimed, true);
-  assert.equal(claimed.data.rewards.credits_available, 0);
-  assert.equal(claimed.data.rewards.next_credit_expiry, "");
-
-  const accessA = await jsonRequest(env, `/entitlement?report_id=${reportA}&source=catalog`, { headers: bearer(token) });
-  assert.equal(accessA.response.status, 200);
-  assert.equal(accessA.data.can_download, true, "the reward must use the existing purchase entitlement path");
-
-  const secondDaily = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportB }),
-  });
-  assert.equal(secondDaily.response.status, 200);
-  assert.equal(secondDaily.data.claimed, false);
-  assert.equal(secondDaily.data.already_claimed_today, true);
-
-  const accessB = await jsonRequest(env, `/entitlement?report_id=${reportB}&source=catalog`, { headers: bearer(token) });
-  assert.equal(accessB.response.status, 200);
-  assert.equal(accessB.data.can_download, false);
-
-  const insufficient = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "points", report_id: reportB }),
-  });
-  assert.equal(insufficient.response.status, 409);
-  assert.match(insufficient.data.detail, /积分不足/u);
-});
-
-test("concurrent D1 check-ins issue one welcome credit and one points award", async () => {
-  const bucket = new MemoryR2();
-  bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const requests = [1, 2].map(() => jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  }));
-  const responses = await Promise.all(requests);
-  assert.ok(responses.every(({ response }) => response.status === 200));
-  assert.ok(responses.every(({ data }) => data.points === 10));
-  assert.ok(responses.every(({ data }) => data.current_streak === 1));
-  assert.ok(responses.every(({ data }) => data.credits_available === 1));
+  assert.equal(initial.data.report_redemption_enabled, false);
+  assert.equal(initial.data.points_report_cost, null);
+  assert.equal(initial.data.next_milestone.type, "d7_freeze");
+  const results = await Promise.all([jsonRequest(env, "/rewards", options), jsonRequest(env, "/rewards", options)]);
+  for (const {response, data} of results) {
+    assert.equal(response.status, 200);
+    assert.equal(data.current_streak, 1); assert.equal(data.points, 10);
+    assert.equal(data.credits_available, 0); assert.deepEqual(data.credits, []);
+    assert.equal(data.daily_available, false);
+  }
   const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  assert.equal(stored.points, 10);
-  assert.equal(Object.keys(stored.checkins).length, 1);
-  assert.deepEqual(stored.credits.map((credit) => credit.id), ["welcome-v2"]);
+  assert.deepEqual(stored.credits, []); assert.equal(Object.keys(stored.checkins).length, 1);
 });
 
-test("D3 issues one 72-hour credit, D7 records a freeze, and the existing D30 points bonus remains", async () => {
+test("old claim URLs always return 410 and never inspect or change an account, balance, or PDF", async () => {
+  const bucket = new MemoryR2(), env = envFor(bucket), token = await register(env);
+  bucket.seed(rewardStateKey(), v2RewardState({points: 1000, credits: [{id:"unused-old-credit"}]}));
+  const original = bucket.rows.get(rewardStateKey()).value;
+  bucket.putKeys.length = bucket.getKeys.length = 0;
+  for (const [path, headers, body] of [
+    ["/rewards/claim", {}, "invalid"],
+    ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"daily", report_id:"a".repeat(24)})],
+    ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"points", report_id:"a".repeat(24)})],
+    ["/rewards/claim", {authorization:"Bearer old-session"}, "{}"],
+  ]) {
+    const result = await jsonRequest(env, path, {method:"POST", headers, body});
+    assert.equal(result.response.status, 410);
+    assert.equal(result.data.error_code, "checkin_report_download_retired");
+    assert.match(result.response.headers.get("cache-control"), /no-store/);
+  }
+  assert.equal(bucket.rows.get(rewardStateKey()).value, original);
+  assert.deepEqual(bucket.getKeys, []); assert.deepEqual(bucket.putKeys, []);
+});
+
+test("history, unspent vouchers and old grants survive status/check-in without conferring report access", async () => {
+  const bucket = new MemoryR2(), env=envFor(bucket), token=await register(env);
+  const ids = Array.from({length:6},(_,i)=>String(i+1).repeat(24)), [grant,claim,used,unrelated,paid,onlyReward] = ids;
+  const yesterday=bjtDateOffset(-1), now=new Date().toISOString();
+  const history = v2RewardState({
+    policy_version:0, points:95, current_streak:2, longest_streak:2, last_checkin_date:yesterday,
+    grants:{[grant]:{report_id:grant,reward_kind:"daily"},[paid]:{report_id:paid,reward_kind:"points"},[onlyReward]:{report_id:onlyReward}},
+    claims:{["2026-01-01"]:{points:{report_id:claim,points_spent:70}}},
+    credits:[{id:"used",report_id:used,claimed_at:now,reason:"welcome_d1"}, {id:"unused",reason:"streak_d3",expires_at:"2099-01-01T00:00:00Z"}],
+  });
+  bucket.seed(rewardStateKey(), history);
+  bucket.seed("edge-static/runtime-data/catalog.json",{items:ids.map(id=>({id,title:"Demo",available:true,r2_key:"reports/"+id+".pdf"}))});
+  for (const id of ids) {
+    if (id !== onlyReward) bucket.seed("_account/purchases/catalog/"+id+"/"+encodeURIComponent("reward-reader@example.com"),{
+      email:"reward-reader@example.com",report_id:id,source:"catalog",status:"active",...(id===paid?{paddle_transaction_id:"txn_"+"1".repeat(26)}:{}),
+    });
+    bucket.seedBytes("reports/"+id+".pdf",[37,80,68,70]);
+  }
+  const status = await jsonRequest(env, "/rewards", {headers:bearer(token)});
+  assert.equal(status.data.points,95); assert.equal(status.data.credits_available,0);
+  assert.deepEqual(JSON.parse(bucket.rows.get(rewardStateKey()).value),history);
+  const after = await jsonRequest(env,"/rewards",{method:"POST",headers:bearer(token),body:"{}"});
+  assert.equal(after.data.current_streak,3); assert.equal(after.data.points,110);
+  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
+  for (const field of ["claims","grants","credits"]) assert.deepEqual(stored[field],history[field],field);
+  const expectPaid = new Set([unrelated,paid]);
+  for (const id of ids) {
+    const allowed = expectPaid.has(id);
+    const entitlement=await jsonRequest(env, "/entitlement?report_id="+id, {headers:bearer(token)});
+    assert.equal(entitlement.response.status,200);
+    assert.equal(entitlement.data.reward_access_matched,false);
+    assert.equal(entitlement.data.can_download,allowed,id);
+    const download=await worker.fetch(new Request("https://worker.test/download",{method:"POST",headers:bearer(token),body:JSON.stringify({id})}),env,{waitUntil(){}});
+    assert.equal(download.status,allowed?200:402,id);
+    if (!allowed) assert.equal(bucket.getKeys.includes("reports/"+id+".pdf"),false);
+    const text=await jsonRequest(env,"/report-text?report_id="+id,{headers:bearer(token)});
+    assert.equal(text.response.status,403);
+  }
+  bucket.failNextGetExact=rewardStateKey();
+  assert.equal((await jsonRequest(env,"/entitlement?report_id="+unrelated,{headers:bearer(token)})).response.status,503);
+  bucket.seed(rewardStateKey(), {...history, grants:"damaged"});
+  assert.equal((await jsonRequest(env,"/entitlement?report_id="+unrelated,{headers:bearer(token)})).response.status,503);
+  assert.equal((await jsonRequest(env,"/entitlement?report_id="+paid,{headers:bearer(token)})).data.can_download,true);
+});
+
+test("Supabase compatibility mirror cannot reauthorize a retired claim, but a separate paid receipt can", async t => {
+  const bucket = new MemoryR2(), env=envFor(bucket), token=await register(env);
+  const email = "reward-reader@example.com", id = "e".repeat(24);
+  const user = JSON.parse(bucket.rows.get("_account/users/username/reward-reader").value);
+  bucket.seed("edge-static/runtime-data/catalog.json", {items:[{id,title:"Example bank",available:true}]});
+  bucket.seed(rewardStateKey(), v2RewardState({grants:{[id]:{report_id:id,reward_kind:"daily"}}}));
+  Object.assign(env,{ACCOUNT_STORE_MODE:"supabase",SUPABASE_URL:"https://db.example.invalid",SUPABASE_SERVICE_ROLE_KEY:"synthetic"});
+  let receipt = "";
+  t.mock.method(globalThis, "fetch", async resource => {
+    const path = new URL(resource).pathname;
+    if (path.endsWith("/site_users")) return Response.json([user]);
+    if (path.endsWith("/user_entitlements")) return Response.json([]);
+    if (path.endsWith("/report_purchases")) return Response.json([{email,report_id:id,source:"catalog",status:"active",paddle_transaction_id:receipt}]);
+    throw new Error("Unexpected test network path "+path);
+  });
+  const access = () => jsonRequest(env,"/entitlement?report_id="+id,{headers:bearer(token)});
+  assert.equal((await access()).data.can_download,false);
+  receipt = "txn_"+"8".repeat(26);
+  assert.equal((await access()).data.can_download,true);
+});
+
+test("D3 earns points without report credit while D7 freeze and D30 bonus remain", async () => {
   const bucket = new MemoryR2();
   bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
   const env = envFor(bucket);
@@ -552,9 +542,8 @@ test("D3 issues one 72-hour credit, D7 records a freeze, and the existing D30 po
   assert.equal(d3.response.status, 200);
   assert.equal(d3.data.current_streak, 3);
   assert.equal(d3.data.points, 35, "D3 keeps the existing +5 milestone bonus");
-  assert.equal(d3.data.credits_available, 1);
-  assert.equal(d3.data.credits[0].reason, "streak_d3");
-  assert.ok(Date.parse(d3.data.credits[0].expires_at) - Date.now() > 71 * 60 * 60 * 1000);
+  assert.equal(d3.data.credits_available, 0);
+  assert.deepEqual(d3.data.credits, []);
   assert.equal(d3.data.next_milestone.type, "d7_freeze");
   assert.equal(d3.data.next_milestone.days, 4);
 
@@ -604,230 +593,6 @@ test("D3 issues one 72-hour credit, D7 records a freeze, and the existing D30 po
   assert.equal(d30.data.credits_available, 0);
 });
 
-test("daily claims ignore expired credits and consume the earliest valid credit", async () => {
-  const bucket = new MemoryR2();
-  const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [{ id: reportId, title: "Credit order report", filename: "credit.pdf", available: true, r2_key: `reports/${reportId}.pdf` }],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const now = Date.now();
-  bucket.seed(rewardStateKey(), v2RewardState({
-    first_d3_credit_issued: true,
-    credits: [
-      { id: "expired", reason: "test", issued_at: new Date(now - 3_600_000).toISOString(), expires_at: new Date(now - 1_000).toISOString() },
-      { id: "later", reason: "test", issued_at: new Date(now - 1_000).toISOString(), expires_at: new Date(now + 7_200_000).toISOString() },
-      { id: "earlier", reason: "test", issued_at: new Date(now - 2_000).toISOString(), expires_at: new Date(now + 3_600_000).toISOString() },
-    ],
-  }));
-
-  const before = await jsonRequest(env, "/rewards", { headers: bearer(token) });
-  assert.equal(before.data.credits_available, 2);
-  assert.equal(before.data.credits[0].id, "earlier");
-  assert.equal(before.data.next_credit_expiry, before.data.credits[0].expires_at);
-  const claimed = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportId }),
-  });
-  assert.equal(claimed.response.status, 200, JSON.stringify(claimed.data));
-  assert.equal(claimed.data.claimed, true);
-  assert.equal(claimed.data.rewards.credits_available, 1);
-  assert.equal(claimed.data.rewards.credits[0].id, "later");
-  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  assert.equal(stored.credits.find((credit) => credit.id === "earlier").report_id, reportId);
-  assert.ok(stored.credits.find((credit) => credit.id === "earlier").claimed_at);
-  assert.equal(stored.credits.find((credit) => credit.id === "later").claimed_at, "");
-  assert.equal(stored.claims[bjtDateOffset(0)].daily.credit_id, "earlier");
-});
-
-test("an expired credit cannot authorize a daily claim", async () => {
-  const bucket = new MemoryR2();
-  const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [{ id: reportId, title: "Expired report", filename: "expired.pdf", available: true, r2_key: `reports/${reportId}.pdf` }],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const now = Date.now();
-  bucket.seed(rewardStateKey(), v2RewardState({
-    credits: [{ id: "expired", reason: "test", issued_at: new Date(now - 7_200_000).toISOString(), expires_at: new Date(now - 1_000).toISOString() }],
-  }));
-  const claimed = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportId }),
-  });
-  assert.equal(claimed.response.status, 409);
-  assert.match(claimed.data.detail, /没有可用报告券/u);
-  const access = await jsonRequest(env, `/entitlement?report_id=${reportId}&source=catalog`, { headers: bearer(token) });
-  assert.equal(access.data.can_download, false);
-});
-
-test("legacy reward state migrates lazily without changing balances, streaks, or grants and keeps cutover-day entitlement", async () => {
-  const bucket = new MemoryR2();
-  const oldGrant = "cccccccccccccccccccccccc";
-  bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const today = bjtDateOffset(0);
-  env.REWARD_POLICY_V2_CUTOVER_AT = `${today}T00:00:00+08:00`;
-  rewriteRegisteredUser(bucket, { created_at: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() });
-  bucket.seed(rewardStateKey(), {
-    email: "reward-reader@example.com",
-    points: 55,
-    current_streak: 8,
-    longest_streak: 10,
-    last_checkin_date: today,
-    checkins: { [today]: { base_points: 10, bonus_points: 0, streak_after: 8 } },
-    claims: {},
-    grants: {
-      [oldGrant]: { report_id: oldGrant, report_title: "Previously granted", reward_kind: "daily", granted_at: new Date().toISOString() },
-    },
-    updated_at: new Date().toISOString(),
-  });
-
-  const [status, concurrentStatus] = await Promise.all([
-    jsonRequest(env, "/rewards", { headers: bearer(token) }),
-    jsonRequest(env, "/rewards", { headers: bearer(token) }),
-  ]);
-  assert.equal(status.response.status, 200);
-  assert.equal(concurrentStatus.response.status, 200);
-  assert.equal(status.data.policy_version, 2);
-  assert.equal(status.data.points, 55);
-  assert.equal(status.data.current_streak, 8);
-  assert.equal(status.data.longest_streak, 10);
-  assert.equal(status.data.freeze_cards, 1);
-  assert.equal(status.data.credits_available, 1);
-  assert.equal(status.data.credits[0].reason, "legacy_cutover");
-  assert.equal(status.data.credits[0].expires_at, new Date(Date.parse(`${today}T00:00:00+08:00`) + 24 * 60 * 60 * 1000).toISOString());
-  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  assert.equal(stored.policy_version, 2);
-  assert.equal(stored.welcome_credit_issued, true, "an old account must not receive a D1 welcome credit");
-  assert.equal(stored.first_d3_credit_issued, true);
-  assert.equal(stored.first_d7_freeze_issued, true);
-  assert.equal(stored.points, 55);
-  assert.equal(stored.current_streak, 8);
-  assert.deepEqual(stored.grants[oldGrant].report_id, oldGrant);
-  assert.equal(stored.credits.some((credit) => credit.reason === "welcome_d1"), false);
-  assert.equal(stored.credits.filter((credit) => credit.reason === "legacy_cutover").length, 1);
-});
-
-test("an old account without a legacy same-day slot does not receive a D1 welcome credit", async () => {
-  const bucket = new MemoryR2();
-  bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
-  const env = envFor(bucket);
-  const token = await register(env);
-  env.REWARD_POLICY_V2_CUTOVER_AT = `${bjtDateOffset(0)}T00:00:00+08:00`;
-  rewriteRegisteredUser(bucket, { created_at: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() });
-  const checkedIn = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(checkedIn.response.status, 200);
-  assert.equal(checkedIn.data.points, 10);
-  assert.equal(checkedIn.data.credits_available, 0);
-  assert.equal(checkedIn.data.daily_available, false);
-  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  assert.equal(stored.welcome_credit_issued, true);
-  assert.deepEqual(stored.credits, []);
-});
-
-test("failed purchase mirroring still grants exactly one report from reward state", async () => {
-  const bucket = new MemoryR2();
-  const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [{ id: reportId, title: "Report C", filename: "c.pdf", available: true, r2_key: `reports/${reportId}.pdf` }],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  bucket.failPutPrefixOnce = "_account/purchases/";
-
-  const claimed = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportId }),
-  });
-  assert.equal(claimed.response.status, 200, JSON.stringify(claimed.data));
-  assert.equal(claimed.data.claimed, true);
-
-  const status = await jsonRequest(env, "/rewards", { headers: bearer(token) });
-  assert.equal(status.data.daily_available, false);
-  assert.equal(status.data.daily_claimed, true);
-  const access = await jsonRequest(env, `/entitlement?report_id=${reportId}&source=catalog`, { headers: bearer(token) });
-  assert.equal(access.data.can_download, true, "the atomic reward grant is authoritative when the mirror is unavailable");
-});
-
-test("concurrent daily claims grant at most one report", async () => {
-  const bucket = new MemoryR2();
-  const reportA = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  const reportB = "bbbbbbbbbbbbbbbbbbbbbbbb";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [
-      { id: reportA, title: "Report D", filename: "d.pdf", available: true, r2_key: `reports/${reportA}.pdf` },
-      { id: reportB, title: "Report E", filename: "e.pdf", available: true, r2_key: `reports/${reportB}.pdf` },
-    ],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  const [left, right] = await Promise.all([reportA, reportB].map((reportId) => jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportId }),
-  })));
-  assert.deepEqual([left, right].map(({ data }) => Boolean(data.claimed)).sort(), [false, true]);
-  const access = await Promise.all([reportA, reportB].map((reportId) => jsonRequest(
-    env,
-    `/entitlement?report_id=${reportId}&source=catalog`,
-    { headers: bearer(token) },
-  )));
-  assert.equal(access.filter(({ data }) => data.can_download).length, 1);
-});
-
-test("daily and points claims for the same report consume only one reward", async () => {
-  const bucket = new MemoryR2();
-  const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [{ id: reportId, title: "One report", filename: "one.pdf", available: true, r2_key: `reports/${reportId}.pdf` }],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const now = Date.now();
-  bucket.seed(rewardStateKey(), v2RewardState({
-    points: 70,
-    first_d3_credit_issued: true,
-    credits: [{ id: "credit", reason: "test", issued_at: new Date(now - 1_000).toISOString(), expires_at: new Date(now + 3_600_000).toISOString() }],
-  }));
-  const contexts = [[], []];
-  const requests = ["daily", "points"].map((kind, index) => jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: kind, report_id: reportId }),
-  }, { waitUntil(promise) { contexts[index].push(promise); } }));
-  const results = await Promise.all(requests);
-  assert.ok(results.every(({ response }) => response.status === 200));
-  assert.equal(results.filter(({ data }) => data.claimed).length, 1);
-  assert.equal(results.filter(({ data }) => data.already_owned).length, 1);
-  const state = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  const creditWasSpent = Boolean(state.credits.find((credit) => credit.id === "credit").claimed_at);
-  const pointsWereSpent = state.points === 0;
-  assert.notEqual(creditWasSpent, pointsWereSpent, "only the winning reward kind may be consumed");
-  assert.equal(Object.keys(state.grants).length, 1);
-  await Promise.all(contexts.flat());
-});
-
 test("reward status resets a stale streak before the next check-in", async () => {
   const bucket = new MemoryR2();
   bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
@@ -854,78 +619,6 @@ test("reward status resets a stale streak before the next check-in", async () =>
     body: "{}",
   });
   assert.equal(checkedIn.data.current_streak, 1);
-});
-
-test("a committed reward never depends on a purchase readback", async () => {
-  const bucket = new MemoryR2();
-  const reportA = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  const reportB = "bbbbbbbbbbbbbbbbbbbbbbbb";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [
-      { id: reportA, title: "Report A", filename: "a.pdf", available: true, r2_key: `reports/${reportA}.pdf` },
-      { id: reportB, title: "Report B", filename: "b.pdf", available: true, r2_key: `reports/${reportB}.pdf` },
-    ],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  bucket.failGetAfterPutExact = `_account/purchases/catalog/${reportA}/${encodeURIComponent("reward-reader@example.com")}`;
-
-  const claimed = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportA }),
-  });
-  assert.equal(claimed.response.status, 200, JSON.stringify(claimed.data));
-  assert.equal(claimed.data.claimed, true);
-
-  const duplicate = await jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportB }),
-  });
-  assert.equal(duplicate.response.status, 200);
-  assert.equal(duplicate.data.claimed, false);
-  assert.equal(duplicate.data.already_claimed_today, true);
-
-  const access = await jsonRequest(env, `/entitlement?report_id=${reportA}&source=catalog`, { headers: bearer(token) });
-  assert.equal(access.response.status, 200);
-  assert.equal(access.data.can_download, true);
-  assert.equal(access.data.reward_access_matched, true);
-  assert.ok(bucket.failNextGetExact, "purchase readback should remain untouched because reward state authorizes directly");
-});
-
-test("same-report retry cannot restore a consumed daily slot when purchase mirroring fails", async () => {
-  const bucket = new MemoryR2();
-  const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
-  bucket.seed("edge-static/runtime-data/catalog.json", {
-    items: [{ id: reportId, title: "Report A", filename: "a.pdf", available: true, r2_key: `reports/${reportId}.pdf` }],
-  });
-  const env = envFor(bucket);
-  const token = await register(env);
-  await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  bucket.failPutPrefixOnce = "_account/purchases/";
-  const requests = [1, 2].map(() => jsonRequest(env, "/rewards/claim", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ reward_kind: "daily", report_id: reportId }),
-  }));
-  const results = await Promise.all(requests);
-  assert.ok(results.every(({ response }) => response.status === 200));
-  assert.equal(results.filter(({ data }) => data.claimed).length, 1);
-  const status = await jsonRequest(env, "/rewards", { headers: bearer(token) });
-  assert.equal(status.data.daily_claimed, true);
-  assert.equal(status.data.daily_available, false);
-  const access = await jsonRequest(env, `/entitlement?report_id=${reportId}&source=catalog`, { headers: bearer(token) });
-  assert.equal(access.data.can_download, true);
 });
 
 test("course API enforces at least 30 remaining days on the server", async () => {
@@ -3181,16 +2874,11 @@ test("course frontend renders the complete structured catalog with topic filters
   assert.match(chatSource, /请求超过 20 秒/u);
 });
 
-test("frontend distinguishes an already-used daily reward from a successful claim", async () => {
+test("the account UI accepts a check-in without presenting report redemption controls", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(path.join(root, "portal_suite/site_src/assets/app.js"), "utf8");
-  assert.match(source, /if \(data\.already_claimed_today\)/u);
-  assert.match(source, /if \(!data\.claimed\) throw new Error/u);
-  const duplicateBranch = source.slice(
-    source.indexOf("if (data.already_claimed_today)"),
-    source.indexOf("if (data.already_owned)"),
-  );
-  assert.doesNotMatch(duplicateBranch, /portal-reward-change|status:\s*"success"/u);
+  assert.match(source, /setRewardStatus\("签到成功。", "ok"\)/u);
+  assert.doesNotMatch(source, /already_claimed_today|accountRewardDailyClaim|portal-reward-change|\/rewards\/claim/u);
 });
 
 test("research title matches cannot ground unrelated, legal, or facet-missing report text", async (t) => {

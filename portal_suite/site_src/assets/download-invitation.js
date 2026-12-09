@@ -74,7 +74,7 @@
       card.innerHTML = `
         <div class="download-invitation-top"><p class="download-invitation-received" role="status">PDF已接收并交给浏览器保存。</p><button class="download-invitation-dismiss" type="button" data-invitation-dismiss aria-label="关闭下载后提示 / Dismiss">×</button></div>
         <h3>${signedIn ? "继续这一轮研究" : "把这份报告作为研究的起点"}</h3>
-        <p class="download-invitation-copy">${signedIn ? "读一读相关报告，交流你的看法，或用 AI 延伸研究。" : "免费创建账号，使用账号 AI 研究额度、每日签到与报告券。全文下载以账号权益为准。"}</p>
+        <p class="download-invitation-copy">${signedIn ? "读一读相关报告，交流你的看法，或用 AI 延伸研究。" : "免费创建账号，使用账号 AI 研究额度。全文下载以账号权益为准。"}</p>
         <div class="download-invitation-actions">${actions}</div>
         <p class="download-invitation-status" role="status" aria-live="polite"></p>
         ${related.length ? `<div class="download-invitation-related"><h4>接着读 / Related reports</h4><ul>${related.map((row, index) => `<li><a href="${escapeHtml(row.href)}" target="_blank" rel="noopener noreferrer" data-invitation-related="${index}">${escapeHtml(row.title)}</a></li>`).join("")}</ul></div>` : ""}`;

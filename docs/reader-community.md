@@ -54,9 +54,8 @@ mechanism, an inline invitation appears once per report per session. The site
 does not claim to observe completion of the operating system's save dialog.
 Guests can register in the existing modal, then remain on the current report.
 Registered users receive continuation actions. Up to three related reports use
-links without shared passwords. Existing download permissions are unchanged;
-copy describes AI research allowance, check-in and report vouchers without
-promising automatic full-text access.
+links without shared passwords. The invitation can describe the available AI
+research allowance. Registration and daily check-in do not unlock report downloads.
 
 Existing `download_success`, `account_auth` and `report_open` events record the
 funnel. Invitation actions use placement `post_download`; registration is

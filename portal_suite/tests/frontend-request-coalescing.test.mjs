@@ -126,20 +126,16 @@ test("late auth refresh success and failure cannot overwrite a newer account", a
   }
 });
 
-test("a reward change performs a fresh access check without caching a previous grant", async () => {
+test("check-in events cannot grant report access or trigger a download eligibility check", async () => {
   const { context, requests, nodes, respond } = setup();
   context.initReportAccessControls({ id: "report-1" }, "/api", "catalog", () => {});
   await flush();
-  respond(0, { can_download: true });
+  respond(0, { can_download: false });
   await flush();
-  assert.equal(nodes.get("accountDownloadReport").hidden, false);
   context.document.dispatchEvent({ type: "portal-reward-change" });
-  assert.equal(nodes.get("accountDownloadReport").hidden, true);
-  await flush();
-  assert.equal(requests.length, 2);
-  respond(1, { can_download: false });
   await flush();
   assert.equal(nodes.get("accountDownloadReport").hidden, true);
+  assert.equal(requests.length, 1);
 });
 
 test("public home metadata never fetches internal storage", () => {

@@ -388,12 +388,8 @@ const PUBLIC_ANALYTICS_EVENT_TYPES = new Set([
   "search",
 ]);
 const REWARD_BASE_POINTS = 10;
-const REWARD_POINTS_REPORT_COST = 70;
 const REWARD_R2_WRITE_RETRIES = 8;
-const REWARD_POLICY_VERSION = 2;
-const REWARD_POLICY_V2_CUTOVER_AT = "2026-08-12T00:00:00+08:00";
-const REWARD_CREDIT_TTL_MS = 72 * 60 * 60 * 1000;
-const REWARD_CREDIT_MAX_ROWS = 64;
+const REWARD_POLICY_VERSION = 3;
 const COURSE_MIN_REMAINING_DAYS = 30;
 const COURSE_DIRECTORY_R2_KEY = "_course-directory/v1/directory.json";
 const COURSE_MATERIAL_R2_PREFIX = "_course-materials/v1";
@@ -3204,64 +3200,18 @@ async function findReportPurchase(env, email, reportId, source) {
   );
 }
 
-async function saveReportPurchaseInR2(env, fields, now = new Date().toISOString()) {
-  const expected = { email: fields.email, report_id: fields.report_id, source: fields.source };
-  const existing = validateReportPurchaseRow(
-    await r2GetJsonStrict(env, accountKey("purchases", fields.source, fields.report_id, fields.email)),
-    expected,
-  );
-  const key = accountKey("purchases", fields.source, fields.report_id, fields.email);
-  const payload = {
-    ...(existing || {}),
-    ...fields,
-    id: existing && existing.id || (crypto.randomUUID ? crypto.randomUUID() : randomHex(16)),
-    purchased_at: existing && existing.purchased_at || now,
-    created_at: existing && existing.created_at || now,
-    updated_at: now,
-  };
-  validateReportPurchaseRow(payload, expected);
-  await r2PutJson(env, key, payload);
-  // R2 is strongly consistent. Once the put resolves, the authorization is
-  // durably committed; a second read would create an ambiguous rollback window
-  // if that verification request alone failed.
-  return validateReportPurchaseRow(payload, expected);
-}
-
-async function saveReportPurchase(env, fields) {
-  const now = new Date().toISOString();
-  // The private R2 purchase is the durable authorization fallback. It is
-  // written first so a transient database failure cannot consume a reward
-  // without granting download access.
-  const r2Record = await saveReportPurchaseInR2(env, fields, now);
-  if (!hasSupabaseConfig(env)) return r2Record;
-  const expected = { email: fields.email, report_id: fields.report_id, source: fields.source };
-  try {
-    const query = queryString({
-      email: `eq.${fields.email}`,
-      report_id: `eq.${fields.report_id}`,
-      source: `eq.${fields.source}`,
-      order: "updated_at.desc",
-      limit: "1",
-    });
-    const existingRows = await supabaseRequest(env, "GET", `/rest/v1/report_purchases?${query}`);
-    const existing = Array.isArray(existingRows) && existingRows.length
-      ? validateReportPurchaseRow(existingRows[0], expected)
-      : null;
-    const payload = { ...fields, updated_at: now };
-    if (existing && existing.id) {
-      const patchQuery = queryString({ id: `eq.${existing.id}`, select: "*" });
-      const rows = await supabaseRequest(env, "PATCH", `/rest/v1/report_purchases?${patchQuery}`, payload, { preferReturn: true });
-      return validateReportPurchaseRow(Array.isArray(rows) && rows.length ? rows[0] : payload, expected);
-    }
-    const rows = await supabaseRequest(env, "POST", "/rest/v1/report_purchases?select=*", {
-      ...payload,
-      purchased_at: now,
-      created_at: now,
-    }, { preferReturn: true });
-    return validateReportPurchaseRow(Array.isArray(rows) && rows.length ? rows[0] : payload, expected);
-  } catch (_error) {
-    return r2Record;
-  }
+// Former check-in redemption committed its account ledger before mirroring
+// an unmarked active purchase to R2 and Supabase. Those mirrors are not sales.
+async function independentlyOwnedPurchase(env, row) {
+  if (!row || row.source !== "catalog" || !ACTIVE_STATUSES.has(row.status)) return row;
+  if (/^txn_[a-z0-9]{26}$/u.test(String(row.paddle_transaction_id || ""))) return row;
+  if (["daily", "points"].includes(row.reward_kind) || ["checkin", "reward", "checkin_reward"].includes(row.grant_source)) return null;
+  const { state } = await rewardStateSnapshotR2(env, row.email);
+  const id = row.report_id;
+  if (Object.hasOwn(state.grants, id)
+    || Object.values(state.claims).some(claims => claims?.daily?.report_id === id || claims?.points?.report_id === id)
+    || state.credits.some(credit => credit?.claimed_at && credit?.report_id === id)) return null;
+  return row;
 }
 
 function emptyRewardState(email) {
@@ -3286,40 +3236,11 @@ function emptyRewardState(email) {
   };
 }
 
-function normalizeRewardCredit(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const id = String(value.id || "").trim().slice(0, 120);
-  const reason = String(value.reason || "").trim().slice(0, 80);
-  const issuedAt = String(value.issued_at || "").trim();
-  const expiresAt = String(value.expires_at || "").trim();
-  const claimedAt = String(value.claimed_at || "").trim();
-  if (!id || !reason || !Number.isFinite(Date.parse(issuedAt)) || !Number.isFinite(Date.parse(expiresAt))) return null;
-  if (Date.parse(expiresAt) <= Date.parse(issuedAt)) return null;
-  return {
-    id,
-    reason,
-    issued_at: new Date(issuedAt).toISOString(),
-    expires_at: new Date(expiresAt).toISOString(),
-    claimed_at: claimedAt && Number.isFinite(Date.parse(claimedAt)) ? new Date(claimedAt).toISOString() : "",
-    report_id: cleanCatalogReportId(value.report_id),
-  };
-}
-
-function pruneRewardCredits(value, keep = REWARD_CREDIT_MAX_ROWS) {
-  const unique = new Map();
-  for (const row of Array.isArray(value) ? value : []) {
-    const credit = normalizeRewardCredit(row);
-    if (credit && !unique.has(credit.id)) unique.set(credit.id, credit);
-  }
-  return [...unique.values()]
-    .sort((left, right) => right.issued_at.localeCompare(left.issued_at) || left.id.localeCompare(right.id))
-    .slice(0, keep);
-}
-
 function validateRewardState(row, email) {
   const expectedEmail = normalizeEmail(email);
-  if (!row) return emptyRewardState(expectedEmail);
-  if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Reward state verification failed.");
+  if (!row || typeof row !== "object" || Array.isArray(row)
+    || ["claims", "grants"].some(key => row[key] !== undefined && (!row[key] || typeof row[key] !== "object" || Array.isArray(row[key])))
+    || (row.credits !== undefined && !Array.isArray(row.credits))) throw new Error("Reward state verification failed.");
   const normalized = {
     ...emptyRewardState(expectedEmail),
     ...row,
@@ -3333,7 +3254,7 @@ function validateRewardState(row, email) {
     checkins: row.checkins && typeof row.checkins === "object" && !Array.isArray(row.checkins) ? row.checkins : {},
     claims: row.claims && typeof row.claims === "object" && !Array.isArray(row.claims) ? row.claims : {},
     grants: row.grants && typeof row.grants === "object" && !Array.isArray(row.grants) ? row.grants : {},
-    credits: pruneRewardCredits(row.credits),
+    credits: Array.isArray(row.credits) ? row.credits : [],
     welcome_credit_issued: Boolean(row.welcome_credit_issued),
     first_d3_credit_issued: Boolean(row.first_d3_credit_issued),
     first_d7_freeze_issued: Boolean(row.first_d7_freeze_issued),
@@ -3388,17 +3309,12 @@ async function mutateRewardStateR2(env, email, mutate) {
     const result = await mutate({
       ...snapshot.state,
       checkins: { ...snapshot.state.checkins },
-      claims: { ...snapshot.state.claims },
-      grants: { ...snapshot.state.grants },
-      credits: snapshot.state.credits.map((credit) => ({ ...credit })),
     }, { exists: Boolean(snapshot.etag), etag: snapshot.etag });
     if (result && result.skip_write) return { state: snapshot.state, result };
     const next = validateRewardState({
       ...(result && result.state || snapshot.state),
       email: normalized,
       checkins: pruneRewardDateMap(result && result.state && result.state.checkins || snapshot.state.checkins),
-      claims: pruneRewardDateMap(result && result.state && result.state.claims || snapshot.state.claims),
-      credits: pruneRewardCredits(result && result.state && result.state.credits || snapshot.state.credits),
       updated_at: new Date().toISOString(),
     }, normalized);
     const written = await accountBucket(env).put(rewardStateKey(normalized), JSON.stringify(next), {
@@ -3410,78 +3326,8 @@ async function mutateRewardStateR2(env, email, mutate) {
   throw new Error("Reward state changed concurrently. Please retry.");
 }
 
-function rewardPolicyCutoverMs(env) {
-  const configured = String(env && env.REWARD_POLICY_V2_CUTOVER_AT || REWARD_POLICY_V2_CUTOVER_AT).trim();
-  const parsed = Date.parse(configured);
-  return Number.isFinite(parsed) ? parsed : Date.parse(REWARD_POLICY_V2_CUTOVER_AT);
-}
-
-function rewardAccountEligibleForWelcome(env, user) {
-  const createdAt = Date.parse(String(user && user.created_at || ""));
-  return Number.isFinite(createdAt) && createdAt >= rewardPolicyCutoverMs(env);
-}
-
-function rewardBjtDayEndIso(date) {
-  const start = Date.parse(`${date}T00:00:00+08:00`);
-  return new Date(start + 24 * 60 * 60 * 1000).toISOString();
-}
-
-function rewardAddCredit(state, credit) {
-  const normalized = normalizeRewardCredit(credit);
-  if (!normalized || state.credits.some((row) => row.id === normalized.id)) return false;
-  state.credits.push(normalized);
-  return true;
-}
-
-function rewardAvailableCredits(state, nowMs = Date.now()) {
-  return pruneRewardCredits(state.credits)
-    .filter((credit) => !credit.claimed_at && Date.parse(credit.expires_at) > nowMs)
-    .sort((left, right) => left.expires_at.localeCompare(right.expires_at)
-      || left.issued_at.localeCompare(right.issued_at)
-      || left.id.localeCompare(right.id));
-}
-
-function migrateRewardStateV2(state, env, user, options = {}) {
-  if (state.policy_version >= REWARD_POLICY_VERSION) return false;
-  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const date = options.date || analyticsBjtDateKey(nowMs);
-  const nowIso = new Date(nowMs).toISOString();
-  const eligibleForWelcome = rewardAccountEligibleForWelcome(env, user);
-  const cutoverDate = analyticsBjtDateKey(rewardPolicyCutoverMs(env));
-  const todayClaims = state.claims[date] && typeof state.claims[date] === "object" ? state.claims[date] : {};
-
-  state.schema_version = 2;
-  state.policy_version = REWARD_POLICY_VERSION;
-  state.welcome_credit_issued = !eligibleForWelcome
-    || state.longest_streak > 0
-    || Object.keys(state.checkins).length > 0;
-  state.first_d3_credit_issued = state.longest_streak >= 3;
-  state.first_d7_freeze_issued = state.longest_streak >= 7;
-  if (state.current_streak >= 7) state.freeze_cards = Math.max(state.freeze_cards, 1);
-  state.policy_migrated_at = nowIso;
-
-  // The legacy policy promised one report for a check-in on the cutover day.
-  // Convert that unclaimed, same-day promise into an expiring credit exactly
-  // once; later lazy migrations must not revive an already expired benefit.
-  if (date === cutoverDate && state.checkins[date] && !todayClaims.daily) {
-    rewardAddCredit(state, {
-      id: `legacy-cutover-${date}`,
-      reason: "legacy_cutover",
-      issued_at: nowIso,
-      expires_at: rewardBjtDayEndIso(date),
-    });
-  }
-  return true;
-}
-
 function rewardNextMilestone(state) {
   const streak = Math.max(0, Math.floor(Number(state.current_streak) || 0));
-  if (!state.welcome_credit_issued) {
-    return { type: "welcome_credit", streak: 1, days: 1, report_credits: 1, expires_hours: 72 };
-  }
-  if (!state.first_d3_credit_issued) {
-    return { type: "d3_credit", streak: 3, days: Math.max(1, 3 - streak), report_credits: 1, expires_hours: 72 };
-  }
   if (!state.first_d7_freeze_issued) {
     return { type: "d7_freeze", streak: 7, days: Math.max(1, 7 - streak), freeze_cards: 1 };
   }
@@ -3491,24 +3337,19 @@ function rewardNextMilestone(state) {
 
 function publicRewardStatus(state, date, nowMs = Date.now()) {
   const nextBonus = rewardNextBonus(state.current_streak);
-  const credits = rewardAvailableCredits(state, nowMs);
   return {
     policy_version: REWARD_POLICY_VERSION,
     server_date: date,
     points: Math.max(0, Math.floor(Number(state.points) || 0)),
-    points_report_cost: REWARD_POINTS_REPORT_COST,
+    report_redemption_enabled: false,
+    points_report_cost: null,
     current_streak: Math.max(0, Math.floor(Number(state.current_streak) || 0)),
     longest_streak: Math.max(0, Math.floor(Number(state.longest_streak) || 0)),
     checked_in_today: Boolean(state.checked_in_today),
-    credits: credits.map((credit) => ({
-      id: credit.id,
-      reason: credit.reason,
-      issued_at: credit.issued_at,
-      expires_at: credit.expires_at,
-    })),
-    credits_available: credits.length,
-    next_credit_expiry: credits.length ? credits[0].expires_at : "",
-    daily_available: Boolean(credits.length && !state.daily_claim),
+    credits: [],
+    credits_available: 0,
+    next_credit_expiry: "",
+    daily_available: false,
     daily_claimed: Boolean(state.daily_claim),
     daily_report_id: String(state.daily_claim && state.daily_claim.report_id || ""),
     points_claimed_today: Boolean(state.points_claim),
@@ -3541,53 +3382,32 @@ async function rewardStatusForUser(env, user) {
   const email = normalizeEmail(user && user.email);
   const nowMs = Date.now();
   const date = analyticsBjtDateKey(nowMs);
-  const mutation = await mutateRewardStateR2(env, email, (state) => {
-    const migrated = migrateRewardStateV2(state, env, user, { date, nowMs });
-    return migrated ? { state, migrated: true } : { skip_write: true, migrated: false };
-  });
-  return rewardPublicStatusFromState(mutation.state, date, nowMs);
+  const { state } = await rewardStateSnapshotR2(env, email);
+  return rewardPublicStatusFromState(state, date, nowMs);
 }
 
 async function rewardCheckinForUser(env, user) {
   const email = normalizeEmail(user && user.email);
   const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
   const date = analyticsBjtDateKey(nowMs);
   const mutation = await mutateRewardStateR2(env, email, (state) => {
-    const migrated = migrateRewardStateV2(state, env, user, { date, nowMs });
-    if (state.checkins[date]) {
-      return migrated ? { state, duplicate: true, migrated: true } : { skip_write: true, duplicate: true };
+    if (state.checkins[date]) return { skip_write: true, duplicate: true };
+    if (state.policy_version < 2 && state.longest_streak >= 7) {
+      state.first_d7_freeze_issued = true;
+      if (state.current_streak >= 7) state.freeze_cards = 1;
     }
+    state.policy_version = REWARD_POLICY_VERSION;
     const previousDate = new Date(`${date}T00:00:00+08:00`);
     previousDate.setUTCDate(previousDate.getUTCDate() - 1);
     const previousKey = analyticsBjtDateKey(previousDate.getTime());
     const streak = state.last_checkin_date === previousKey ? state.current_streak + 1 : 1;
     const bonus = rewardBonusForStreak(streak);
-    const firstLifetimeCheckin = state.longest_streak === 0 && Object.keys(state.checkins).length === 0;
     state.points += REWARD_BASE_POINTS + bonus;
     state.current_streak = streak;
     state.longest_streak = Math.max(state.longest_streak, streak);
     state.last_checkin_date = date;
     state.checkins[date] = { base_points: REWARD_BASE_POINTS, bonus_points: bonus, streak_after: streak };
 
-    if (!state.welcome_credit_issued && firstLifetimeCheckin && rewardAccountEligibleForWelcome(env, user)) {
-      rewardAddCredit(state, {
-        id: "welcome-v2",
-        reason: "welcome_d1",
-        issued_at: nowIso,
-        expires_at: new Date(nowMs + REWARD_CREDIT_TTL_MS).toISOString(),
-      });
-      state.welcome_credit_issued = true;
-    }
-    if (streak === 3 && !state.first_d3_credit_issued) {
-      rewardAddCredit(state, {
-        id: "milestone-d3-v2",
-        reason: "streak_d3",
-        issued_at: nowIso,
-        expires_at: new Date(nowMs + REWARD_CREDIT_TTL_MS).toISOString(),
-      });
-      state.first_d3_credit_issued = true;
-    }
     if (streak === 7 && !state.first_d7_freeze_issued) {
       state.freeze_cards = Math.min(1, state.freeze_cards + 1);
       state.first_d7_freeze_issued = true;
@@ -3599,109 +3419,8 @@ async function rewardCheckinForUser(env, user) {
   return rewardPublicStatusFromState(mutation.state, date, nowMs);
 }
 
-async function rewardClaimForUser(env, user, kind, report, ctx) {
-  const email = normalizeEmail(user && user.email);
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  const date = analyticsBjtDateKey(nowMs);
-  const reportId = String(report && report.id || "");
-  const title = reportDisplayTitle(report).slice(0, 320);
-  const mutation = await mutateRewardStateR2(env, email, (state) => {
-    const migrated = migrateRewardStateV2(state, env, user, { date, nowMs });
-    const todayClaims = state.claims[date] && typeof state.claims[date] === "object" ? state.claims[date] : {};
-    if (todayClaims[kind]) {
-      return migrated
-        ? { state, duplicate: true, claim: todayClaims[kind] }
-        : { skip_write: true, duplicate: true, claim: todayClaims[kind] };
-    }
-    if (state.grants && state.grants[reportId]) {
-      return migrated
-        ? { state, already_owned: true }
-        : { skip_write: true, already_owned: true };
-    }
-    const credit = kind === "daily" ? rewardAvailableCredits(state, nowMs)[0] : null;
-    if (kind === "daily" && !credit) throw new Error("当前没有可用报告券。");
-    if (kind === "points" && state.points < REWARD_POINTS_REPORT_COST) throw new Error("积分不足。");
-    const pointsSpent = kind === "points" ? REWARD_POINTS_REPORT_COST : 0;
-    state.points -= pointsSpent;
-    if (credit) {
-      state.credits = state.credits.map((row) => row.id === credit.id ? {
-        ...row,
-        claimed_at: nowIso,
-        report_id: reportId,
-      } : row);
-    }
-    state.claims[date] = {
-      ...todayClaims,
-      [kind]: {
-        report_id: reportId,
-        report_title: title,
-        points_spent: pointsSpent,
-        credit_id: credit && credit.id || "",
-        claimed_at: nowIso,
-      },
-    };
-    state.grants[reportId] = {
-      report_id: reportId,
-      report_title: title,
-      reward_kind: kind,
-      credit_id: credit && credit.id || "",
-      granted_at: nowIso,
-    };
-    return { state, duplicate: false, claim: state.claims[date][kind] };
-  });
-  const claim = mutation.result && mutation.result.claim;
-  if (mutation.result && mutation.result.already_owned) {
-    return {
-      result: { already_owned: true, claimed: false, report_id: reportId },
-      status: rewardPublicStatusFromState(mutation.state, date, nowMs),
-    };
-  }
-  if (mutation.result && mutation.result.duplicate) {
-    return {
-      result: {
-        duplicate: true,
-        claimed: false,
-        already_claimed_today: true,
-        report_id: String(claim && claim.report_id || ""),
-      },
-      status: rewardPublicStatusFromState(mutation.state, date, nowMs),
-    };
-  }
-  // The atomically committed reward grant is the authorization source. The
-  // existing purchase record remains a compatibility mirror and may repair on
-  // a later request without changing the daily slot or points balance.
-  rewardWaitUntil(ctx, saveReportPurchase(env, {
-      email,
-      report_id: reportId,
-      source: "catalog",
-      title,
-      status: "active",
-    }));
-  return {
-    result: { duplicate: Boolean(mutation.result && mutation.result.duplicate), claimed: true, report_id: reportId },
-    status: rewardPublicStatusFromState(mutation.state, date, nowMs),
-  };
-}
-
-async function rewardGrantForUser(env, email, reportId, source) {
-  if (source !== "catalog" || !reportId) return null;
-  const { state } = await rewardStateSnapshotR2(env, email);
-  const grant = state.grants && state.grants[reportId];
-  if (!grant || String(grant.report_id || "") !== String(reportId)) return null;
-  return {
-    report_id: String(reportId),
-    source: "catalog",
-    status: "active",
-    reward_kind: String(grant.reward_kind || ""),
-    granted_at: String(grant.granted_at || ""),
-  };
-}
-
 function rewardRequestErrorStatus(error) {
   const text = String(error && error.message || "");
-  if (/report credit unavailable|没有可用报告券/i.test(text)) return 409;
-  if (/insufficient reward points|积分不足/i.test(text)) return 409;
   if (/concurrently|changed concurrently/i.test(text)) return 409;
   return 503;
 }
@@ -3732,57 +3451,13 @@ async function handleRewards(request, env, ctx) {
   }
 }
 
-async function handleRewardClaim(request, env, ctx) {
-  let user;
-  try {
-    user = await currentUserFromRequest(env, request);
-  } catch (error) {
-    return jsonResponse(request, env, 401, { detail: error.message || "Please log in." });
-  }
-  let payload = {};
-  try {
-    payload = await request.json();
-  } catch (_error) {
-    return jsonResponse(request, env, 400, { detail: "Invalid JSON body." });
-  }
-  const kind = String(payload.reward_kind || "").trim().toLowerCase();
-  const reportId = cleanCatalogReportId(payload.report_id);
-  if (!reportId || !["daily", "points"].includes(kind)) {
-    return jsonResponse(request, env, 400, { detail: "请选择有效的报告和兑换方式。" });
-  }
-  try {
-    const catalog = await loadCatalog(env);
-    const report = findReport(catalog, reportId);
-    const denied = await restrictedReportDenial(request, env, report);
-    if (denied) return denied;
-    const descriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true });
-    if (!report || !descriptor || !descriptor.available) {
-      return jsonResponse(request, env, 409, { detail: "该报告当前没有可领取的 PDF。" });
-    }
-    const currentAccess = await reportAccessForUser(env, user, reportId, "catalog");
-    if (currentAccess.can_download) {
-      return jsonResponse(request, env, 200, {
-        already_owned: true,
-        claimed: false,
-        report_id: reportId,
-        rewards: await rewardStatusForUser(env, user),
-      });
-    }
-    const claimed = await rewardClaimForUser(env, user, kind, report, ctx);
-    rewardWaitUntil(ctx, insertUsageEvent(env, normalizeEmail(user.email), "reward_claim", {
-      date: claimed.status.server_date,
-      reward_kind: kind,
-      report_id: reportId,
-    }));
-    return jsonResponse(request, env, 200, { ...claimed.result, rewards: claimed.status });
-  } catch (error) {
-    const status = rewardRequestErrorStatus(error);
-    const message = String(error && error.message || "");
-    const detail = /report credit unavailable|没有可用报告券/i.test(message)
-      ? "当前没有可用报告券。"
-      : (/insufficient reward points/i.test(message) ? "积分不足。" : (message || "报告领取暂时不可用。"));
-    return jsonResponse(request, env, status, { detail });
-  }
+function handleRewardClaim(request, env) {
+  // Authenticated and stale clients get the same terminal response. Neither
+  // the request body nor any account, balance, report or purchase is touched.
+  return privateJsonResponse(request, env, 410, {
+    error_code: "checkin_report_download_retired",
+    detail: "签到奖励已不再提供报告下载。",
+  });
 }
 
 async function insertUsageEventInR2(env, email, eventType, metadata = {}) {
@@ -4821,21 +4496,14 @@ async function reportAccessForUser(env, user, reportId, source, observeMembershi
   // custom grant. This also preserves legacy grants when the optional purchase
   // table has not been provisioned in the current account database.
   const baseAccess = Boolean(entitlementAccessMatched || customAccess || trialAccessMatched);
-  let rewardGrant = null;
-  if (reportId && !accessVerificationFailed && !baseAccess) {
-    try {
-      rewardGrant = await rewardGrantForUser(env, email, reportId, source);
-    } catch (_error) {
-      rewardGrant = null;
-    }
-  }
-  const purchase = reportId && !accessVerificationFailed && !baseAccess && !rewardGrant
+  const purchase = reportId && !accessVerificationFailed && !baseAccess
     ? await findReportPurchase(env, email, reportId, source)
     : null;
-  const purchased = purchase && ACTIVE_STATUSES.has(String(purchase.status || ""));
+  const ownedPurchase = purchase && await independentlyOwnedPurchase(env, purchase);
+  const purchased = ownedPurchase && ACTIVE_STATUSES.has(String(ownedPurchase.status || ""));
   return {
     can_download: Boolean(!accessVerificationFailed && (
-      entitlementAccessMatched || customAccess || trialAccessMatched || rewardGrant || purchased
+      entitlementAccessMatched || customAccess || trialAccessMatched || purchased
     )),
     entitlement,
     access,
@@ -4844,11 +4512,11 @@ async function reportAccessForUser(env, user, reportId, source, observeMembershi
     effective_access_kind: effectiveChoice.kind,
     effective_access_components: activeChoices,
     purchase: purchased ? purchase : null,
-    reward_grant: rewardGrant,
+    reward_grant: null,
     custom_access_matched: customAccess,
     entitlement_access_matched: entitlementAccessMatched,
     trial_access_matched: trialAccessMatched,
-    reward_access_matched: Boolean(rewardGrant),
+    reward_access_matched: false,
   };
 }
 
@@ -28385,7 +28053,7 @@ export default {
     }
 
     if (pathname === "/rewards/claim" && request.method === "POST") {
-      return handleRewardClaim(request, env, ctx);
+      return handleRewardClaim(request, env);
     }
 
     if (pathname === "/course/access" && request.method === "GET") {
