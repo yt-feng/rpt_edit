@@ -63,7 +63,7 @@ class StoryTests(unittest.TestCase):
             responses = dict(
                 plan='{"picks":[0],"queries":[],"brief":"库存"}',
                 charts="铜库存",
-                draft="# 示例研报：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n扫码加入知识星球一起读铜的运价表。",
+                draft="# 示例研报：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n运价下降后，买家才有利润。",
             )
             stages = []
 

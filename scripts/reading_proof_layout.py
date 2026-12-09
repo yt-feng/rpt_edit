@@ -12,6 +12,7 @@ import re
 from PIL import Image
 
 REPORT = "摩根士丹利｜Semiconductor Capital Equipment 2027 Outlook: Do we need cuts?（2026年12月2日）"
+INVITE = "欢迎扫码加入知识星球，阅读更多投行研报原文。"
 NOTICE = "——人工智能免责声明（部分内容由人工智能工具辅助生成）"
 CREDITS = ("撰稿：Mia", "责编：KC", "排版：胡桃")
 UPDATE = "更新信息参见" + "".join(("kc", "desk", ".com"))
@@ -127,6 +128,7 @@ def render(blocks, urls, compact, report, credits, alt):
             body.append(
                 (heading if tag == "h2" else para) + inline(value) + f"</{tag}>"
             )
+    body.append(para + INVITE + "</p>")
     body.extend(
         [
             '</section><section style="margin:28px 0 0;padding-top:12px;border-top:1px solid #D9DEE7;'
@@ -164,6 +166,8 @@ class Check(HTMLParser):
 def build(root):
     report, credits, alt, files = metadata(root)
     source = (root / "article.md").read_text(encoding="utf-8-sig")
+    if "知识星球" in source or "扫码加入" in source:
+        raise ValueError("Leave the community invitation to the layout")
     title, blocks, section = parse(source, sum(key.startswith("FIG") for key in files))
     plain_title = title.replace("**", "")
     order = [v for t, v in blocks if t == "img"] + ["footer"]
@@ -203,7 +207,7 @@ def build(root):
         + "</body></html>"
     )
     prose = "".join(v.replace("**", "") for t, v in blocks if t != "img")
-    expected = prose + NOTICE + "".join(credits) + "本期研报　" + report + UPDATE
+    expected = prose + INVITE + NOTICE + "".join(credits) + "本期研报　" + report + UPDATE
     for document, text, images in (
         (estimated, expected, urls),
         (page, plain_title * 2 + label + expected, data),

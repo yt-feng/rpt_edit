@@ -55,6 +55,16 @@ class ProofTests(unittest.TestCase):
         ):
             self.assertIn(part, page)
 
+    def test_invitation_is_separate_and_never_duplicated(self):
+        self.build(SOURCE)
+        page = (self.root / "article.html").read_text()
+        self.assertEqual(page.count(layout.INVITE), 1)
+        self.assertIn(">" + layout.INVITE + "</p>", page)
+        self.assertLess(page.index("保留最后一句"), page.index(layout.INVITE))
+        self.assertLess(page.index(layout.INVITE), page.index(layout.NOTICE))
+        with self.assertRaises(ValueError):
+            self.build(SOURCE + "想核完口径，请扫码加入知识星球。")
+
     def test_over_budget_keeps_all_prose_and_uses_later_break(self):
         result = self.build(SOURCE.replace("第四段", "第四段" + "长文。" * 2400))
         self.assertEqual(result["mid_after_section"], 3)
