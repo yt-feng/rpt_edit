@@ -43,6 +43,7 @@ function fixture() {
     ALLOWED_ORIGIN: ORIGIN, NEWSFEED_EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "fixture-only",
     BREVO_SENDER_EMAIL: "owner-notices@example.invalid", BREVO_SENDER_NAME: "Owner notices",
     OWNER_NOTIFICATION_EMAIL: OWNER,
+    PORTAL_SIGNUP_DENIED_DOMAINS: "another.example, FIRM.example",
   } };
 }
 
@@ -189,14 +190,14 @@ async function auth(env, action = "register", extra = {}, route = "/auth") {
   return request(env, route, { action, username: "new-reader", email: READER, password: "test-password-123", captcha_token: captcha.data.token, captcha_answer: String(Number(left) + Number(right)), ...extra });
 }
 
-test("new registration sends one welcome receipt; account recovery and login do not resend it", async (t) => {
+test("new registration sends one contact-free welcome receipt; account recovery and login do not resend it", async (t) => {
   const { env, bucket } = fixture();
   const sent = mockDelivery(t);
   const created = await auth(env);
   assert.equal(created.response.status, 201, JSON.stringify(created.data));
   assert.ok(created.data.token);
   assert.equal(sent.length, 1);
-  assertAcknowledgement(sent[0], READER);
+  assertAcknowledgement(sent[0], READER, { registration: true });
   assert.doesNotMatch(JSON.stringify(sent[0]), /test-password|new-reader/u);
   assert.equal((await auth(env)).response.status, 200, "matching account registration recovers existing account");
   assert.equal((await auth(env, "login")).response.status, 200);
@@ -233,17 +234,52 @@ for (const route of ["/auth", "/api/auth"]) {
   });
 }
 
+for (const route of ["/auth", "/api/auth"]) {
+  test(`${route} refuses configured domains before account lookup or recovery`, async (t) => {
+    const { env, bucket } = fixture();
+    const sent = mockDelivery(t);
+    const user = seedAuthUser(bucket, env, {
+      id: "existing-firm-reader", username: "existing-reader", email: "existing-reader@firm.example",
+    }, "test-password-123");
+    const before = [...bucket.rows.entries()];
+    for (const fields of [
+      { email: "new@firm.example" },
+      { email: "  Team+Reader@FIRM.EXAMPLE  " },
+      { email: "new@sh.firm.example." },
+      { email: "new@another.example" },
+      { email: user.email },
+      { username: user.username, email: user.email },
+      { username: user.username, email: "new@firm.example" },
+    ]) {
+      const rejected = await auth(env, "register", fields, route);
+      assert.equal(rejected.response.status, 400);
+      assert.deepEqual(rejected.data, { code: "EMAIL_DOMAIN_BLOCKED", detail: "无法注册" });
+    }
+    // The release check deliberately omits credentials and cannot create an account.
+    const probe = await request(env, route, { action: "register", email: "probe@firm.example" });
+    assert.equal(probe.response.status, 400);
+    assert.deepEqual(probe.data, { code: "EMAIL_DOMAIN_BLOCKED", detail: "无法注册" });
+    assert.deepEqual([...bucket.rows.entries()], before);
+    assert.equal(sent.length, 0);
+    const login = await auth(env, "login", { username: user.username, email: user.email }, route);
+    assert.equal(login.response.status, 200);
+    assert.equal(login.data.user.id, user.id);
+  });
+}
+
 test("signup domain matching keeps other email domains and similar names eligible", async (t) => {
   const { env, bucket } = fixture();
   const sent = mockDelivery(t);
-  for (const [index, email] of ["reader@example.net", "reader@notmailinator.com", "reader@mailinator.com.example.net"].entries()) {
+  const allowed = ["reader@example.net", "reader@notmailinator.com", "reader@mailinator.com.example.net",
+    "reader@notfirm.example", "reader@firm.example.net"];
+  for (const [index, email] of allowed.entries()) {
     const created = await auth(env, "register", { username: `allowed-reader-${index}`, email });
     assert.equal(created.response.status, 201, JSON.stringify(created.data));
     assert.equal(created.data.user.email, email);
     assert.ok(created.data.token);
   }
-  assert.equal(sent.length, 3);
-  assert.equal(bucket.json(ACK_PREFIX).length, 3);
+  assert.equal(sent.length, allowed.length);
+  assert.equal(bucket.json(ACK_PREFIX).length, allowed.length);
 });
 
 function seedAuthUser(bucket, env, identity, password) {
@@ -301,11 +337,17 @@ for (const route of ["/account-admin/user", "/api/account-admin/user"]) {
       id: "domain-admin-id", username: "admin-a", email: "admin-a@users.portal.example.invalid",
     }, "test-password-123");
     const before = [...bucket.rows.entries()];
-    const rejected = await request(env, route, {
-      username: "admin-created-reader", email: "reader@SUB.MAILINATOR.COM", password: "test-password-123",
-    }, { Authorization: `Bearer ${authToken(env, admin)}` });
-    assert.equal(rejected.response.status, 400, JSON.stringify(rejected.data));
-    assert.equal(rejected.data.code, "EMAIL_DOMAIN_BLOCKED");
+    for (const [email, detail] of [
+      ["reader@SUB.MAILINATOR.COM", "暂不支持使用该邮箱域名注册，请使用其他邮箱。"],
+      ["reader@FIRM.EXAMPLE", "无法注册"],
+      ["reader@sub.firm.example", "无法注册"],
+    ]) {
+      const rejected = await request(env, route, {
+        username: "admin-created-reader", email, password: "test-password-123",
+      }, { Authorization: `Bearer ${authToken(env, admin)}` });
+      assert.equal(rejected.response.status, 400, JSON.stringify(rejected.data));
+      assert.deepEqual(rejected.data, { code: "EMAIL_DOMAIN_BLOCKED", detail });
+    }
     assert.deepEqual([...bucket.rows.entries()], before, "admin creation rejection must not mutate existing accounts or write new rows");
     assert.equal(sent.length, 0);
   });

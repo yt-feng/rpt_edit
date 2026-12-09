@@ -358,6 +358,7 @@ jobs:
 
       - name: Materialize Worker version secrets
         env:
+          PORTAL_SIGNUP_DENIED_DOMAINS: ${{ secrets.PORTAL_SIGNUP_DENIED_DOMAINS }}
           PASSWORD_SECRET: ${{ secrets.PASSWORD_SECRET }}
           CALC_KEY: ${{ secrets.CALC_KEY }}
           MASTER_KEY: ${{ secrets[vars.PORTAL_MASTER_SECRET_REF] || secrets[vars.PORTAL_DOWNLOAD_SECRET_REF] }}
@@ -384,10 +385,12 @@ jobs:
           python3 - "$RUNNER_TEMP/portal-worker-version-secrets.json" <<'PY'
           import json
           import os
+          import re
           import sys
           from pathlib import Path
 
           names = (
+              "PORTAL_SIGNUP_DENIED_DOMAINS",
               "PASSWORD_SECRET",
               "CALC_KEY",
               "MASTER_KEY",
@@ -414,6 +417,11 @@ jobs:
           missing = [name for name, value in values.items() if not value]
           if missing:
               raise SystemExit(f"Worker version secrets are missing: {', '.join(missing)}")
+          domains = re.findall(r"[^,\s]+", values["PORTAL_SIGNUP_DENIED_DOMAINS"])
+          label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+          domain_pattern = re.compile(rf"{label}(?:\.{label})+", re.I | re.ASCII)
+          if not domains or any(len(domain) > 253 or not domain_pattern.fullmatch(domain) for domain in domains):
+              raise SystemExit("PORTAL_SIGNUP_DENIED_DOMAINS must contain valid domain names")
           target = Path(sys.argv[1])
           descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
           with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -475,6 +483,7 @@ jobs:
         timeout-minutes: 8
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
+          PORTAL_SIGNUP_DENIED_DOMAINS: ${{ secrets.PORTAL_SIGNUP_DENIED_DOMAINS }}
           LOCALE_DETAIL_TRANSLATION_ENABLED: ${{ vars.LOCALE_DETAIL_TRANSLATION_ENABLED || 'false' }}
         run: |
           set -euo pipefail
@@ -504,6 +513,33 @@ jobs:
             sleep 5
           done
           test "$ready" = 1
+
+          # Omit username, password and captcha so this cannot complete a registration.
+          python3 - <<'PY'
+          import os
+          import re
+          import time
+          import requests
+
+          endpoint = os.environ["PORTAL_SITE_URL"].rstrip("/") + "/api/auth"
+          domains = re.findall(r"[^,\s]+", os.environ["PORTAL_SIGNUP_DENIED_DOMAINS"])
+          expected = {"code": "EMAIL_DOMAIN_BLOCKED", "detail": "无法注册"}
+          if not domains:
+              raise SystemExit("No configured signup domains to verify")
+          for domain in domains:
+              body = {"action": "register", "email": f"deployment-check@{domain}"}
+              for attempt in range(3):
+                  try:
+                      response = requests.post(endpoint, json=body, allow_redirects=False, timeout=(5, 10))
+                      if response.status_code == 400 and response.json() == expected:
+                          break
+                  except (requests.RequestException, ValueError):
+                      pass
+                  if attempt == 2:
+                      raise SystemExit("Live registration did not return the expected domain rejection")
+                  time.sleep(3)
+          print(f"Verified signup rejection for {len(domains)} configured domain(s)")
+          PY
 
           # Exercise the real catalog and R2 read paths. A shallow health check
           # and anonymous auth rejection do not detect resource exhaustion.

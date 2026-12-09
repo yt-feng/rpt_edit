@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import unittest
-from pathlib import Path
+import os
 import re
+from textwrap import dedent
+import unittest
+from unittest.mock import Mock, patch
+from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +95,34 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn("rollback ${{ env.EDGE_PREVIOUS_VERSION_ID }}", self.workflow)
         self.assertIn("--expect-version \"$EDGE_PREVIOUS_VERSION_ID\"", self.workflow)
         self.assertIn("$origin/api/health", self.workflow)
+
+    def test_signup_policy_is_required_in_the_worker_version_secrets(self) -> None:
+        key = "PORTAL_SIGNUP_DENIED_DOMAINS"
+        materialize = self.workflow.split("- name: Materialize Worker version secrets", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn(key + ": ${{ secrets." + key + " }}", materialize)
+        self.assertIn('"' + key + '",', materialize.split("names = (", 1)[1].split(")", 1)[0])
+        self.assertNotIn("vars." + key, self.workflow)
+
+    def test_live_signup_smoke_checks_each_domain_without_credentials(self) -> None:
+        key = "PORTAL_SIGNUP_DENIED_DOMAINS"
+        smoke = self.workflow.split("- name: Smoke deployed API through the live edge", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn(key + ": ${{ secrets." + key + " }}", smoke)
+        source = dedent(smoke.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+        rejection = {"code": "EMAIL_DOMAIN_BLOCKED", "detail": "无法注册"}
+        env = {key: "first.example, second.example\nthird.example", "PORTAL_SITE_URL": "https://portal.invalid/"}
+        with patch.dict(os.environ, env), patch("requests.post") as post, patch("time.sleep"):
+            post.return_value.status_code = 400
+            post.return_value.json.return_value = rejection
+            exec(source, {})
+            self.assertEqual(post.call_count, 3)
+            for call, domain in zip(post.call_args_list, ("first.example", "second.example", "third.example")):
+                self.assertEqual(call.args, ("https://portal.invalid/api/auth",))
+                self.assertEqual(call.kwargs["json"], {"action": "register", "email": f"deployment-check@{domain}"})
+                self.assertIs(call.kwargs["allow_redirects"], False)
+            for status, body in ((200, rejection), (400, {"detail": "验证码不正确或已过期。"}), (400, {**rejection, "token": "unexpected"})):
+                with self.subTest(status=status, body=body), self.assertRaises(SystemExit):
+                    post.return_value = Mock(status_code=status, json=lambda: body)
+                    exec(source, {})
 
     def test_cron_sync_runs_after_smoke_and_is_checked_in_sparse_and_pr_ci(self) -> None:
         smoke = self.workflow.index("- name: Smoke deployed API through the live edge")
