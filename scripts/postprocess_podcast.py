@@ -29,6 +29,7 @@ from typing import Any
 import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
+from wechat_jefferies import SKIP_REASON, jefferies_wechat_report_reason, report_reason
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 VIDEO_SIZE = (1080, 1440)
@@ -491,6 +492,9 @@ def process_item(item_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
     source_text = source_path.read_text(encoding="utf-8", errors="ignore")
 
     en_article_path = item_dir / "wechat_article_en.md"
+    if generate_english and report_reason(item_dir, status, source_text):
+        status["wechat_en_skip_reason"] = SKIP_REASON
+        generate_english = False
     if generate_english:
         en_article_prompt = build_english_article_prompt(Path(args.english_article_prompt_template), source_text, args)
         (item_dir / "prompt_for_wechat_en.md").write_text(en_article_prompt, encoding="utf-8")
@@ -501,8 +505,11 @@ def process_item(item_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
             status["wechat_en_error"] = str(exc)
         if image_paths:
             en_article = embed_original_images(en_article, image_paths, max_images=args.max_wechat_images, alt="Report chart")
-        en_article_path.write_text(en_article, encoding="utf-8")
-        status["wechat_article_en"] = "wechat_article_en.md"
+        if jefferies_wechat_report_reason(en_article):
+            status["wechat_en_skip_reason"] = SKIP_REASON
+        else:
+            en_article_path.write_text(en_article, encoding="utf-8")
+            status["wechat_article_en"] = "wechat_article_en.md"
     if not generate_podcast:
         status_path.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
         return status

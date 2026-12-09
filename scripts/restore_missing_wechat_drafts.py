@@ -21,6 +21,7 @@ from push_portal_translated_to_wechat_drafts import (
     parse_wechat_json, post_wechat_json, verify_draft_get,
 )
 from verify_existing_wechat_drafts import load_drafts
+from wechat_jefferies import SKIP_REASON, draft_article_reason
 
 
 class RestoreBlocked(RuntimeError):
@@ -118,7 +119,7 @@ def restore_missing(drafts: list[dict[str, Any]], output: Path, session: request
         if (report.get("schema_version") != 1 or report.get("source_sha256") != fingerprint
                 or not isinstance(report.get("drafts"), list) or len(report["drafts"]) != len(groups)):
             raise RestoreBlocked("checkpoint_does_not_match_archived_source")
-        allowed = {"not_started", "add_in_flight", "add_outcome_unknown", "pending_verification", "verification_failed", "verified"}
+        allowed = {"held_by_policy", "not_started", "add_in_flight", "add_outcome_unknown", "pending_verification", "verification_failed", "verified"}
         for old, expected in zip(report["drafts"], groups):
             if (any(old.get(key) != expected[key] for key in ("original_media_id", "article_count", "titles"))
                     or old.get("status") not in allowed
@@ -157,6 +158,12 @@ def restore_missing(drafts: list[dict[str, Any]], output: Path, session: request
                 if candidate and candidate != accepted:
                     raise RestoreBlocked("checkpoint_media_id_conflicts_with_inventory")
                 candidate = accepted  # Never recreate an already accepted ID.
+            if not candidate and any(draft_article_reason(article) for article in articles):
+                # A restored group must match its archived payload exactly. Leave
+                # this missing group alone and continue with independent groups.
+                if group["status"] in {"held_by_policy", "not_started"}:
+                    group.update(status="held_by_policy", reason=SKIP_REASON)
+                    continue
             if not candidate and group["status"] != "not_started":
                 raise RestoreBlocked("prior_add_outcome_unknown_no_resubmission")
             plans.append((group, aligned_articles(articles, actual_titles), candidate))
@@ -201,7 +208,10 @@ def restore_missing(drafts: list[dict[str, Any]], output: Path, session: request
             group.update(media_id=media_id, status="pending_verification")
             checkpoint(output, report)
             verify_group(group, articles, report, output, session, token, timeout)
-        report["status"] = "verified"
+        if any(group["status"] == "held_by_policy" for group in report["drafts"]):
+            report.update(status="blocked", error=failure(RestoreBlocked(SKIP_REASON)))
+        else:
+            report["status"] = "verified"
     except Exception as exc:
         report.update(status="blocked", error=failure(exc))
     checkpoint(output, report)

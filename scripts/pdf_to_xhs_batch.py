@@ -39,6 +39,7 @@ from wechat_title_optimizer import (
     extract_title_candidates,
 )
 from sensitive_content_guard import sanitize_wechat_stock_language
+from wechat_jefferies import SKIP_REASON as JEFFERIES_SKIP_REASON, jefferies_wechat_match
 from wechat_editorial_output import (SOURCE_TRANSLATOR, attributed_excerpt, completed_commentary,
                                     edition_for_report, source_excerpt_prompt)
 from wechat_article_quality import (
@@ -1143,7 +1144,29 @@ def make_cover(pdf_path: Path, cover_path: Path, title: str, subtitle: str, wate
 def generate_wechat_article(item_dir: Path, source_filename: str, source_text: str,
                             args: argparse.Namespace, status: dict[str, Any], *, progress=None, previous_decision=None) -> dict[str, Any]:
     """Generate from already authenticated text/assets without provider parsing."""
-    institution_name = infer_institution_name(source_filename, status.get("source_pdf"), source_text[:2000])
+    def skip_if_excluded(field, *values):
+        match = jefferies_wechat_match(*values)
+        if not match:
+            return False
+        status.setdefault("original_filename", Path(source_filename).name)
+        status["wechat_skip_reason"] = JEFFERIES_SKIP_REASON
+        status["wechat_skip_evidence"] = {"field": field, "matched_text": match,
+                                        "source_sha256": digest(source_text.encode("utf-8"))}
+        # Only discard superseded WeChat products in this report's staging directory.
+        for name in ("wechat_article.md", "wechat_article_en.md", "prompt_for_wechat.md"):
+            (item_dir / name).unlink(missing_ok=True)
+        for key in ("wechat_article", "wechat_title", "wechat_title_decision", "wechat_editorial_binding",
+                    "wechat_editorial_model", "wechat_title_source", "wechat_source_excerpt_edition",
+                    "kc_commentary_edition"):
+            status.pop(key, None)
+        return True
+
+    if skip_if_excluded("source", source_filename, Path(str(status.get("source_pdf") or "")).name,
+                        source_text, {k: status.get(k) for k in (
+            "bank_name", "bank_code", "institution_name", "title", "source_title", "source_url", "original_filename",
+            "original_report_name", "source_report_original_name", "wechat_routing_source_name")}):
+        return status
+    institution_name = infer_institution_name(source_filename, Path(str(status.get("source_pdf") or "")).name, source_text[:2000])
     if institution_name:
         status["institution_name"] = institution_name
     from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
@@ -1174,6 +1197,8 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
         request_text = None
         wechat_article = safe_generate_text(wechat_prompt,args,"WeChat article",temperature=0.38,
             system_content=body_instruction)
+    if skip_if_excluded("generated_wechat_body", wechat_article):
+        return status
     if faithful_source:
         wechat_article = attributed_excerpt(wechat_article, institution_name)
         status["wechat_source_excerpt_edition"] = edition.isoformat()
@@ -1192,6 +1217,8 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
         source_text=source_text,
         **({"request": request_text, "previous_decision": previous_decision} if progress is not None else {}),
     )
+    if skip_if_excluded("generated_wechat_title", refined_wechat_title):
+        return status
     refined_wechat_title, title_stock_changes = sanitize_wechat_stock_language(
         refined_wechat_title,
         strict_wording=False,
@@ -1249,6 +1276,10 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
             status["kc_commentary_edition"] = edition.isoformat()
         else:
             status.pop("kc_commentary_edition", None)
+    if skip_if_excluded("wechat_commentary", refined_wechat_title, wechat_article):
+        return status
+    status.pop("wechat_skip_reason", None)
+    status.pop("wechat_skip_evidence", None)
     (item_dir / "wechat_article.md").write_text(wechat_article, encoding="utf-8")
     status["wechat_article"] = "wechat_article.md"
     status["wechat_editorial_model"] = args.model
@@ -1711,7 +1742,8 @@ def main() -> int:
             if not status.get("error"):
                 if args.chart_source_only and status.get("chart_source_only") is True:
                     successful_reports += 1
-                elif status.get("wechat_article") == "wechat_article.md":
+                elif (status.get("wechat_article") == "wechat_article.md"
+                      or status.get("wechat_skip_reason") == JEFFERIES_SKIP_REASON):
                     successful_reports += 1
                     if os.environ.get('DAILY_PROGRESSIVE_WECHAT_READY') == 'true':
                         # Optional per-source handoff is outside generation's

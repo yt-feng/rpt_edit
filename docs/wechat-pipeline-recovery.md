@@ -1,5 +1,13 @@
 # WeChat generation and recovery
 
+New WeChat articles exclude reports from Jefferies and reports from other
+institutions that mention Jefferies in their source text, title or WeChat copy.
+A matching report is skipped in full. Other reports in the batch remain
+eligible. The delivery receipt records `jefferies_report` as a policy skip.
+This rule does not remove existing drafts, published articles, original
+research or stand-alone translated PDFs.
+
+
 Last reviewed: 2026-11-17.
 
 The source fetch, WeChat draft creation, and public website release are separate

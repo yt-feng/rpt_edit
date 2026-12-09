@@ -47,6 +47,8 @@ from wechat_title_optimizer import (
     extract_wechat_keywords,
     title_quality_issues,
 )
+from wechat_jefferies import (SKIP_REASON as JEFFERIES_SKIP, draft_article_reason,
+                             report_reason as jefferies_report_reason, skip_record as jefferies_skip_record)
 from sensitive_content_guard import (
     hard_blocked_wechat_title_reason,
     neutralize_wechat_title,
@@ -2582,6 +2584,8 @@ def recover_draft_after_ambiguous_add(
 
 
 def add_draft(session: requests.Session, access_token: str, articles: list[dict[str, Any]], timeout: int) -> str:
+    if any(draft_article_reason(article) for article in articles):
+        raise WeChatError("WeChat draft excluded: " + JEFFERIES_SKIP)
     url = f"https://api.weixin.qq.com/cgi-bin/draft/add?access_token={access_token}"
     payload = {"articles": articles}
     max_attempts = WECHAT_REQUEST_MAX_ATTEMPTS
@@ -3108,6 +3112,12 @@ def translated_article_title_metadata(
 ) -> dict[str, Any]:
     if status is None:
         status = read_json(report_dir / "translation_status.json")
+    data = status if isinstance(status, dict) else {}
+    if jefferies_report_reason(report_dir, data, markdown):
+        source_name = source_report_name_from_translated_dir(report_dir, data)
+        return {"report_dir": str(report_dir), "source_report_name": source_name, "title": source_name,
+                "wechat_title": source_name, "institution_name": data.get("institution_name") or infer_institution_name(source_name),
+                "wechat_skip_reason": JEFFERIES_SKIP}
     if markdown is None:
         markdown = translated_wechat_markdown(report_dir, status)
     fallback_title = report_dir.name
@@ -3238,6 +3248,8 @@ def translated_article_title_metadata(
 
 def hard_blocked_portal_title_record(metadata: dict[str, Any]) -> dict[str, Any] | None:
     """Return an auditable skip record for any original or final portal title."""
+    if record := jefferies_skip_record(metadata):
+        return record
     seen: set[str] = set()
     for field in (
         "raw_title",

@@ -37,6 +37,21 @@ class RestorationTests(unittest.TestCase):
     def run_restore(self, output):
         return restore.restore_missing(self.drafts(), output, object(), "TOKEN", expected_articles=2)
 
+    def test_missing_excluded_archived_group_stays_absent_and_unrelated_group_restores(self):
+        drafts = self.drafts()
+        drafts[0]["articles"][0]["content"] = "<p>Source: Jefferies.</p>"
+        drafts.append({"media_id": "other", "articles": [{"title": "文章三", "content": "Independent."}]})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(restore, "scan_inventory", return_value=inventory()), \
+                patch.object(restore, "get_draft", side_effect=WeChatError("missing", errcode=40007)), \
+                patch.object(restore, "post_wechat_json", return_value=response({"media_id": "accepted"})) as post, \
+                patch.object(restore, "verify_draft_get", return_value={"ok": True}):
+            report = restore.restore_missing(drafts, Path(tmp) / "receipt.json", object(), "TOKEN", expected_articles=3)
+        self.assertEqual([article["title"] for article in post.call_args.args[2]["articles"]], ["文章三"])
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(report["drafts"][0]["status"], "held_by_policy")
+        self.assertEqual(report["drafts"][1]["status"], "verified")
+        self.assertEqual(report["error"]["reason"], "jefferies_report")
+
     def test_single_add_persists_inflight_and_accepted_id_before_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "restoration_summary.json"

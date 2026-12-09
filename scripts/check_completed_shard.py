@@ -9,10 +9,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+from wechat_generation_result import eligible_existing_article, valid_wechat_skip
+
 
 SUMMARY_LINE_RE = re.compile(r"^-\s*([^:]+):\s*(.*?)\s*$")
 LEADING_SEQUENCE_RE = re.compile(r"^\d+-")
-REQUIRED_REPORT_FILES = ("source_mineru.md", "wechat_article.md", "status.json")
+REQUIRED_REPORT_FILES = ("source_mineru.md", "status.json")
 INSTITUTION_PREFIX_ALIASES = (
     ("goldmansachs", "gs"),
     ("morganstanley", "ms"),
@@ -120,7 +122,7 @@ def completed_shard_reason(
 
     report_dirs = sorted(
         path for path in output_dir.iterdir()
-        if path.is_dir() and (path / "wechat_article.md").is_file()
+        if path.is_dir() and (eligible_existing_article(path) or valid_wechat_skip(path))
     )
     if len(report_dirs) != expected_count:
         return False, f"expected {expected_count} report directories, found {len(report_dirs)}"

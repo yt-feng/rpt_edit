@@ -657,6 +657,13 @@ class IntentTests(unittest.TestCase):
         return delivery.guarded_add_draft(self.store, 'private', 'scope', None, 'TEST_TOKEN',
                                          articles or self.articles, 10)
 
+    def test_excluded_payload_creates_no_storage_intent_or_wechat_draft(self):
+        with patch.object(self.api, 'post_wechat_json') as post:
+            with self.assertRaisesRegex(delivery.DeliveryError, 'jefferies_report'):
+                self.add([{'title': 'Neutral', 'content': '<p>来自杰富瑞的调查</p>'}])
+            post.assert_not_called()
+        self.assertFalse(self.store.objects)
+
     def test_accepted_intent_reuses_id_after_ack_before_checkpoint_interruption(self):
         with patch.object(self.api, 'post_wechat_json', return_value=object()) as post, \
              patch.object(self.api, 'parse_wechat_json', return_value={'media_id': 'ACK'}):

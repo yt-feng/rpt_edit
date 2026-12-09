@@ -12,6 +12,7 @@ import shutil
 import tempfile
 
 from private_workflow_handoff import upload_directory
+from wechat_jefferies import SKIP_REASON as JEFFERIES_SKIP_REASON
 
 
 def retain_pdfs(source: Path, run_id: str, attempt: str) -> str:
@@ -40,7 +41,17 @@ def retain_pdfs(source: Path, run_id: str, attempt: str) -> str:
             status = json.loads((report / "translation_status.json").read_bytes())
             name = f"portal_translated_report_{index:02d}.pdf"
             pdf = report / name
-            fields = ("global_index", "title", "source_title", "pdf", "translated_pdf_sha256", "wechat_edition_files")
+            fields = ("global_index", "title", "source_title", "pdf", "translated_pdf_sha256")
+            if status.get("wechat_skip_reason") == JEFFERIES_SKIP_REASON:
+                fields += ("wechat_skip_reason", "translated_markdown_sha256")
+                markdown = report / "translated.md"
+                if (markdown.is_symlink() or not markdown.is_file() or (report / "wechat_article.md").exists()
+                        or hashlib.sha256(markdown.read_bytes()).hexdigest() != status["translated_markdown_sha256"]):
+                    raise ValueError("Completed PDF translation differs from the excluded report")
+                markdown_digest = status["translated_markdown_sha256"]
+            else:
+                fields += ("wechat_edition_files",)
+                markdown_digest = status["wechat_edition_files"]["translated.md"]
             if (status["pdf"] != name or any(status[field] != row[field] for field in fields)
                     or not status["title"] or not status["source_title"] or pdf.is_symlink()):
                 raise ValueError("Completed PDF identity differs from translation summary")
@@ -54,7 +65,7 @@ def retain_pdfs(source: Path, run_id: str, attempt: str) -> str:
                 raise ValueError("Completed PDF differs from translated renderer output")
             entry = {"title": status["title"], "source_title": status["source_title"],
                      "pdf": copy.relative_to(stage).as_posix(), "sha256": digest,
-                     "translated_markdown_sha256": status["wechat_edition_files"]["translated.md"]}
+                     "translated_markdown_sha256": markdown_digest}
             entries.append(entry)
             (target / "translation_status.json").write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
         catalog = {"edition_date": edition.isoformat(), "scope": scope, "run_id": run_id,

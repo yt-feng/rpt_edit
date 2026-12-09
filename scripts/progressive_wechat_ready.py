@@ -18,6 +18,8 @@ import tempfile
 
 import requests
 
+from wechat_generation_result import valid_wechat_skip
+
 WORKFLOW = '.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml'
 CACHE = 'sensitive_content_guard_cache.json'
 
@@ -71,12 +73,13 @@ def source_identity(pdf_path, item_dir, args, env):
             and isinstance(content, str) and re.fullmatch(r'[a-f0-9]{64}', content)
             and source['sha256'] == content, 'original_pdf_mismatch')
     status = json.loads((item_dir / 'status.json').read_bytes())
+    excluded = valid_wechat_skip(item_dir, status)
     require(isinstance(status, dict) and not status.get('error')
-            and status.get('wechat_article') == 'wechat_article.md'
+            and (excluded or status.get('wechat_article') == 'wechat_article.md')
             and Path(str(status.get('source_pdf', ''))).name == pdf_path.name
             and status.get('original_pdf_sha256') == content, 'source_status_mismatch')
     from wechat_editorial_binding import read_bound_article
-    require(read_bound_article(item_dir) is not None, 'unbound_article')
+    require(excluded or read_bound_article(item_dir) is not None, 'unbound_article')
     return {'schema_version': 1, 'source_run_id': run, 'source_execution_sha': execution,
             'date_folder': day, 'source_pdf': source_pdf, 'content_sha256': content,
             'manifest_sha256': sha256(raw)}
@@ -190,11 +193,14 @@ def publish_ready(pdf_path, item_dir, args, *, env=None):
             shutil.copy2(item_dir.parent / CACHE, stage / CACHE)
         # Existing helpers sometimes print external error bodies. The optional
         # hook only emits its fixed completion/fallback status at the caller.
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), finalize_environment(env):
-            prepare_article(stage, prepared, args)
+        excluded = valid_wechat_skip(prepared, json.loads((prepared / 'status.json').read_bytes()))
+        if not excluded:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), finalize_environment(env):
+                prepare_article(stage, prepared, args)
         require(source_identity(pdf_path, prepared, args, env) == identity, 'prepared_source_changed')
         (prepared / 'progressive_source.json').write_text(json.dumps(identity, sort_keys=True))
-        adopt_prepared_article(stage, prepared, item_dir)
+        if not excluded:
+            adopt_prepared_article(stage, prepared, item_dir)
         upload_directory(prepared, key, client=bounded_r2_client(env), bucket=env['R2_BUCKET'])
     notify_publisher(identity, env)
 

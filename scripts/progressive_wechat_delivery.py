@@ -16,6 +16,8 @@ import tempfile
 import time
 import unicodedata
 
+from wechat_generation_result import valid_wechat_skip
+from wechat_jefferies import SKIP_REASON, draft_article_reason, report_reason
 from market_views_partial_sources import read_selection
 from private_workflow_handoff import build_r2_client, r2_bucket, download_directory, upload_directory
 from run_pdf_to_xhs_in_batches import unique_batch_name, slug
@@ -268,13 +270,16 @@ def source_directories(plan, source_root):
     result = {}
     for row in plan['sources']:
         report = Path(source_root) / row['report_relative']
-        if not (report / 'wechat_article.md').is_file():
+        if not (report / 'status.json').is_file():
             continue
         require(not report.is_symlink(), 'progressive_source_symlink')
         status = read_json(report / 'status.json')
+        excluded = valid_wechat_skip(report, status)
+        if not excluded and not (report / 'wechat_article.md').is_file():
+            continue
         require(status.get('original_pdf_sha256') == row['content_sha256']
                 and Path(str(status.get('source_pdf', ''))).name == row['staged_name'], 'progressive_source_binding_mismatch')
-        if status.get('error') or status.get('wechat_article') != 'wechat_article.md':
+        if status.get('error') or (not excluded and status.get('wechat_article') != 'wechat_article.md'):
             continue
         result[row['source_id']] = report
     return result
@@ -304,8 +309,8 @@ def restore_ready_sources(plan, source_root, client, bucket):
             status = read_json(directory / 'status.json')
             require(status.get('original_pdf_sha256') == source['content_sha256']
                     and Path(str(status.get('source_pdf', ''))).name == source['staged_name']
-                    and status.get('wechat_article') == 'wechat_article.md' and not status.get('error')
-                    and (directory / 'wechat_article.md').is_file(), 'progressive_ready_source_invalid')
+                    and not status.get('error') and (valid_wechat_skip(directory, status)
+                    or (status.get('wechat_article') == 'wechat_article.md' and (directory / 'wechat_article.md').is_file())), 'progressive_ready_source_invalid')
             target = Path(source_root) / source['report_relative']
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
@@ -322,7 +327,7 @@ def recovery_source_dirs(plan, article_root):
         matches = [row for row in plan['sources'] if row['content_sha256'] == status.get('original_pdf_sha256')
                    and names.intersection({row['source_pdf'], row['staged_name']})]
         require(len(matches) == 1 and matches[0]['source_id'] not in result, 'progressive_recovery_source_ambiguous')
-        require((status_path.parent / 'wechat_article.md').is_file() and not status.get('error'), 'progressive_recovery_article_missing')
+        require((valid_wechat_skip(status_path.parent, status) or (status_path.parent / 'wechat_article.md').is_file()) and not status.get('error'), 'progressive_recovery_article_missing')
         result[matches[0]['source_id']] = status_path.parent
     require(set(result) == {row['source_id'] for row in plan['sources']}, 'progressive_recovery_source_incomplete')
     return result
@@ -412,8 +417,20 @@ def upload_group(plan, group, directories, directory, client, bucket, uploader_a
         save_group(plan, group, directory, client, bucket)
     def metadata(report):
         source = by_path[str(report)]
-        if source not in prepared['metadata']:
+        saved = prepared['metadata'].get(source)
+        if saved:
+            # Preserve the original accepted title/content on resume. An older,
+            # unfinished checkpoint may predate today's editorial exclusion.
+            value = saved['metadata']
+            built = prepared['articles'].get(source, {})
+            reason = (draft_article_reason(value) or draft_article_reason(built) or draft_article_reason(built.get('article', {}))
+                      or report_reason(report, read_json(report / 'status.json')))
+            if not reason or value.get('wechat_skip_reason') == SKIP_REASON:
+                return value
+            value = {**value, 'wechat_skip_reason': reason}
+        else:
             value = original_metadata(report)
+        if not saved or value != saved['metadata']:
             proof = {'source_id': source, 'content_sha256': records[source]['content_sha256'], 'metadata': value}
             prepared['metadata'][source] = {**proof, 'audit_sha256': digest(encoded(proof))}
             persist_prepared()
@@ -798,13 +815,13 @@ def completed_source_directories(plan, source_root, complete):
         require(not root.is_symlink() and not report.parent.is_symlink() and not report.is_symlink(), 'progressive_source_symlink')
         status = read_json(report / 'status.json')
         require(not (report / 'status.json').is_symlink() and not status.get('error')
-                and status.get('wechat_article') == 'wechat_article.md'
+                and (status.get('wechat_article') == 'wechat_article.md' or valid_wechat_skip(report, status))
                 and status.get('original_pdf_sha256') == source['content_sha256']
                 and Path(str(status.get('source_pdf', ''))).name in {source['source_pdf'], source['staged_name']},
                 'progressive_complete_source_binding_mismatch')
         provenance = status.get('wechat_source_provenance')
         require(provenance is None or provenance.get('content_sha256') == source['content_sha256'], 'progressive_complete_provenance_mismatch')
-        require(read_bound_article(report) is not None, 'progressive_complete_editorial_binding_invalid')
+        require(valid_wechat_skip(report, status) or read_bound_article(report) is not None, 'progressive_complete_editorial_binding_invalid')
         resolve_extraction_source(report)
         result[source['source_id']] = report
     return result

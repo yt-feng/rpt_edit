@@ -70,6 +70,24 @@ class ReadyTests(unittest.TestCase):
             ready.publish_ready(self.pdf, self.item, self.args, env=self.env)
         return uploaded, post
 
+    def test_policy_skip_notifies_without_creating_or_finalizing_an_article(self):
+        (self.item / 'wechat_article.md').unlink()
+        raw = b'Source cites Jefferies.'
+        (self.item / 'source_mineru.md').write_bytes(raw)
+        self.status.pop('wechat_article')
+        self.status.pop('wechat_editorial_binding')
+        self.status.update(wechat_skip_reason='jefferies_report', wechat_skip_evidence={
+            'field': 'source', 'matched_text': 'Jefferies', 'source_sha256': ready.sha256(raw)})
+        (self.item / 'status.json').write_text(json.dumps(self.status))
+        def assert_no_article(directory, key, **kwargs):
+            self.assertFalse((directory / 'wechat_article.md').exists())
+            self.assertTrue((directory / 'progressive_source.json').is_file())
+        with patch.object(ready, 'prepare_article') as prepare:
+            uploaded, post = self.publish(assert_no_article)
+            prepare.assert_not_called()
+            uploaded.assert_called_once()
+            post.assert_called_once()
+
     def test_ready_archive_binds_original_manifest_and_body_before_single_notification(self):
         originals = (self.item / 'source_mineru.md').read_bytes()
         captured = {}

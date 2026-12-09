@@ -32,6 +32,7 @@ from repair_wechat_draft_images import (
 )
 from verify_existing_wechat_drafts import load_drafts
 from wechat_account_routing import parse_source_date
+from wechat_jefferies import SKIP_REASON, draft_article_reason, jefferies_wechat_report_reason
 from wechat_accounts import ACCOUNT_NAMES, account_credentials, draft_account, draft_tokens
 from wechat_draft_grouping import (
     balanced_draft_groups, DEFAULT_ARTICLES_PER_DRAFT, MIN_DRAFTS_PER_ACCOUNT,
@@ -41,6 +42,7 @@ from wechat_draft_grouping import (
 FIELDS = (*WECHAT_DRAFT_WRITABLE_FIELDS, "article_type", "show_cover_pic", "pic_crop_235_1", "pic_crop_1_1")
 MAX_STATE_BYTES = 16 * 1024 * 1024
 EDITOR_HOLD_REASONS = {
+    SKIP_REASON,
     "current_edition_has_editor_created_draft",
     "current_edition_has_edited_or_ambiguous_articles",
     "editor_changed_current_draft",
@@ -359,6 +361,8 @@ def snapshot(drafts, tokens, session, timeout, *, match_current=False, daily_edi
         originals = []
         covers = {}
         receipts = [row for row in drafts if draft_account(row) == account]
+        if any(jefferies_wechat_report_reason(Path(path).name) for row in receipts for path in row.get("report_dirs", [])):
+            raise EditionHeld(SKIP_REASON)
         missing = [{"media_id": row["media_id"], "article_count": len(row["articles"])}
                    for row in receipts if row["media_id"] not in live_ids]
         if match_current:
@@ -507,6 +511,11 @@ def finish_scheduled_hold(state, account, token, session, timeout, checkpoint):
 
 def apply_account(state, account, token, session, timeout, checkpoint, *, daily_edition=False):
     target = state["accounts"][account]
+    # Keep historical drafts intact. Regrouping requires exact article
+    # conservation and may not create a fresh copy of an excluded article.
+    if any(draft_article_reason(article) for group in target["groups"]
+           if group["status"] in {"not_started", "add_in_flight"} for article in group["articles"]):
+        raise EditionHeld(SKIP_REASON)
     covers = target.get("live_covers", {})
     def bind_verified_materials():
         for proof in covers.values():
@@ -835,7 +844,7 @@ def main(argv=None):
             report.update(error_code=str(error), account=ACCOUNT_NAMES[error.account], identity_checks=error.evidence)
         if isinstance(error, ContentMismatch):
             report.update(error_code=str(error), field_differences=error.differences)
-        if type(error) is ValueError:
+        if type(error) is ValueError or isinstance(error, EditionHeld):
             report["error_code"] = str(error)
         if isinstance(error, WeChatError):
             report["wechat_error_code"] = error.errcode

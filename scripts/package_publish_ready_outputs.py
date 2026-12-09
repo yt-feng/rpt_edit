@@ -16,6 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wechat_generation_result import load_status, valid_wechat_skip
+from wechat_jefferies import report_reason
+
 REPORT_MARKERS = {
     "note.md",
     "wechat_article.md",
@@ -131,8 +134,16 @@ def iter_files_for_shard(shard_dir: Path, report_dirs: list[Path], exclude_sourc
     files: list[Path] = []
     report_set = {p.resolve() for p in report_dirs}
     for report_dir in report_dirs:
+        wechat = ("wechat_article.md", "wechat_article_en.md")
+        english = report_dir / "wechat_article_en.md"
+        excluded = report_reason(report_dir, load_status(report_dir),
+            english.read_text(encoding="utf-8", errors="replace") if english.is_file() else "")
+        has_publishable_text = any((report_dir / name).is_file() for name in
+                                   (PUBLISH_TEXT_FILES - set(wechat) if excluded else PUBLISH_TEXT_FILES))
+        if not has_publishable_text:
+            continue
         for path in sorted(report_dir.rglob("*")):
-            if path.is_dir():
+            if path.is_dir() or (excluded and path.name in wechat):
                 continue
             if any(is_raw_dir(parent) for parent in path.parents if parent.resolve() not in report_set and parent != shard_dir):
                 continue
@@ -234,10 +245,17 @@ def build_package(date_dir: Path, output_root: Path, exclude_source_mineru: bool
 
     package_files, included_shards, skipped_shards = collect_package_files(date_dir, exclude_source_mineru)
     if not included_shards or not package_files:
-        raise RuntimeError(f"No publish-ready shard outputs found under {date_dir}")
+        # A no-output package is legitimate only when every report in every shard
+        # is a validated exclusion and there is no other publishable product.
+        shards = [p for p in date_dir.glob("shard_*") if p.is_dir()]
+        def fully_excluded(shard):
+            directories = [p for p in shard.iterdir() if p.is_dir()]
+            return bool(directories) and all(valid_wechat_skip(p) for p in directories)
+        if not shards or not all(fully_excluded(shard) for shard in shards):
+            raise RuntimeError(f"No publish-ready shard outputs found under {date_dir}")
 
     max_zip_bytes = max_zip_mb * 1024 * 1024
-    parts = [package_files] if single_zip else split_into_parts(package_files, max_zip_bytes)
+    parts = [package_files] if single_zip and package_files else split_into_parts(package_files, max_zip_bytes)
 
     zip_entries: list[dict[str, Any]] = []
     if len(parts) == 1:

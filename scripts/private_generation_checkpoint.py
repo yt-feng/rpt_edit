@@ -17,6 +17,7 @@ import shutil
 import tempfile
 from typing import Any
 
+from wechat_generation_result import eligible_existing_article, valid_wechat_skip
 from private_workflow_handoff import download_directory, upload_directory
 
 CHECKPOINT_FILE = "_generation_checkpoint.json"
@@ -26,6 +27,7 @@ GENERATION_FILES = (
     "scripts/pdf_to_xhs_batch.py", "scripts/run_pdf_to_xhs_in_batches.py",
     "scripts/finalize_outputs.py", "scripts/postprocess_podcast.py",
     "scripts/sensitive_content_guard.py", "scripts/wechat_title_optimizer.py",
+    "scripts/wechat_jefferies.py", "scripts/wechat_generation_result.py",
     "scripts/wechat_article_quality.py", "scripts/institution_names.py",
     "scripts/deepseek_http.py", "scripts/wechat_editorial_binding.py",
 )
@@ -97,7 +99,7 @@ def _prune_incomplete_report_markers(directory: Path) -> None:
             complete = (isinstance(status, dict) and not status.get("error")
                         and status.get("wechat_article") == "wechat_article.md"
                         and (item / "source_mineru.md").stat().st_size > 0
-                        and (item / "wechat_article.md").stat().st_size > 0)
+                        and eligible_existing_article(item, status))
         except (OSError, ValueError):
             complete = False
         if not complete:
@@ -147,6 +149,8 @@ def _finalization_succeeded(directory: Path) -> bool:
     for item in directory.iterdir():
         if not item.is_dir() or not (item / "source_mineru.md").is_file():
             continue
+        if not (eligible_existing_article(item) or valid_wechat_skip(item)):
+            return False
         # This production contract includes Zhihu. A successful generation memo
         # exists only after generated_text_is_usable accepted the result.
         try:
