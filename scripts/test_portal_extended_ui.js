@@ -39,7 +39,7 @@ test('generated report and external-document links preserve existing locale beha
       reportPreviewItem: item => item, publicDocItem: item => item,
     };
     vm.createContext(context);
-    vm.runInContext(extract('reportPageUrl')+'\n'+extract('externalPageUrl'), context);
+    vm.runInContext(extract('isMemberReport')+'\n'+extract('reportPageUrl')+'\n'+extract('externalPageUrl'), context);
     const expected = extended ? '/' : '/'+locale;
     const report = new URL(context.reportPageUrl('id&1', { preview: { title: 'AI Data Centers', page_count: 22 } }));
     assert.equal(report.pathname, expected+'report.html');

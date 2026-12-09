@@ -25,9 +25,9 @@ COMPOSITE = ROOT / ".github/actions/resilient-diagnostic-artifact/action.yml"
 PYTHON_STUB = """import json, os, pathlib, shutil, sys
 args = sys.argv[1:]
 script = next((value for value in args if value.endswith('.py')), '')
-if script in {'scripts/fetch_release_asset.py', 'scripts/translate_portal_titles.py'}:
+if script in {'scripts/fetch_release_asset.py', 'scripts/read_private_locale_checkpoint.py', 'scripts/translate_portal_titles.py'}:
     record = {'script': script, 'args': args}
-    if script.endswith('fetch_release_asset.py'):
+    if script.endswith(('fetch_release_asset.py', 'read_private_locale_checkpoint.py')):
         status = os.environ.get('STUB_FETCH_STATUS', '200')
         if status == '200':
             target = pathlib.Path(args[args.index('--output') + 1])
@@ -163,7 +163,7 @@ class CheckpointWorkflowTests(unittest.TestCase):
         self.assertEqual(self.cache.with_name("rejected-ci-cache.json.gz").read_bytes(), b"corrupt saved CI cache")
         self.assertIn("::warning::", result.stdout)
         self.assertEqual(len(self.calls()), 1)
-        self.assertIn("/.well-known/edge-release/" + "a" * 32 + "/data/i18n/cache-v1.json.gz",
+        self.assertIn("previous-edge-state.json",
                       " ".join(self.calls()[0]["args"]))
 
     def test_invalid_active_fallback_fails_without_promoting_it(self):

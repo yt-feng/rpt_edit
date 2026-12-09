@@ -400,7 +400,7 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     require(set(runtime['files']) == {Path(path).name for path in publish.DEFAULT_RUNTIME_PATHS}, 'Active runtime inventory differs')
     for relative in publish.DEFAULT_RUNTIME_PATHS:
         row = runtime['files'][Path(relative).name]
-        require(all(row[key] == original['files'][relative][key] for key in ('sha256', 'size')), 'Active runtime and static catalog bytes differ')
+        require(all(row.get('public_projection', row)[key] == original['files'][relative][key] for key in ('sha256', 'size')), 'Active runtime and static catalog bytes differ')
     new_runtime = {**runtime, 'release_id': release, 'prefix': publish.runtime_release_prefix(release)}
     committed_runtime = read_json_object(client, bucket, publish.runtime_manifest_key(release))
     require(committed_runtime is None or committed_runtime == new_runtime, 'Runtime release is already committed differently')

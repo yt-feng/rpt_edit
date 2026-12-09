@@ -326,6 +326,7 @@ vm.runInNewContext(`
   ${extractFunction(worker, "verifyCatalogPdfOverrideCommit")}
   ${extractFunction(worker, "cleanupCatalogPdfOverrideCommit")}
   ${extractFunction(worker, "publicCatalogPdfOverride")}
+  ${extractFunction(worker, "isJefferiesReport")}
   ${extractFunction(worker, "handleCatalogPdfOverrides")}
   ${extractFunction(worker, "handleAccountAdminTextOnlyPdf")}
   api = {

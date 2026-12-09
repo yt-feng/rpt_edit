@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from portal_report_visibility import member_only_report, public_catalog_projection
 from portal_lazy_assets import fingerprint_newsfeed_loader, fingerprint_reader_loaders
 from portal_discovery_quality import (
     ReportSourceIndex, editorial_topic_labels, original_report_names,
@@ -164,6 +165,8 @@ def public_catalog_item(item: dict[str, Any]) -> dict[str, Any]:
         result["title_zh"] = repair_institution_prefix(
             str(result.get("title") or ""), str(result["title_zh"]), INSTITUTION_HUBS,
         )
+    if member_only_report(item) and not member_only_report(result):
+        result["bank_code"] = "JEF"
     return result
 
 # Mirrors every non-fallback category used by the browser. Together with the
@@ -527,6 +530,8 @@ def build_title_lookup(items: list[dict[str, Any]]) -> dict[str, str]:
         ]
         for value in values:
             for key in title_keys(value):
+                if member_only_report(item):
+                    key = "member-only/" + key
                 existing = lookup.get(key)
                 if existing and existing != report_id:
                     collisions.add(key)
@@ -537,8 +542,14 @@ def build_title_lookup(items: list[dict[str, Any]]) -> dict[str, str]:
     return lookup
 
 
-def match_report_id(value: str, lookup: dict[str, str]) -> str:
+def match_report_id(value: str, lookup: dict[str, str], *, restricted: bool | None = None) -> str:
+    # Normalized title keys discard bank prefixes; never cross the publication
+    # boundary when deduplicating rows or attaching extracted full text.
+    if restricted is None:
+        restricted = bool(member_only_report({"title": value}))
     for key in title_keys(value):
+        if restricted:
+            key = "member-only/" + key
         report_id = lookup.get(key)
         if report_id:
             return report_id
@@ -641,7 +652,7 @@ def build_archive_catalog(
         if not isinstance(item, dict):
             continue
         normalized = normalize_archive_item(item, updated_at_bjt)
-        if not normalized["id"] or match_report_id(normalized["title"], live_lookup):
+        if not normalized["id"] or match_report_id(normalized["title"], live_lookup, restricted=member_only_report(normalized)):
             continue
         archive_by_id[normalized["id"]] = normalized
 
@@ -656,12 +667,13 @@ def build_archive_catalog(
 
     for title, source_path in iter_bank_catalog_titles(bank_catalog_root):
         source_counts["bank_catalog_titles"] += 1
-        if match_report_id(title, live_lookup):
+        restricted = member_only_report({"title": title, "bank_code": Path(source_path).stem})
+        if match_report_id(title, live_lookup, restricted=restricted):
             source_counts["live_matches_skipped"] += 1
             continue
 
         bank_code = Path(source_path).stem or "Archive"
-        report_id = match_report_id(title, archive_lookup) or archive_item_id(title, bank_code)
+        report_id = match_report_id(title, archive_lookup, restricted=restricted) or archive_item_id(title, bank_code)
         source_date = source_date_from_path(source_path)
         title_date = trailing_date_from_title(title)
         date_folder = title_date or source_date
@@ -714,7 +726,7 @@ def catalog_with_archive_items(catalog: dict[str, Any], archive_catalog: dict[st
         report_id = str(item.get("id") or "")
         if not report_id or report_id in live_ids:
             continue
-        if match_report_id(str(item.get("title") or item.get("filename") or ""), live_lookup):
+        if match_report_id(str(item.get("title") or item.get("filename") or ""), live_lookup, restricted=member_only_report(item)):
             continue
         archive_items.append(public_catalog_item(item))
     merged = dict(catalog)
@@ -782,7 +794,7 @@ def build_search_index(
 
     for title, _source_path in iter_bank_catalog_titles(bank_catalog_root):
         source_counts["bank_catalog_titles"] += 1
-        report_id = match_report_id(title, lookup)
+        report_id = match_report_id(title, lookup, restricted=member_only_report({"title": title, "bank_code": Path(_source_path).stem}))
         if not report_id:
             continue
         source_counts["bank_catalog_matched"] += 1
@@ -954,7 +966,7 @@ def merge_history_catalog(
         if history_id in live_ids:
             id_remap[history_id] = history_id
             continue
-        live_id = match_report_id(str(item.get("title") or ""), lookup)
+        live_id = match_report_id(str(item.get("title") or ""), lookup, restricted=member_only_report(item))
         if live_id:
             id_remap[history_id] = live_id
         else:
@@ -1110,7 +1122,7 @@ def write_history_search_shards(
     )
 
 
-def public_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
+def catalog_metadata(catalog: dict[str, Any]) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     for item in catalog.get("items", []):
         public_item = public_catalog_item(item)
@@ -1124,6 +1136,10 @@ def public_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
         "item_count": len(items),
         "items": items,
     }
+
+
+def public_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
+    return public_catalog_projection(catalog_metadata(catalog))
 
 
 def public_catalog_preview(catalog: dict[str, Any], limit: int = CATALOG_PREVIEW_LIMIT) -> dict[str, Any]:
@@ -1154,7 +1170,7 @@ def public_recommendation_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
         {key: public_source_text(item.get(key)) if key in PUBLIC_CATALOG_TEXT_KEYS else item.get(key)
          for key in RECOMMENDATION_ITEM_KEYS if key in item}
         for item in catalog.get("items", [])
-        if isinstance(item, dict) and item.get("id")
+        if isinstance(item, dict) and item.get("id") and not member_only_report(item)
     ]
     return {
         "schema_version": 1,
@@ -1438,6 +1454,8 @@ def blog_related_institution_hubs(
     fields = tuple(normalize_search_text(value) for value in (title, digest, content_text))
     matches: list[tuple[int, int, dict[str, Any]]] = []
     for definition_index, definition in enumerate(INSTITUTION_HUBS):
+        if definition["slug"] == "jefferies":
+            continue
         aliases = tuple(normalize_search_text(str(alias)) for alias in definition["aliases"])
         field_index = next(
             (
@@ -4236,7 +4254,7 @@ def discovery_editorial_overrides() -> dict[str, Any]:
     return data["articles"]
 
 
-def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[dict[str, Any]], withheld_slugs: set[str] | None = None) -> list[dict[str, Any]]:
     source_index = ReportSourceIndex(report_items)
     overrides = discovery_editorial_overrides()
     result = []
@@ -4249,6 +4267,16 @@ def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[di
             article["_source_report"] = report
             article["source_report_id"] = str(report["id"])
         names = original_report_names(article)
+        # Keep independent reporting that mentions a bank. Withhold translations
+        # and commentary reproducing its reports, including archive-only names.
+        if not article.get("bbg_script") and (
+            member_only_report(report) or member_only_report(article)
+            or member_only_report(source_index.by_id.get(str(raw.get("source_report_id") or "")))
+            or any(member_only_report({"filename": name}) for name in names)
+        ):
+            if withheld_slugs is not None:
+                withheld_slugs.update(str(slug) for slug in [article.get("slug"), *(article.get("legacy_slugs") or [])] if slug)
+            continue
         if len(names) == 1:
             article["source_report_name"] = public_source_text(names[0])
         override = overrides.get(str(article.get("slug") or ""), {})
@@ -4360,6 +4388,7 @@ def build_blog(
     archive_root: Path | None = None,
     bbg_archive_root: Path | None = None,
     catalog: dict[str, Any] | None = None,
+    withheld_slugs: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     draft_articles = load_blog_draft_articles(drafts_root, start_date)
     if archive_root is None:
@@ -4369,7 +4398,7 @@ def build_blog(
         articles = merge_blog_articles(archived_articles, draft_articles)
         persist_blog_archive(archive_root, articles, start_date)
     # Apply display repairs only after the immutable archive has been persisted.
-    articles = prepare_blog_discovery(articles, list((catalog or {}).get("items", [])))
+    articles = prepare_blog_discovery(articles, list((catalog or {}).get("items", [])), withheld_slugs)
     blog_dir = output / "blog"
     blog_dir.mkdir(parents=True, exist_ok=True)
     bbg_articles = load_bbg_show_articles(bbg_archive_root) if bbg_archive_root else []
@@ -4401,6 +4430,7 @@ def build_seo_outputs(
 ) -> None:
     base_url = base_url.rstrip("/") or SITE_BASE_URL
     blog_articles = prepare_blog_discovery(list(blog_articles or []), list(catalog.get("items", [])))
+    catalog = public_catalog_projection(catalog)
     generated_date = bjt_timestamp_to_date(str(catalog.get("updated_at_bjt") or "")) or ""
     reports_dir = output / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -4901,6 +4931,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--site-src", default="portal_suite/site_src")
     parser.add_argument("--output-dir", default="_portal_suite_pages")
+    parser.add_argument("--private-runtime-dir", type=Path, help="Separate directory for authenticated Worker data")
     parser.add_argument("--wechat-drafts-root", default="wechat_drafts")
     parser.add_argument("--blog-start-date", default=BLOG_START_DATE)
     parser.add_argument("--blog-archive-root", default="portal_suite/data/blog_archive")
@@ -4935,6 +4966,8 @@ def main() -> int:
 
     site_src = Path(args.site_src)
     output_dir = Path(args.output_dir)
+    if args.private_runtime_dir and args.private_runtime_dir.resolve().is_relative_to(output_dir.resolve()):
+        parser.error("Private runtime data must be outside the public output directory")
     copy_site(site_src, output_dir)
     contact_card = output_dir / "assets" / "contact-card.jpg"
     if contact_card.is_symlink():
@@ -4944,7 +4977,7 @@ def main() -> int:
             raise RuntimeError("Copied public contact card must be a regular file")
         contact_card.unlink()
 
-    catalog = public_catalog(load_json(Path(args.catalog_path)))
+    catalog = catalog_metadata(load_json(Path(args.catalog_path)))
     catalog, history_texts, history_stats = merge_history_catalog(
         catalog=catalog,
         history_catalog_path=Path(args.history_catalog),
@@ -4956,7 +4989,7 @@ def main() -> int:
         previous_archive=load_json_default(archive_catalog_path, {"items": []}),
         bank_catalog_root=Path(args.bank_catalog_root),
     )
-    catalog = public_catalog(catalog_with_archive_items(catalog, archive_catalog))
+    catalog = catalog_metadata(catalog_with_archive_items(catalog, archive_catalog))
     current_search_index = build_search_index(
         catalog=catalog,
         bank_catalog_root=Path(args.bank_catalog_root),
@@ -4974,6 +5007,26 @@ def main() -> int:
         catalog=catalog,
         limit_bytes=int(args.search_index_limit_gb * 1024 * 1024 * 1024),
     )
+    # Persist source data before projecting every public surface onto the same
+    # allowed IDs. Never destroy the signed-in reader's archived text.
+    write_json(archive_catalog_path, archive_catalog)
+    write_json(search_index_path, search_index)
+    private_catalog = catalog
+    catalog = public_catalog_projection(catalog)
+    public_ids = {item["id"] for item in catalog["items"]}
+    if args.private_runtime_dir:
+        private_data = args.private_runtime_dir / "data"
+        current_by_id = {item["id"]: item for item in search_index["items"]}
+        for item in private_catalog["items"]:
+            rid = item["id"]
+            if rid not in public_ids and history_texts.get(rid) and rid not in current_by_id:
+                current_by_id[rid] = {"id": rid, "text": public_source_text(history_texts[rid])}
+        write_json(private_data / "search_index.json", search_index_with_size_metadata(
+            search_index, list(current_by_id.values()), search_index["text_storage_limit_bytes"], search_index["text_pruned_dates"]))
+    search_index = search_index_with_size_metadata(search_index, [
+        item for item in search_index["items"] if item["id"] in public_ids
+    ], search_index["text_storage_limit_bytes"], search_index["text_pruned_dates"])
+    history_texts = {rid: body for rid, body in history_texts.items() if rid in public_ids}
     history_index = build_history_search_index(
         catalog=catalog,
         texts=history_texts,
@@ -4991,14 +5044,15 @@ def main() -> int:
         output_dir=output_dir / "data" / "search_index_history",
     )
     rules = public_password_rules(load_json(Path(args.password_rules)))
-    write_json(output_dir / "data" / "catalog.json", public_catalog(catalog))
+    write_json(output_dir / "data" / "catalog.json", catalog)
     write_json(output_dir / "data" / "catalog_preview.json", public_catalog_preview(catalog))
     write_json(output_dir / "data" / "catalog_recommendations.json", public_recommendation_catalog(catalog))
     write_json(output_dir / "data" / "search_index.json", search_index)
     write_json(output_dir / "data" / "password_rules.json", rules)
     write_json(output_dir / "data" / "config.json", {"worker_base_url": args.worker_base_url.rstrip("/")})
-    write_json(archive_catalog_path, archive_catalog)
-    write_json(search_index_path, search_index)
+    if args.private_runtime_dir:
+        write_json(private_data / "password_rules.json", rules)
+    withheld_slugs = set()
     blog_articles = build_blog(
         output=output_dir,
         drafts_root=Path(args.wechat_drafts_root),
@@ -5006,8 +5060,16 @@ def main() -> int:
         start_date=parse_blog_start_date(args.blog_start_date),
         archive_root=Path(args.blog_archive_root),
         bbg_archive_root=Path(args.bbg_archive_root),
-        catalog=catalog,
+        catalog=private_catalog,
+        withheld_slugs=withheld_slugs,
     )
+    if args.private_runtime_dir:
+        private_catalog["member_only_blog_slugs"] = sorted(withheld_slugs)
+        write_json(private_data / "catalog.json", private_catalog)
+        write_json(args.private_runtime_dir / "restricted_paths.json", {
+            "reports": sorted({item["id"] for item in private_catalog["items"]} - public_ids),
+            "blog": sorted(withheld_slugs),
+        })
     build_seo_outputs(output_dir, catalog, SITE_BASE_URL, blog_articles)
     assert_no_public_mail_client_actions(output_dir)
     version_assets(output_dir)

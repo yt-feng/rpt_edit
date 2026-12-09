@@ -50,6 +50,8 @@ jobs:
           python3 -B scripts/test_r2_transport.py
           python3 -B scripts/test_portal_extended_r2.py
           python3 -B scripts/test_portal_extended_r2_sdk.py
+          python3 -B scripts/test_portal_member_only_publication.py
+          node --test portal_suite/tests/jefferies-member-worker.test.mjs portal_suite/tests/member-report-frontend.test.mjs
           python3 -B scripts/test_publish_static_slot.py
           python3 -B scripts/test_validate_portal_locale_checkpoint.py
           python3 -B scripts/test_neutral_refresh_resilience_workflow.py

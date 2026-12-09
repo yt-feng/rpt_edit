@@ -39,6 +39,7 @@ import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
 from compare_hymt_translation import LANGUAGES
+from portal_report_visibility import member_only_report
 from portal_lazy_assets import fingerprint_newsfeed_loader
 from portal_locale_history import plan_history_release
 from portal_locale_literals import is_chart_geography_identity_label, is_chart_metric_identity_label, is_japanese_identity_label, is_latin_name_literal, is_machine_asset_reference, is_optical_acronym_label, is_shared_japanese_keyword, is_short_latin_label_translation
@@ -4434,6 +4435,8 @@ def load_hot_report_public_index(path: Path) -> dict[str, Any]:
             display_fields[field] = text
         if not display_fields["title"]:
             raise TranslationError("Hot Reports public index item has no title")
+        if member_only_report(raw):
+            continue
         public_items.append({
             "id": item_id,
             **display_fields,

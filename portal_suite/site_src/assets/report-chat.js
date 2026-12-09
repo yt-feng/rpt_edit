@@ -170,6 +170,8 @@
       return `${localePrefix ? `/${localePrefix[1]}` : ""}/charts.html?image=${chartSource[1]}`;
     }
     const params = [["id", String(id || "")]];
+    const memberOnly = item.member_only === true || window.PortalMemberReport?.(item);
+    if (memberOnly) params.push(["member", "1"]);
     const preview = {
       title: item.title,
       title_zh: item.title_zh,
@@ -180,7 +182,7 @@
       size_bytes: item.size_bytes,
       available: item.available,
     };
-    for (const [key, value] of Object.entries(preview)) {
+    for (const [key, value] of Object.entries(memberOnly ? {} : preview)) {
       if (value !== undefined && value !== null && value !== "") params.push([key, String(value)]);
     }
     const localePrefix = pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);

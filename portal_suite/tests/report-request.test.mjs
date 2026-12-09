@@ -440,7 +440,7 @@ test("NashAI search signs the live canonical sample, request ignores client tamp
           records: [{
             id: 33860973,
             title: canonicalTitle,
-            securities: "Jefferies",
+            securities: "Example Securities",
             reDate: "2026-08-21",
             page: 7,
           }],
@@ -461,7 +461,7 @@ test("NashAI search signs the live canonical sample, request ignores client tamp
     assert.equal(search.items.length, 1);
     assert.equal(search.items[0].id, originId);
     assert.equal(search.items[0].title, canonicalTitle);
-    assert.equal(search.items[0].institution, "Jefferies");
+    assert.equal(search.items[0].institution, "Example Securities");
     assert.equal(search.items[0].date, "2026-08-21");
     assert.equal(search.items[0].page_count, 7);
     assert.ok(search.items[0].request_token);
@@ -498,7 +498,7 @@ test("NashAI search signs the live canonical sample, request ignores client tamp
     assert.equal(detailResponse.status, 200);
     const detail = await detailResponse.json();
     assert.equal(detail.item.title, canonicalTitle);
-    assert.equal(detail.item.institution, "Jefferies");
+    assert.equal(detail.item.institution, "Example Securities");
     assert.equal(detail.item.date, "2026-08-21");
     assert.equal(detail.item.page_count, 7);
     assert.equal(bucket.putKeys.filter((key) => key.startsWith("_contact-reports/v1/targets/")).length, 1);
@@ -514,12 +514,12 @@ test("NashAI search signs the live canonical sample, request ignores client tamp
 
   assert.equal(deliveries.length, 1);
   assert.match(deliveries[0].subject, new RegExp(canonicalTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "u"));
-  assert.match(deliveries[0].textContent, /机构：Jefferies/u);
+  assert.match(deliveries[0].textContent, /机构：Example Securities/u);
   assert.doesNotMatch(deliveries[0].textContent, /FAKE NASH TITLE|Fake Institution/u);
   const saved = bucket.jsonRows("_report-requests/v1/items/");
   assert.equal(saved.length, 1);
   assert.equal(saved[0].value.title, canonicalTitle);
-  assert.equal(saved[0].value.institution, "Jefferies");
+  assert.equal(saved[0].value.institution, "Example Securities");
   assert.equal(saved[0].value.message_id, "nash-canonical-message");
 });
 
@@ -536,7 +536,7 @@ test("an old NashAI id-only link recovers exact metadata from the server mirror 
       kind: "foreign",
       kind_label: "普通外文",
       title: canonicalTitle,
-      institution: "Jefferies",
+      institution: "Example Securities",
       date: "2026-08-21",
       page_count: 7,
       file_type: "pdf",
@@ -557,7 +557,7 @@ test("an old NashAI id-only link recovers exact metadata from the server mirror 
     assert.equal(detailResponse.status, 200);
     const detail = await detailResponse.json();
     assert.equal(detail.item.title, canonicalTitle);
-    assert.equal(detail.item.institution, "Jefferies");
+    assert.equal(detail.item.institution, "Example Securities");
     assert.equal(detail.item.date, "2026-08-21");
     assert.equal(detail.item.page_count, 7);
     assert.ok(detail.item.request_token);
@@ -578,7 +578,7 @@ test("an old NashAI id-only link recovers exact metadata from the server mirror 
   assert.doesNotMatch(deliveries[0].textContent, /CLIENT OVERRIDE|Client Override Institution/u);
   const saved = bucket.jsonRows("_report-requests/v1/items/");
   assert.equal(saved[0].value.title, canonicalTitle);
-  assert.equal(saved[0].value.institution, "Jefferies");
+  assert.equal(saved[0].value.institution, "Example Securities");
 });
 
 test("an authenticated request uses the account email instead of a client override", async () => {

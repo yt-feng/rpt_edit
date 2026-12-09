@@ -64,6 +64,15 @@ class EnglishPublicationTests(unittest.TestCase):
         self.base = self.engine.root; self.store = self.engine.store; self.original = self.engine.original
         self.counter = 0; self.root = self.fresh_tree()
 
+    def test_withheld_editorial_is_removed_from_english_publication(self):
+        batch = self.candidate()
+        slug = next((self.root/'blog').glob('*.html')).stem
+        result = compose(self.root, self.store, self.original, None, [batch], self.base/'excluded-en',
+                         excluded={slug})
+        self.assertFalse(result['ready'])
+        self.assertFalse((self.root/'en').exists())
+        self.assertNotIn(slug, (self.root/'sitemap.xml').read_text())
+
     def fresh_tree(self):
         self.counter += 1; root = self.base/f'site-{self.counter}'; root.mkdir()
         (root/'index.html').write_text('<html><head></head><body><nav class="topbar-actions">中文原首页</nav></body></html>')

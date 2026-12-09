@@ -37,7 +37,7 @@ function harness({ query = "", hash = "", local = new Map(), session = new Map()
   vm.runInContext("const rejectedDownloadPasswords = new Map();", context);
   for (const name of ["getRememberedDownloadPassword", "setRememberedDownloadPassword", "clearRememberedDownloadPassword",
     "deliveryPasswordFromLocation", "deliveryPasswordFromHistory", "getRecoverableDownloadPassword", "rememberDeliveryPassword",
-    "initResilientPasswordInput", "reportPageUrl", "externalPageUrl", "requestReportPassword", "requestExternalPassword"])
+    "isMemberReport", "initResilientPasswordInput", "reportPageUrl", "externalPageUrl", "requestReportPassword", "requestExternalPassword"])
     vm.runInContext(extractFunction(name), context);
   return { context, window, local, session, statuses,
     call(name, ...args) { return context[name](...args); },

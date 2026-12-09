@@ -17,6 +17,7 @@ import tempfile
 from typing import Any
 
 from build_portal_suite_site import PUBLIC_ITEM_KEYS
+from portal_report_visibility import public_catalog_projection
 from portal_suite_catalog import (
     build_r2_client, catalog_r2_delete_key, catalog_size_bytes,
     validated_catalog_r2_prefix,
@@ -137,7 +138,12 @@ def load_sources(client: Any, bucket: str, state: dict[str, Any], public_raw: by
             "previous_edge_state_invalid")
     active_release = state.get("release_id")
     active, active_raw = load_release_catalog(client, bucket, active_release)
-    require(active_raw == public_raw, "active_public_catalog_mismatch")
+    # Old releases published identical bytes. New releases retain restricted
+    # rows in the immutable catalog and publish its exact deterministic projection.
+    expected = active_raw
+    if "member_only_blog_slugs" in active:
+        expected = (json.dumps(public_catalog_projection(active), ensure_ascii=False, indent=2) + "\n").encode()
+    require(expected == public_raw, "active_public_catalog_mismatch")
     active_rows = catalog_rows(active)
     inherited: dict[str, dict[str, Any]] = {}
     sources = []
@@ -281,12 +287,16 @@ def main(argv: list[str] | None = None) -> int:
     validate = commands.add_parser("validate")
     validate.add_argument("--catalog-path", required=True, type=Path)
     validate.add_argument("--manifest", required=True, type=Path)
+    validate.add_argument("--public-catalog-path", type=Path)
     args = parser.parse_args(argv)
     try:
         catalog = parse_json(args.catalog_path.read_bytes(), "local_catalog_invalid")
         if args.command == "validate":
             manifest = parse_json(args.manifest.read_bytes(), "inheritance_manifest_invalid")
             result = validate_inheritance(catalog, manifest)
+            if args.public_catalog_path:
+                require(public_catalog_projection(catalog) == parse_json(args.public_catalog_path.read_bytes(), "public_catalog_invalid"),
+                        "public_catalog_visibility_mismatch")
         else:
             # Reject local malformed inputs before issuing any object requests.
             catalog_rows(catalog)

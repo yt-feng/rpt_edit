@@ -39,7 +39,7 @@ function harness({ signedIn = true, admin = false, previewImage = assetUrl, asse
     finalizeAccountDownloadDecision: async (_env, _request, decision) => { finalizations.push(decision); return { ok: true }; },
     derivedPasswordMatches: async (_env, id, password) => password === `signed:${id}`,
     sharedReportPasswordMatches: async (_env, id, password) => password === `signed:${id}` || password === "shared",
-    externalDirectPdfUrl: async () => { calls.push("upstream-full"); return { item: { page_count: 1 }, title: "Research" }; },
+    externalDirectPdfUrl: async () => { calls.push("upstream-full"); return { item: { title: "Research", page_count: 1 }, title: "Research" }; },
     externalObjectKey: (id) => `full/${id}.pdf`,
     externalValidatedPdfMetadata: () => true, externalPdfHasHeader: () => true,
     sanitizePdfExternalLinksBody: async (body) => body,
@@ -62,7 +62,9 @@ function harness({ signedIn = true, admin = false, previewImage = assetUrl, asse
     },
   };
   vm.createContext(context);
-  for (const name of ["isExternalId", "cleanHotReportOriginSource", "externalHeaders", "reportifyStoredSession", "externalAdminRequest",
+  context.jefferiesRequestMember = async () => signedIn && membership;
+  context.jefferiesDenied = () => json(null, null, signedIn ? 403 : 401, { error_code: "membership_required" });
+  for (const name of ["isJefferiesReport", "restrictedReportDenial", "isExternalId", "cleanHotReportOriginSource", "externalHeaders", "reportifyStoredSession", "externalAdminRequest",
     "externalIsoDate", "slimExternalItem", "slimExternalDetailItem", "externalDetailPayload",
     "externalPreviewAssetUrl", "externalPreviewReadBytes", "externalPreviewImageType", "handleExternalPreview",
     "handleExternalConnectionStatus", "handleExternalPdf", "hotReportExternalOrigin", "handleHotReportAccess", "handleHotReportPdf"]) vm.runInContext(extract(name), context);

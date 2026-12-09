@@ -79,6 +79,7 @@ function createHarness(responseFactory, options = {}) {
     isReportAItem(item) { return item && item.source === "report-a"; },
   };
   const initialize = vm.runInNewContext(`
+    ${extractFunction(appSource, "readerHeaders")}
     ${extractFunction(appSource, "hasMeaningfulDocTitle")}
     ${extractFunction(appSource, "mergeDocItemMetadata")}
     ${extractFunction(appSource, "reportRequestTitle")}

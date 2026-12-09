@@ -232,7 +232,8 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         for name in (names[3], names[4]):
             step = self.workflow.split("      - name: " + name + "\n", 1)[1].split("      - name:", 1)[0]
             self.assertIn('scripts/restore_published_catalog.py validate', step)
-            self.assertIn('--catalog-path _neutral_site/data/catalog.json', step)
+            self.assertIn('--catalog-path "$RUNNER_TEMP/portal-private-runtime/data/catalog.json"', step)
+            self.assertIn('--public-catalog-path _neutral_site/data/catalog.json', step)
             self.assertIn('--manifest "$RUNNER_TEMP/catalog-inheritance.json"', step)
             self.assertNotIn('continue-on-error', step)
             self.assertNotIn('|| true', step)
@@ -743,12 +744,12 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
 
         cache = self.workflow[active_cache:base_build]
         checkpoint_guard = cache.index('if [ -s "$cache_path" ]; then')
-        active_download = cache.index('status="$(python3 -B scripts/fetch_release_asset.py')
+        active_download = cache.index('status="$(python3 -B scripts/read_private_locale_checkpoint.py')
         self.assertLess(checkpoint_guard, active_download)
         self.assertIn("Using the latest resumable CI translation checkpoint", cache)
         self.assertIn("exit 0", cache[checkpoint_guard:active_download])
         self.assertIn(
-            "$LIVE_ORIGIN/.well-known/edge-release/$PREVIOUS_STATIC_RELEASE/data/i18n/cache-v1.json.gz",
+            '--state "$RUNNER_TEMP/previous-edge-state.json" --output "$active_cache"',
             cache,
         )
         self.assertRegex(cache, r"(?m)^\s+404\)\s*$")

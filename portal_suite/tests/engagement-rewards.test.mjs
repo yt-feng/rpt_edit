@@ -56,6 +56,17 @@ class MemoryR2 {
   }
 
   seed(key, value) {
+    // A published chart index links to the canonical report catalog. Keep the
+    // synthetic publisher records in sync when seeding gallery test fixtures.
+    if (key === "_chart-search/v1/index.json" && Array.isArray(value?.reports)) {
+      const catalogKey = "edge-static/runtime-data/catalog.json";
+      const existing = JSON.parse(this.rows.get(catalogKey)?.value || '{"items":[]}');
+      const rows = new Map(existing.items.map(row => [row.id, row]));
+      for (const row of value.reports) {
+        if (row.report_id && !rows.has(row.report_id)) rows.set(row.report_id, {id: row.report_id, title: row.title});
+      }
+      this.seed(catalogKey, {...existing, items: [...rows.values()]});
+    }
     this.version += 1;
     this.rows.set(key, { value: typeof value === "string" ? value : JSON.stringify(value), etag: `v${this.version}` });
   }

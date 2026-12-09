@@ -143,6 +143,27 @@ def put_immutable_bytes(store, key, raw, kind, maximum):
     require(store._get(key, maximum=maximum) == raw, 'English publication readback differs')
 
 
+def withheld_english_ids(store, identity):
+    from publish_static_slot import runtime_manifest_key, valid_runtime_manifest
+    from verify_prepared_static_slot import read_json_object, read_verified_candidate_body
+    release = identity['release_id']
+    manifest = valid_runtime_manifest(read_json_object(store.client, store.bucket, runtime_manifest_key(release)), release)
+    require(manifest is not None, 'English exclusion check requires a pinned runtime catalog')
+    catalog = json.loads(read_verified_candidate_body(store.client, store.bucket, manifest['prefix']+'catalog.json',
+                         manifest['files']['catalog.json'], maximum=128*1024*1024))
+    return set(catalog.get('member_only_blog_slugs', []))
+
+
+def same_public_approval(store, identity, value, active):
+    if active is None or value['batches'] != active['batches']: return False
+    if value['ledger_sha256'] == active['ledger_sha256']: return True
+    if value['page_count'] >= active['page_count']: return False
+    hidden = withheld_english_ids(store, identity)
+    old = read_ledger(store, active['ledger_sha256'])['items']
+    new = read_ledger(store, value['ledger_sha256'])['items']
+    return new == [row for row in old if row['id'] not in hidden]
+
+
 def verify_prepared_ledger(store, source_store, identity, workspace):
     """Prove uploaded previews/private ledger reproduce only admitted KC units."""
     from publish_static_slot import slot_prefix
@@ -166,6 +187,9 @@ def verify_prepared_ledger(store, source_store, identity, workspace):
         for item in batch_items:
             items[item['id']] = item
     ordered = sorted(items.values(), key=lambda item: item['id'], reverse=True)
+    if ordered != ledger['items']:
+        hidden = withheld_english_ids(store, identity)
+        ordered = [row for row in ordered if row['id'] not in hidden]
     require(ordered == ledger['items'] and len(ordered) == assembly['page_count'],
             'Prepared ledger does not reproduce the exact admitted candidates')
     pinned = read_pinned_manifest(store.client, store.bucket, identity)
@@ -198,7 +222,7 @@ def verify_prepared_ledger(store, source_store, identity, workspace):
     return assembly
 
 
-def compose(root, store, source_store, active, batches, workspace):
+def compose(root, store, source_store, active, batches, workspace, *, excluded=()):
     """Re-render previews only; never copy candidate HTML into the release."""
     if not batches: return {'ready': False, 'page_count': 0, 'translation_calls': 0}
     batches = checked_batches(batches)
@@ -214,6 +238,7 @@ def compose(root, store, source_store, active, batches, workspace):
         _, manifest, source = restore_candidate(store, source_store, row['generation'], row['candidate_id'], directory)
         docs = {doc['id']: doc for doc in source['documents']}
         for item in manifest['items']:
+            if item['id'] in excluded: continue
             doc = docs[item['id']]
             # New approval is against the CURRENT inactive Chinese editorial
             # section. Previously approved dated commentary is not re-inferred.
@@ -227,9 +252,11 @@ def compose(root, store, source_store, active, batches, workspace):
             verify_body(raw, item, doc)
             items[item['id']] = item; bodies[item['body_sha256']] = raw
     ordered = sorted(items.values(), key=lambda item: item['id'], reverse=True)
+    if not ordered and excluded:
+        return {'ready': False, 'page_count': 0, 'translation_calls': 0}
     require(1 <= len(ordered) <= 5000, 'English approved page bound differs')
     if previous and batches == old_batches:
-        require(previous['items'] == ordered, 'Carry-forward cannot change the approved English ledger')
+        require([row for row in previous['items'] if row['id'] not in excluded] == ordered, 'Carry-forward cannot change the approved English ledger')
     assets = ui_assets(root)
     asset_hashes = {}
     for name in PUBLIC_ASSET_NAMES:
@@ -301,8 +328,7 @@ def bind_release(store, identity, previous, *, approved_ledger=''):
         hash_value(approved_ledger); require(value['ledger_sha256'] == approved_ledger, 'English exact-version approval differs')
     else:
         active = read_active(store, previous)
-        require(active is not None and value['ledger_sha256'] == active['ledger_sha256']
-                and value['batches'] == active['batches'], 'Unapproved new English content cannot bind a site version')
+        require(same_public_approval(store, identity, value, active), 'Unapproved new English content cannot bind a site version')
     ledger = read_ledger(store, value['ledger_sha256']); require(len(ledger['items']) == value['page_count'])
     def verify_private_body(item):
         raw = store._get(store.key('bodies', item['body_sha256']+'.json'), maximum=MAX_BODY)
@@ -333,8 +359,7 @@ def recover_prepared(store, source_store, identity, workspace, *, previous=None)
     active = read_active(store, previous)
     # Match bind_release's carry-forward rule. Uploaded previews alone do not
     # prove prior approval; the active version's binding and ledger must verify.
-    requested = not (active is not None and assembly['ledger_sha256'] == active['ledger_sha256']
-                     and assembly['batches'] == active['batches'])
+    requested = not same_public_approval(store, identity, assembly, active)
     handoff = ''
     if requested:
         batch = assembly['batches'][-1]
@@ -403,6 +428,7 @@ def main():
     parser.add_argument('--identity', type=Path)
     parser.add_argument('--approved-ledger', default=''); parser.add_argument('--evidence-out', type=Path)
     parser.add_argument('--github-output', type=Path)
+    parser.add_argument('--restricted-paths', type=Path)
     args = parser.parse_args()
     require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_REF') == 'refs/heads/main'
             and os.environ.get('KC_PUBLIC_REPOSITORY') == 'true', 'English publication requires reviewed main public Actions')
@@ -417,7 +443,8 @@ def main():
                 handoff, _ = verify_handoff(store, source_store, args.handoff, Path(temporary)/'handoff')
                 row = handoff['batch']
                 if row not in batches: batches.append(row)
-            result = compose(args.root, store, source_store, active, batches, Path(temporary))
+            result = compose(args.root, store, source_store, active, batches, Path(temporary),
+                             excluded=set(json.loads(args.restricted_paths.read_bytes())['blog']) if args.restricted_paths else set())
             result['handoff'] = args.handoff
     elif args.operation == 'approve':
         from review_portal_english_handoff import approval_is_valid

@@ -46,7 +46,10 @@ test("detail requests time out even when headers/body never settle and abort the
     clearTimeout() { cleared = true; },
     loadJson(_path, options) { signal = options.signal; return new Promise(() => {}); },
   });
-  vm.runInContext(`${extractAsyncFunction(appSource, "loadDetailJson")}\nglobalThis.load = loadDetailJson;`, context);
+  vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+${extractAsyncFunction(appSource, "loadDetailJson")}\nglobalThis.load = loadDetailJson;`, context);
   const request = context.load("data/report_details/ab.json");
   deadline();
   await assert.rejects(request, /加载超时/);
@@ -72,7 +75,10 @@ test("known report links enable download before metadata/config and never replac
     rememberReportPreview: () => {}, refreshRelatedReports: () => calls.push("related"),
     loadCatalogPdfOverrides: async () => [],
   });
-  vm.runInContext(`${extractAsyncFunction(appSource, "initReport")}\nglobalThis.run = initReport;`, context);
+  vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+${extractAsyncFunction(appSource, "initReport")}\nglobalThis.run = initReport;`, context);
   const loading = context.run();
   assert.equal(renders.length, 1, "interactive controls must be synchronous even while both fetches are pending");
   assert.equal(renders[0][4].password, "link-secret");
@@ -102,6 +108,9 @@ test("report detail shards use the shared prefix algorithm and validate records"
     },
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractFunction(appSource, "reportDetailShardPrefix")}
     ${extractAsyncFunction(appSource, "loadReportDetailRecord")}
     globalThis.testPrefix = reportDetailShardPrefix;
@@ -119,6 +128,9 @@ test("report detail shards use the shared prefix algorithm and validate records"
 test("report preview query metadata can paint a directly opened detail page", () => {
   const context = vm.createContext({ URLSearchParams, publicDocItem: (item) => item });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractFunction(appSource, "reportPreviewItem")}
     ${extractFunction(appSource, "reportPreviewFromParams")}
     globalThis.readPreview = reportPreviewFromParams;
@@ -259,6 +271,9 @@ test("a report detail shard hit renders before PDF overrides and skips the full 
     },
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "initReport")}
     globalThis.run = initReport;
   `, context);
@@ -316,6 +331,9 @@ test("a missing report detail shard falls back to the legacy full catalog", asyn
     loadCatalogPdfOverrides: () => new Promise(() => {}),
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "initReport")}
     globalThis.run = initReport;
   `, context);
@@ -364,6 +382,9 @@ test("external related reports render local rows immediately and append remote r
     trackEvent: (_workerUrl, type, data) => tracked.push({ type, data }),
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "initExternalRelated")}
     globalThis.run = initExternalRelated;
   `, context);
@@ -423,6 +444,9 @@ test("external related reports replace preview matches from the compact full can
     trackEvent: () => {},
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "initExternalRelated")}
     globalThis.run = initExternalRelated;
   `, context);
@@ -466,6 +490,9 @@ test("external related reports show a recent fallback without a spinner when pre
     trackEvent: () => {},
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "initExternalRelated")}
     globalThis.run = initExternalRelated;
   `, context);
@@ -499,6 +526,9 @@ test("each remote related source has an abortable hard timeout", async () => {
     }),
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractAsyncFunction(appSource, "fetchDocRelatedSource")}
     globalThis.run = fetchDocRelatedSource;
   `, context);
@@ -569,6 +599,9 @@ test("legacy delivery redirects remain compatible and canonicalize to an id/pass
     publicDocItem: (item) => item,
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractFunction(appSource, "reportPreviewItem")}
     ${extractFunction(appSource, "reportPreviewFromParams")}
     ${extractFunction(appSource, "reportPageUrl")}
@@ -592,6 +625,9 @@ test("external delivery URLs contain only id/password while ordinary links retai
     publicDocItem: (item) => item,
   });
   vm.runInContext(`
+    ${extractFunction(appSource, "isMemberReport")}
+    ${extractFunction(appSource, "readerHeaders")}
+
     ${extractFunction(appSource, "externalPageUrl")}
     globalThis.build = externalPageUrl;
   `, context);

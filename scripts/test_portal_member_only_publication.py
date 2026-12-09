@@ -1,0 +1,118 @@
+import gzip
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import build_portal_suite_site as site
+import merge_chart_search_index as charts
+import publish_static_slot as publisher
+from portal_report_visibility import member_only_report, public_catalog_projection
+from restore_portal_private_runtime import restore
+from test_publish_static_slot import FakeR2
+
+
+class MemberOnlyPublication(unittest.TestCase):
+    def test_issuer_not_incidental_mention(self):
+        for item in [
+            {"institution":"Jefferies Research"}, {"bank_name":"傑富瑞集團"}, {"bank_code":"JEF"},
+            {"filename":"14-JEF-Coverage.pdf"}, {"title_zh":"富瑞：科技业"}, {"title":"Ｊｅｆｆｅｒｉｅｓ - rates"},
+        ]:
+            self.assertTrue(member_only_report(item), item)
+        self.assertFalse(member_only_report({"title":"GS – Jefferies Group Earnings", "bank_code":"GS"}))
+        self.assertFalse(member_only_report({"title":"Jefferson technology", "bank_code":"XYZ"}))
+
+    def test_python_and_worker_agree_on_attribution(self):
+        fields = ("bank", "bank_code", "bank_name", "institution", "institution_name", "institution_cn",
+                  "institution_en", "broker", "publisher", "org", "orgName", "securities", "display_title",
+                  "source_report_name", "title_en", "title_cn", "report_title", "filename", "title_zh", "title")
+        values = ["Jefferies Research", "１-ＪＥＦ：主题", "【富瑞】消费", "Jef\u200bferies", "高盛观点：富瑞",
+                  "GS – Jefferies Group Earnings", "Jefferson Tech", "傑富瑞", "JEFX", "xJEF", ""]
+        samples = [{k:v} for k in fields for v in values]
+        worker = (Path(__file__).resolve().parents[1]/"workers/portal-suite-worker/src/index.js").read_text()
+        function = worker.split("function isJefferiesReport(",1)[1].split("\n}",1)[0]
+        code = "function isJefferiesReport(" + function + "\n}\n" + (
+            "console.log(JSON.stringify(JSON.parse(require('node:fs').readFileSync(0)).map(isJefferiesReport)))"
+        )
+        actual = json.loads(subprocess.check_output(["node","-e",code], input=json.dumps(samples).encode()))
+        self.assertEqual(actual,[member_only_report(row) for row in samples])
+
+    def test_full_build_and_immutable_private_restore(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            public = root/"site"
+            private = root/"runtime"
+            (root/"src").mkdir()
+            records = [{"id":"cb1101", "title":"GS – Generic coverage", "bank_code":"GS", "date_folder":"261208"},
+                       {"id":"aa1102", "title":"JEF – Current exclusive", "bank_code":"JEF", "date_folder":"261208"}]
+            historical = {"id":"fe1103", "title":"JEF – Hist exclusive", "bank_name":"杰富瑞", "date_folder":"260424"}
+            site.write_json(root/"catalog", {"items":records})
+            site.write_json(root/"history", {"items":[historical]})
+            site.write_json(root/"search", {"items":[{"id":records[0]["id"], "text":"public sample"},
+                                                     {"id":records[1]["id"], "text":"privatecurrenttext"}]})
+            site.write_json(root/"rules", {"groups":[]})
+            (root/"text").mkdir()
+            (root/"text"/"shard_a.json.gz").write_bytes(gzip.compress(json.dumps({
+                "fe1103":"privatehistorytext", "orphan":"orphansentinel"}).encode()))
+            args = ["build", "--catalog-path", str(root/"catalog"), "--site-src", str(root/"src"),
+                    "--output-dir", str(public), "--private-runtime-dir", str(private),
+                    "--archive-catalog-path", str(root/"archive"), "--bank-catalog-root", str(root/"none"),
+                    "--history-catalog", str(root/"history"), "--history-text-dir", str(root/"text"),
+                    "--mineru-root", str(root/"none"), "--search-index-path", str(root/"search"),
+                    "--password-rules", str(root/"rules"), "--wechat-drafts-root", str(root/"none"),
+                    "--blog-archive-root", str(root/"none"), "--bbg-archive-root", str(root/"bbg")]
+            with patch.object(sys,"argv",args):
+                self.assertEqual(site.main(),0)
+            for path in public.rglob("*"):
+                if path.is_file():
+                    for token in ("aa1102","fe1103","privatecurrenttext","privatehistorytext","orphansentinel",
+                                  "reports/institutions/jefferies/","Hist exclusive","Current exclusive"):
+                        self.assertNotIn(token, path.read_text(), (path,token))
+            self.assertTrue((public/"reports/cb1101.html").exists())
+            self.assertEqual(json.loads((public/"data/catalog.json").read_bytes()),
+                             public_catalog_projection(json.loads((private/"data/catalog.json").read_bytes())))
+            self.assertEqual(set(json.loads((private/"restricted_paths.json").read_bytes())["reports"]), {"aa1102","fe1103"})
+            self.assertIn("privatehistorytext", (private/"data/search_index.json").read_text())
+            self.assertIn("privatecurrenttext", (root/"search").read_text())
+            release = "a"*32
+            client = FakeR2()
+            _,_,manifest = publisher.sync_runtime_data(client,"bucket",private,release,public_root=public)
+            self.assertNotEqual(manifest["files"]["catalog.json"]["sha256"],
+                                manifest["files"]["catalog.json"]["public_projection"]["sha256"])
+            restore(client,"bucket",release,root/"restored", public)
+            self.assertEqual((root/"restored/data/catalog.json").read_bytes(), (private/"data/catalog.json").read_bytes())
+            (public/"data/search_index.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError,"public file differs"):
+                restore(client,"bucket",release,root/"restored", public)
+
+    def test_blog_source_and_chart_visibility(self):
+        jeff={"id":"abc","title":"Generic note","bank_name":"杰富瑞"}
+        blocked={"slug":"notes-a","source_report_id":"abc","title":"深度解读","legacy_slugs":["old-a"]}
+        news={"slug":"news","title":"市场回顾","content":"<p>News mentions Jefferies Research.</p>"}
+        removed=set()
+        self.assertEqual([r["slug"] for r in site.prepare_blog_discovery([blocked,news], [jeff],removed)],["news"])
+        self.assertEqual(removed,{"notes-a","old-a"})
+        self.assertEqual(site.blog_related_institution_hubs("Jefferies Research","",""),[])
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp)
+            for path,data in {"search":{"items":[]}, "catalog":{"items":[jeff]}, "private":{"items":[{"id":"abc","text":"base"}]},
+                              "charts":{"schema_version":1,"reports":[
+                                  {"report_id":"abc","title":"Metadata-free","chart_count":1,"search_text":"privatemetric"},
+                                  {"title":"JEF - unlinked","chart_count":1},
+                                  {"title":"Economic news","chart_count":1}]}}.items():
+                site.write_json(base/path,data)
+            with patch.object(sys,"argv",["charts","--search-index",str(base/"search"),"--catalog",str(base/"catalog"),
+                    "--private-search-index",str(base/"private"),"--chart-index",str(base/"charts"),"--chart-output",str(base/"out")]):
+                charts.main()
+            chart=json.loads((base/"out").read_bytes())
+            self.assertEqual([r["title"] for r in chart["reports"]], ["Economic news"])
+            self.assertEqual(chart["item_count"],1)
+            self.assertIn("privatemetric",(base/"private").read_text())
+            self.assertNotIn("privatemetric",(base/"search").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

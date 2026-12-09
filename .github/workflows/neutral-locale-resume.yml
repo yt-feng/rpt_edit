@@ -299,7 +299,12 @@ jobs:
           sitemap = ET.parse(root / "previous-public-sitemap.xml").getroot()
           if sitemap.tag.rsplit("}", 1)[-1] != "urlset" or not sitemap.findall("./{*}url"):
               raise SystemExit("Previous public sitemap is empty or invalid")
+          import sys
+          sys.path.insert(0, "scripts")
+          from portal_report_visibility import member_only_report
+          rebuild = any(member_only_report(row) for row in items)
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+              handle.write(f"rebuild_locales={str(rebuild).lower()}\n")
               handle.write(f"previous_slot={state['slot']}\n")
               handle.write(f"previous_release={state['release_id']}\n")
               handle.write(f"previous_tree={state['tree_sha256']}\n")
@@ -1756,7 +1761,7 @@ jobs:
               raise SystemExit("Portal did not select the prepared runtime release")
           if runtime.get("catalog_versioned") is not True or runtime.get("rules_versioned") is not True:
               raise SystemExit("Portal did not verify the immutable runtime objects")
-          if int(runtime.get("catalog_item_count") or 0) != len(expected.get("items") or []):
+          if len(expected.get("items") or []) not in {runtime.get("catalog_item_count"), runtime.get("public_catalog_item_count")}:
               raise SystemExit("Portal runtime catalog count does not match the prepared catalog")
           if str(runtime.get("catalog_updated_at_bjt") or "") != str(expected.get("updated_at_bjt") or ""):
               raise SystemExit("Portal runtime catalog version does not match the prepared catalog")
@@ -1875,7 +1880,7 @@ jobs:
               raise SystemExit("Portal health is not ok after rollback")
           if runtime.get("release_id") != os.environ["PREVIOUS_STATIC_RELEASE"]:
               raise SystemExit("Portal did not return to the previous runtime release")
-          if int(runtime.get("catalog_item_count") or 0) != len(expected.get("items") or []):
+          if len(expected.get("items") or []) not in {runtime.get("catalog_item_count"), runtime.get("public_catalog_item_count")}:
               raise SystemExit("Portal rollback catalog count does not match the previous catalog")
           if str(runtime.get("catalog_updated_at_bjt") or "") != str(expected.get("updated_at_bjt") or ""):
               raise SystemExit("Portal rollback catalog version does not match the previous catalog")
