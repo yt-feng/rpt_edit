@@ -41,6 +41,9 @@ ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-ap
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_HTML_BYTES = 8 * 1024 * 1024
 WORKERS = 8
+CONTRIBUTOR_SCRIPT = b'<script defer src="/api/report-contributor-client.js?v=1"></script>'
+REPORT_DETAIL_PAGE = re.compile(r'(?:(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?)/)?reports/[a-f0-9]{16,64}\.html')
+REPORT_SHELL = re.compile(r'(?:(?:ko|ja|ar)/)?(?:doc|report)\.html')
 ANALYTICS_ROOT_PAGES = frozenset(('developer-api.html', 'activity.html'))
 ACTIVITY_OPTIONS_BEFORE = '''
             <option value="">全部事件</option>
@@ -148,6 +151,15 @@ def copy_verified(client: Any, bucket: str, source: str, target: str, descriptor
             retry_sleep(publish.UPLOAD_RETRY_DELAYS_SECONDS[attempt])
     require(metadata_matches(publish.head_object_with_retry(client, bucket, target), descriptor, target_release), 'Copied object failed metadata readback')
     return 'copied'
+
+
+def include_contributor_script(body: bytes) -> bytes:
+    if CONTRIBUTOR_SCRIPT in body:
+        require(body.count(CONTRIBUTOR_SCRIPT) == 1, 'Duplicate report contributor client')
+        return body
+    require(b'/api/report-contributor-client.js' not in body and body.count(b'</head>') == 1,
+            'Unexpected report detail shell')
+    return body.replace(b'</head>', CONTRIBUTOR_SCRIPT + b'</head>', 1)
 
 
 def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale: str = '', require_locale_app: bool = True) -> bytes:
@@ -316,7 +328,7 @@ def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, s
     return body
 
 
-def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict[str, Any], source_root: Path, locale_assets: Path, store: R2Store) -> tuple[dict[str, bytes], dict[str, dict[str, Any]], dict[str, Any] | None]:
+def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict[str, Any], source_root: Path, locale_assets: Path, store: R2Store, *, report_contributors: bool = False) -> tuple[dict[str, bytes], dict[str, dict[str, Any]], dict[str, Any] | None]:
     old = manifest['files']; files = {path: dict(row) for path, row in old.items()}; bodies = {}
     require(ANALYTICS_ROOT_PAGES <= set(old), 'Required analytics root HTML is missing from the active release')
     for name in sorted(ASSETS):
@@ -395,6 +407,16 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
             if versioned != raw_page:
                 bodies[page] = versioned
                 files[page] = descriptor_with_body(old[page], versioned)
+    if report_contributors:
+        for page in sorted(path for path in old if REPORT_SHELL.fullmatch(path)):
+            body = bodies.get(page)
+            if body is None:
+                body = read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + page,
+                                                    old[page], maximum=MAX_HTML_BYTES)
+            updated = include_contributor_script(body)
+            if updated != body:
+                bodies[page] = updated
+                files[page] = descriptor_with_body(old[page], updated)
     for page in revised_terms:
         locale = page.split('/')[0] if '/' in page else ''
         names = [locale] if locale else ['pages', 'baidu', 'sogou']
@@ -426,11 +448,11 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         relative = 'data/i18n/manifest.json'
         bodies[relative] = locale_body; files[relative] = descriptor_with_body(old[relative], locale_body)
     bodies = {key: body for key, body in bodies.items() if files[key] != old.get(key)}
-    require(bool(bodies), 'UI hotfix has no changes')
+    require(bool(bodies) or report_contributors, 'UI hotfix has no changes')
     return bodies, files, approved
 
 
-def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: str, source_root: Path, locale_assets: Path, assert_active: Callable[[], None]) -> dict[str, Any]:
+def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: str, source_root: Path, locale_assets: Path, assert_active: Callable[[], None], report_contributors: bool = False) -> dict[str, Any]:
     active = identity(active_state); release = publish.validate_release(release)
     require(release != active['release_id'], 'UI hotfix requires a new release ID')
     assert_active()
@@ -438,7 +460,8 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     original = read_pinned_manifest(client, bucket, active)
     store = R2Store(client, bucket, english.PREFIX)
     print('UI hotfix phase=build_ui_patch', flush=True)
-    bodies, files, approved = build_patch(client, bucket, active, original, source_root, locale_assets, store)
+    bodies, files, approved = build_patch(client, bucket, active, original, source_root, locale_assets, store,
+                                           report_contributors=report_contributors)
     slot = publish.target_slot(active['slot']); prefix = publish.slot_prefix(slot)
     runtime = publish.valid_runtime_manifest(read_json_object(client, bucket, publish.runtime_manifest_key(active['release_id'])), active['release_id'])
     require(runtime is not None, 'Active immutable runtime manifest is invalid')
@@ -471,30 +494,52 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     require(read_pinned_manifest(client, bucket, active) == original, 'Source manifest changed during preparation')
     publish.put_json(client, bucket, publish.incomplete_key(slot), {'schema_version': 1, 'slot': slot, 'release_id': release, 'source_release': active['release_id']})
     target_objects = publish.list_objects(client, bucket, prefix)
-    def transfer(relative: str) -> str:
-        source = publish.slot_prefix(active['slot']) + relative; target = prefix + relative
-        if relative not in bodies:
-            return copy_verified(client, bucket, source, target, files[relative])
+    changed_paths = set(bodies)
+
+    def transfer(relative: str):
+        source = publish.slot_prefix(active['slot']) + relative
+        target = prefix + relative
+        descriptor = files[relative]
+        body = bodies.get(relative)
+        if report_contributors and REPORT_DETAIL_PAGE.fullmatch(relative):
+            # Process one verified historical HTML object per worker. A full
+            # archive can be several GB and must never be buffered as one patch.
+            raw = read_verified_candidate_body(client, bucket, source, descriptor, maximum=MAX_HTML_BYTES)
+            updated = include_contributor_script(raw)
+            if updated != raw:
+                body = updated
+                descriptor = descriptor_with_body(descriptor, body)
+        if body is None:
+            return copy_verified(client, bucket, source, target, descriptor), None
         if relative in original['files']:
             source_head(client, bucket, source, original['files'][relative])
         else:
             require(relative.removeprefix('assets/') in ADDED_ASSETS, 'Unexpected added UI asset')
         current = optional_head(client, bucket, target)
-        if current and metadata_matches(current, files[relative]):
-            return 'reused'
-        client.put_object(Bucket=bucket, Key=target, Body=bodies[relative], **publish.upload_extra_args(files[relative]))
-        require(metadata_matches(publish.head_object_with_retry(client, bucket, target), files[relative]), 'Patched asset failed metadata readback')
-        read_verified_candidate_body(client, bucket, target, files[relative], maximum=MAX_HTML_BYTES)
-        return 'patched'
-    progress = publish._PublishProgress('ui_hotfix_copy', files=len(files), workers=WORKERS)
+        if current and metadata_matches(current, descriptor):
+            return 'reused', descriptor
+        client.put_object(Bucket=bucket, Key=target, Body=body, **publish.upload_extra_args(descriptor))
+        require(metadata_matches(publish.head_object_with_retry(client, bucket, target), descriptor),
+                'Patched asset failed metadata readback')
+        read_verified_candidate_body(client, bucket, target, descriptor, maximum=MAX_HTML_BYTES)
+        return 'patched', descriptor
+
+    workers = 24 if report_contributors else WORKERS
+    progress = publish._PublishProgress('ui_hotfix_copy', files=len(files), workers=workers)
     outcomes = []
-    with ThreadPoolExecutor(max_workers=WORKERS) as executor:
-        pending = {executor.submit(transfer, relative) for relative in sorted(files)}
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {executor.submit(transfer, relative): relative for relative in sorted(files)}
+        pending = set(futures)
         try:
             while pending:
                 completed, pending = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
                 for future in completed:
-                    outcomes.append(future.result())
+                    outcome, descriptor = future.result()
+                    outcomes.append(outcome)
+                    if descriptor is not None:
+                        relative = futures[future]
+                        files[relative] = descriptor
+                        changed_paths.add(relative)
                 progress.update(len(outcomes))
         finally:
             for future in pending:
@@ -537,7 +582,7 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
         english.bind_release(store, candidate_identity, active)
     assert_active()
     return {'schema_version': 1, **candidate_identity, 'static_slot': slot, 'static_prefix': prefix,
-            'previous': {'schema_version': 1, **active}, 'changed_files': {relative: files[relative] for relative in sorted(bodies)},
+            'previous': {'schema_version': 1, **active}, 'changed_files': {relative: files[relative] for relative in sorted(changed_paths)},
             'file_count': len(files), 'copied_files': outcomes.count('copied'), 'reused_files': outcomes.count('reused'),
             'patched_files': outcomes.count('patched'), 'deleted_files': len(set(target_objects) - set(expected)),
             'runtime_tree_sha256': runtime['tree_sha256'], 'english_ledger_sha256': approved['ledger_sha256'] if approved else '',
@@ -546,6 +591,7 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--report-contributors', action='store_true')
     parser.add_argument('--active-state', required=True, type=Path)
     parser.add_argument('--live-origin', required=True)
     parser.add_argument('--release', required=True)
@@ -560,7 +606,7 @@ def main() -> int:
         require(identity(live_state(args.live_origin)) == active, 'Active release changed; hotfix preparation aborted')
     client, _ = publish.build_r2_client()
     receipt = prepare(client, publish.require_env('R2_BUCKET'), active_state=expected, release=args.release, source_root=args.source_root,
-                      locale_assets=args.locale_assets, assert_active=guard)
+                      locale_assets=args.locale_assets, assert_active=guard, report_contributors=args.report_contributors)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
     if args.output_env:

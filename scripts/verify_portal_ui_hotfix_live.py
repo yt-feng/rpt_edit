@@ -82,9 +82,22 @@ def verify(origin, receipt, session, *, expect_previous=False):
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))
     if english:
         samples.update(["en/index.html", english[0], english[-1]])
+    # Endpoints and generated pages must agree after the archive-wide hotfix.
+    detail_pattern = re.compile(r"(?:(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?)/)?reports/([a-f0-9]{16,64})\.html")
+    details = sorted(name for name in changes if detail_pattern.fullmatch(name))
+    by_locale = {}
+    for name in details:
+        locale = name.split("/reports/")[0] if "/reports/" in name else ""
+        by_locale.setdefault(locale, name)
+    # Verify all changed shells above plus bounded samples of the much larger
+    # archive. Preparation already checks every changed object against its hash.
+    static_samples = set(sorted(by_locale.values())[:4])
+    if details:
+        static_samples.add(details[-1])
+    samples.update(static_samples)
     checked = {}
     for name in sorted(samples):
-        if name not in locale_paths and not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|sitemap-(?:pages|baidu|sogou|ko|ja|ar)\.xml|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
+        if name not in locale_paths and name not in static_samples and not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|sitemap-(?:pages|baidu|sogou|ko|ja|ar)\.xml|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
             raise ValueError("Unexpected acceptance path")
         descriptor = changes[name]
         digest = descriptor["sha256"]
@@ -98,6 +111,27 @@ def verify(origin, receipt, session, *, expect_previous=False):
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
             raise ValueError("Live UI bytes differ from committed candidate")
         checked[url] = response.content
+    if static_samples:
+        for name in static_samples:
+            if b'/api/report-contributor-client.js?v=1' not in checked[origin + "/" + name]:
+                raise ValueError("Published report is missing its contributor client")
+        client = fetch(session, origin + "/api/report-contributor-client.js?v=1")
+        if client.status_code != 200 or "javascript" not in client.headers.get("Content-Type", "").lower():
+            raise ValueError("Report contributor client is unavailable")
+        ids = sorted({detail_pattern.fullmatch(name)[1] for name in static_samples})
+        seen = set()
+        for report_id in ids[:3]:
+            endpoint = origin + "/api/report-contributor?source=catalog&report_id=" + report_id
+            first = fetch(session, endpoint)
+            second = fetch(session, endpoint)
+            if first.status_code != 200 or second.status_code != 200:
+                raise ValueError("Report contributor lookup failed")
+            profile = first.json().get("contributor") or {}
+            if (profile != second.json().get("contributor") or not re.fullmatch(r"kc-c-\d{6}", profile.get("id", ""))
+                    or not profile.get("name") or not profile.get("avatar", "").startswith("data:image/svg+xml,")
+                    or profile["id"] in seen):
+                raise ValueError("Report contributor binding differs")
+            seen.add(profile["id"])
     account_session = {}
     if english:
         account_session = verify_english_account_session(origin, checked[origin + "/" + english[0]], session, cached=checked)
