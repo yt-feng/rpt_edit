@@ -1516,98 +1516,25 @@ function isJefferiesReport(row) {
   const normalize = (v) => String(v || "").normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/gu, "").trim();
   const issuer = /(?:^|[^a-z0-9])(?:jefferies|jef)(?![a-z0-9])|[杰傑]富瑞|富瑞/iu;
   const prefix = /^(?:[\s\d._()【[\]-]*)(?:jefferies|jef|[杰傑]?富瑞)(?![a-z0-9])/iu;
-  return ["bank","bank_code","bank_name","institution","institution_name","institution_cn","institution_en","publisher","broker","org","orgName","securities"].some(k => issuer.test(normalize(row[k])))
-    || ["filename","title","title_zh","title_cn","title_en","report_title","display_title","source_report_name"].some(k => prefix.test(normalize(row[k])));
-}
-
-async function userHasJefferiesMembership(env, user) {
-  if (!user || accountDisabled(user)) return false;
-  const email = normalizeEmail(user.email);
-  if (!email) return false;
-  const [entitlement, access] = await Promise.all([findEntitlement(env, email), findAccessGrant(env, email)]);
-  return jefferiesMembershipFromRecords(user, entitlement, access);
-}
-
-function jefferiesMembershipFromRecords(user, entitlement, access) {
-  if (!user || accountDisabled(user) || !access || access.source === "error") return false;
-  // A role, a password, a one-report purchase, a trial and a reward never
-  // establish a subscription. Respect later explicit administrator revocations.
-  const annual = entitlementAccessForUser(user, entitlement);
-  return (publicEntitlement(entitlement).status === "active" && annual.active
-      && annual.source_plan_code !== "NOVA-3D"
-      && accessChoiceAllowedByAdminDecision(access, { kind: "entitlement", access: annual }))
-    || (access.active && access.status === "active" && access.access_mode === "all"
-      && access.download_limit === 0 && access.duration_value !== TRIAL_3D_DURATION_VALUE
-      && (access.lifetime || Number(accessDurationSpec(access.duration_value)?.months) >= 1));
-}
-
-const jefferiesDecisions = new WeakMap();
-async function jefferiesRequestMember(request, env) {
-  if (!bearerToken(request)) return false;
-  let pending = jefferiesDecisions.get(request);
-  if (!pending) {
-    pending = currentUserFromRequest(env, request)
-      .then(user => userHasJefferiesMembership(env, user))
-      .catch(() => false);
-    jefferiesDecisions.set(request, pending);
-  }
-  return pending;
+  if (row.publisher_retired === true) return true;
+  const labels = ["bank","bank_code","bank_name","institution","institution_name","institution_cn","institution_en","publisher","broker","org","orgName","securities"].map(k=>normalize(row[k])).filter(Boolean);
+  if (labels.some(v=>issuer.test(v))) return true;
+  if (labels.some(v=>! /^(?:unknown|n\/a|other|external|reportify|hibor|未知|其他|[-—])$/iu.test(v))) return false;
+  return ["filename","title","title_zh","title_cn","title_en","report_title","display_title","source_report_name"].some(k => prefix.test(normalize(row[k])));
 }
 
 function jefferiesDenied(request, env) {
-  return privateJsonResponse(request, env, bearerToken(request) ? 403 : 401, {
-    error_code: "membership_required", error: "此报告仅向有效订阅会员开放。",
-  });
+  const response = privateJsonResponse(request, env, 410, {error_code: "publisher_retired", error: "该发布方内容已永久下架。"});
+  response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  return response;
 }
 
 async function restrictedReportDenial(request, env, ...rows) {
-  return rows.some(isJefferiesReport) && !await jefferiesRequestMember(request, env)
-    ? jefferiesDenied(request, env) : null;
+  return rows.some(isJefferiesReport) ? jefferiesDenied(request, env) : null;
 }
 
-// Only the private release manifest binds this compact text projection. Never
-// parse the complete search index in an interactive Worker or read public shards
-// for restricted reports, including while an older release remains active.
-function memberTextIndex(catalog) {
-  const index = catalog?.member_only_text;
-  if (index?.schema_version !== 1 || !Array.isArray(index.items)) throw new Error("Private report text unavailable.");
-  return index;
-}
-
-function memberCatalogItem(row) {
-  const result = { member_only: true };
-  for (const field of ["id","title","title_zh","title_en","filename","date_folder","date_folders",
-    "bank_code","bank_name","institution","industry","sector","category","summary","description","language",
-    "available","pdf_archived","size_bytes","page_count","first_seen_at_bjt","last_seen_at_bjt"]) {
-    if (Object.hasOwn(row, field)) result[field] = row[field];
-  }
-  return result;
-}
-
-async function handleMemberReports(request, env) {
-  if (!await jefferiesRequestMember(request, env)) return jefferiesDenied(request, env);
-  try {
-    const url = new URL(request.url);
-    const catalog = await loadCatalog(env);
-    const restricted = catalog.items.filter(isJefferiesReport);
-    if (url.searchParams.get("scope") === "text") {
-      const terms = String(url.searchParams.get("q") || "").normalize("NFKC").trim().toLowerCase().slice(0, 200).split(/\s+/u).filter(Boolean);
-      if (!terms.length) return privateJsonResponse(request, env, 200, {items: []});
-      const ids = new Set(restricted.map(row => row.id));
-      const matches = memberTextIndex(catalog).items.filter(entry => {
-        if (!ids.has(entry.id) || typeof entry.text !== "string") return false;
-        const text = entry.text.normalize("NFKC").toLowerCase();
-        return terms.every(term => text.includes(term));
-      });
-      return privateJsonResponse(request, env, 200, {items: matches.map(({id}) => ({id}))});
-    }
-    if (url.searchParams.has("id")) {
-      const row = restricted.find(item => item.id === url.searchParams.get("id"));
-      return row ? privateJsonResponse(request, env, 200, {item: memberCatalogItem(row)})
-        : privateJsonResponse(request, env, 404, {error: "Report not found."});
-    }
-    return privateJsonResponse(request, env, 200, {items: restricted.map(memberCatalogItem)});
-  } catch { return privateJsonResponse(request, env, 503, {error: "Member catalog temporarily unavailable."}); }
+function handleMemberReports(request, env) {
+  return jefferiesDenied(request, env);
 }
 
 // All upstream and cached result pages pass through this final projection
@@ -1615,7 +1542,7 @@ async function handleMemberReports(request, env) {
 async function memberFilteredSearch(request, env, response) {
   if (response.status !== 200) return response;
   const payload = await response.json();
-  if (Array.isArray(payload.items) && payload.items.some(isJefferiesReport) && !await jefferiesRequestMember(request, env)) {
+  if (Array.isArray(payload.items) && payload.items.some(isJefferiesReport)) {
     const items = payload.items.filter(item => !isJefferiesReport(item));
     if (Number.isFinite(payload.total)) payload.total = Math.max(items.length, payload.total - (payload.items.length - items.length));
     payload.items = items;
@@ -1624,6 +1551,7 @@ async function memberFilteredSearch(request, env, response) {
 }
 
 function findReport(catalog, id) {
+  if (Array.isArray(catalog.retired_report_ids) && catalog.retired_report_ids.includes(id)) return {id, publisher_retired: true, available: false};
   return (catalog.items || []).find((item) => item.id === id);
 }
 
@@ -4435,7 +4363,7 @@ function shouldConsumeAccessGrantDownload(accessResult) {
   return null;
 }
 
-async function reportAccessForUser(env, user, reportId, source, observeMembership = null) {
+async function reportAccessForUser(env, user, reportId, source) {
   const email = normalizeEmail(user.email);
   if (!email) {
     const noAccess = publicAccessGrant({ source: "none" });
@@ -4464,7 +4392,6 @@ async function reportAccessForUser(env, user, reportId, source, observeMembershi
     findAccessGrant(env, email),
     findVid2PptTrialAccess(env, email),
   ]);
-  if (observeMembership) observeMembership(jefferiesMembershipFromRecords(user, entitlementRow, accessRow));
   const entitlement = publicEntitlement(entitlementRow);
   const access = publicAccessGrant(accessRow);
   const trialAccess = publicAccessGrant(trialAccessRow);
@@ -4979,9 +4906,14 @@ async function handleAccountPasswordChange(request, env) {
 async function handleEntitlement(request, env) {
   const url = new URL(request.url);
   try {
-    const user = await currentUserFromRequest(env, request);
     const reportId = String(url.searchParams.get("report_id") || "").trim();
     const source = String(url.searchParams.get("source") || "catalog").trim() || "catalog";
+    if (source === "catalog" && cleanCatalogReportId(reportId)) {
+      const row = findReport(await loadCatalog(env), reportId);
+      const refusal=await restrictedReportDenial(request, env, row);
+      if (refusal) return refusal;
+    }
+    const user = await currentUserFromRequest(env, request);
     // Contact-only sources use the same monthly membership policy as the
     // corresponding PDF endpoint.  Keeping this decision in the shared access
     // response prevents the detail page from advertising a download that the
@@ -4989,10 +4921,6 @@ async function handleEntitlement(request, env) {
     const access = cleanContactReportSource(source)
       ? await hotReportAccessForUser(env, user)
       : await reportAccessForUser(env, user, reportId, source);
-    if (source === "catalog" && cleanCatalogReportId(reportId) && access.can_download) {
-      const row = findReport(await loadCatalog(env), reportId);
-      if (await restrictedReportDenial(request, env, row)) access.can_download = false;
-    }
     return jsonResponse(request, env, 200, {
       user: publicUser(user),
       ...access,
@@ -7473,6 +7401,15 @@ async function handleReportText(request, env) {
   const reportIds = url.searchParams.getAll("report_id");
   const cursors = url.searchParams.getAll("cursor");
   const reportId = reportIds.length === 1 ? cleanCatalogReportId(reportIds[0]) : "";
+  let catalog, report;
+  if (reportId) {
+    try {
+      catalog=await loadCatalog(env);
+      report=findReport(catalog,reportId);
+      const denied=await restrictedReportDenial(request,env,report);
+      if (denied) return denied;
+    } catch { return privateJsonResponse(request,env,503,{detail:"报告状态暂时无法核验，请稍后重试。"}); }
+  }
   let user;
   try {
     user = await currentUserFromRequest(env, request);
@@ -7505,17 +7442,9 @@ async function handleReportText(request, env) {
     return privateJsonResponse(request, env, 403, { detail: "当前账号没有该 Text only 报告的有效阅读权限。" });
   }
 
-  let catalog;
-  let report;
   try {
-    catalog = await loadCatalog(env);
-    report = findReport(catalog, reportId);
     if (!report) return privateJsonResponse(request, env, 404, { detail: "Text-only report not found." });
-    if (report.available !== false) {
-      return privateJsonResponse(request, env, 409, { detail: "This report has a downloadable PDF." });
-    }
-    const denied = await restrictedReportDenial(request, env, report);
-    if (denied) return denied;
+    if (report.available !== false) return privateJsonResponse(request, env, 409, { detail: "This report has a downloadable PDF." });
     const pdfDescriptor = await catalogReportPdfDescriptor(env, report, { verifyObject: true });
     if (pdfDescriptor) {
       return privateJsonResponse(request, env, 409, { detail: "This report has a downloadable PDF." });
@@ -7527,12 +7456,9 @@ async function handleReportText(request, env) {
   let selectedIndex = null;
   let resolved = null;
   try {
-    const restricted = isJefferiesReport(report);
-    let historyIndex = restricted ? memberTextIndex(catalog) : null;
-    if (!restricted) {
-      try { historyIndex = await loadReportTextHistoryIndex(env, report); }
-      catch { /* Check current date shards for ordinary reports. */ }
-    }
+    let historyIndex = null;
+    try { historyIndex = await loadReportTextHistoryIndex(env, report); }
+    catch { /* Check current date shards for ordinary reports. */ }
     if (historyIndex) {
       const historyResolved = resolveReportTextEntry(catalog, historyIndex, report);
       if (historyResolved) {
@@ -7540,7 +7466,7 @@ async function handleReportText(request, env) {
         resolved = historyResolved;
       }
     }
-    if (!restricted && (!resolved || !resolved.has_body)) {
+    if (!resolved || !resolved.has_body) {
       for (const date of reportTextCurrentDates(report)) {
         const currentIndex = await loadReportTextCurrentIndex(env, report, date);
         if (!currentIndex) continue;
@@ -7639,8 +7565,7 @@ async function handleCatalogPdfOverrides(request, env) {
     let items = verified.filter(Boolean).sort((left, right) => left.id.localeCompare(right.id));
     if (items.length) {
       const owners = new Map((await loadCatalog(env)).items.map(row => [row.id, row]));
-      const member = items.some(item => isJefferiesReport(owners.get(item.id))) && await jefferiesRequestMember(request, env);
-      items = items.filter(item => owners.has(item.id) && (member || !isJefferiesReport(owners.get(item.id))));
+      items = items.filter(item => owners.has(item.id) && !isJefferiesReport(owners.get(item.id)));
     }
     return jsonResponse(request, env, 200, {
       items,
@@ -7665,16 +7590,6 @@ async function handleDownload(request, env, ctx = null) {
   if (!/^[a-f0-9]{16,64}$/i.test(id)) {
     return jsonResponse(request, env, 400, { error: "Invalid report id." });
   }
-  const accountDecision = await accountDownloadDecision(env, request, id, "catalog");
-  const accountAllowed = Boolean(accountDecision.allowed);
-  if (!password && !accountAllowed) {
-    return jsonResponse(request, env, accountDecision.status || 402, {
-      error: accountDecision.error || "Please log in, purchase this report, or enter the report password.",
-      request_action: accountDecision.request_action || undefined,
-      limit_exceeded: Boolean(accountDecision.limit_exceeded),
-    });
-  }
-
   let catalog;
   try {
     catalog = await loadCatalog(env);
@@ -7689,6 +7604,16 @@ async function handleDownload(request, env, ctx = null) {
 
   const denied = await restrictedReportDenial(request, env, report);
   if (denied) return denied;
+  const accountDecision = await accountDownloadDecision(env, request, id, "catalog");
+  const accountAllowed = Boolean(accountDecision.allowed);
+  if (!password && !accountAllowed) {
+    return jsonResponse(request, env, accountDecision.status || 402, {
+      error: accountDecision.error || "Please log in, purchase this report, or enter the report password.",
+      request_action: accountDecision.request_action || undefined,
+      limit_exceeded: Boolean(accountDecision.limit_exceeded),
+    });
+  }
+
   if (!env.REPORT_BUCKET) {
     return jsonResponse(request, env, 503, { error: "Download service is temporarily unavailable." });
   }
@@ -11074,8 +10999,7 @@ async function handleHotReportsList(request, env, ctx = null) {
         index_repair_pending: true,
       });
     }
-    const member = selected.index.items.some(isJefferiesReport) && await jefferiesRequestMember(request, env);
-    const visible = member ? selected.index : { ...selected.index, items: selected.index.items.filter(row => !isJefferiesReport(row)) };
+    const visible = { ...selected.index, items: selected.index.items.filter(row => !isJefferiesReport(row)) };
     const page = listHotReportPageFromIndex(visible, {
       limit: url.searchParams.get("limit"),
       cursor: url.searchParams.get("cursor"),
@@ -11093,7 +11017,7 @@ async function handleHotReportsList(request, env, ctx = null) {
       headers: {
         ...corsHeaders(request, env),
         "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": member ? "private, no-store" : indexStale
+        "Cache-Control": indexStale
           ? "public, max-age=5, stale-while-revalidate=300"
           : "public, max-age=30, stale-while-revalidate=300",
       },
@@ -15041,6 +14965,7 @@ function cleanCourseChatLookupItem(raw, restrictedTerms) {
 }
 
 function chatLookupPublicCandidate(value, expectedId, score, context, restrictedTerms = []) {
+  if (context === "report" && isJefferiesReport(value)) return null;
   const raw = value && typeof value === "object" && !Array.isArray(value) ? value : null;
   if (!raw) return null;
   const safeCourseItem = context === "course" ? cleanCourseChatLookupItem(raw, restrictedTerms) : null;
@@ -15140,7 +15065,7 @@ async function chatLookupCandidates(env, question, context, options = {}) {
 
 async function reportChatCandidates(env, question, options = {}) {
   return (await chatLookupCandidates(env, question, "report", options))
-    .filter(row => options.includeJefferies === true || !isJefferiesReport(row));
+    .filter(row => !isJefferiesReport(row));
 }
 
 const REPORT_RESEARCH_QUERY_CONCEPTS = Object.freeze([
@@ -15465,6 +15390,7 @@ function reportResearchPostingRows(value) {
 
 function reportResearchPublicSource(value, expectedId, matchScore) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (isJefferiesReport(value)) return null;
   const id = String(value.id || "").trim().toLowerCase();
   if (id !== expectedId || !/^[a-f0-9]{24}$/u.test(id)) return null;
   const title = chatLookupSafeText(value.title || value.title_en, 420);
@@ -15495,7 +15421,7 @@ function reportResearchEvidence(value, expectedReportId, expectedChunkId, remain
   return text.length >= 40 ? Object.freeze({ id: chunkId, report_id: reportId, text }) : null;
 }
 
-async function reportResearchBundle(env, question, plan, budget, includeJefferies = false) {
+async function reportResearchBundle(env, question, plan, budget) {
   const manifest = await loadReportResearchManifest(env, budget);
   const conceptGroup = manifest.conceptTokens ? (plan.groups || []).find((group) => group.terms.includes("datacenter") || (group.terms.includes("data") && group.terms.includes("center"))) : null;
   const seenLookup = new Set();
@@ -15568,7 +15494,7 @@ async function reportResearchBundle(env, question, plan, budget, includeJefferie
       .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
       .slice(0, REPORT_RESEARCH_MAX_CHUNKS_PER_REPORT)
       .map(([chunkId]) => chunkId),
-  })).filter((row) => row.source && row.chunkIds.length && (includeJefferies || !isJefferiesReport(row.source)));
+  })).filter((row) => row.source && row.chunkIds.length && !isJefferiesReport(row.source));
   if (!sources.length) {
     return {
       status: "partial_miss",
@@ -15661,7 +15587,7 @@ function reportResearchMatchedGroupTerms(text, group) {
   return terms.filter((term) => reportResearchChartTokenMatches(text, term));
 }
 
-async function reportResearchCharts(env, question, sourceIds, plan, budget, includeJefferies = false) {
+async function reportResearchCharts(env, question, sourceIds, plan, budget) {
   const sourcePriority = new Map((Array.isArray(sourceIds) ? sourceIds : []).map((value, index) => ({
     id: cleanCatalogReportId(value),
     index,
@@ -15691,7 +15617,7 @@ async function reportResearchCharts(env, question, sourceIds, plan, budget, incl
   ].filter((term) => !reportResearchTermIsTimeOrNumber(term)))].slice(0, REPORT_RESEARCH_CHART_MAX_TERMS);
   const rawAsciiTokens = reportResearchAtomicTerms(question, REPORT_RESEARCH_CHART_MAX_TERMS)
     .filter((term) => /^[a-z][a-z0-9.+&-]*$/u.test(term));
-  const ranked = gallery.items.filter(row => includeJefferies || !(row.member_only || isJefferiesReport(row))).map((item) => {
+  const ranked = gallery.items.filter(row => !(row.member_only || isJefferiesReport(row))).map((item) => {
     const reportId = cleanCatalogReportId(item.report_id);
     const sameSource = sourcePriority.has(reportId);
     const text = normalizeText([
@@ -16162,7 +16088,7 @@ function publicReportChatUsage(policy, count = 0) {
   };
 }
 
-async function reportChatPolicyForUser(env, user, visitorIdValue, observeMembership = null) {
+async function reportChatPolicyForUser(env, user, visitorIdValue) {
   if (user && isSuperAccount(user)) {
     return {
       version: REPORT_CHAT_POLICY_VERSION,
@@ -16191,7 +16117,7 @@ async function reportChatPolicyForUser(env, user, visitorIdValue, observeMembers
       qualifying_months: 0,
     };
   }
-  const access = await reportAccessForUser(env, user, "", "catalog", observeMembership);
+  const access = await reportAccessForUser(env, user, "", "catalog");
   const qualifyingMonths = hotReportAccessMonths(access);
   if (access.can_download && qualifyingMonths >= REPORT_CHAT_ADVANCED_MIN_MONTHS) {
     return {
@@ -16606,14 +16532,28 @@ function reportChatExactPublicKey(questionHash) {
 function reportChatRestrictedSnapshot(row) {
   const r = row?.response || {};
   return row?.restricted_evidence === true || [r.sources, r.recommendations, r.charts]
-    .some(list => Array.isArray(list) && list.some(isJefferiesReport));
+    .some(list => Array.isArray(list) && list.some(item=>item?.member_only === true || isJefferiesReport(item)));
+}
+
+async function reportChatRetiredEvidence(env, row) {
+  if (reportChatRestrictedSnapshot(row)) return true;
+  const r=row?.response || {};
+  const ids = new Set([...(r.sources || []).map(v=>v?.id), ...(r.recommendations || []).map(v=>v?.id),
+    ...(r.charts || []).flatMap(v=>[v?.report_id,v?.source_id]), ...(r.summary_source_ids || []),
+    ...[...(r.findings || []), ...(r.data_points || [])].flatMap(v=>v?.source_ids || [])].filter(cleanCatalogReportId));
+  if (!ids.size) return false;
+  try {
+    const catalog=await loadCatalog(env);
+    return [...ids].some(id=>isJefferiesReport(findReport(catalog,id)));
+  } catch { return true; }
 }
 
 async function loadReportChatPublicSnapshotById(env, idValue) {
   const id = String(idValue || "").trim().toLowerCase();
   if (!/^[a-f0-9]{32}$/u.test(id)) return null;
   const row = await safeR2GetJson(env, `${REPORT_CHAT_PUBLIC_PREFIX}/items/${id}.json`);
-  if (!row || row.id !== id || row.published !== true || !row.response || reportChatRestrictedSnapshot(row)) return null;
+  if (!row || row.id !== id || row.published !== true || !row.response) return null;
+  if (await reportChatRetiredEvidence(env,row)) return {id, publisher_retired:true};
   return row;
 }
 
@@ -16732,6 +16672,7 @@ async function handleReportChatPopular(request, env, ctx) {
     const snapshot = id
       ? await loadReportChatPublicSnapshotById(env, id)
       : await loadReportChatExactPublicSnapshot(env, questionHash);
+    if (snapshot?.publisher_retired) return jefferiesDenied(request,env);
     if (!snapshot) return privateJsonResponse(request, env, 404, { detail: "热门问题不存在或已撤下。" });
     scheduleReportChatAnalytics(request, env, ctx, null, {
       action: "popular_read",
@@ -16751,6 +16692,8 @@ async function handleReportChatPopular(request, env, ctx) {
     });
   }
   const index = normalizeReportChatPublicIndex(await safeR2GetJson(env, REPORT_CHAT_PUBLIC_INDEX_KEY));
+  const snapshots = await Promise.all(index.items.map(item=>loadReportChatPublicSnapshotById(env,item.id)));
+  index.items = index.items.filter((_,n)=>snapshots[n] && !snapshots[n].publisher_retired);
   scheduleReportChatAnalytics(request, env, ctx, null, {
     action: "popular_list",
     status: "success",
@@ -16794,8 +16737,9 @@ async function handleAccountAdminReportChatHistory(request, env) {
       safeR2GetJson(env, REPORT_CHAT_PUBLIC_INDEX_KEY),
     ]);
     const publishedIds = new Set(normalizeReportChatPublicIndex(publicIndexValue).items.map((item) => item.id));
+    const hidden = await Promise.all(historyRows.map(item=>reportChatRetiredEvidence(env,item)));
     const items = historyRows
-      .filter((item) => item && typeof item === "object" && item.context === "report")
+      .filter((item,n) => !hidden[n] && item && typeof item === "object" && item.context === "report")
       .map((item) => ({
         ...reportChatSafeArchiveItem(item),
         published: publishedIds.has(String(item.id || "")),
@@ -16858,7 +16802,7 @@ async function handleAccountAdminReportChatCuration(request, env) {
       total: index.items.length,
     });
   }
-  if (reportChatRestrictedSnapshot(archive)) return privateJsonResponse(request, env, 403, { detail: "该回答包含会员专属研报，无法公开。" });
+  if (await reportChatRetiredEvidence(env,archive)) return jefferiesDenied(request,env);
   if (archive.status !== "success" || !archive.response) {
     return privateJsonResponse(request, env, 409, { detail: "Only successful archived answers can be published." });
   }
@@ -16982,6 +16926,7 @@ async function handleReportChatRequest(request, env, ctx) {
   const archiveId = String(payload.archive_id || "").trim().toLowerCase();
   const archive = await loadReportChatArchiveById(env, archiveId).catch(() => null);
   if (!archive) return privateJsonResponse(request, env, 404, { ok: false, detail: "额度记录不存在，请重新发起查询。" });
+  if (await reportChatRetiredEvidence(env,archive)) return jefferiesDenied(request,env);
   if (archive.context !== "report" || archive.status !== "limit" || !archive.usage || archive.usage.remaining !== 0) {
     return privateJsonResponse(request, env, 409, { ok: false, detail: "仅次数用尽后可以提交研究需求。" });
   }
@@ -17438,7 +17383,7 @@ async function generateReportResearch(env, question, history, budget, options = 
   }) : { sources: [] };
   let bundle;
   try {
-    bundle = await reportResearchBundle(env, question, plan, budget, options.includeJefferies === true);
+    bundle = await reportResearchBundle(env, question, plan, budget);
   } catch (error) {
     if (!(error instanceof ChatLookupError)) throw error;
     if (error.stageCode === "RESEARCH_BUDGET") {
@@ -17449,9 +17394,8 @@ async function generateReportResearch(env, question, history, budget, options = 
   // Charts is a separate evidence collection. Search it even when no full-text
   // posting qualifies; otherwise chart-only reports are unreachable from RAG.
   const chartCandidates = await reportResearchCharts(
-    env, question, bundle.sources.map((source) => source.id), plan, budget, options.includeJefferies === true,
+    env, question, bundle.sources.map((source) => source.id), plan, budget,
   );
-  if (options.includeJefferies && [...bundle.sources, ...chartCandidates].some(row => row.member_only || isJefferiesReport(row))) options.restrictedEvidence = true;
   const linked = reportResearchWithChartEvidence(bundle, chartCandidates);
   bundle = linked.bundle;
   const linkedCharts = linked.charts;
@@ -17655,8 +17599,7 @@ async function handleReportChat(request, env, ctx) {
   let turnCommitted = false;
   try {
     questionHash = await reportChatQuestionHash(question);
-    let verifiedMember = user ? null : false;
-    policy = await reportChatPolicyForUser(env, user, payload.visitor_id, value => { verifiedMember = value; });
+    policy = await reportChatPolicyForUser(env, user, payload.visitor_id);
     // Reserve atomically before evidence retrieval or a paid model call so a
     // concurrent burst cannot fan out beyond the account/device allowance.
     // A downstream failure releases the reservation before returning.
@@ -17667,8 +17610,7 @@ async function handleReportChat(request, env, ctx) {
     const history = reportChatHistory(payload.history);
     const researchBudget = createReportResearchBudget();
     if (turnReservation?.accounting_overhead) reportResearchBudgetSpend(researchBudget, turnReservation.accounting_overhead, "usage-accounting");
-    const includeJefferies = verifiedMember ?? await userHasJefferiesMembership(env, user);
-    const retrieval = { includeNews: payload.include_news === true, includeJefferies };
+    const retrieval = { includeNews: payload.include_news === true };
     const researchRun = await generateReportResearch(env, question, history, researchBudget, retrieval);
     let response = researchRun.response;
     if (!response) {
@@ -17676,13 +17618,11 @@ async function handleReportChat(request, env, ctx) {
         throw researchRun.error || new ChatLookupError("RESEARCH_BUDGET");
       }
       const candidates = await reportChatCandidates(env, question, {
-        includeJefferies,
         tokens: researchRun.plan && researchRun.plan.terms,
         maxTokens: REPORT_RESEARCH_DISCOVERY_MAX_QUERY_TOKENS,
         resultLimit: REPORT_RESEARCH_DISCOVERY_MAX_ITEMS,
         budget: researchBudget,
       });
-      if (candidates.some(isJefferiesReport)) retrieval.restrictedEvidence = true;
       const generated = await deepseekJson(env, [
         {
           role: "system",
@@ -17930,7 +17870,7 @@ async function loadChartGallery(env, budget = null) {
     for (const chart of Array.isArray(report && report.charts) ? report.charts : []) {
       const row = publicChartGalleryRecord(report, chart);
       if (row) {
-        bindings.set(row.image_id, Boolean(restricted || bindings.get(row.image_id)));
+        bindings.set(row.image_id, Boolean(restricted || isJefferiesReport(chart) || bindings.get(row.image_id)));
         items.push(row);
       }
     }
@@ -17971,9 +17911,8 @@ async function handleChartGallery(request, env) {
     const tokens = reportChatQueryTokens(query);
     const gallery = await loadChartGallery(env);
     const privateOnly = url.searchParams.get("member_only") === "1";
-    const member = (privateOnly || gallery.items.some(item => item.member_only)) && await jefferiesRequestMember(request, env);
-    if (privateOnly && !member) return jefferiesDenied(request, env);
-    const matched = gallery.items.filter((item) => (!privateOnly || item.member_only) && (!item.member_only || member) && (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
+    if (privateOnly || imageId && gallery.items.some(item=>item.image_id===imageId && item.member_only)) return jefferiesDenied(request, env);
+    const matched = gallery.items.filter((item) => !item.member_only && (!imageId || item.image_id === imageId) && chartGalleryMatches(item, tokens));
     const start = (page - 1) * pageSize;
     return privateJsonResponse(request, env, 200, {
       items: matched.slice(start, start + pageSize),
@@ -17998,12 +17937,12 @@ async function handleChartImage(request, env) {
   try { row = (await loadChartGallery(env)).items.find(item => item.image_id === imageId); }
   catch { return privateJsonResponse(request, env, 503, { detail: "Chart permissions unavailable." }); }
   if (!row) return privateJsonResponse(request, env, 404, { detail: "Chart image not found." });
-  if (row.member_only && !await jefferiesRequestMember(request, env)) return jefferiesDenied(request, env);
+  if (row.member_only) return jefferiesDenied(request, env);
   const object = await accountBucket(env).get(`${CHART_SEARCH_IMAGE_PREFIX}/${imageId}.jpg`);
   if (!object) return jsonResponse(request, env, 404, { detail: "Chart image not found." });
   const headers = new Headers(corsHeaders(request, env));
   headers.set("Content-Type", "image/jpeg");
-  headers.set("Cache-Control", row.member_only ? "private, no-store" : "public, max-age=31536000, immutable");
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("X-Content-Type-Options", "nosniff");
   if (object.etag) headers.set("ETag", object.etag);
   return new Response(object.body, { status: 200, headers });
@@ -26112,7 +26051,7 @@ async function handleExternalPdf(request, env, ctx = null) {
   if (env.REPORT_BUCKET) {
     const object = await env.REPORT_BUCKET.get(externalObjectKey(id));
     if (object) {
-      if ((!direct.item?.title || direct.item.title === "Untitled report") && !await jefferiesRequestMember(request, env)) {
+      if ((!direct.item?.title || direct.item.title === "Untitled report")) {
         return privateJsonResponse(request, env, 503, { error: "Report publisher could not be verified." });
       }
       const sanitized = await sanitizePdfExternalLinksBody(object.body);
@@ -27715,10 +27654,7 @@ async function customerContentText(env, report, { strictReportId = false } = {})
   const catalog = await loadCatalog(env);
   const accepts = (resolved) => resolved?.has_body && (!strictReportId
     || (!resolved.aliased && String(resolved.entry?.id || "") === String(report.id)));
-  if (isJefferiesReport(report)) {
-    const restricted = memberTextIndex(catalog).items.find(row => row.id === report.id);
-    return restricted?.text ? { text: publicBrandDocumentText(restricted.text), text_scope: "partial_excerpt" } : null;
-  }
+  if (isJefferiesReport(report) || isJefferiesReport(findReport(catalog,report.id))) return null;
   let history = null;
   try { history = await loadReportTextHistoryIndex(env, report); } catch { /* current shard may still be available */ }
   if (history) {
@@ -27744,7 +27680,7 @@ async function handleCustomerContentApi(request, env, ctx) {
     import("./customer-content-api.js"), import("./customer-content-data.js"),
   ]);
   const data = createCustomerContentData({
-    isJefferiesReport, hasSubscription: userHasJefferiesMembership,
+    isJefferiesReport,
     bucket: accountBucket,
     loadCatalog,
     loadCharts: loadChartGallery,
@@ -28108,7 +28044,7 @@ export default {
       return handleChartImage(request, env);
     }
 
-    if (pathname === "/member/reports" && request.method === "GET") return handleMemberReports(request, env);
+    if (pathname === "/member/reports") return handleMemberReports(request, env);
 
     if (pathname === "/report-text" && request.method === "GET") {
       return handleReportText(request, env);

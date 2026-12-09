@@ -58,67 +58,51 @@ function fixture() {
   return {store,call,user,membership,grant,seedUser,reads,rows};
 }
 
-test("member catalog, full text, PDF, chart metadata and chart bytes enforce the same subscription even after a successful access", async () => {
-  const f = fixture(), u=f.user;
-  for (const identity of [null,u]) {
-    for (const path of ["member/reports","member/reports?id="+report,"charts/image?id="+pic,"charts?member_only=1"]) {
-      const res = await f.call(path,identity);
-      assert.equal(res.status,identity?403:401,path);
-      assert.match(res.headers.get("cache-control"),/no-store/);
-    }
-    const gallery = await (await f.call("charts",identity)).json();
+async function gone(response,path){
+  assert.equal(response.status,410,path);
+  assert.equal((await response.json()).error_code,"publisher_retired");
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  assert.match(response.headers.get("x-robots-tag"),/noindex/);
+}
+
+test("anonymous, ordinary, subscribed, lifetime, admin, password and purchase cannot access retired content", async () => {
+  const f=fixture(), u=f.user, admin={id:"super",username:"admin-a",email:"admin-a@users.portal.example.invalid"};
+  f.seedUser(admin);
+  const protectedPaths=["member/reports","member/reports?scope=text&q=enterprise","member/reports?id="+other,
+    "charts/image?id="+pic,"charts?image="+pic,"charts?member_only=1","report-text?report_id="+textOnly,"report-text?report_id="+report,
+    "entitlement?report_id="+report];
+  for (const [identity,prepare] of [[null,()=>{}],[u,()=>{}],[u,()=>f.membership()],[u,()=>f.grant({lifetime:true})],
+       [admin,()=>f.membership("active",30,admin)],[u,()=>f.store(accountKey("purchases","catalog",report,u.email),{email:u.email,report_id:report,source:"catalog",status:"active"})]]) {
+    prepare();
+    for(const path of protectedPaths) await gone(await f.call(path,identity),path);
+    await gone(await f.call("download",identity,{id:report,password:"some-password"}));
+    await gone(await f.call("download",identity,{id:report}));
+    const gallery=await (await f.call("charts",identity)).json();
     assert.deepEqual(gallery.items.map(x=>x.image_id),[publicPic]);
   }
-  f.membership();
-  const catalog = await (await f.call("member/reports",u)).json();
-  assert.deepEqual(catalog.items.map(x=>x.id),[report,textOnly]);
-  assert.doesNotMatch(JSON.stringify(catalog),/never-expose|r2_key|source_hash/);
-  assert.deepEqual((await (await f.call("member/reports?scope=text&q=enterprise",u)).json()).items,[{id:textOnly}]);
-  assert.equal((await f.call("member/reports?id="+other,u)).status,404);
-  assert.equal((await f.call("download",u,{id:report})).status,200);
-  const text = await f.call("report-text?report_id="+textOnly,u);
-  assert.match((await text.json()).text,/enterprise earnings/);
-  const filtered = await (await f.call("charts?member_only=1&page=1&page_size=1",u)).json();
-  assert.deepEqual(filtered.items.map(x=>x.image_id),[pic]);
-  assert.equal(filtered.total,1);
-  const image = await f.call("charts/image?id="+pic,u);
-  assert.equal(image.status,200); assert.match(image.headers.get("cache-control"),/private, no-store/);
-  f.membership("active",-1);
-  assert.equal((await f.call("member/reports",u)).status,403);
-  assert.equal((await f.call("charts/image?id="+pic,u)).status,403);
   assert.equal((await f.call("charts/image?id="+publicPic)).status,200);
+  assert.equal((await f.call("download",admin,{id:other})).status,200);
+  assert.equal(f.reads.includes("reports/"+report+".pdf"),false);
+  assert.equal(f.reads.includes("_chart-search/v1/images/"+pic+".jpg"),false);
   assert.equal(f.reads.includes("edge-static/runtime-data/search_index.json"),false);
 });
 
-test("roles, passwords, one-report ownership, trials and revoked subscriptions cannot grant Jefferies access", async () => {
-  const f = fixture(), u = f.user;
-  const reportPassword = id => {
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    const bits = [...createHmac("sha256", signing).update("portal-suite:" + id).digest()].map(n=>n.toString(2).padStart(8,"0")).join("");
-    const code = bits.slice(0,60).match(/.{5}/g).map(b=>alphabet[parseInt(b,2)]).join("");
-    return "PORTAL-"+code.match(/.{4}/g).join("-");
-  };
-  assert.equal((await f.call("download",null,{id:other,password:reportPassword(other)})).status,200);
-  for (const status of ["trialing","past_due","paused","canceled"]) {
-    f.membership(status);
-    assert.equal((await f.call("member/reports",u)).status,403,status);
-  }
-  f.grant({duration_value:"trial_3d",download_limit:10});
-  assert.equal((await f.call("member/reports",u)).status,403);
-  f.grant({access_mode:"filters",institutions:["Jefferies"]});
-  assert.equal((await f.call("member/reports",u)).status,403);
-  const admin = {id:"super",username:"admin-a",email:"admin-a@users.portal.example.invalid"};
-  f.seedUser(admin);
-  assert.equal((await f.call("member/reports",admin)).status,403);
-  f.store(accountKey("purchases","catalog",report,u.email),{email:u.email,report_id:report,source:"catalog",status:"active"});
-  assert.equal((await f.call("download",u,{id:report,password:reportPassword(report)})).status,403);
-  assert.equal((await f.call("download",null,{id:report,password:reportPassword(report)})).status,401);
-  assert.equal((await f.call("download",u,{id:report})).status,403);
-  assert.equal(f.reads.includes("reports/"+report+".pdf"),false);
-  f.grant({});
-  assert.equal((await f.call("member/reports",u)).status,200);
-  f.grant({access_mode:"none",status:"inactive",updated_at:new Date().toISOString()}); f.membership();
-  assert.equal((await f.call("member/reports",u)).status,403);
+test("retired IDs remain gone after full publishing removes their metadata and texts",async()=>{
+  const f=fixture(), key="edge-static/runtime-data/catalog.json";
+  const catalog=JSON.parse(f.rows.get(key));
+  catalog.items=catalog.items.filter(row=>row.id===other);catalog.retired_report_ids=[report,textOnly];
+  delete catalog.member_only_text;f.store(key,catalog);f.membership();
+  await gone(await f.call("download",f.user,{id:report}));
+  await gone(await f.call("report-text?report_id="+textOnly,f.user));
+  await gone(await f.call("charts/image?id="+pic,f.user));
+});
+
+test("old AI responses with a retired source ID or restricted evidence are unavailable, even to subscribers",async()=>{
+  const f=fixture(), id="a".repeat(32); f.membership();
+  const key="_report-chat-public/v1/items/"+id+".json";
+  const record={id,published:true,question:"Historical answer",response:{sources:[{id:report,title:"Unattributed evidence"}],answer:"private derived answer"}};
+  f.store(key,record);
+  await gone(await f.call("report-chat/popular?id="+id,f.user));
 });
 
 test("external discovery, direct detail and single-page previews exclude nonmembers without fetching their preview asset", async t => {
@@ -132,13 +116,13 @@ test("external discovery, direct detail and single-page previews exclude nonmemb
   });
   const guest=await (await f.call("external/search?q=research",null)).json();
   assert.deepEqual(guest.items.map(x=>x.title),["Other publisher"]);
-  assert.equal((await f.call("external/item?id="+id,f.user)).status,403);
-  assert.equal((await f.call("external/preview?id="+id,f.user)).status,403);
+  await gone(await f.call("external/item?id="+id,f.user));
+  await gone(await f.call("external/preview?id="+id,f.user));
   assert.equal(attempts.some(x=>x.includes("fixture.jpeg")),false);
   f.membership();
   const member=await (await f.call("external/search?q=research",f.user)).json();
-  assert.equal(member.items.some(x=>x.id===id),true);
-  assert.equal((await f.call("external/item?id="+id,f.user)).status,200);
+  assert.equal(member.items.some(x=>x.id===id),false);
+  await gone(await f.call("external/item?id="+id,f.user));
   const again=await (await f.call("external/search?q=research",null)).json();
   assert.equal(again.items.some(x=>x.id===id),false);
 });
@@ -147,7 +131,7 @@ test("external discovery, direct detail and single-page previews exclude nonmemb
 test("older releases do not fall back to the full index for protected text", async () => {
   const f=fixture(), key="edge-static/runtime-data/catalog.json";
   const catalog=JSON.parse(f.rows.get(key)); delete catalog.member_only_text; f.store(key,catalog); f.membership();
-  assert.equal((await f.call("member/reports?scope=text&q=private",f.user)).status,503);
-  assert.equal((await f.call("report-text?report_id="+textOnly,f.user)).status,503);
+  await gone(await f.call("member/reports?scope=text&q=private",f.user));
+  await gone(await f.call("report-text?report_id="+textOnly,f.user));
   assert.equal(f.reads.includes("edge-static/runtime-data/search_index.json"),false);
 });
