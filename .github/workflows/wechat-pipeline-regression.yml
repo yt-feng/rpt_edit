@@ -264,17 +264,23 @@ jobs:
           cp "$RUNNER_TEMP/reading-meta.json" review/source-meta.json
           python scripts/preview_readings_once.py --mineru "$RUNNER_TEMP/reading-input" --metadata "$RUNNER_TEMP/reading-meta.json"
       - name: Check the two cards and seal the private reading proofs
+        if: "!cancelled() && hashFiles('review/calls.json') != ''"
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: |
           set -euo pipefail
           trap 'rm -rf -- "$GITHUB_WORKSPACE/review"' EXIT
-          bash scripts/materialize_private_social_asset.sh review --wechat
-          mv review/zsxq_mid.jpg review/mid.jpg
-          mv review/zsxq_img.jpg review/footer.jpg
+          if [[ -s review/article.md ]]; then
+            bash scripts/materialize_private_social_asset.sh review --wechat
+            mv review/zsxq_mid.jpg review/mid.jpg
+            mv review/zsxq_img.jpg review/footer.jpg
+          fi
           unset WECHAT_MID_CARD_KEY PORTAL_PRIVATE_PUBLISH_ASSET_KEY
-          python scripts/reading_proof_layout.py && cmp review/article.md review/draft.txt && sha256sum review/article.html && touch "$RUNNER_TEMP/proof-ok" || echo "Review layout needs inspection"
+          if [[ -s review/article.md ]] && python scripts/reading_proof_layout.py && cmp review/article.md review/draft.txt; then
+            sha256sum review/article.html
+            touch "$RUNNER_TEMP/proof-ok"
+          fi
           cat > "$RUNNER_TEMP/review.pem" <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEDzCCAnegAwIBAgIUEJwYIqeApPjdRGFtpUy1a7o3KiUwDQYJKoZIhvcNAQEL
@@ -303,6 +309,7 @@ jobs:
           CERT
           tar -C review -czf - . | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out review.cms "$RUNNER_TEMP/review.pem"
       - uses: actions/upload-artifact@v4
+        if: "!cancelled() && hashFiles('review.cms') != ''"
         with:
           name: sealed-review
           path: review.cms

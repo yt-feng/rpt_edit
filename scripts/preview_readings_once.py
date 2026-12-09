@@ -31,7 +31,7 @@ def call(stage, prompt, images=(), *, fast=False):
         )
     # Each stage has one paid attempt. Never retry a possibly billed completion.
     model = "deepseek-flash" if fast or images else "deepseek-v4-pro"
-    limit = {"plan": 5200, "charts": 4200, "draft": 12000}[stage]
+    limit = {"plan": 6000, "charts": 5000, "draft": 17000}[stage]
     if any(c["stage"] == stage for c in CALLS):
         raise RuntimeError("Duplicate generation stage")
     r = requests.post(
@@ -40,7 +40,7 @@ def call(stage, prompt, images=(), *, fast=False):
             model=model,
             instructions=SYSTEM,
             input=[dict(role="user", content=parts)],
-            reasoning={"effort": "high"},
+            reasoning={"effort": "high" if stage == "draft" else "none"},
             max_output_tokens=limit,
             stream=False,
         ),
@@ -62,13 +62,15 @@ def call(stage, prompt, images=(), *, fast=False):
             stage=stage,
             model=obj.get("model", model),
             usage=obj.get("usage"),
+            status=obj.get("status"),
+            incomplete_details=obj.get("incomplete_details"),
             sha256=hashlib.sha256(result.encode()).hexdigest(),
         )
     )
     dump("calls.json", CALLS)
+    (OUT / (stage + ".txt")).write_text(result)
     if obj.get("status") != "completed" or not result:
         raise RuntimeError("Incomplete " + stage)
-    (OUT / (stage + ".txt")).write_text(result)
     return result
 
 
