@@ -327,6 +327,56 @@ class HotfixTests(unittest.TestCase):
         self.assertTrue(all(row[3] == before[row[2]]['ETag'] for row in copies))
         self.assertFalse(any(row[0] == 'copy' and row[1] == self.target_prefix+retained for row in self.client.trace))
 
+    def test_terms_hotfix_updates_four_policies_and_only_their_sitemap_dates(self):
+        source = (Path(__file__).resolve().parents[1]/'portal_suite/site_src/terms.html').read_bytes()
+        (self.source/'terms.html').write_bytes(source)
+        tags = 'h1 p p h2 p h2 p h2 p p p p p p p p h2 p p h2 p h2 p'.split()
+        old = ('<meta name="description" content="previous"><aside>keep the signed locale switcher</aside>'
+               '<main class="shell legal-shell"><section class="legal-panel">' +
+               ''.join(f'<{tag}>translated old block {n}</{tag}>' for n,tag in enumerate(tags)) +
+               '</section></main><footer>keep the canonical page links</footer>').encode()
+        site = b'https://portal.example.invalid/'
+        rows = {}
+        for code in ('', 'ko', 'ja', 'ar'):
+            prefix = code+'/' if code else ''
+            page = prefix + 'terms.html'
+            rows[page] = old
+            if prefix:
+                rows[prefix+'assets/app.js'] = b'// already clean after the UI deployment'
+            body = (b'<urlset><url><loc>'+site + page.encode() +
+                    b'</loc><lastmod>2026-09-12</lastmod></url><url><loc>'+site +
+                    b'privacy.html</loc><lastmod>2026-09-12</lastmod></url></urlset>')
+            for name in ([code] if code else ['pages','sogou','baidu']):
+                rows[f'sitemap-{name}.xml'] = body
+        self.replace_source_bodies(rows)
+        result = self.run_prepare()
+        for code in ('', 'ko', 'ja', 'ar'):
+            page = (code+'/' if code else '') + 'terms.html'
+            self.assertIn(page, result['changed_files'])
+            body = self.client.objects[self.target_prefix+page]['Body']
+            for text in (b'data-policy-revision="2026-12-09"', b'id="ai-analysis"', b'id="sources-and-access"',
+                         b'id="information-aggregation"', b'<aside>keep', b'<footer>keep'):
+                self.assertIn(text, body)
+            if code:
+                self.assertIn(b'href="/'+code.encode()+b'/?request=support"', body)
+                self.assertIn(b'translated old block 21', body)
+                self.assertNotIn(b'translated old block 10<', body)
+                self.assertNotIn(b'We use AI', body)
+            else:
+                self.assertIn(b'We use AI', body)
+            self.assertEqual(hotfix.terms.apply_terms(body, source, code), body)
+            for name in ([code] if code else ['pages','sogou','baidu']):
+                filename = f'sitemap-{name}.xml'
+                sitemap = self.client.objects[self.target_prefix+filename]['Body']
+                self.assertEqual(sitemap, rows[filename].replace(b'2026-09-12', b'2026-12-09',1))
+
+    def test_partial_account_redemption_migration_is_rejected(self):
+        for code in ('ko', 'ja', 'ar'):
+            clean = b'function attendance() {return "/rewards";}'
+            self.assertEqual(hotfix.retire_locale_report_rewards(clean, code), clean)
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                hotfix.retire_locale_report_rewards(clean + b'/rewards/claim', code)
+
     def test_only_pre_pilot_locale_homepage_retires_its_public_source(self):
         registration = 'runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),'
         old = ("""    let fxbaogao;
@@ -346,11 +396,12 @@ class HotfixTests(unittest.TestCase):
         ar = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/assets/app.js').read_bytes()
         home = b'<p>Retained locale home</p><script src="assets/app.js?v=cached"></script>'
         self.replace_source_bodies({'ko/index.html': home, 'ko/assets/app.js': old,
-                                    'ja/index.html': home, 'ja/assets/app.js': ja,
+                                    'ko/report.html': home, 'ja/index.html': home, 'ja/assets/app.js': ja,
                                     'ar/index.html': home, 'ar/assets/app.js': ar})
         result = self.run_prepare()
         self.assertEqual({path for path in result['changed_files'] if path[:3] in ('ko/', 'ja/', 'ar/')},
-                         {'ko/index.html', 'ko/assets/app.js'})
+                         {'ko/index.html', 'ko/report.html', 'ko/assets/app.js', 'ar/index.html', 'ar/assets/app.js'})
+        self.assertIn(b'/assets/download-invitation.js?v=' + result['changed_files']['assets/download-invitation.js']['sha256'][:12].encode(), self.client.objects[self.target_prefix + 'ar/assets/app.js']['Body'])
         bundle = self.client.objects[self.target_prefix + 'ko/assets/app.js']['Body']
         self.assertEqual(bundle, b'    async function runAuthoritySearch() {}\n')
         digest = hashlib.sha256(bundle).hexdigest()[:12].encode()

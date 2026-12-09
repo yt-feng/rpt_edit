@@ -22,7 +22,8 @@ def identity(receipt):
 def fetch(session, url, *, body=None):
     kwargs = {"timeout": (10, 30), "allow_redirects": False}
     response = retry_public_get(session, url) if body is None else session.post(url, json=body, **kwargs)
-    if len(response.content) > 4 * 1024 * 1024:
+    limit_mb = 8 if urlsplit(url).path.endswith(".xml") else 4
+    if len(response.content) > limit_mb * 1024 * 1024:
         raise ValueError("Acceptance response exceeds bound")
     return response
 
@@ -76,14 +77,14 @@ def verify(origin, receipt, session, *, expect_previous=False):
     if not isinstance(changes, dict) or not changes:
         raise ValueError("Missing changed asset inventory")
     samples = {name for name in changes if name.startswith("assets/") or "/" not in name}
-    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:index\.html|assets/app\.js)", name)}
+    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:app|download-invitation)\.js)", name)}
     samples.update(locale_paths)
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))
     if english:
         samples.update(["en/index.html", english[0], english[-1]])
     checked = {}
     for name in sorted(samples):
-        if name not in locale_paths and not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
+        if name not in locale_paths and not re.fullmatch(r"(?:assets/[A-Za-z0-9._-]+|[A-Za-z0-9._-]+\.html|sitemap-(?:pages|baidu|sogou|ko|ja|ar)\.xml|en/(?:index|blog/\d{8}-[0-9a-f]{16})\.html)", name):
             raise ValueError("Unexpected acceptance path")
         descriptor = changes[name]
         digest = descriptor["sha256"]
@@ -92,7 +93,7 @@ def verify(origin, receipt, session, *, expect_previous=False):
         route = {"index.html": "/", "charts.html": "/charts", "en/index.html": "/en/"}.get(name, "/" + name)
         if name in locale_paths and name.endswith("/index.html"):
             route = "/" + name.removesuffix("index.html")
-        url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or name.endswith("/assets/app.js") else "")
+        url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or "/assets/" in name else "")
         response = fetch(session, url)
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
             raise ValueError("Live UI bytes differ from committed candidate")

@@ -2,10 +2,9 @@
 """Prepare a UI-only inactive slot from an exact active release, without cutover.
 
 The caller must hold portal-production-release throughout preparation and
-cutover. Catalogs, translations, sitemaps and private English content retain
-exactly their currently published bytes. Only approved assets, root HTML asset
-versions, two exact analytics fixes, their bound locale asset descriptors, and
-approved English ledger projections change.
+cutover. Catalogs and private English content retain their published bytes.
+Only reviewed UI assets, page asset versions, the Terms policy and its sitemap
+dates, analytics fixes, bound locale descriptors and approved English previews change.
 """
 from __future__ import annotations
 
@@ -32,9 +31,11 @@ from portal_locale_manifest import (
 from resume_portal_locale_candidate import live_state, read_pinned_manifest
 from verify_prepared_static_slot import read_json_object, read_verified_candidate_body, static_tree_sha256
 import verify_portal_locale_routes as locale_routes
+import portal_terms_hotfix as terms
+from retire_locale_report_rewards import patch_bundle as retire_locale_report_rewards
 
 ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js'))
-ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-app.js', 'styles.css', 'analytics.js', 'course-full.js', 'site-feedback.js', 'report-discussion.js', 'english-commentary.js', 'site-runtime.js', 'charts.js', 'report-chat.js', 'report-research-export.js'))
+ASSETS = ADDED_ASSETS | frozenset(('app.js', 'account-services.js', 'newsfeed-app.js', 'styles.css', 'analytics.js', 'course-full.js', 'site-feedback.js', 'report-discussion.js', 'english-commentary.js', 'site-runtime.js', 'charts.js', 'report-chat.js', 'report-research-export.js', 'download-invitation.js'))
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_HTML_BYTES = 8 * 1024 * 1024
 WORKERS = 8
@@ -147,7 +148,7 @@ def copy_verified(client: Any, bucket: str, source: str, target: str, descriptor
     return 'copied'
 
 
-def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale: str = '') -> bytes:
+def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale: str = '', require_locale_app: bool = True) -> bytes:
     """Version approved scripts and stylesheets, preserving other HTML bytes."""
     source = body.decode('utf-8'); offsets = [0]
     for line in source.splitlines(keepends=True): offsets.append(offsets[-1] + len(line))
@@ -173,7 +174,7 @@ def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale:
                     replacements.append((start + match.start(group), start + match.end(group), replacement))
         handle_startendtag = handle_starttag
     parser = Scripts(convert_charrefs=False); parser.feed(source); parser.close()
-    if locale:
+    if locale and require_locale_app:
         require(len(replacements) == 1, 'Expected one localized homepage app reference')
     for start, end, replacement in reversed(replacements): source = source[:start] + replacement + source[end:]
     return source.encode('utf-8')
@@ -287,7 +288,7 @@ def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, s
     # mismatched old descriptor into apparently verified candidate metadata.
     checked(raw, old)
     manifest = json.loads(raw.decode('utf-8'))
-    changed_assets = {path for path, row in files.items() if (path.startswith('assets/') or re.fullmatch(r'(?:ko|ja|ar)/(?:assets/app\.js|index\.html)', path))
+    changed_assets = {path for path, row in files.items() if (path.startswith('assets/') or re.fullmatch(r'(?:ko|ja|ar)/(?:assets/(?:app|download-invitation)\.js|[A-Za-z0-9_-]+\.html)', path))
                       and any(row[field] != old.get(path, {}).get(field) for field in ('size', 'sha256'))}
     changed = False
 
@@ -340,11 +341,24 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
     budget = check_budget(app, active_app)
     print(json.dumps({'phase': 'ui_app_budget', **budget}, sort_keys=True), flush=True)
     require(budget['status'] == 'passed', 'Materialized app exceeds loading budget')
+    terms_source = None
+    revised_terms = set()
+    def current_terms(relative, raw, locale=''):
+        nonlocal terms_source
+        if terms_source is None:
+            path = source_root / 'terms.html'
+            require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= MAX_HTML_BYTES, 'Materialized Terms are missing or oversized')
+            terms_source = path.read_bytes()
+        updated = terms.apply_terms(raw, terms_source, locale)
+        if updated != raw:
+            revised_terms.add(relative)
+        return updated
     for relative in sorted(old):
         if '/' in relative or not relative.endswith('.html'):
             continue
         raw = read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + relative, old[relative], maximum=MAX_HTML_BYTES)
-        updated = root_html_versions(root_html_analytics_patch(relative, raw), files)
+        page = current_terms(relative, raw) if relative == "terms.html" else raw
+        updated = root_html_versions(root_html_analytics_patch(relative, page), files)
         if updated != raw:
             bodies[relative] = updated; files[relative] = descriptor_with_body(old[relative], updated)
     for locale in locale_routes.LOCALES:
@@ -353,15 +367,45 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
             continue
         prefix = publish.slot_prefix(active['slot'])
         raw = read_verified_candidate_body(client, bucket, prefix + relative, old[relative], maximum=MAX_ASSET_BYTES)
-        updated = retire_public_locale_search(raw)
-        if updated == raw:
-            continue
-        bodies[relative] = updated
-        files[relative] = descriptor_with_body(old[relative], updated)
-        home = f'{locale}/index.html'
-        raw_home = read_verified_candidate_body(client, bucket, prefix + home, old[home], maximum=MAX_HTML_BYTES)
-        bodies[home] = root_html_versions(raw_home, files, locale=locale)
-        files[home] = descriptor_with_body(old[home], bodies[home])
+        updated = retire_locale_report_rewards(retire_public_locale_search(raw), locale)
+        # The post-download module is a shared, unlocalized file in full builds.
+        # Copy the current module and version its link before hashing the localized app.
+        invite_path = 'assets/download-invitation.js'
+        invite_url = (b'/' + invite_path.encode() + b'?v=' + files[invite_path]['sha256'][:12].encode())
+        updated = re.sub(rb'/assets/download-invitation\.js\?v=[A-Za-z0-9_-]+', invite_url, updated)
+        locale_invite = f'{locale}/{invite_path}'
+        if locale_invite in old and old[locale_invite]['sha256'] != files[invite_path]['sha256']:
+            bodies[locale_invite] = bodies[invite_path]
+            files[locale_invite] = descriptor_with_body(old[locale_invite], bodies[locale_invite])
+        app_changed = updated != raw
+        if app_changed:
+            bodies[relative] = updated
+            files[relative] = descriptor_with_body(old[relative], updated)
+        # Report detail, login, and tool pages may be readers' first entry.
+        for page in sorted(path for path in old if re.fullmatch(rf'{locale}/[A-Za-z0-9_-]+\.html', path)):
+            is_terms = page == f'{locale}/terms.html'
+            if not (app_changed or is_terms):
+                continue
+            raw_page = read_verified_candidate_body(client, bucket, prefix + page, old[page], maximum=MAX_HTML_BYTES)
+            versioned = current_terms(page, raw_page, locale) if is_terms else raw_page
+            if app_changed:
+                versioned = root_html_versions(versioned, files, locale=locale, require_locale_app=page == f'{locale}/index.html')
+            if versioned != raw_page:
+                bodies[page] = versioned
+                files[page] = descriptor_with_body(old[page], versioned)
+    for page in revised_terms:
+        locale = page.split('/')[0] if '/' in page else ''
+        names = [locale] if locale else ['pages', 'baidu', 'sogou']
+        revision = terms.expected_match(terms.REV, terms_source.decode())[1].encode()
+        for name in names:
+            path = f'sitemap-{name}.xml'
+            if path not in old:
+                continue
+            raw = read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + path, old[path], maximum=MAX_HTML_BYTES)
+            updated = terms.advance_sitemap(raw, page, revision)
+            if updated != raw:
+                bodies[path] = updated
+                files[path] = descriptor_with_body(old[path], updated)
     approved = english.read_active(store, active)
     if approved:
         ledger = english.read_ledger(store, approved['ledger_sha256'])
