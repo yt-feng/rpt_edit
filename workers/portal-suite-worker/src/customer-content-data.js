@@ -1,4 +1,5 @@
 // Customer delivery only: no caller-supplied object keys, URLs or bucket prefixes.
+import retiredIds from "./retired-report-ids.json" with { type: "json" };
 import { CustomerContentApiError, normalizeCustomerContentQuery } from "./customer-content-api.js";
 
 export const CONTENT_DATA_PREFIX = "_customer-content-data/v1";
@@ -113,7 +114,7 @@ export function createCustomerContentData(deps) {
     const mapped = new Map((base.items || []).filter((row) => REPORT_ID.test(row?.id)).map((row) => [row.id, row]));
     if (base.retired_report_ids !== undefined && (!Array.isArray(base.retired_report_ids)
       || base.retired_report_ids.some(id => typeof id !== "string" || !REPORT_ID.test(id)))) failure(503, "service_unavailable");
-    const restrictedIds = new Set(base.retired_report_ids || []);
+    const restrictedIds = new Set([...retiredIds, ...(base.retired_report_ids || [])]);
     for (const row of mapped.values()) if (deps.isJefferiesReport(row)) restrictedIds.add(row.id);
     for (const row of processed?.items || []) {
       if (!REPORT_ID.test(row?.id)) failure(503, "service_unavailable");

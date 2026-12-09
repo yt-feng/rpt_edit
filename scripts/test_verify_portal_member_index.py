@@ -10,7 +10,7 @@ class IndexTests(unittest.TestCase):
     def run_check(self, paths=(), statuses=None, public=None):
         def response(url):
             path = url.removeprefix(self.origin)
-            expected = 401 if path.startswith('/api/') else 404 if 'retired.html' in path else 410
+            expected = 404 if 'retired.html' in path else 410
             return (statuses or {}).get(path, expected), {'X-Robots-Tag': 'noindex'}
         xml = ('<urlset>' + ''.join('<url><loc>'+self.origin+path+'</loc></url>' for path in paths)
                + '</urlset>').encode()
@@ -20,7 +20,7 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(self.run_check(['/reports/public.html']), {
             'previously_public_reports_removed': 1, 'anonymous_route_checks': 6,
         })
-        for statuses in [{'/api/member/reports': 200}, {'/reports/retired.html': 200}, {'/ja/reports/retired.html': 200}]:
+        for statuses in [{'/api/member/reports': 200}, {'/api/member/reports': 401}, {'/api/member/reports': 403}, {'/reports/retired.html': 200}, {'/ja/reports/retired.html': 200}]:
             with self.subTest(statuses=statuses), self.assertRaises(ValueError):
                 self.run_check(statuses=statuses)
 
