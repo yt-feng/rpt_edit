@@ -71,6 +71,30 @@ class Acceptance(unittest.TestCase):
         digest = receipt['changed_files']['ko/assets/app.js']['sha256'][:12]
         self.assertIn(ORIGIN + '/ko/assets/app.js?v=' + digest, session.calls)
 
+    def test_contributor_archive_sample_checks_client_and_stable_profile(self):
+        receipt, session = self.fixture()
+        name = 'fr/reports/' + 'a' * 24 + '.html'
+        body = b'<script defer src="/api/report-contributor-client.js?v=1"></script>'
+        session.pages[name] = body
+        receipt['changed_files'][name] = {'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
+        original = session.get
+        endpoint = ORIGIN + '/api/report-contributor?source=catalog&report_id=' + 'a' * 24
+        profile = {'id': 'kc-c-000123', 'name': 'Sample Name', 'avatar': 'data:image/svg+xml,sample'}
+        lookups = []
+        def get(url, **kwargs):
+            if url == endpoint:
+                lookups.append(url)
+                return Response({'contributor': profile})
+            if url == ORIGIN + '/api/report-contributor-client.js?v=1':
+                return Response(b'/* client */', headers={'Content-Type': 'text/javascript'})
+            return original(url, **kwargs)
+        session.get = get
+        verify(ORIGIN, receipt, session)
+        self.assertEqual(lookups, [endpoint, endpoint])
+        profile['id'] = 'invalid'
+        with self.assertRaisesRegex(ValueError, 'binding differs'):
+            verify(ORIGIN, receipt, session)
+
     def test_exact_fingerprints_do_not_hide_a_deployed_session_key_mismatch(self):
         receipt, session = self.fixture(english_key='portal_auth_session')
         with self.assertRaisesRegex(ValueError, 'session keys differ'):

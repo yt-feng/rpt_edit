@@ -27763,6 +27763,61 @@ async function handleCustomerContentApi(request, env, ctx) {
   return response || privateJsonResponse(request, env, 404, { ok: false, error: "content_not_found" });
 }
 
+function validContributorId(source, id) {
+  if (source === "fxbaogao") return cleanFxbaogaoId(id) === id;
+  return ["catalog", "external", "hot", THINKTANK_SOURCE, HIBOR_SOURCE, AUTHORITY_SOURCE].includes(source)
+    && id === id.trim() && validLocaleDetailId(source, id);
+}
+
+async function contributorReport(request, env, source, id) {
+  if (isJefferiesReport({id})) return jefferiesDenied(request, env);
+  let item;
+  let canonicalSource = source, canonicalId = id;
+  if (source === "fxbaogao") {
+    const { denied } = await fxbaogaoAccess(request, env);
+    if (denied) return denied;
+    try {
+      item = await loadFxbaogaoReport(env, id);
+    } catch (error) {
+      if (error?.status === 503) throw Object.assign(new Error("F report metadata unavailable"), {
+        status: 503, authenticatedMetadataUnavailable: true,
+      });
+      throw error;
+    }
+  } else if (source === "hot") {
+    const found = await findHotReportRow(env, id);
+    if (!found || found.item.id !== id) return null;
+    item = found.row;
+    const origin = cleanHotReportOriginSource(item.origin_source);
+    const originId = cleanHotReportOriginId(item.origin_report_id);
+    if (origin && origin !== "manual" && originId && validContributorId(origin, originId)) {
+      canonicalSource = origin;
+      canonicalId = originId;
+    }
+  } else if (source === "external") {
+    // A permission placeholder from the upstream item route is not evidence
+    // that a report exists. Its independently indexed mirror can confirm it.
+    const detail = await externalDetailItem(id, await reportifyStoredToken(env));
+    item = detail?.item;
+    if (!item?.title || item.title === "Untitled report") {
+      const mirror = await getSearchMirror(env, "external");
+      item = mirror?.items?.find(row => String(row.id) === id && row.title && row.title !== "Untitled report");
+    }
+  } else if (cleanContactReportSource(source)) {
+    const proof = await inspectContactReportTargetToken(env, request.headers.get("X-Report-Target"), source, id);
+    const binding = await readContactReportBinding(env, source, id, { verifyObject: true });
+    const target = await resolveContactReportTarget(env, source, id, { binding, tokenTarget: proof.target });
+    if (isJefferiesReport(binding?.row)) return jefferiesDenied(request, env);
+    item = target || binding?.row;
+  } else {
+    item = await resolveLocaleDetailPublicItem(env, source, id);
+    if (source === THINKTANK_SOURCE && item?.id) canonicalId = item.id;
+  }
+  if (!item) return null;
+  return await restrictedReportDenial(request, env, item, {id: canonicalId})
+    || { source: canonicalSource, id: canonicalId };
+}
+
 async function discussionReport(env, source, id) {
   if (!validLocaleDetailId(source, id)) return null;
   if (source === "catalog") {
@@ -27938,6 +27993,23 @@ export default {
         currentUser: currentUserFromRequest,
         activeRelease: activeRuntimeDataRelease,
         membership: async (runtime, user) => (await marketViewMembershipAccessForUser(runtime, user)).can_download === true,
+      });
+    }
+
+    if (pathname === "/report-contributor-client.js" && ["GET", "HEAD"].includes(request.method)) {
+      const { reportContributorClientResponse } = await import("./report-contributor-client.js");
+      return reportContributorClientResponse(request);
+    }
+
+    if (pathname === "/report-contributor") {
+      const [{ handleReportContributor }, { historicalContributorSlot, HISTORICAL_CONTRIBUTOR_COUNT },
+        { reportContributorProfile, REPORT_CONTRIBUTOR_COUNT }] = await Promise.all([
+        import("./report-contributor.js"), import("./report-contributor-catalog.js"), import("./report-contributor-pool.js"),
+      ]);
+      return handleReportContributor(request, env, {
+        validId: validContributorId, resolve: contributorReport, json: privateJsonResponse, bucket: accountBucket,
+        historicalSlot: historicalContributorSlot, reserved: HISTORICAL_CONTRIBUTOR_COUNT,
+        profile: reportContributorProfile, poolSize: REPORT_CONTRIBUTOR_COUNT,
       });
     }
 

@@ -479,3 +479,85 @@ test("a dense directory falls back before hydrating more stored records than fit
   assert.ok(bucket.events.every(({ op, key }) => op === "list"
     || !key.startsWith("_account/user-state/") || key.endsWith(encodeURIComponent(ADMIN.id)) || key.endsWith(encodeURIComponent(ADMIN.email))));
 });
+
+test("report contributor lookups never change Twotigers users, search, pagination or sessions", async () => {
+  const { adminUserPage, directoryMatches } = await import("../site_src/assets/admin-users.js");
+  const accounts = userRows(31);
+  const objects = new Map(accounts.flatMap(user => ["id", "username", "email"].map(field =>
+    [recordKey("users", field, user[field]), user])));
+  const ids = ["00017c70d1086f86b57fc41b", "d".repeat(24), "e".repeat(24)];
+  objects.set("edge-static/runtime-data/catalog.json", { items: ids.map((id, index) => ({
+    id, title: `Example analysis ${index}`, bank_name: "Example Research",
+  })) });
+  const bucket = new CountingR2(objects);
+  bucket.put = async (key, raw, { onlyIf }) => {
+    bucket.events.push({ op: "put", key });
+    const exists = objects.has(key);
+    if ((onlyIf?.etagDoesNotMatch === "*" && exists)
+      || (onlyIf?.etagMatches && (!exists || `etag-${key}` !== onlyIf.etagMatches))) return null;
+    objects.set(key, JSON.parse(raw));
+    return { key, etag: `etag-${key}` };
+  };
+  const env = { REPORT_BUCKET: bucket, AUTH_SECRET, ACCOUNT_STORE_MODE: "supabase", SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key", CATALOG_URL: "https://catalog.invalid/catalog.json" };
+  const call = (url, user, runtime = env) => worker.fetch(new Request(`https://worker.test/api${url}`, {
+    headers: user ? { authorization: `Bearer ${userToken(user)}` } : {},
+  }), runtime, { waitUntil() {} });
+  const accountObjects = () => [...objects].filter(([key]) => key.startsWith("_account/"));
+  const sortedIds = rows => rows.map(row => row.id).sort();
+  const directory = async () => {
+    activeSupabaseRows = accounts;
+    const response = await readDirectory(bucket);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.total, accounts.length);
+    assert.deepEqual(sortedIds(body.users), sortedIds(accounts));
+    const paginated = await readPaginatedUsers(accounts.length, 10, accounts, objects);
+    assert.deepEqual(sortedIds(paginated.all), sortedIds(accounts));
+    assert.ok(paginated.calls.length > 1);
+    return body.users;
+  };
+
+  const before = await directory();
+  const savedAccounts = structuredClone(accountObjects());
+  const start = bucket.events.length;
+  const sqlStart = activeExternalRequests.length;
+  const profiles = [];
+  for (const id of ids) {
+    const response = await call(`/report-contributor?source=catalog&report_id=${id}`);
+    assert.equal(response.status, 200, await response.clone().text());
+    const { contributor } = await response.json();
+    assert.deepEqual(Object.keys(contributor).sort(), ["avatar", "id", "name"]);
+    profiles.push(contributor);
+  }
+  assert.equal(new Set(profiles.map(profile => profile.id)).size, ids.length);
+  const writes = bucket.events.slice(start).filter(event => event.op === "put");
+  assert.ok(writes.length >= 2, "new reports must exercise persistent assignment");
+  assert.ok(writes.every(({ key }) => /^_report-contributors\/v1\/shards\/\d+\.json$/u.test(key)));
+  assert.equal(activeExternalRequests.length, sqlStart, "contributor lookups must not call the account database");
+  assert.deepEqual(accountObjects(), savedAccounts);
+
+  const after = await directory();
+  for (const snapshot of [before, after]) {
+    const page = adminUserPage(snapshot, "", 1);
+    assert.equal(page.totalPages, 2);
+    assert.equal(page.matches, accounts.length);
+    assert.equal(page.rows.length, accounts.length - 25);
+    assert.deepEqual(directoryMatches(snapshot, accounts[25].email).map(user => user.id), [accounts[25].id]);
+    for (const { id, name } of profiles) {
+      for (const query of [id, name]) {
+        assert.equal(adminUserPage(snapshot, query, 0).matches, 0);
+        assert.deepEqual(directoryMatches(snapshot, query, true), [], "password-reset directory must also exclude aliases");
+      }
+    }
+  }
+  for (const runtime of [env, { ...env, ACCOUNT_STORE_MODE: "r2", SUPABASE_URL: "", SUPABASE_SERVICE_ROLE_KEY: "" }]) {
+    assert.equal((await call("/auth", accounts[1], runtime)).status, 200);
+    for (const { id } of profiles) {
+      const alias = { id, username: id, email: `${id}@example.invalid` };
+      const response = await call("/auth", alias, runtime);
+      assert.equal(response.status, 401);
+      assert.equal(Object.hasOwn(await response.json(), "token"), false);
+    }
+  }
+});

@@ -1889,6 +1889,7 @@ def render_report_seo_page(
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:image" content="{html_escape(url_join(base_url, 'assets/social-card.jpg'))}">
     <link rel="stylesheet" href="../assets/styles.css">
+    <script defer src="/api/report-contributor-client.js?v=1"></script>
     <script defer src="../assets/site-runtime.js"></script>
     <script type="application/ld+json">{render_json_ld(json_ld)}</script>
   </head>
