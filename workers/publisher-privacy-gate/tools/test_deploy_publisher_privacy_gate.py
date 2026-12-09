@@ -41,7 +41,46 @@ class Controls(unittest.TestCase):
             with self.assertRaises(gate.Stop):
                 gate.read_ownership(v,HOST)
         with self.assertRaises(gate.Stop):
-            gate.zone_for(HOST,'a'*32,lambda *a:[{'name':HOST,'account':{'id':'b'*32},'id':'0'*32}])
+            gate.zone_for(HOST,'a'*32,lambda *a,**kw:[{'name':HOST,'account':{'id':'b'*32},'id':'0'*32}])
+
+    def test_canonical_zone_query_and_authoritative_inventory(self):
+        z=MagicMock(return_value=[{'name':HOST,'account':{'id':'a'*32},'id':'1'*32}])
+        self.assertEqual(gate.zone_for(HOST,'a'*32,z),'1'*32)
+        self.assertEqual(z.call_args.args,('GET','/zones?name='+HOST+'&status=active&per_page=50'))
+        self.assertEqual(z.call_args.kwargs,{'stage':'zone_lookup'})
+        account='a'*32
+        for rows in ([],[{'id':'another'}],[{'id':gate.ORIGIN_SERVICE},{}],
+                     [{'id':gate.ORIGIN_SERVICE},{'id':gate.ORIGIN_SERVICE}]):
+            api=MagicMock(return_value=rows)
+            with self.assertRaises(gate.Stop): gate.gate_settings(account,GATE,api)
+            self.assertEqual(api.call_count,1)
+        entries=[{'id':gate.ORIGIN_SERVICE},{'id':GATE}]
+        settings=owned()
+        api=MagicMock(side_effect=[entries,settings])
+        self.assertEqual(gate.read_ownership(gate.gate_settings(account,GATE,api),HOST)['ids'],{RID})
+        self.assertEqual([c.kwargs['stage'] for c in api.call_args_list],['worker_inventory','existing_gate_settings'])
+        changed=MagicMock(side_effect=[[{'id':gate.ORIGIN_SERVICE}],entries,settings])
+        first=gate.gate_settings(account,GATE,changed)
+        self.assertIsNone(first)
+        self.assertNotEqual(first,gate.gate_settings(account,GATE,changed,recheck=True))
+        self.assertEqual(changed.call_args_list[-1].kwargs['stage'],'existing_gate_settings_recheck')
+
+    def test_provider_failures_are_stage_labeled_and_secret_free(self):
+        with patch.dict('os.environ',{'CLOUDFLARE_API_TOKEN':'secret-test-token'}), patch.object(gate.requests,'request') as req:
+            r=req.return_value;r.status_code=403
+            r.json.return_value={'success':False,'errors':[{'code':'10000','message':'PRIVATE PROVIDER MESSAGE'}]}
+            with self.assertRaisesRegex(gate.Stop,'zone_lookup.*HTTP 403.*10000') as err:
+                gate.request('GET','/zones?name=private',stage='zone_lookup')
+            self.assertNotIn('PRIVATE',str(err.exception));self.assertNotIn('secret-test-token',str(err.exception))
+            self.assertNotIn('name=private',str(err.exception))
+            r.json.side_effect=ValueError('PRIVATE RAW RESPONSE')
+            with self.assertRaisesRegex(gate.Stop,'worker_inventory.*HTTP 403.*non-JSON'):
+                gate.request('GET','/account/private',stage='worker_inventory')
+            r.json.side_effect=None;r.status_code=200
+            r.json.return_value={'success':True,'result':[{'id':gate.ORIGIN_SERVICE}],
+                                 'result_info':{'page':1,'total_pages':2,'total_count':20}}
+            with self.assertRaisesRegex(gate.Stop,'inventory is incomplete'):
+                gate.request('GET','/account/private',stage='worker_inventory')
 
     def test_no_catchall_or_api_route_and_all_extended_locale_reports_covered(self):
         pats=gate.route_patterns(HOST,manifest())
@@ -137,7 +176,8 @@ class Controls(unittest.TestCase):
                 calls=[]
                 def api(method, path, **kwargs):
                     calls.append((method,path,kwargs))
-                    if path.endswith('/settings'): return None
+                    if path.endswith('/workers/scripts'): return [{'id':gate.ORIGIN_SERVICE}]
+                    if path.endswith('/settings'): raise AssertionError('absent gate cannot have settings')
                     if path.endswith('/workers/routes'):
                         if method=='GET': return [dict(r) for r in archive]
                         if method=='POST':
@@ -175,6 +215,9 @@ class Controls(unittest.TestCase):
                 self.assertEqual((archive==[CANON]),fail)
                 uploads=[c for c in calls if c[0]=='PUT']
                 self.assertEqual(len(uploads),1)
+                before=calls[:calls.index(uploads[0])]
+                self.assertEqual([c[2]['stage'] for c in before if c[1].endswith('/workers/scripts')],['worker_inventory','worker_inventory_recheck'])
+                self.assertEqual(before[-1][2]['stage'],'worker_inventory_recheck')
                 self.assertTrue(uploads[0][1].endswith('/scripts/'+GATE))
                 bindings=json.loads(uploads[0][2]['files']['metadata'][1])['bindings']
                 self.assertFalse(any(b['type']=='r2_bucket' for b in bindings))
