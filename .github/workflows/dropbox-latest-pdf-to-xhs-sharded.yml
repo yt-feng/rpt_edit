@@ -1266,11 +1266,6 @@ jobs:
           name: progressive-wechat-config-${{ github.run_id }}
           path: _progressive_config
 
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
-
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
@@ -1297,6 +1292,12 @@ jobs:
           python scripts/progressive_wechat_workflow.py plan \
             --config _progressive_config/_progressive_wechat_config.json \
             --manifest _selected_macro_manifest/selected_to_process_manifest.json
+
+      - name: Materialize private publishing image
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Upload generated xhs notes to WeChat drafts
         id: upload_xhs_wechat
@@ -1352,6 +1353,10 @@ jobs:
             --min-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_min_inline_images }}" \
             --max-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee -a wechat_drafts_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Verify complete current WeChat delivery
         id: delivery
@@ -1796,11 +1801,6 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
-
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
@@ -1809,6 +1809,12 @@ jobs:
           name: portal-translated-wechat-drafts-${{ needs.select-macro-reports.outputs.latest_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/${{ needs.select-macro-reports.outputs.latest_folder }}
+
+      - name: Materialize private publishing image
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Upload Portal translated reports to WeChat drafts
         id: upload_portal_wechat
@@ -1848,6 +1854,10 @@ jobs:
             --min-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_min_inline_images }}" \
             --max-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee wechat_drafts_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Verify complete current WeChat delivery
         id: delivery

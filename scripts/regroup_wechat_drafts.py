@@ -24,7 +24,7 @@ from delete_wechat_drafts import delete_draft
 from private_workflow_handoff import build_r2_client, r2_bucket
 from push_portal_translated_to_wechat_drafts import (
     WeChatError, add_draft, draft_news_items, get_draft, get_stable_access_token,
-    COVER_CROP_FIELDS, expected_cover_crops, materialize_private_article_payload,
+    CONTACT_IMAGE_ALTS, COVER_CROP_FIELDS, expected_cover_crops, materialize_private_article_payload,
     visible_wechat_content_text, wechat_content_images, wechat_image_url_identity,
 )
 from repair_wechat_draft_images import (
@@ -261,7 +261,7 @@ def matched_current_drafts(account, receipts, catalog, session, token, timeout, 
             expected[key] = identity
             titles.setdefault(article["title"], []).append(identity)
             body_images = {wechat_image_url_identity(url) for url, alt in wechat_content_images(article["content"])
-                           if alt != "KC桌面"}
+                           if alt not in CONTACT_IMAGE_ALTS}
             if len(body_images - {""}) >= 2:
                 canonical = cover_independent_key(article, identity)
                 require(canonical not in cover_edit_keys, "ambiguous_archive_with_edited_cover")

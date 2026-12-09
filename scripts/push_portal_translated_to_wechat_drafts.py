@@ -106,6 +106,9 @@ DEFAULT_WECHAT_DRAFT_VERIFY_DELAY_SECONDS = 8.0
 WECHAT_UPLOADIMG_MAX_BYTES = 1024 * 1024
 WECHAT_UPLOADIMG_TARGET_BYTES = 930 * 1024
 DEFAULT_TRAILING_IMAGE = "prompts/zsxq_img.jpg"
+MID_IMAGE = "prompts/zsxq_mid.jpg"
+MID_IMAGE_ALT = "KC桌面·知识星球"
+CONTACT_IMAGE_ALTS = frozenset({"KC桌面", MID_IMAGE_ALT})
 # Shown at the very end of every article, after the 星球 QR image.
 DEFAULT_AFTER_IMAGE_NOTE = FINAL_CTA_TEXT
 POLLINATIONS_BASE_URL = "https://image.pollinations.ai/prompt/"
@@ -989,6 +992,18 @@ def digest_from_article_text(
             continue
         if IMAGE_TOKEN_RE.fullmatch(line) or MD_IMAGE_RE.fullmatch(line):
             continue
+        # A dated edition has a labelled lead. Show its complete opening
+        # sentences on the share card instead of repeating the headline.
+        lead = re.match(r"^\*\*(?:[^*\n]{1,60}原文译摘|KC解读)\*\*\s*(.+)", line)
+        if lead:
+            prose = normalize_space(strip_markdown_markup(lead[1]))
+            ends = [m.end() for m in re.finditer(r"[。！？][”’」）]?", prose)
+                    if 12 <= m.end() <= WECHAT_DIGEST_MAX_CHARS]
+            if ends and not is_mid_article_cta_text(prose):
+                # The second sentence often supplies the denominator or contrast.
+                excerpt = prose[:ends[min(1, len(ends) - 1)]]
+                if not text_is_duplicate_title(excerpt, title_fingerprints(raw_title, wechat_title, header_title)):
+                    return excerpt
         candidates.append(line)
 
     seen: set[str] = set()
@@ -1388,32 +1403,74 @@ def after_image_note_html(text: str) -> str:
     )
 
 
-def compose_limited_html(parts: list[str], tail_parts: list[str], max_chars: int, required=()) -> str:
+def insert_mid_card(parts: list[str], paragraphs: dict[str, str], card: str) -> list[str]:
+    """Choose a boundary in the fitted prose, leaving evidence and comments together."""
+    positions = [i for i, part in enumerate(parts) if part in paragraphs or part.startswith("<ul ")]
+    if not positions:
+        return parts
+    if len(positions) == 1:
+        # Some short translations arrive as one paragraph. Split only between
+        # complete sentences, outside bold text and inline code.
+        i = positions[0]
+        text = paragraphs.get(parts[i], "")
+        breaks = [m.end() for m in re.finditer(r"[。！？!?]+[”’」』）]*|\.(?=\s)", text)
+                  if text[m.end():].strip() and not text[:m.end()].count("**") % 2
+                  and not text[:m.end()].count("`") % 2]
+        if not breaks:
+            return parts
+        cut = min(breaks, key=lambda k: abs(2 * k - len(text)))
+        return [*parts[:i], paragraph_html(text[:cut]), card, paragraph_html(text[cut:]), *parts[i + 1:]]
+
+    weights = [len(visible_wechat_content_text(parts[i])) for i in positions]
+    total = sum(weights)
+    candidates, before = [], 0
+    for left, right, weight in zip(positions, positions[1:], weights):
+        before += weight
+        # Start the next section after the card. Keep quotes with the
+        # preceding paragraph, and images with their following description.
+        at = left + 1
+        for j in range(left + 1, right):
+            if parts[j].startswith(("<section ", "<blockquote ")):
+                at = j + 1
+        touches_image = "<img " in parts[at - 1] or "<img " in parts[at]
+        candidates.append((touches_image, abs(2 * before - total), at))
+    at = min(candidates)[2]
+    return [*parts[:at], card, *parts[at:]]
+
+
+def compose_limited_html(parts: list[str], tail_parts: list[str], max_chars: int, required=(),
+                         *, mid_image_url: str = "", paragraphs: dict[str, str] | None = None) -> str:
     tail = [part for part in tail_parts if part]
-    if max_chars <= 0:
-        return "\n".join(part for part in [*parts, *tail] if part)
-    full = "\n".join(part for part in [*parts, *tail] if part)
-    if len(full) <= max_chars:
+    card = image_html(mid_image_url, MID_IMAGE_ALT).replace("<p ", '<p data-wechat-only="mid-card" ', 1) if mid_image_url else ""
+
+    def compose(kept):
+        if card:
+            kept = insert_mid_card(kept, paragraphs or {}, card)
+        return "\n".join(part for part in [*kept, *tail] if part)
+
+    full = compose(parts)
+    if max_chars <= 0 or len(full) <= max_chars:
         return full
 
     limited: list[str] = []
-    if required:
-        # Preserve complete commentary and its source even under the raw HTML limit.
-        reserved = set(required)
-        remaining = max_chars - sum(len(part) + 1 for part in [*required, *tail])
-        for part in parts:
-            if part in reserved:
-                limited.append(part)
-            elif len(part) + 1 <= remaining:
-                limited.append(part)
-                remaining -= len(part) + 1
-        return "\n".join([*limited, *tail])
+    reserved = set(required)
+    remaining = max_chars - sum(len(part) + 1 for part in [*required, *tail])
+    if card and card in full:
+        remaining -= len(card) + 1
     for part in parts:
-        candidate = "\n".join(item for item in [*limited, part, *tail] if item)
-        if len(candidate) > max_chars:
+        if part in reserved:
+            limited.append(part)
+        elif len(part) + 1 <= remaining:
+            limited.append(part)
+            remaining -= len(part) + 1
+        elif not reserved:
             break
-        limited.append(part)
-    return "\n".join(part for part in [*limited, *tail] if part)
+    result = compose(limited)
+    if card and (card not in result or len(result) > max_chars):
+        # An exceptionally small HTML limit may leave no valid paragraph
+        # boundary. Keep the available prose instead of reserving an empty slot.
+        return compose_limited_html(parts, tail, max_chars, required)
+    return result
 
 
 def content_within_limits(content: str, max_chars: int, max_bytes: int) -> bool:
@@ -1440,6 +1497,7 @@ def render_fitted_wechat_html(
     outer_title: str = "",
     translator_name: str = "",
     complete_comments: bool = False,
+    mid_image_url: str = "",
 ) -> tuple[str, int, int, int]:
     image_limits = [len(uploaded_images)]
     # An article with admitted body art must not silently become contact-card
@@ -1490,6 +1548,7 @@ def render_fitted_wechat_html(
                 outer_title,
                 translator_name,
                 complete_comments,
+                mid_image_url,
             )
             last_content = content
             last_visible = visible_text_chars
@@ -1520,6 +1579,7 @@ def markdown_to_wechat_html(
     outer_title: str = "",
     translator_name: str = "",
     complete_comments: bool = False,
+    mid_image_url: str = "",
 ) -> tuple[str, int, int]:
     markdown = clean_markdown(markdown)
     blocking_issues = [
@@ -1547,6 +1607,7 @@ def markdown_to_wechat_html(
     if bridge:
         parts.append(bridge)
     paragraph: list[str] = []
+    prose_blocks: dict[str, str] = {}
     list_items: list[str] = []
     rendered_image_urls: set[str] = set()
     referenced_keys = referenced_markdown_image_keys(markdown)
@@ -1631,6 +1692,7 @@ def markdown_to_wechat_html(
             rendered = paragraph_html(fitted)
             if rendered:
                 parts.append(rendered)
+                prose_blocks[rendered] = fitted
                 maybe_insert_floating_image()
             paragraph = []
 
@@ -1744,7 +1806,8 @@ def markdown_to_wechat_html(
         tail.append(source_report_footer_html(source_report_name))
     # Very end of the article: one fixed public information line.
     tail.append(after_image_note_html(DEFAULT_AFTER_IMAGE_NOTE))
-    content = compose_limited_html(parts, tail, max_chars, comment_blocks.values())
+    content = compose_limited_html(parts, tail, max_chars, comment_blocks.values(),
+                                   mid_image_url=mid_image_url, paragraphs=prose_blocks)
     total_visible = text_used + reserved_chars
     return content, total_visible, len(body_images)
 
@@ -2749,6 +2812,7 @@ def wechat_media_contract_check(article: dict[str, Any], expected: dict[str, Any
     )
     crop_check = wechat_cover_crop_contract_check(article, expected)
     footer_count = sum(alt == "KC桌面" for _url, alt in expected_images)
+    mid_count = sum(alt == MID_IMAGE_ALT for _url, alt in expected_images)
     actual_credits = generated_image_credits(article.get("content"))
     expected_credits = generated_image_credits((expected or {}).get("content"))
     actual_incomplete = sum(legacy_stripped_commons_credit(match.group(0))
@@ -2770,7 +2834,8 @@ def wechat_media_contract_check(article: dict[str, Any], expected: dict[str, Any
         "expected_incomplete_image_credit_count": expected_incomplete,
         "image_count": len(actual_images),
         "expected_image_count": len(expected_images),
-        "expected_body_image_count": len(expected_images) - footer_count,
+        "expected_body_image_count": len(expected_images) - footer_count - mid_count,
+        "expected_mid_image_count": mid_count,
         "expected_trailing_image_count": footer_count,
     }
 
@@ -3284,6 +3349,7 @@ def build_article(
     access_token: str | None,
     output_dir: Path,
     trailing_image_url: str,
+    mid_image_url: str = "",
 ) -> dict[str, Any]:
     status = read_json(report_dir / "translation_status.json")
     markdown, stock_changes = sanitize_wechat_stock_language(
@@ -3377,6 +3443,7 @@ def build_article(
         args.max_content_bytes,
         wechat_title,
         translator_name,
+        mid_image_url=mid_image_url,
         complete_comments=bool(isinstance(status, dict) and status.get("wechat_edition_files")),
     )
     if not content_within_limits(content, args.max_content_chars, args.max_content_bytes):
@@ -3624,6 +3691,11 @@ class DraftDestination:
     appid: str
     token: str | None
     trailing_image_url: str
+    mid_image_url: str = ""
+
+    @property
+    def card_urls(self) -> tuple[str, ...]:
+        return (self.trailing_image_url, self.mid_image_url) if self.mid_image_url else (self.trailing_image_url,)
 
     def receipt_fields(self, group: list[dict[str, Any]]) -> dict[str, Any]:
         if self.account is None:
@@ -3633,7 +3705,7 @@ class DraftDestination:
 
 def prepare_draft_destinations(args, date_dir: Path, selected: list[Path], session: requests.Session | None,
                                *, fetch_token, resolve_asset, upload_image, planned_routes=None):
-    """Resolve tokens and trailing image URLs before building account-bound payloads."""
+    """Upload each available card once per destination account."""
     if planned_routes is None:
         routes, credentials = plan_destinations(args, date_dir, selected)
     else:
@@ -3647,6 +3719,7 @@ def prepare_draft_destinations(args, date_dir: Path, selected: list[Path], sessi
     if not selected:
         return routes, {}, None
     trailing_path = resolve_asset(args.trailing_image)
+    mid_path = resolve_asset(MID_IMAGE)
     if args.trailing_image and not trailing_path:
         raise RuntimeError(f"Trailing image not found: {args.trailing_image}")
 
@@ -3670,7 +3743,14 @@ def prepare_draft_destinations(args, date_dir: Path, selected: list[Path], sessi
             else:
                 trailing_url = upload_image(session, token, trailing_path, args.timeout)
                 pacing_sleep("After uploading trailing image", args.image_upload_delay_seconds, args.dry_run)
-        destinations[account] = DraftDestination(account, credentials[account][0], token, trailing_url)
+        mid_url = ""
+        if mid_path and mid_path.is_file():
+            if session is None:
+                mid_url = fake_static_image_url(str(mid_path))
+            else:
+                mid_url = upload_image(session, token, mid_path, args.timeout)
+                pacing_sleep("After uploading middle image", args.image_upload_delay_seconds, args.dry_run)
+        destinations[account] = DraftDestination(account, credentials[account][0], token, trailing_url, mid_url)
     return routes, destinations, trailing_path
 
 
@@ -3822,7 +3902,7 @@ def main() -> int:
         start_time = time.monotonic()
         log(f"Building WeChat article {idx}/{len(selected)}: {report_dir.name}")
         target = destinations[routes[report_dir]]
-        article_item = build_article(report_dir, idx, args, session, target.token, output_dir, target.trailing_image_url)
+        article_item = build_article(report_dir, idx, args, session, target.token, output_dir, *target.card_urls)
         if target.account is not None:
             article_item["account"] = target.account
         built_articles.append(article_item)

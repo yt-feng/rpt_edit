@@ -3173,14 +3173,16 @@ class BlogHTMLSanitizer(HTMLParser):
             if tag == self.blocked_tag:
                 self.blocked_depth += 1
             return
-        if tag in BLOG_DROP_CONTENT_TAGS:
+        # Strip the complete WeChat-only block before computing the Blog
+        # fingerprint. Its account-specific CDN URL has no stable filename.
+        if tag in BLOG_DROP_CONTENT_TAGS or (tag == "p" and dict(attrs).get("data-wechat-only") == "mid-card"):
             self.blocked_tag = tag
             self.blocked_depth = 1
             return
         if tag not in BLOG_ALLOWED_TAGS:
             return
         safe_attrs = self._safe_attributes(tag, attrs)
-        if tag == "img" and not safe_attrs:
+        if tag == "img" and (not safe_attrs or dict(safe_attrs).get("alt") == "KC桌面·知识星球"):
             return
         attributes = "".join(
             f' {html_escape(name, quote=True)}="{html_escape(value, quote=True)}"'

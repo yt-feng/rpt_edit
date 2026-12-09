@@ -31,6 +31,28 @@ class EditorialTests(unittest.TestCase):
                          report_dir=self.root, api_key="test-only", base_url="https://api.deepseek.com",
                          model="deepseek-flash", edition_date=date(2026, 12, 2))
 
+    def test_later_comparison_keeps_exact_source_and_is_followed_by_comment(self):
+        earlier = "研究人员梳理了各地企业的规模及行业分布，调查覆盖多个地区和不同类型的企业。"
+        body = ("# 企业调查\n\n" + (earlier + "\n\n") * 6 + BODY + "\n## 数据说明\n")
+        source = "Intro.\n" + "X" * 16000 + "\n" + ORIGINAL + "\n" + "Z" * 18000
+        with patch.object(kc, "ask_json", side_effect=[{**PLAN, "index": 6, "query": ""}, SOURCE_ANSWER]) as model:
+            output = kc.enrich_kc_commentary(body, **{**self.call, "source_text": source})
+        self.assertLess(output.index("17%"), output.index("KC评论"))
+        self.assertLess(output.index("KC评论"), output.index("## 数据说明"))
+        self.assertIn(ORIG, " ".join(model.call_args.args[1]["report_evidence"].values()))
+        self.assertIn(json.loads((self.root / "kc_commentary.json").read_text())["report_quote"], source)
+
+    def test_long_article_context_is_bounded_and_keeps_its_end(self):
+        paragraphs = [f"第{i}段记录了同一组企业在不同阶段的生产与采购情况，包含完整的比较范围和原始数据。" for i in range(25)]
+        result = kc.article_paragraphs("\n".join(paragraphs))
+        self.assertEqual(len(result), 12)
+        self.assertEqual(result[0], (0, paragraphs[0]))
+        self.assertEqual(result[-1], (24, paragraphs[-1]))
+        source = "X" * 30000 + "End of study."
+        context = kc.report_context(source, "统计年份为2026年。")
+        self.assertTrue(context.endswith("End of study."))
+        self.assertLessEqual(len(context), 14003)
+
     def test_new_comment_is_separate_bound_and_reused(self):
         body = BODY + "\n> **KC评论：** 原来的评论。\n"
         (self.root / "kc_editor_notes.md").write_text("编辑认为两类企业的数据治理成本可能不同。")
@@ -71,6 +93,16 @@ class EditorialTests(unittest.TestCase):
         self.assertNotIn(EVIDENCE["publisher"], output)
         self.assertIn(SOURCE_ANSWER["test"], output)
         self.assertEqual(json.loads((self.root / "kc_commentary.json").read_text())["status"], "report_only")
+
+    def test_external_number_mismatch_is_corrected_and_reviewed_before_use(self):
+        invalid = {**ANSWER, "comparison": "经合组织称半数企业成本下降了70%。"}
+        with patch.object(kc, "find_evidence", return_value=[EVIDENCE]), patch.object(kc, "ask_json",
+                side_effect=[PLAN, invalid, ANSWER, {"accepted": True}]) as model:
+            output = kc.enrich_kc_commentary(BODY, **self.call)
+        self.assertIn(EVIDENCE["url"], output)
+        self.assertNotIn("70%", output)
+        self.assertEqual([c.kwargs["label"] for c in model.call_args_list][-2:],
+                         ["kc_editorial_revision", "kc_evidence_review"])
 
     def test_corrects_an_unsupported_inference_and_rechecks_it(self):
         correction = {"accepted": False, "correction": "行业构成未经观察，需要用假设语气。"}

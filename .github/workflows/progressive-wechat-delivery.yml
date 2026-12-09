@@ -124,8 +124,10 @@ jobs:
           path: _selected_macro_manifest
       - name: Materialize private publishing image
         env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
+
       - name: Upload currently ready fixed groups
         id: upload
         env:
@@ -152,6 +154,10 @@ jobs:
             --config _progressive_config/_progressive_wechat_config.json \
             --manifest _selected_macro_manifest/selected_to_process_manifest.json \
             2>&1 | tee progressive_wechat_progress.log
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
+
       - name: Retain ready-group diagnostics
         if: ${{ always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact

@@ -361,17 +361,19 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
-
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
           name: ark-invest-wechat-drafts-${{ needs.fetch-and-build.outputs.date_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/ark/${{ needs.fetch-and-build.outputs.date_folder }}
+
+      - name: Materialize private publishing image
+        if: ${{ !inputs.dry_run }}
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Build and upload WeChat drafts
         id: upload
@@ -416,6 +418,10 @@ jobs:
             --min-inline-images "3" \
             --max-inline-images "3" \
             "${ARGS[@]}" 2>&1 | tee ark_wechat_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Verify complete current WeChat delivery
         id: delivery

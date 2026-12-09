@@ -39,8 +39,10 @@ from wechat_title_optimizer import (
     extract_title_candidates,
 )
 from sensitive_content_guard import sanitize_wechat_stock_language
-from wechat_editorial_output import (SOURCE_TRANSLATOR, attributed_excerpt, completed_commentary,
-                                    edition_for_report, source_excerpt_prompt)
+from wechat_editorial_output import (
+    KC_READER, KC_READING_START, SOURCE_TRANSLATOR, attributed_excerpt, completed_commentary,
+    edition_for_report, reading_prompt, source_excerpt_prompt,
+)
 from wechat_article_quality import (
     WECHAT_ARTICLE_BLOCKERS,
     WECHAT_EDITOR_SYSTEM_PROMPT,
@@ -1149,10 +1151,12 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
     edition = edition_for_report(item_dir)
     faithful_source = edition is not None and edition >= KC_COMMENTARY_START
+    reading = edition is not None and edition >= KC_READING_START
     if faithful_source:
         digest_source = trim_source_text(source_text, args.wechat_prompt_chars)
-        wechat_prompt = source_excerpt_prompt(digest_source, source_filename, institution_name, args.wechat_length)
-        body_instruction = SOURCE_TRANSLATOR
+        write_prompt = reading_prompt if reading else source_excerpt_prompt
+        wechat_prompt = write_prompt(digest_source, source_filename, institution_name, args.wechat_length)
+        body_instruction = KC_READER if reading else SOURCE_TRANSLATOR
     else:
         wechat_prompt = build_wechat_prompt(Path(args.wechat_prompt_template), source_text, args, institution_name)
         body_instruction = WECHAT_EDITOR_SYSTEM_PROMPT
@@ -1175,8 +1179,9 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
         wechat_article = safe_generate_text(wechat_prompt,args,"WeChat article",temperature=0.38,
             system_content=body_instruction)
     if faithful_source:
-        wechat_article = attributed_excerpt(wechat_article, institution_name)
-        status["wechat_source_excerpt_edition"] = edition.isoformat()
+        wechat_article = attributed_excerpt(wechat_article, institution_name, reading=reading)
+        status.pop("wechat_source_excerpt_edition" if reading else "wechat_reading_edition", None)
+        status["wechat_reading_edition" if reading else "wechat_source_excerpt_edition"] = edition.isoformat()
     wechat_article, stock_changes = sanitize_wechat_stock_language(wechat_article)
     if stock_changes:
         status["wechat_stock_language_sanitized"] = stock_changes[:40]

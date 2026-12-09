@@ -17,7 +17,7 @@ from free_editorial_images import download_editorial_image, attribution_html
 from wechat_image_quality import article_image_rejection
 from verify_existing_wechat_drafts import load_drafts
 from push_portal_translated_to_wechat_drafts import (
-    get_stable_access_token, get_draft, draft_news_items, wechat_content_images,
+    CONTACT_IMAGE_ALTS, get_stable_access_token, get_draft, draft_news_items, wechat_content_images,
     materialize_private_article_payload, article_prose_text, generated_image_credit_signature,
     legacy_stripped_commons_credit, generated_image_credits, IMAGE_CREDIT_PARAGRAPH_RE,
     visible_wechat_content_text, managed_image_annotation_kind, strip_managed_image_annotations,
@@ -255,7 +255,7 @@ def article_body_images(content):
     # Replace all occurrences together, and do not count it as three pictures.
     images = {}
     for url, alt in wechat_content_images(content):
-        if alt != 'KC桌面':
+        if alt not in CONTACT_IMAGE_ALTS:
             images.setdefault(wechat_image_url_identity(url) or url, (url, alt))
     return list(images.values())
 
@@ -300,7 +300,7 @@ def replace_image(content, old_url, new_url, credit, *, managed_annotations=Fals
         def update_tag(match):
             nonlocal replaced
             refs = wechat_content_images(match.group(0))
-            if not refs or refs[0][1] == 'KC桌面':
+            if not refs or refs[0][1] in CONTACT_IMAGE_ALTS:
                 return match.group(0)
             same = (wechat_image_url_identity(refs[0][0]) == old_identity if old_identity
                     else html.unescape(refs[0][0]) == html.unescape(old_url))
@@ -334,7 +334,7 @@ def replace_image(content, old_url, new_url, credit, *, managed_annotations=Fals
             continue
         block = match.group(0)
         refs = wechat_content_images(block)
-        if not refs or refs[0][1] == 'KC桌面':
+        if not refs or refs[0][1] in CONTACT_IMAGE_ALTS:
             continue
         old_identity = wechat_image_url_identity(old_url)
         same_image = (wechat_image_url_identity(refs[0][0]) == old_identity if old_identity
@@ -399,7 +399,7 @@ def adjacent_image_credits(content, url, *, managed_annotations=False):
     identity = wechat_image_url_identity(url)
     for match in IMAGE_BLOCK_RE.finditer(content):
         refs = wechat_content_images(match.group(0))
-        if refs and refs[0][1] != 'KC桌面' and wechat_image_url_identity(refs[0][0]) == identity:
+        if refs and refs[0][1] not in CONTACT_IMAGE_ALTS and wechat_image_url_identity(refs[0][0]) == identity:
             end = match.end()
             while True:
                 tail = content[end:]
@@ -688,14 +688,14 @@ def caption_binding_diagnostics(article):
             refs = wechat_content_images(block.group(0))
             if refs:
                 url, alt = refs[0]
-                alt_kind = ('contact' if alt == 'KC桌面' else 'source_reference' if has_source_image_reference(alt)
+                alt_kind = ('contact' if alt in CONTACT_IMAGE_ALTS else 'source_reference' if has_source_image_reference(alt)
                             else 'editorial' if alt in {'主题配图','主题示意图'} else 'other')
                 nearest = {'ordinal':index, 'block_kind':'paragraph' if block.group(0).lower().startswith('<p') else 'image',
                            'alt_kind':alt_kind, 'identity_sha256':hashlib.sha256(wechat_image_url_identity(url).encode()).hexdigest(),
                            'has_src':bool(re.search(r'\ssrc\s*=',block.group(0),re.I)),
                            'has_data_src':bool(re.search(r'\sdata-src\s*=',block.group(0),re.I))}
                 offset = block.end()
-                while alt != 'KC桌面':
+                while alt not in CONTACT_IMAGE_ALTS:
                     next_credit = next_managed_image_credit(content, offset)
                     if next_credit is None or next_credit.start() > caption.start():
                         break

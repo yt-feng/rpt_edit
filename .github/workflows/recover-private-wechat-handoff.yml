@@ -87,8 +87,9 @@ jobs:
 
       - name: Materialize private publishing image
         env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Upload and read back recovered drafts
         id: upload
@@ -114,6 +115,10 @@ jobs:
             --date-folder "$DATE_FOLDER" --output-root "wechat_drafts/$SCOPE" \
             --max-articles all --articles-per-draft 3 --max-body-chars 1200 \
             --min-inline-images 3 --max-inline-images 3 2>&1 | tee recovery_wechat_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Verify complete recovered WeChat delivery
         id: delivery

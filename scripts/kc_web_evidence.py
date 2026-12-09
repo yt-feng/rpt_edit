@@ -22,6 +22,8 @@ API = "https://api.deepseek.com"
 LOG = logging.getLogger(__name__)
 # Attribute by the publisher's own hostname, never the search result's display name.
 PUBLISHERS = {
+    "usgs.gov": "美国地质调查局", "semiconductors.org": "美国半导体行业协会",
+    "semi.org": "国际半导体产业协会", "sec.gov": "美国证券交易委员会",
     "oecd.org": "经合组织", "wipo.int": "世界知识产权组织", "nist.gov": "美国国家标准与技术研究院",
     "worldbank.org": "世界银行", "openknowledge.worldbank.org": "世界银行", "data.worldbank.org": "世界银行",
     "bis.org": "国际清算银行", "ecb.europa.eu": "欧洲央行", "federalreserve.gov": "美联储",
@@ -51,9 +53,10 @@ PRIVATE_PARAM = re.compile(r"token|signature|password|credential|api[_-]?key|red
 # Keep the public subject intact. Where the subject has specialist primary
 # publishers, narrow a second search only after an open search yields no usable page.
 TOPIC_SITES = (
+    (r"lithium|copper|critical minerals|batter(?:y|ies)|metal supply|锂|铜|电池", ("usgs.gov", "iea.org", "eia.gov")),
     (r"patent|intellectual property|trademark|专利|知识产权", ("wipo.int", "epo.org", "oecd.org")),
     (r"\bai\b|artificial intelligence|machine learning|generative|人工智能", ("oecd.org", "ec.europa.eu", "hai.stanford.edu", "nist.gov")),
-    (r"semiconductor|microelectronic|quantum|chip|半导体", ("nist.gov", "wipo.int", "publications.jrc.ec.europa.eu")),
+    (r"semiconductor|microelectronic|quantum|chip|半导体", ("semi.org", "semiconductors.org", "nist.gov")),
     (r"research and development|r&d|innovat|productivity|创新", ("oecd.org", "ncses.nsf.gov", "nber.org")),
     (r"broadband|telecom|connectivity|通信", ("itu.int", "oecd.org", "ec.europa.eu")),
     (r"renewable|energy|electricity|能源", ("iea.org", "irena.org", "eia.gov")),

@@ -130,11 +130,6 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Materialize private publishing image
-        env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
-
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
@@ -143,6 +138,13 @@ jobs:
           name: portal-translated-wechat-drafts-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/${{ env.RESOLVED_DATE_FOLDER }}
+
+      - name: Materialize private publishing image
+        if: ${{ !inputs.dry_run }}
+        env:
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Build, upload, or publish WeChat draft payloads
         env:
@@ -183,6 +185,10 @@ jobs:
             --min-inline-images "$MIN_INLINE_IMAGES" \
             --max-inline-images "$MAX_INLINE_IMAGES" \
             "${ARGS[@]}" 2>&1 | tee wechat_drafts_progress.log
+
+      - name: Remove private WeChat mid-article image
+        if: ${{ always() }}
+        run: rm -f -- prompts/zsxq_mid.jpg
 
       - name: Archive WeChat draft diagnostics
         if: ${{ always() }}

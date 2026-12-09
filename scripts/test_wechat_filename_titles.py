@@ -49,6 +49,11 @@ class WeChatFilenameTitleTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertTrue(title_quality_issues("经合组织：" + fragment))
 
+    def test_meeting_itinerary_and_timestamp_are_not_headlines(self):
+        for fragment in ("我们于10月21日（周三）参加了在拉斯维加斯举行", "价格观察（2026年12月3日16，00）26.58美元"):
+            self.assertIn("source_fragment_title", title_quality_issues("花旗：" + fragment))
+        self.assertEqual([], title_quality_issues("德意志银行：锂业会议讨论价格回落与客户采购变化"))
+
     def test_original_title_is_bound_to_the_exact_pdf_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp)

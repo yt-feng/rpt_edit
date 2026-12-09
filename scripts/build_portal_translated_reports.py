@@ -28,6 +28,7 @@ import requests
 
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
 from wechat_editorial_output import (
+    KC_READER, KC_READING_START, reading_prompt,
     attributed_excerpt,
     edition_for_report,
     original_report_identity,
@@ -1000,13 +1001,16 @@ def generate_article_style_markdown(
     institution_name: str,
     figures: list[dict[str, Any]],
     args: argparse.Namespace,
+    *, reading: bool = False,
 ) -> str:
     image_tokens = [str(item.get("token") or "") for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS] if item.get("token")]
-    prompt = build_article_style_prompt(clean_markdown, title, institution_name, image_tokens)
+    system = KC_READER if reading else WECHAT_EDITOR_SYSTEM_PROMPT
+    prompt = (reading_prompt(clean_markdown[:22000], title, institution_name, 1200) if reading
+              else build_article_style_prompt(clean_markdown, title, institution_name, image_tokens))
     cache_path = None
     cache_root = getattr(args, "_generation_cache_dir", None)
     if cache_root is not None:
-        identity = json.dumps({"prompt": prompt, "system": WECHAT_EDITOR_SYSTEM_PROMPT,
+        identity = json.dumps({"prompt": prompt, "system": system, "image_tokens": image_tokens,
             "model": getattr(args, "model", "deepseek-flash"), "version": "wechat-editorial-v1"}, sort_keys=True)
         cache_path = Path(cache_root) / (hashlib.sha256(identity.encode()).hexdigest() + ".json")
         if cache_path.is_file():
@@ -1020,9 +1024,13 @@ def generate_article_style_markdown(
         args,
         f"article-style rewrite: {title[:40]}",
         temperature=0.38,
-        system_content=WECHAT_EDITOR_SYSTEM_PROMPT,
+        system_content=system,
     )
     article = article.replace("```markdown", "").replace("```", "")
+    if reading:
+        article = attributed_excerpt(article, institution_name, reading=True)
+        if "**KC解读**" not in article:
+            raise ValueError("Missing WeChat reading body")
     article = insert_article_tokens(article, image_tokens)
     article, _stock_changes = sanitize_wechat_stock_language(article)
     article, quality_changes = sanitize_wechat_article_markdown(article)
@@ -1382,27 +1390,73 @@ def reusable_upstream_editorial(report_dir: Path, figures: list[dict[str, Any]])
 
 
 def translated_excerpt(markdown: str, figures: list[dict], title: str) -> str:
-    """Use intact sentences from the translated source for the shorter WeChat edition."""
+    """Reserve room for source evidence and explanations without rewriting the translation."""
+    limit = 850
     lines = markdown.splitlines()
     summary_heading = re.compile(r"^#{1,6}\s*(?:执行摘要|内容摘要|摘要|概要|主要发现|关键发现|executive summary|abstract)\s*$", re.I)
     start = next((i + 1 for i, line in enumerate(lines) if summary_heading.match(line.strip())), 0)
-    blocks, count = [], 0
-    for line in lines[start:]:
+    non_body = re.compile(
+        r"目录|前言|序言|致谢|参考文献|免责声明|关于作者|(?:table of )?contents|foreword|preface|"
+        r"acknowledgements?|acknowledgments?|references|disclaimer", re.I,
+    )
+    sentence_end = re.compile(r"""(?:[。！？!?]+|\.(?=\s|$))["'”’」』）)]*""")
+    continuation = re.compile(r"^(?:但|然而|不过|其中|这一|这与|这是|这可能|该结果|仅限|需要注意|值得注意|上述)")
+    paragraphs, seen, fallback = [], set(), []
+    skip_section = False
+    section_start = 0
+    last_heading = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].lstrip().startswith("#")), -1)
+    for index, line in enumerate(lines[start:], start=start):
         text = line.strip()
-        if not text or text.startswith(("#", "|", "<", "[[", "![")) or is_noise_line(text):
+        if text.startswith("#"):
+            heading = text.lstrip("#").strip()
+            section_start = len(paragraphs)
+            # OCR may lose all later headings after a contents page.
+            skip_section = bool(non_body.fullmatch(heading) or DISCLOSURE_RE.match(heading))
+            if index == last_heading and re.fullmatch(r"目录|(?:table of )?contents", heading, re.I):
+                skip_section = False
             continue
-        if not re.search(r"[。！？.!?]", text) or len(text) < 20:
+        if (skip_section or not text or text.startswith(("|", "<", "[[", "![", ">"))
+                or is_noise_line(text) or re.search(r"(?:\.{3,}|…{2,})\s*\d+\s*$", text)):
             continue
-        sentences = re.findall(r".+?(?:[。！？]+[”’」）]?|[.!?]+(?=\s|$)|$)", text)
-        for sentence in sentences:
-            if count + len(sentence) > 850 and blocks:
+        key = re.sub(r"\s+", "", text)
+        if key in seen:
+            continue
+        seen.add(key)
+        if len(fallback) < 2:
+            fallback.append(text)
+        # Keep each source paragraph together, including closely attached caveats.
+        # Only split an overlong paragraph at complete sentence boundaries.
+        begin = last_end = 0
+        for match in sentence_end.finditer(text):
+            if match.end() - begin > limit and last_end > begin:
+                paragraphs.append(text[begin:last_end].strip())
+                begin = last_end
+            last_end = match.end()
+        if last_end > begin:
+            block = text[begin:last_end].strip()
+            if re.fullmatch(r"\d+\.", block):
+                continue
+            if (len(paragraphs) > section_start and continuation.match(block)
+                    and len(paragraphs[-1]) + 2 + len(block) <= limit):
+                paragraphs[-1] += "\n\n" + block
+            else:
+                paragraphs.append(block)
+
+    # Reserve space for a comparison and an explanation, then fill from the
+    # opening. Priority affects inclusion only, never the author's sequence.
+    selected = set()
+    remaining = limit
+    for pattern in (r"同比|环比|相比|高于|低于|从[^。，]{1,30}[到至]|\d\s*[%％]",
+                    r"由于|因为|原因|归因|得益于|源于|导致|取决于|推动|带动", None):
+        for i, paragraph in enumerate(paragraphs):
+            if pattern and not re.search(pattern, paragraph):
+                continue
+            if i not in selected and len(paragraph) <= remaining:
+                selected.add(i)
+                remaining -= len(paragraph)
+            if pattern and i in selected:
                 break
-            blocks.append(sentence.strip())
-            count += len(sentence)
-        if count >= 650:
-            break
-    if not blocks:
-        blocks = [line.strip() for line in lines if line.strip() and not line.startswith(("#", "![", "[["))][:2]
+    blocks = [paragraphs[i] for i in sorted(selected)] or paragraphs[:1] or fallback
     tokens = [item["token"] for item in figures[:ARTICLE_STYLE_MAX_IMAGE_TOKENS]]
     return insert_article_tokens("# " + title + "\n\n" + "\n\n".join(blocks), tokens)
 
@@ -1464,11 +1518,23 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         source_translation = translate_markdown(clean_md, args, preserve_source=True)
         original_status = report_dir / "status.json"
         prior = json.loads(original_status.read_bytes()) if original_status.is_file() else {}
-        reuse_source_excerpt = bool(reused and prior.get("wechat_source_excerpt_edition") == edition.isoformat())
+        reuse_source_excerpt = bool(reused and edition.isoformat() in (
+            prior.get("wechat_source_excerpt_edition"), prior.get("wechat_reading_edition")))
+        wechat_provider = "translated-source-excerpt"
         if reuse_source_excerpt:
             translated_md = reused[0]
+            wechat_provider = "upstream-editorial-cache"
         else:
-            translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
+            translated_md = ""
+            if edition >= KC_READING_START and not getattr(args, "offline_only", False) and deepseek_api_keys_from_env():
+                try:
+                    translated_md = generate_article_style_markdown(
+                        clean_md, source_title, institution_name, figures, args, reading=True)
+                    wechat_provider = "deepseek-reading"
+                except (ValueError, RuntimeError, requests.RequestException, KeyError, IndexError, TypeError) as exc:
+                    log(f"  WeChat reading unavailable ({type(exc).__name__}), keeping source excerpt")
+            if not translated_md:
+                translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
     elif reused:
         translated_md = reused[0]
         log("  Reused verified upstream WeChat body and title without another editorial request")
@@ -1576,7 +1642,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         status.update(wechat_edition_files=wechat_binding, translated_pdf_sha256=pdf_digest,
                       body_provider=offline_translation_provider(),
                       translation_model=offline_translator(args).model_id,
-                      wechat_body_provider="upstream-editorial-cache" if reuse_source_excerpt else "translated-source-excerpt")
+                      wechat_body_provider=wechat_provider)
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**status, "output_dir": str(report_out_dir), "pdf_path": str(output_pdf)}
 

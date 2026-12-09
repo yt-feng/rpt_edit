@@ -432,6 +432,7 @@ def build_article(
     access_token: str | None,
     output_dir: Path,
     trailing_image_url: str,
+    mid_image_url: str = "",
 ) -> dict[str, Any]:
     markdown_path = report_dir / "wechat_article.md"
     markdown = clean_xhs_markdown(markdown_path.read_text(encoding="utf-8", errors="ignore"))
@@ -595,6 +596,7 @@ def build_article(
         args.max_content_chars,
         args.max_content_bytes,
         translator_name=translator_name,
+        mid_image_url=mid_image_url,
         complete_comments=bool(status.get("kc_commentary_edition")),
     )
     if not content_within_limits(content, args.max_content_chars, args.max_content_bytes):
@@ -1028,7 +1030,7 @@ def main(*, submit_draft=None, selected_reports=None, planned_routes=None, fixed
     for idx, report_dir in enumerate(selected, 1):
         log(f"Building WeChat article {idx}/{len(selected)}: {report_dir.name}")
         target = destinations[routes[report_dir]]
-        article = build_article(report_dir, idx, args, session, target.token, output_dir, target.trailing_image_url)
+        article = build_article(report_dir, idx, args, session, target.token, output_dir, *target.card_urls)
         if target.account is not None:
             article["account"] = target.account
         built_articles.append(article)

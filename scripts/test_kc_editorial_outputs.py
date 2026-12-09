@@ -166,6 +166,45 @@ class EditorialEditions(unittest.TestCase):
                 self.assertEqual(generate.call_args.args[0], "source prompt")
                 self.assertNotIn("wechat_source_excerpt_edition", status)
 
+    def test_source_lead_is_the_share_digest_and_commentary_stays_separate(self):
+        from wechat_editorial_output import reading_prompt, attributed_excerpt
+        lead = "锂价从每公斤29美元降至13美元。生产商说，储能订单依然稳定。"
+        prompt = reading_prompt(ORIGINAL, TITLE, "德意志银行", 1200)
+        self.assertIn("约 880 字", prompt)
+        self.assertIn("约 600 字", reading_prompt(ORIGINAL, TITLE, "德意志银行", 600))
+        self.assertIn("第一屏", prompt)
+        self.assertIn("独有的一组证据", prompt)
+        self.assertIn("原文明确给出图表编号", prompt)
+        body = attributed_excerpt("# 德意志银行：年度锂业会议讨论供需变化\n\n" + lead + "\n\n" + COMMENT, "德意志银行")
+        self.assertEqual(wechat.digest_from_markdown(body), lead)
+        self.assertNotIn("KC评论", body)
+        # Do not truncate an overlong opening or export an attribution as card copy.
+        long = body.replace(lead, "下游企业" * 40 + "。")
+        digest = wechat.digest_from_markdown(long)
+        self.assertNotIn("译摘", digest)
+        self.assertNotIn("下游", digest)
+
+    def test_daily_reading_is_not_mislabelled_as_a_translation(self):
+        root = self.root / "xhs_notes/dropbox/261207/shard_0/fixture"
+        root.mkdir(parents=True)
+        (root / "source_mineru.md").write_text(ORIGINAL)
+        status = {"source_pdf": "worldbank.pdf"}
+        lead = "样本港口的货物交付周期缩短了，生产商手里的订单却和此前差不多。船期调整也能让同一批货提前到港。"
+        args = SimpleNamespace(wechat_prompt_chars=12000, wechat_length=1200,
+                               model="model", deepseek_base_url="https://api.deepseek.com")
+        with patch.object(daily, "safe_generate_text", return_value="# " + TITLE + "\n\n" + lead) as write, \
+                patch.object(daily, "wechat_title_from_filename", return_value=(TITLE, {"selected_title": TITLE})), \
+                patch.object(kc_commentary, "enrich_kc_commentary", side_effect=lambda body, **kw: body + COMMENT):
+            daily.generate_wechat_article(root, "worldbank.pdf", ORIGINAL, args, status)
+        self.assertIn("独立解读", write.call_args.kwargs["system_content"])
+        self.assertIn("逐段拆解", write.call_args.args[0])
+        self.assertNotIn("wechat_source_excerpt_edition", status)
+        self.assertEqual(status["wechat_reading_edition"], "2026-12-08")
+        body = (root / "wechat_article.md").read_text()
+        self.assertIn("**KC解读**", body)
+        self.assertNotIn("原文译摘", body)
+        self.assertEqual(wechat.digest_from_markdown(body), lead)
+
     def test_verified_reuse_requires_the_report_source_edition_and_accepted_commentary(self):
         from wechat_editorial_output import completed_commentary
         day = date(2026, 12, 2)
