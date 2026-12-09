@@ -144,6 +144,8 @@ def standard_detail(raw: bytes, locale: str, url: str, *, alternates: dict[str, 
     top, footer = chrome(locale, parts['home'], parts['source'], source=url, alternates=alternates, origin=origin)
     head = parts['html'].split('</head>', 1)[0]
     head = re.sub(r'<style>.*?</style>', '', head, flags=re.S) + asset_markup(origin=origin, asset_hashes=asset_hashes)
+    if parts['kind'] == 'reports':
+        head += '<script defer src="/api/report-contributor-client.js?v=1"></script>'
     home = origin + '/' + locale + '/'
     # All content blocks, source links and notice copy survive verbatim.
     return (head + f'''</head><body class="blog-page blog-article-page extended-page" data-page="blog-article" data-extended-ui="{UI_VERSION}">

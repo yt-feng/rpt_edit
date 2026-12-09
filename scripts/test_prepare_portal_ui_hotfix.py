@@ -195,6 +195,31 @@ class HotfixTests(unittest.TestCase):
         self.replace_source_bodies(bodies)
         return value
 
+    def test_backfills_detail_pages_in_all_locales_without_changing_article_text(self):
+        self.locale_fixture()
+        page = b'<html><head><title>Sample</title></head><body><h1>A report</h1></body></html>'
+        key = 'reports/' + 'c' * 24 + '.html'
+        detail = [key, 'ko/' + key, 'zh-Hant/' + key]
+        already_patched = 'fr/' + key
+        topic = 'reports/topics/equities.html'
+        retired = 'reports/' + min(hotfix.retirement_floor()) + '.html'
+        self.replace_source_bodies({**dict.fromkeys([*detail, 'report.html', 'doc.html', topic, retired], page),
+                                    already_patched: hotfix.include_contributor_script(page)})
+        result = hotfix.prepare(self.client, self.bucket, active_state=self.active, release=self.new_release,
+                                source_root=self.source, locale_assets=self.locale, assert_active=self.guard,
+                                report_contributors=True)
+        for path in [*detail, 'report.html', 'doc.html', 'ja/report.html', 'ar/doc.html']:
+            new = self.client.objects[self.target_prefix + path]['Body']
+            self.assertEqual(new.count(hotfix.CONTRIBUTOR_SCRIPT), 1)
+            self.assertEqual(new.replace(hotfix.CONTRIBUTOR_SCRIPT, b''), self.client.objects[self.source_prefix + path]['Body'])
+            self.assertIn(path, result['changed_files'])
+        self.assertNotIn(topic, result['changed_files'])
+        self.assertNotIn(retired, result['changed_files'])
+        self.assertNotIn(already_patched, result['changed_files'])
+        raw = self.client.objects[self.target_prefix+'data/i18n/manifest.json']['Body']
+        row = json.loads(raw)['application_routes']['ar']['doc.html']
+        self.assertEqual(row['sha256'], result['changed_files']['ar/doc.html']['sha256'])
+
     def test_locale_asset_graph_rebinds_actual_candidate_and_passes_the_unchanged_route_guard(self):
         original = self.locale_fixture()
         before = copy.deepcopy(self.client.objects)
