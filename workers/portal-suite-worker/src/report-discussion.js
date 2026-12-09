@@ -93,6 +93,7 @@ export function createReportDiscussion(deps) {
     if (!/^[a-z][a-z0-9_-]{0,39}$/u.test(source) || !id || id.length > 240 || /[\u0000-\u001f\u007f]/u.test(id)) return null;
     const report = await deps.resolveReport(env, source, id);
     if (!report) return null;
+    if (report.publisher_retired === true) return {retired:true};
     const resolved = { ...report, source: report.source || source, id: report.id || id };
     const identity = await hash(`${resolved.source}:${resolved.id}`);
     return { report: resolved, key: `${DISCUSSION_PREFIX}/reports/${identity}` };
@@ -133,6 +134,7 @@ export function createReportDiscussion(deps) {
     const admin = Boolean(user && deps.isAdmin?.(user));
     try {
       const target = await resolve(env, payload);
+      if (target?.retired) return deps.retiredResponse(request,env);
       if (!target) return json(request, env, 404, { detail: "报告不存在。" });
       const bucket = deps.bucket(env), commentsKey = `${target.key}/comments.json`;
       const legacyHot = target.report.source === "hot" && deps.listHotComments && deps.writeHotComment;
@@ -220,6 +222,7 @@ export function createReportDiscussion(deps) {
     let target;
     try { target = await resolve(env, input); }
     catch { return { generated: false, status: "source_unavailable" }; }
+    if (target?.retired) return {generated:false,status:"publisher_retired"};
     if (!target) return { generated: false, status: "not_found" };
     const bucket = deps.bucket(env), key = `${target.key}/starter.json`;
     const previous = await read(bucket, key);

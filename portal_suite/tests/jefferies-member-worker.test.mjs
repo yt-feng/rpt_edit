@@ -1,3 +1,4 @@
+import retiredIds from "../../workers/portal-suite-worker/src/retired-report-ids.json" with {type:"json"};
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
@@ -97,6 +98,17 @@ test("retired IDs remain gone after full publishing removes their metadata and t
   await gone(await f.call("charts/image?id="+pic,f.user));
 });
 
+test("every historical URL is permanently unavailable without reading catalog, account or PDF",async()=>{
+  const f=fixture();f.membership();
+  assert.equal(retiredIds.length,68);
+  for(const id of retiredIds){
+    await gone(await f.call("download",f.user,{id}));
+    await gone(await f.call("report-text?report_id="+id));
+    await gone(await f.call("entitlement?report_id="+id));
+  }
+  assert.deepEqual(f.reads,[]);
+});
+
 test("old AI responses with a retired source ID or restricted evidence are unavailable, even to subscribers",async()=>{
   const f=fixture(), id="a".repeat(32); f.membership();
   const key="_report-chat-public/v1/items/"+id+".json";
@@ -118,6 +130,8 @@ test("external discovery, direct detail and single-page previews exclude nonmemb
   assert.deepEqual(guest.items.map(x=>x.title),["Other publisher"]);
   await gone(await f.call("external/item?id="+id,f.user));
   await gone(await f.call("external/preview?id="+id,f.user));
+  await gone(await f.call("external/preview?id="+id));
+  await gone(await f.call("external/pdf?id="+id));
   assert.equal(attempts.some(x=>x.includes("fixture.jpeg")),false);
   f.membership();
   const member=await (await f.call("external/search?q=research",f.user)).json();
