@@ -67,7 +67,7 @@ concurrency:
 jobs:
   fetch-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     outputs:
       date_folder: ${{ steps.fetch.outputs.date_folder }}
       pdf_count: ${{ steps.fetch.outputs.pdf_count }}
@@ -216,7 +216,8 @@ jobs:
             --directory "$RUNNER_TEMP/report-translation-cache"
 
       - name: Build Portal translated report PDFs
-        timeout-minutes: 60
+        # New and pending PDFs share one serial translation step on the hosted CPU.
+        timeout-minutes: 240
         if: ${{ steps.fetch.outputs.pdf_count != '0' }}
         env:
           WECHAT_FLASH_READING: "1"
