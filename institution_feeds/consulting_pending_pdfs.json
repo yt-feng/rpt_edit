@@ -142,5 +142,21 @@
     "sha256": "249b3d5eab768a04c4635e02c2f81d6b4e237be90b68fcc2d51bcf38d5c91654",
     "feed_pdf_candidates": [],
     "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-10T11:46:58.330061+00:00",
+    "date": "261210",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Canada Is Investing Again: How Do We Make It Last?",
+    "published": "2026-12-10T01:02:20-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/canada-sustaining-investment-growth",
+    "pdf_url": "https://web-assets.bcg.com/03/9e/7ed9937f479d8de77dfa32952f26/canada-is-investing-again-how-do-we-make-it-last.pdf",
+    "local_filename": "BCG_Canada-Is-Investing-Again-How-Do-We-Make-It-Last_80dd7753.pdf",
+    "bytes": 2924655,
+    "sha256": "8ca71f40b2337c2e81767dcdf815441e84e60b8017abce5c85050430df5ffba0",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
   }
 ]
