@@ -13,6 +13,7 @@ class Node {
     this.textContent = "";
     this.children = [];
     this.handlers = {};
+    this.style = {};
     this.value = "";
   }
   append(...nodes) { nodes.forEach(node => { node.parentElement = this; this.children.push(node); }); }
@@ -83,6 +84,7 @@ test("a legacy search landing opens a real inline membership application and sub
   const link = h.byTag("a");
   assert.equal(link.textContent, "申请加入会员");
   assert.equal(h.body.children[2].tag, "section");
+  assert.equal(h.body.children[2].style.backgroundColor, "var(--bg)");
   assert.equal(link.href, "/report.html?id=" + id + "&request=membership");
   assert.equal((await link.fire("click", { ctrlKey: true })).prevented, undefined);
   assert.equal(h.byTag("form"), undefined);

@@ -71,6 +71,8 @@ export const reportLandingMembership = String.raw`(() => {
   function mount(account) {
     section = element("section");
     section.className = "membership-request-card";
+    section.style.backgroundColor = "var(--bg)";
+    section.style.borderColor = "var(--line)";
     section.lang = languages[language] ? language : "en";
     section.dir = section.lang === "ar" ? "rtl" : "ltr";
     const trigger = element("a", label);
