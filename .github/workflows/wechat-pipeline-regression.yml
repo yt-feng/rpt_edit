@@ -269,7 +269,7 @@ jobs:
           mkdir review
           test -s "$RUNNER_TEMP/reading-meta.json"
           cp "$RUNNER_TEMP/reading-meta.json" review/source-meta.json
-          python scripts/preview_readings_once.py --mineru "$RUNNER_TEMP/reading-input" --metadata "$RUNNER_TEMP/reading-meta.json"
+          python scripts/preview_reading_flash.py --mineru "$RUNNER_TEMP/reading-input" --metadata "$RUNNER_TEMP/reading-meta.json"
       - name: Check the two cards and seal the private reading proofs
         if: "!cancelled() && hashFiles('review/calls.json') != ''"
         env:

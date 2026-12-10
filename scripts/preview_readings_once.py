@@ -19,7 +19,7 @@ def dump(name, obj):
     )
 
 
-def call(stage, prompt, images=(), *, fast=False):
+def call(stage, prompt, images=(), *, fast=False, output_cap=None):
     parts = [dict(type="input_text", text=prompt)]
     for path in images:
         parts.append(
@@ -32,6 +32,9 @@ def call(stage, prompt, images=(), *, fast=False):
     # Each stage has one paid attempt. Never retry a possibly billed completion.
     model = "deepseek-flash" if fast or images else "deepseek-v4-pro"
     limit = {"plan": 6000, "charts": 5000, "draft": 17000, "copyedit": 11500}[stage]
+    if output_cap is not None:
+        limit = min(limit, output_cap)
+    effort = {"draft": "high", "copyedit": "low"}.get(stage, "none")
     if any(c["stage"] == stage for c in CALLS):
         raise RuntimeError("Duplicate generation stage")
     r = requests.post(
@@ -40,13 +43,7 @@ def call(stage, prompt, images=(), *, fast=False):
             model=model,
             instructions=SYSTEM,
             input=[dict(role="user", content=parts)],
-            reasoning={
-                "effort": (
-                    "high"
-                    if stage == "draft"
-                    else "low" if stage == "copyedit" else "none"
-                )
-            },
+            reasoning={"effort": "none" if fast else effort},
             max_output_tokens=limit,
             stream=False,
         ),
