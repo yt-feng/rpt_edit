@@ -241,6 +241,10 @@ jobs:
             --source-run-id "$SOURCE_RUN_ID" --date-folder "$DATE_FOLDER" \
             --failed-shards "$FAILED_SHARDS" --plan-dir "$RUNNER_TEMP/translation-plan" \
             --plan-sha256 "$PLAN_SHA256" --output-root .
+      - name: Store private Flash articles and exhibits
+        if: steps.merge.outputs.complete == 'true'
+        run: python scripts/wechat_flash_handoff.py save "portal_translated_reports/$DATE_FOLDER"
+
       - name: Upload complete recovered PDF artifact
         if: steps.merge.outputs.complete == 'true'
         uses: actions/upload-artifact@v4
@@ -250,6 +254,8 @@ jobs:
             portal_translated_reports/${{ inputs.date_folder }}
             !**/kc_editor_notes.md
             !**/kc_commentary.json
+            !**/wechat_flash.json
+            !**/assets/flash_*
             portal_translated_reports_progress.log
           if-no-files-found: error
           overwrite: true

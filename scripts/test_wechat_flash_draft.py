@@ -1,0 +1,167 @@
+"""Exercise both production uploaders using the bound one-pass reading."""
+
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+import push_portal_translated_to_wechat_drafts as portal
+import push_xhs_notes_to_wechat_drafts as xhs
+import wechat_flash_draft as layout
+from wechat_flash_receipt import FORMAT, MODEL, RECEIPT
+
+
+TITLE = "高盛研报｜三张订单表，为什么只有一家厂商先拿到钱？"
+MID = "https://mmbiz.qpic.cn/mmbiz_jpg/middle/0"
+FOOT = "https://mmbiz.qpic.cn/mmbiz_jpg/footer/0"
+REPORT = "Goldman Sachs Quarterly Orders"
+
+
+class FlashDraftTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name).resolve()
+        self.args = SimpleNamespace(
+            brand=portal.BRAND, author=portal.AUTHOR, disclaimer=portal.BOTTOM_DISCLAIMER,
+            max_body_chars=1200, max_content_chars=19500, max_content_bytes=18000,
+            content_source_url="", timeout=4, dry_run=True, image_upload_delay_seconds=0,
+            trailing_image=portal.DEFAULT_TRAILING_IMAGE,
+        )
+
+    def fixture(self, count):
+        report = self.root / f"report-{count}"
+        (report / "assets").mkdir(parents=True)
+        rows = []
+        for n in range(1, count + 1):
+            buf = BytesIO()
+            Image.new("RGB", (320, 150), (n * 50, 100, 150)).save(buf, "PNG")
+            b = buf.getvalue()
+            digest = sha256(b).hexdigest()
+            name = f"assets/flash_{digest}.png"
+            (report / name).write_bytes(b)
+            rows.append(dict(path=name, source_sha256=digest, token=f"[[FIG{n}]]"))
+        lines = ["# " + TITLE, "订单的交付节奏让高盛重新估算了三家公司。"]
+        for n in range(1, 5):
+            lines.extend([f"## 第{n}份订单", "订单结算日期比预期提前了两个月。" * 30 + f"段尾{n}。"])
+            if n <= count:
+                lines.append(f"[[FIG{count + 1 - n}]]")
+        article = "\n\n".join(lines) + "\n"
+        (report / RECEIPT).write_text(json.dumps({
+            "format": FORMAT, "model": MODEL, "source_text_sha256": "a" * 64, "source_id": "b" * 64,
+            "title": TITLE, "markdown": article, "markdown_sha256": sha256(article.encode()).hexdigest(), "figures": rows,
+        }))
+        binding = {}
+        for name in ("wechat_article.md", "source_clean.md", "translated.md"):
+            data = article if name == "wechat_article.md" else "旧版机构译文应独立保留。"
+            (report / name).write_text(data)
+            binding[name] = sha256(data.encode()).hexdigest()
+        status = dict(source_pdf=REPORT + ".pdf", wechat_edition_files=binding)
+        for name in ("status.json", "translation_status.json"):
+            (report / name).write_text(json.dumps(status))
+        return report, article, rows
+
+    def test_normal_entrypoints_preserve_all_text_bound_figures_and_both_cards(self):
+        for count in (0, 1, 2, 3):
+            directory, markdown, rows = self.fixture(count)
+            for module in (portal, xhs):
+                with self.subTest(count=count, uploader=module.__name__):
+                    result = module.build_article(directory, 1, self.args, None, None, self.root / "output", FOOT, MID)
+                    article = result["article"]
+                    self.assertEqual(article["title"], TITLE)
+                    self.assertEqual(result["source_image_sha256"], [r["source_sha256"] for r in rows])
+                    html = article["content"]
+                    for para in markdown.splitlines():
+                        if para and not para.startswith(("#", "[[")):
+                            self.assertIn(para, html)
+                    self.assertNotIn("[[", html)
+                    self.assertNotIn("Original report:", html)
+                    self.assertIn("本期研报　" + REPORT, html)
+                    self.assertIn("撰稿：", html)
+                    expected = [r["url"] for r in reversed(result["inline_images"])]
+                    actual = portal.wechat_content_images(html)
+                    self.assertEqual([src for src, _ in actual if src not in (MID, FOOT)], expected)
+                    self.assertEqual([alt for src, alt in actual if src in (MID, FOOT)], [layout.MID_ALT, "KC桌面"])
+                    self.assertLess(html.index("段尾2。"), html.index(MID))
+                    self.assertLess(html.index(MID), html.index("段尾4。"))
+                    self.assertLess(html.index("段尾4。"), html.index(FOOT))
+                    readback = portal.dry_run_draft_response([article])
+                    returned = readback["news_item"][0]
+                    returned["content"] = html.replace('data-kc-flash="1"', "")
+                    with patch.object(portal, "get_draft", return_value=readback):
+                        verified = portal.verify_draft_get(object(), "token", "media", 10, 1, [article])
+                    self.assertTrue(verified["ok"], verified)
+                    media = verified["media_contract"][0]
+                    self.assertEqual(media["expected_body_image_count"], count)
+                    self.assertEqual(media["expected_mid_image_count"], 1)
+                    self.assertEqual(media["expected_trailing_image_count"], 1)
+                    returned["content"] = html.replace(MID, FOOT)
+                    self.assertFalse(portal.summarize_draft_get_response(readback, 1, [article])["ok"])
+                    mid_tag = portal.image_html(MID, layout.MID_ALT)
+                    returned["content"] = html.replace(mid_tag, "").replace("段尾1。", "段尾1。" + mid_tag)
+                    shifted = portal.summarize_draft_get_response(readback, 1, [article])
+                    self.assertTrue(shifted["matches_editorial_contract"])
+                    self.assertFalse(shifted["media_contract"][0]["matches_image_positions"])
+                    returned["content"] = html.replace("段尾4。", "")
+                    self.assertFalse(portal.summarize_draft_get_response(readback, 1, [article])["ok"])
+
+    def test_selected_originals_are_bound_to_bytes_and_markdown(self):
+        directory, markdown, rows = self.fixture(2)
+        selected = [r["source_sha256"] for r in rows]
+        self.assertTrue(layout.source_selection_matches(directory, selected, ["unused"] + selected))
+        self.assertFalse(layout.source_selection_matches(directory, selected[::-1], selected))
+        self.assertFalse(layout.source_selection_matches(directory, selected, selected[:1]))
+        with self.assertRaises(ValueError):
+            layout.bound_reading(directory, markdown.rstrip())
+        (directory / rows[1]["path"]).write_bytes(b"replacement")
+        with self.assertRaises(ValueError):
+            layout.bound_reading(directory, markdown)
+        with self.assertRaises(ValueError):
+            layout.article_blocks(markdown.replace("[[FIG2]]", "[[FIG1]]"), 2)
+
+    def test_guard_blocks_individual_article_in_both_uploaders(self):
+        directory, article, _ = self.fixture(0)
+        statefile = directory / "status.json"
+        status = json.loads(statefile.read_bytes())
+        for state, declared_hash, expected in (
+            ("blocked", sha256(article.encode()).hexdigest(), "wechat_flash_guard_blocked"),
+            ("unavailable", sha256(article.encode()).hexdigest(), "wechat_flash_guard_unavailable"),
+            ("passed", "bad", "wechat_flash_guard_unbound"),
+            ("passed", sha256(article.encode()).hexdigest(), ""),
+        ):
+            status["wechat_flash_guard"] = dict(state=state, markdown_sha256=declared_hash)
+            statefile.write_text(json.dumps(status))
+            for get_meta, get_blocked in (
+                (xhs.xhs_article_title_metadata, xhs.hard_blocked_xhs_title_record),
+                (portal.translated_article_title_metadata, portal.hard_blocked_portal_title_record),
+            ):
+                record = get_blocked(get_meta(directory))
+                self.assertEqual((record or {}).get("skip_reason", ""), expected)
+
+    def test_target_account_uploads_each_banner_once(self):
+        dirs = [self.fixture(c)[0] for c in (0, 1, 2)]
+        routes = dict(zip(dirs, ("first", "first", "second")))
+        credentials = {key: (key, "secret") for key in routes.values()}
+        calls = []
+        def upload(_session, account, path, _timeout):
+            calls.append((account, path))
+            return f"https://mmbiz.qpic.cn/{account}/{path.name}"
+        with patch.object(portal, "plan_destinations", return_value=(routes, credentials)):
+            _routes, dest, footer = portal.prepare_draft_destinations(
+                self.args, self.root, dirs, object(), fetch_token=lambda _s, appid, *_: appid,
+                resolve_asset=Path, upload_image=upload)
+        self.assertEqual(footer.name, "zsxq_img.jpg")
+        for account in credentials:
+            self.assertEqual([path.name for acc, path in calls if acc == account], ["zsxq_img.jpg", "zsxq_mid.jpg"])
+            self.assertEqual(dest[account].image_args(), tuple(
+                f"https://mmbiz.qpic.cn/{account}/{name}" for name in ["zsxq_img.jpg", "zsxq_mid.jpg"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

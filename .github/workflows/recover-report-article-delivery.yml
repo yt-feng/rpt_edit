@@ -192,6 +192,8 @@ jobs:
         # Reserve an hour for setup and the final checkpoint in both routes.
         timeout-minutes: ${{ inputs.wait_for_primary_upload && 120 || 240 }}
         env:
+          WECHAT_FLASH_READING: "1"
+          WECHAT_FLASH_DAILY_LEDGER: r2
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           MODEL: ${{ inputs.model }}
           BASE_URL: ${{ inputs.deepseek_base_url }}
@@ -260,7 +262,8 @@ jobs:
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
       - name: Upload drafts and require exact article readback
         env:
           GH_TOKEN: ${{ github.token }}

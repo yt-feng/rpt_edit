@@ -1153,11 +1153,11 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
         status["wechat_skip_evidence"] = {"field": field, "matched_text": match,
                                         "source_sha256": digest(source_text.encode("utf-8"))}
         # Only discard superseded WeChat products in this report's staging directory.
-        for name in ("wechat_article.md", "wechat_article_en.md", "prompt_for_wechat.md"):
+        for name in ("wechat_article.md", "wechat_article_en.md", "prompt_for_wechat.md", "wechat_flash.json"):
             (item_dir / name).unlink(missing_ok=True)
         for key in ("wechat_article", "wechat_title", "wechat_title_decision", "wechat_editorial_binding",
                     "wechat_editorial_model", "wechat_title_source", "wechat_source_excerpt_edition",
-                    "kc_commentary_edition"):
+                    "kc_commentary_edition", "wechat_flash_format"):
             status.pop(key, None)
         return True
 
@@ -1169,6 +1169,19 @@ def generate_wechat_article(item_dir: Path, source_filename: str, source_text: s
     institution_name = infer_institution_name(source_filename, Path(str(status.get("source_pdf") or "")).name, source_text[:2000])
     if institution_name:
         status["institution_name"] = institution_name
+    import wechat_flash_producer as flash
+    if flash.enabled():
+        result = flash.reading(item_dir, item_dir, source_text, source_filename, institution_name, status)
+        if (skip_if_excluded("generated_wechat_body", result["markdown"])
+                or skip_if_excluded("generated_wechat_title", result["title"])):
+            return status
+        for key in ("wechat_skip_reason", "wechat_skip_evidence", "wechat_source_excerpt_edition", "kc_commentary_edition"):
+            status.pop(key, None)
+        (item_dir / "wechat_article.md").write_text(result["markdown"], encoding="utf-8")
+        status.update(flash.title_metadata(result), wechat_article="wechat_article.md")
+        if not bind_generated_article(item_dir, status):
+            raise ValueError("Flash article did not bind to its original source")
+        return status
     from kc_commentary import KC_COMMENTARY_START, enrich_kc_commentary
     edition = edition_for_report(item_dir)
     faithful_source = edition is not None and edition >= KC_COMMENTARY_START

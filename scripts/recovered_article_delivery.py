@@ -717,9 +717,14 @@ def validate_delivery(workspace):
             # that its original figures were ever checked.
             continue
         directory = article_root / Path(row['report_dir']).name
-        available = [digest(path.read_bytes()) for path in source_chart_images(directory, require_verified=True)][:3]
-        require(isinstance(hashes, list) and hashes == available[:len(hashes)]
-                and (0 < len(hashes) <= len(available) if available else hashes == [])
+        available = [digest(path.read_bytes()) for path in source_chart_images(directory, require_verified=True)]
+        if (directory / 'wechat_flash.json').exists():
+            from wechat_flash_draft import source_selection_matches
+            matches = source_selection_matches(directory, hashes, available)
+        else:
+            matches = (isinstance(hashes, list) and hashes == available[:len(hashes)]
+                       and (0 < len(hashes) <= min(3, len(available)) if available else hashes == []))
+        require(isinstance(hashes, list) and matches
                 and type(row.get('source_image_count')) is int
                 and row['source_image_count'] == len(hashes), 'wechat_source_figure_coverage_incomplete')
         audited += 1; source_images += len(hashes)

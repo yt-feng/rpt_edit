@@ -134,8 +134,9 @@ def completed_commentary(directory: Path, article: str, edition: date) -> bool:
             and saved.get("output_sha256") == hashlib.sha256(article.encode()).hexdigest())
 
 
-def write_wechat_edition(directory: Path, article: str) -> dict:
-    article, _ = strip_translation_process_notes(article)
+def write_wechat_edition(directory: Path, article: str, *, preserve_body=False) -> dict:
+    if not preserve_body:
+        article, _ = strip_translation_process_notes(article)
     (directory / "wechat_article.md").write_text(article, encoding="utf-8")
     return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
             for name in ("source_clean.md", "translated.md", "wechat_article.md")}

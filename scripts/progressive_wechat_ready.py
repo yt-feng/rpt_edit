@@ -196,7 +196,21 @@ def publish_ready(pdf_path, item_dir, args, *, env=None):
         excluded = valid_wechat_skip(prepared, json.loads((prepared / 'status.json').read_bytes()))
         if not excluded:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), finalize_environment(env):
-                prepare_article(stage, prepared, args)
+                try:
+                    prepare_article(stage, prepared, args)
+                except ValueError:
+                    # A confirmed hit belongs to this exact edition. Preserve the verdict
+                    # for the shard fallback, which runs from the original directory.
+                    status = json.loads((prepared / 'status.json').read_bytes())
+                    proof = status.get('wechat_flash_guard') or {}
+                    if (proof.get('state') == 'blocked'
+                            and proof.get('markdown_sha256') == sha256((item_dir / 'wechat_article.md').read_bytes())):
+                        original_status = json.loads((item_dir / 'status.json').read_bytes())
+                        original_status['wechat_flash_guard'] = proof
+                        temp = item_dir / '.progressive-guard.json'
+                        temp.write_text(json.dumps(original_status, ensure_ascii=False, indent=2))
+                        temp.replace(item_dir / 'status.json')
+                    raise
         require(source_identity(pdf_path, prepared, args, env) == identity, 'prepared_source_changed')
         (prepared / 'progressive_source.json').write_text(json.dumps(identity, sort_keys=True))
         if not excluded:

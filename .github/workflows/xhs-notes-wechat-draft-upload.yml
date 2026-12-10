@@ -175,7 +175,8 @@ jobs:
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics

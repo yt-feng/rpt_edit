@@ -442,8 +442,12 @@ def upload_group(plan, group, directories, directory, client, bucket, uploader_a
             from wechat_image_quality import source_chart_images
             hashes = article.get('source_image_sha256')
             available = [digest(path.read_bytes()) for path in source_chart_images(report, require_verified=True)]
+            matches = hashes == available[:len(hashes)] if isinstance(hashes, list) else False
+            if (report / 'wechat_flash.json').exists():
+                from wechat_flash_draft import source_selection_matches
+                matches = source_selection_matches(report, hashes, available)
             require(isinstance(hashes, list) and article.get('source_image_count') == len(hashes)
-                    and hashes == available[:len(hashes)], 'progressive_initial_figure_invalid')
+                    and matches, 'progressive_initial_figure_invalid')
             audit = {'source_id': source, 'content_sha256': records[source]['content_sha256'], 'source_image_sha256': hashes}
             prepared['audits'][source] = {**audit, 'audit_sha256': digest(encoded(audit))}
             prepared['articles'][source] = article

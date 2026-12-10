@@ -18,6 +18,7 @@ import json
 import os
 import re
 from wechat_editorial_output import protect_kc_references
+from wechat_flash_receipt import is_flash_edition, load_receipt
 import time
 from pathlib import Path
 from typing import Any
@@ -1094,7 +1095,7 @@ def deepseek_rewrite(text: str, detected_hits: list[dict[str, Any]], model: str,
 
 def is_source_material(path: Path) -> bool:
     """Original extraction files are input evidence, never generated copy."""
-    return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json",
+    return path.name.lower() in {"source_mineru.md", "source_ocr.md", "source_image_map.json", "source_figure_map.json",
                                       "kc_editor_notes.md", "kc_commentary.json"} or any(
         part.lower() in {"mineru_raw", "figure_source_evidence"} for part in path.parts
     )
@@ -1112,11 +1113,47 @@ def should_process(path: Path) -> bool:
     return False
 
 
+def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Check the exact text. Record the outcome per article without editing the edition."""
+    status_path = path.parent / "status.json"
+    status = json.loads(status_path.read_bytes())
+    original = path.read_bytes()
+    checksum = hashlib.sha256(original).hexdigest()
+    prior = status.get("wechat_flash_guard") or {}
+    check = {"hit": False, "hits": [], "errors": []}
+    try:
+        receipt = load_receipt(path.parent)
+        if checksum != receipt["markdown_sha256"]:
+            raise ValueError("Flash article differs from its receipt")
+        if prior.get("state") == "blocked" and prior.get("markdown_sha256") == checksum:
+            return {"path": str(path), "changed": False, "error": prior["reason"], "flash_guard": "blocked"}
+        reason = (hard_blocked_wechat_title_reason(receipt["title"])
+                  or nomura_sensitive_wechat_report_reason(status, receipt["markdown"]))
+        if not reason and str(args.use_free_api).lower() in {"1", "true", "yes", "y", "on"}:
+            check = free_api_check(receipt["markdown"], args.sensitive_api_url, args.max_check_chunks)
+        if reason or check["hit"]:
+            state, reason = "blocked", reason or "sensitive_api_hit"
+        elif check["errors"]:
+            state, reason = "unavailable", "sensitive_api_unavailable"
+        else:
+            state, reason = "passed", ""
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        state, reason = "unavailable", "flash_receipt_invalid"
+    status["wechat_flash_guard"] = {"state": state, "reason": reason, "markdown_sha256": checksum}
+    tmp = status_path.with_suffix(".flash-guard.tmp")
+    tmp.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(status_path)
+    return {"path": str(path), "changed": False, "api_hit": check["hit"], "api_hits": check["hits"],
+            "api_errors": check["errors"], "flash_guard": state, "error": reason}
+
+
 def guard_file(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     from wechat_editorial_binding import advance_binding, read_bound_article
 
     if is_source_material(path):
         return {"path": str(path), "changed": False, "skipped": "original_source_material"}
+    if path.name == "wechat_article.md" and is_flash_edition(path.parent):
+        return guard_flash_article(path, args)
     binding_before = read_bound_article(path.parent) if path.name == "wechat_article.md" else None
     original = path.read_text(encoding="utf-8", errors="ignore")
     local_text, local_changes = apply_local_guard(original)
@@ -1186,12 +1223,16 @@ def run_sensitive_guard(output_dir: Path, args: argparse.Namespace) -> list[dict
                 # Finalization sanitizes all text/JSON outputs. Hash the path
                 # too so brand replacements cannot change a cache entry's key.
                 path_key = hashlib.sha256(str(path.relative_to(output_dir)).encode("utf-8")).hexdigest()
-                if cache.get(path_key) == fingerprint(path):
+                cache_hit = cache.get(path_key) == fingerprint(path)
+                if cache_hit and path.name == "wechat_article.md" and is_flash_edition(path.parent):
+                    proof = json.loads((path.parent / "status.json").read_bytes()).get("wechat_flash_guard") or {}
+                    cache_hit = proof.get("state") == "passed" and proof.get("markdown_sha256") == hashlib.sha256(path.read_bytes()).hexdigest()
+                if cache_hit:
                     results.append({"path": str(path), "changed": False, "reused": True})
                     continue
                 result = guard_file(path, args)
                 results.append(result)
-                if not result.get("api_errors") and not result.get("rewrite_error"):
+                if not any(result.get(key) for key in ("api_errors", "rewrite_error", "error")):
                     cache[path_key] = fingerprint(path)
             except Exception as exc:
                 results.append({"path": str(path), "changed": False, "error": str(exc)})

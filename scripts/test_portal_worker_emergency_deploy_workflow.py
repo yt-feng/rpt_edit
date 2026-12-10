@@ -300,7 +300,7 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
             "institution_names", "sensitive_content_guard", "title_source_claim_support",
             "verify_existing_wechat_drafts", "wechat_account_routing", "wechat_accounts",
             "wechat_article_quality", "wechat_draft_grouping", "wechat_editorial_binding", "wechat_editorial_output",
-            "wechat_image_quality", "wechat_title_optimizer",
+            "wechat_image_quality", "wechat_title_optimizer", "wechat_flash_receipt", "wechat_flash_draft",
         ))
         self.assertEqual(required - paths, set())
         for path in required:

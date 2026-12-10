@@ -550,6 +550,8 @@ jobs:
           MINER_U_3: ${{ secrets.MINER_U_3 }}
           MINER_U_4: ${{ secrets.MINER_U_4 }}
           MINER_U_TOKEN_OFFSET: ${{ matrix.shard_index }}
+          WECHAT_FLASH_READING: "1"
+          WECHAT_FLASH_DAILY_LEDGER: r2
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-notes
           DEEPSEEK_API_KEY_BACKUP: ""
@@ -1269,7 +1271,8 @@ jobs:
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
@@ -1649,6 +1652,8 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          WECHAT_FLASH_READING: "1"
+          WECHAT_FLASH_DAILY_LEDGER: r2
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-article
           DEEPSEEK_API_KEY_BACKUP: ''
@@ -1740,6 +1745,9 @@ jobs:
             --plan "$RUNNER_TEMP/translation-plan/plan.json" \
             --shard-root "$RUNNER_TEMP/translation-shards" --output-root .
           echo "PORTAL_TRANSLATED_DIR=portal_translated_reports/${{ needs.select-macro-reports.outputs.latest_folder }}" >> "$GITHUB_ENV"
+      - name: Store private Flash articles and exhibits
+        run: python scripts/wechat_flash_handoff.py save "$PORTAL_TRANSLATED_DIR"
+
       - name: Upload Portal translated report artifact
         uses: actions/upload-artifact@v4
         with:
@@ -1749,6 +1757,8 @@ jobs:
             ${{ env.PORTAL_TRANSLATED_DIR }}
             !**/kc_editor_notes.md
             !**/kc_commentary.json
+            !**/wechat_flash.json
+            !**/assets/flash_*
             portal_translated_reports_progress.log
           if-no-files-found: error
           retention-days: 2
@@ -1780,6 +1790,13 @@ jobs:
             requirements.txt
             wechat_drafts/${{ needs.select-macro-reports.outputs.latest_folder }}
 
+      - name: Clear previous translated artifact for this date
+        env:
+          DATE_FOLDER: ${{ needs.select-macro-reports.outputs.latest_folder }}
+        run: |
+          [[ "$DATE_FOLDER" =~ ^[0-9]{6,8}$ ]]
+          rm -rf -- "portal_translated_reports/$DATE_FOLDER"
+
       - name: Download Portal translated reports
         uses: actions/download-artifact@v4
         with:
@@ -1796,10 +1813,19 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
+      - name: Restore private Flash articles and exhibits
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python scripts/wechat_flash_handoff.py restore "portal_translated_reports/${{ needs.select-macro-reports.outputs.latest_folder }}"
+
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics

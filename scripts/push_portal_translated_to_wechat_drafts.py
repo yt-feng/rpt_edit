@@ -107,6 +107,7 @@ DEFAULT_WECHAT_DRAFT_DELAY_SECONDS = 90.0
 DEFAULT_WECHAT_DRAFT_VERIFY_DELAY_SECONDS = 8.0
 WECHAT_UPLOADIMG_MAX_BYTES = 1024 * 1024
 WECHAT_UPLOADIMG_TARGET_BYTES = 930 * 1024
+MID_IMAGE_PATH = "prompts/zsxq_mid.jpg"
 DEFAULT_TRAILING_IMAGE = "prompts/zsxq_img.jpg"
 # Shown at the very end of every article, after the 星球 QR image.
 DEFAULT_AFTER_IMAGE_NOTE = FINAL_CTA_TEXT
@@ -2427,6 +2428,13 @@ def commentary_readback(content, expected):
             "commentary_reference_href_stripped": stripped}
 
 
+def flash_text_segments(content):
+    # WeChat may add spans or drop custom attributes. Keep the words on each
+    # side of an inline picture so draft/get can verify layout after upload.
+    return [re.sub(r"\s+", "", visible_wechat_content_text(part)).replace(PUBLIC_SITE_HOST_PLACEHOLDER, PUBLIC_SITE_HOST)
+            for part in re.split(r"<img\b[^>]*>", str(content or ""), flags=re.I)]
+
+
 def wechat_editorial_contract_check(
     article: dict[str, Any],
     expected_article: dict[str, Any] | None = None,
@@ -2455,7 +2463,12 @@ def wechat_editorial_contract_check(
         "layout_editor_present": f"排版：{LAYOUT_EDITOR_NAME}" in content_text,
     }
     checks.update(commentary_readback(str(article.get("content") or ""), str((expected_article or {}).get("content") or "")))
-    checks["matches"] = all(
+    if 'data-kc-flash="1"' in str((expected_article or {}).get("content") or ""):
+        checks["flash_prose_matches"] = (
+            "".join(flash_text_segments(article.get("content"))) ==
+            "".join(flash_text_segments(expected_article["content"]))
+        )
+    checks["matches"] = checks.get("flash_prose_matches", True) and all(
         checks[key]
         for key in (
             "author_matches",
@@ -2751,8 +2764,12 @@ def wechat_media_contract_check(article: dict[str, Any], expected: dict[str, Any
         len(actual_urls) == len(expected_urls)
         and all(actual_urls) and all(expected_urls) and actual_urls == expected_urls
     )
+    positions_match = True
+    if 'data-kc-flash="1"' in str((expected or {}).get("content") or ""):
+        positions_match = flash_text_segments(article.get("content")) == flash_text_segments(expected["content"])
     crop_check = wechat_cover_crop_contract_check(article, expected)
     footer_count = sum(alt == "KC桌面" for _url, alt in expected_images)
+    mid_count = sum(alt == "KC桌面·知识星球" for _url, alt in expected_images)
     actual_credits = generated_image_credits(article.get("content"))
     expected_credits = generated_image_credits((expected or {}).get("content"))
     actual_incomplete = sum(legacy_stripped_commons_credit(match.group(0))
@@ -2762,7 +2779,8 @@ def wechat_media_contract_check(article: dict[str, Any], expected: dict[str, Any
     matches_credits = not actual_incomplete and not expected_incomplete and (
         expected is None or actual_credits == expected_credits)
     return {
-        "matches": matches_cover and matches_images and matches_credits and crop_check["matches"],
+        "matches": matches_cover and matches_images and positions_match and matches_credits and crop_check["matches"],
+        "matches_image_positions": positions_match,
         "matches_cover": matches_cover,
         "matches_cover_crop": crop_check["matches"],
         "expected_cover_crop_count": crop_check["expected_crop_count"],
@@ -2774,7 +2792,8 @@ def wechat_media_contract_check(article: dict[str, Any], expected: dict[str, Any
         "expected_incomplete_image_credit_count": expected_incomplete,
         "image_count": len(actual_images),
         "expected_image_count": len(expected_images),
-        "expected_body_image_count": len(expected_images) - footer_count,
+        "expected_body_image_count": len(expected_images) - footer_count - mid_count,
+        "expected_mid_image_count": mid_count,
         "expected_trailing_image_count": footer_count,
     }
 
@@ -3105,6 +3124,81 @@ def fake_static_image_url(path: str) -> str:
     return f"https://example.com/wechat-dry-run/static/{safe}"
 
 
+def has_flash_reading(directory: Path) -> bool:
+    from wechat_flash_receipt import is_flash_edition
+    if is_flash_edition(directory):
+        return True
+    return is_flash_edition(directory, read_json(directory / "translation_status.json"))
+
+
+def flash_title_metadata(directory, markdown, status, source_report, institution):
+    from wechat_flash_draft import guard_reason, headline
+    title = headline(markdown)
+    original_title = clean_source_report_name(status.get("source_title")) or source_report
+    row = {"report_dir": str(directory), "wechat_markdown": str(directory / "wechat_article.md"),
+           "title": title, "raw_title": title, "header_title": title, "wechat_title": title,
+           "original_title": original_title, "source_report_name": source_report, "institution_name": institution,
+           "title_decision": {"selection_reason": "flash_single_pass", "selected_title": title}}
+    if reason := guard_reason(directory, markdown):
+        row["wechat_flash_guard_reason"] = reason
+    row["sensitive_title_reasons"] = nomura_sensitive_wechat_report_reasons(row, markdown)
+    return row
+
+
+def flash_guard_skip_record(metadata):
+    reason = metadata.get("wechat_flash_guard_reason")
+    if reason:
+        return {**metadata, "skip_reason": reason, "hard_block_reason": reason,
+                "matched_title": metadata["wechat_title"], "matched_title_field": "wechat_flash_guard"}
+    return None
+
+
+def build_flash_article(report_dir, index, args, session, token, output_dir, footer_url, mid_url,
+                        markdown, status, metadata):
+    from wechat_flash_draft import MID_ALT, bound_reading, render
+    if metadata.get("wechat_flash_guard_reason"):
+        raise ValueError(metadata["wechat_flash_guard_reason"])
+    if not footer_url or not mid_url:
+        raise ValueError("Both WeChat community cards are required for a Flash reading")
+    selected = bound_reading(report_dir, markdown)
+    title = metadata["wechat_title"]
+    source_name = metadata["source_report_name"]
+    volunteer = translation_volunteer_for_article(metadata["institution_name"], source_name or report_dir.name)
+    pictures = {"mid": image_html(mid_url, MID_ALT), "footer": image_html(footer_url, "KC桌面")}
+    images = []
+    for n, (ref, path, digest) in enumerate(selected, 1):
+        upload = path
+        if args.dry_run:
+            url = fake_image_url(report_dir, ref)
+        else:
+            if path.suffix.lower() not in {".jpg", ".jpeg", ".png"} or path.stat().st_size >= WECHAT_UPLOADIMG_MAX_BYTES:
+                upload = prepare_article_upload_image(path, output_dir, f"article_{index:02d}_original_{n}")
+            url = upload_article_image(session, token, upload, args.timeout)
+            pacing_sleep("After uploading an original exhibit", args.image_upload_delay_seconds, False)
+        pictures[ref] = image_html(url, f"研报原图 {n}")
+        images.append({"token": ref, "path": str(upload), "url": url, "source_sha256": digest, "source": "source_report"})
+    content = render(markdown, len(selected), pictures, brand_header_html(args.brand, title),
+                     footer_html(args.disclaimer, volunteer), source_name, after_image_note_html(DEFAULT_AFTER_IMAGE_NOTE),
+                     max_chars=args.max_content_chars, max_bytes=args.max_content_bytes)
+    src = selected[0][1] if selected else choose_cover_image(report_dir, {}, output_dir / "_assets",
+                                                              title=title, timeout=args.timeout)
+    cover = prepare_cover_upload_image(src, output_dir, f"article_{index:02d}")
+    thumb = f"DRY_RUN_THUMB_{index:02d}" if args.dry_run else upload_cover_material(session, token, cover, args.timeout)
+    pacing_sleep("After uploading Flash cover", args.image_upload_delay_seconds, args.dry_run)
+    digest = digest_from_markdown(markdown)
+    article = {"article_type": "news", "title": title, "author": truncate_utf8_bytes(args.author, WECHAT_AUTHOR_MAX_BYTES),
+               "digest": digest, "content": content, "thumb_media_id": thumb, "need_open_comment": 0,
+               "only_fans_can_comment": 0, "pic_crop_235_1": WECHAT_COVER_CROP_235_1, "pic_crop_1_1": WECHAT_COVER_CROP_1_1}
+    if args.content_source_url:
+        article["content_source_url"] = args.content_source_url
+    return {**metadata, "article": article, "digest": digest, "source_metadata": report_source_metadata(status),
+            "translated_markdown": str(report_dir / "translated.md"), "translator_name": volunteer,
+            "cover_image": str(cover), "inline_images": images, "content_chars": len(content),
+            "content_bytes": utf8_byte_count(content), "visible_text_chars": len(visible_wechat_content_text(content)),
+            "body_image_count": len(selected), "ai_image_count": 0, "source_image_count": len(selected),
+            "source_image_sha256": [digest for _, _, digest in selected]}
+
+
 def translated_article_title_metadata(
     report_dir: Path,
     markdown: str | None = None,
@@ -3118,6 +3212,12 @@ def translated_article_title_metadata(
         return {"report_dir": str(report_dir), "source_report_name": source_name, "title": source_name,
                 "wechat_title": source_name, "institution_name": data.get("institution_name") or infer_institution_name(source_name),
                 "wechat_skip_reason": JEFFERIES_SKIP}
+    if has_flash_reading(report_dir):
+        # A verifier may supply its legacy sanitized rendering. For this edition
+        # the actual source/translation/article binding names the delivered copy.
+        article = translated_wechat_markdown(report_dir, status)
+        return flash_title_metadata(report_dir, article, data, source_report_name_from_translated_dir(report_dir, data),
+                                    infer_institution_name(report_dir.name, data, article[:1200]))
     if markdown is None:
         markdown = translated_wechat_markdown(report_dir, status)
     fallback_title = report_dir.name
@@ -3248,6 +3348,8 @@ def translated_article_title_metadata(
 
 def hard_blocked_portal_title_record(metadata: dict[str, Any]) -> dict[str, Any] | None:
     """Return an auditable skip record for any original or final portal title."""
+    if record := flash_guard_skip_record(metadata):
+        return record
     if record := jefferies_skip_record(metadata):
         return record
     seen: set[str] = set()
@@ -3296,8 +3398,14 @@ def build_article(
     access_token: str | None,
     output_dir: Path,
     trailing_image_url: str,
+    mid_image_url: str = "",
 ) -> dict[str, Any]:
     status = read_json(report_dir / "translation_status.json")
+    if has_flash_reading(report_dir):
+        markdown = translated_wechat_markdown(report_dir, status)
+        return build_flash_article(report_dir, index, args, session, access_token, output_dir,
+                                   trailing_image_url, mid_image_url, markdown, status,
+                                   translated_article_title_metadata(report_dir, markdown, status))
     markdown, stock_changes = sanitize_wechat_stock_language(
         translated_wechat_markdown(report_dir, status),
         strict_h1_wording=False,
@@ -3636,6 +3744,10 @@ class DraftDestination:
     appid: str
     token: str | None
     trailing_image_url: str
+    mid_image_url: str = ""
+
+    def image_args(self) -> tuple[str, ...]:
+        return (self.trailing_image_url, self.mid_image_url) if self.mid_image_url else (self.trailing_image_url,)
 
     def receipt_fields(self, group: list[dict[str, Any]]) -> dict[str, Any]:
         if self.account is None:
@@ -3662,6 +3774,10 @@ def prepare_draft_destinations(args, date_dir: Path, selected: list[Path], sessi
     if args.trailing_image and not trailing_path:
         raise RuntimeError(f"Trailing image not found: {args.trailing_image}")
 
+    flash_accounts = {routes[report] for report in selected if has_flash_reading(report)}
+    mid_path = resolve_asset(MID_IMAGE_PATH) if flash_accounts else None
+    if flash_accounts and (not mid_path or not trailing_path):
+        raise RuntimeError("Required Flash reading cards were not materialized")
     tokens = {}
     for account in dict.fromkeys(routes.values()):
         appid, secret = credentials[account]
@@ -3682,7 +3798,12 @@ def prepare_draft_destinations(args, date_dir: Path, selected: list[Path], sessi
             else:
                 trailing_url = upload_image(session, token, trailing_path, args.timeout)
                 pacing_sleep("After uploading trailing image", args.image_upload_delay_seconds, args.dry_run)
-        destinations[account] = DraftDestination(account, credentials[account][0], token, trailing_url)
+        mid_url = ""
+        if account in flash_accounts:
+            mid_url = (fake_static_image_url(str(mid_path)) if session is None
+                       else upload_image(session, token, mid_path, args.timeout))
+            pacing_sleep("After uploading the middle card", args.image_upload_delay_seconds, args.dry_run)
+        destinations[account] = DraftDestination(account, credentials[account][0], token, trailing_url, mid_url)
     return routes, destinations, trailing_path
 
 
@@ -3834,7 +3955,7 @@ def main() -> int:
         start_time = time.monotonic()
         log(f"Building WeChat article {idx}/{len(selected)}: {report_dir.name}")
         target = destinations[routes[report_dir]]
-        article_item = build_article(report_dir, idx, args, session, target.token, output_dir, target.trailing_image_url)
+        article_item = build_article(report_dir, idx, args, session, target.token, output_dir, *target.image_args())
         if target.account is not None:
             article_item["account"] = target.account
         built_articles.append(article_item)
