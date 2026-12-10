@@ -212,6 +212,74 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             kw.validate_report(result)
 
+    def test_report_landing_funnel_requires_ordered_observations_and_preserves_old_private_archives(self):
+        actions = ("cta_impression", "cta_click", "form_open", "form_start", "form_submit", "submitted")
+
+        def visit(index):
+            row = session(f"session:funnel-{index}")
+            row.events = [
+                dict(type="membership_request", request_kind="membership", placement="report_landing",
+                     measurement_version="membership-v1", path=PAGE, session_id=f"funnel-{index}",
+                     client_ts=f"2026-11-12T10:00:0{step}Z", action=action, status="success" if step == 5 else "guest")
+                for step, action in enumerate(actions)
+            ]
+            return row
+
+        def window(items):
+            return report(items)["landing_funnel"]["homepage_experience"]["current"]
+
+        rows = [visit(i) for i in range(5)]
+        rows[0].events[-1]["action"] = "deduplicated"
+        rows[1].events.reverse()  # Batch arrival order need not match browser event times.
+        rows[2].events += rows[2].events[:]
+        rows[3].events[3]["request_kind"] = "access"
+        rows[4].events[0]["path"] = "/reports/" + "b" * 24 + ".html"
+        result = report(rows)
+        kw.validate_report(result)
+        summary = result["landing_funnel"]["homepage_experience"]["current"]["report_landing_application"]
+        self.assertEqual(list(summary["counts"].values()), [4, 4, 4, 3, 3, 3])
+        self.assertEqual(summary["rates_from_previous"]["form_start"], .75)
+        self.assertNotIn("funnel-0", json.dumps(summary))
+        self.assertNotIn(PAGE, json.dumps(summary))
+        del result["landing_funnel"]["homepage_experience"]["current"]["report_landing_application"]
+        kw.validate_report(result)
+
+        # Prior static clients or equal/missing browser timestamps cannot establish ordered outcomes.
+        for row in rows:
+            row.events[0]["placement"] = "deep_link"
+        historic = window([rows[0], rows[3]])
+        self.assertTrue(all(value is None for value in historic["report_landing_application"]["counts"].values()))
+        ambiguous = [visit(6), visit(7)]
+        ambiguous[0].events[1]["client_ts"] = ambiguous[0].events[2]["client_ts"]
+        ambiguous[1].events[2].pop("client_ts")
+        measured = window(ambiguous)["report_landing_application"]
+        self.assertEqual(measured["counts"]["cta_click"], 2)
+        self.assertIsNone(measured["counts"]["form_open"])
+        self.assertIsNone(measured["rates_from_previous"]["form_open"])
+        for row in ambiguous:
+            for step, event in enumerate(row.events):
+                event.update(client_ts="2026-11-12T10:00:00Z", journey_sequence=step + 1)
+        self.assertEqual(window(ambiguous)["report_landing_application"]["counts"]["application_accepted"], 2)
+        ambiguous[0].events[2]["journey_sequence"] = 2  # Duplicate order, different actions.
+        self.assertIsNone(window(ambiguous)["report_landing_application"]["counts"]["form_open"])
+        cross_report = [visit(8), visit(9)]
+        for row in cross_report:
+            for event in row.events[2:]:
+                event["path"] = "/reports/" + "b" * 24 + ".html"
+        measured = window(cross_report)["report_landing_application"]["counts"]
+        self.assertEqual(measured["cta_click"], 2)
+        self.assertIsNone(measured["form_open"])
+        self.assertIsNone(measured["application_accepted"])
+        for row in cross_report:
+            for event in row.events:
+                event.update(path=PAGE, request_kind="access")
+        self.assertTrue(all(n is None for n in window(cross_report)["report_landing_application"]["counts"].values()))
+        for row in cross_report:
+            row.landing_path = "/report.html"
+            for event in row.events:
+                event.update(path="/report.html", request_kind="membership")
+        self.assertTrue(all(n is None for n in window(cross_report)["report_landing_application"]["counts"].values()))
+
     def test_large_chart_audit_counts_stream_tokens_instead_of_buffering_the_index(self):
         fixture = {"report_count": 2, "item_count": 3, "updated_at_bjt": "2026-12-07",
                    "reports": [{"report_id": REPORT, "charts": [{"id": "a"}, {}]}, {"charts": [{"id": "b"}]}]}

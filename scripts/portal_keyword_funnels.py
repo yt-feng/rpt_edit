@@ -47,7 +47,12 @@ HOME_MODES = ("home_research", "home_hero", "legacy_unclassified")
 HOME_MEASURES = ("verified_signed_in_at_entry_sessions", "research_start_sessions", "research_submit_sessions", "report_open_sessions",
                  "registration_success_sessions", "membership_or_access_application_sessions")
 APPLICATION = "membership_or_access_application_sessions"
-REPORT_ENTRY = re.compile(r"/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?(?:reports/[a-f0-9]{24}\.html|report\.html|doc\.html)")
+REPORT_STAGES = ("cta_impression", "cta_click", "form_open", "form_start", "form_submit", "application_accepted")
+REPORT_FUNNEL_SCOPE = ("Explicit report-entry sessions with membership-v1 report_landing observations. "
+                       "All stages are membership events on the exact static report page where the session landed. "
+                       "Client time and, for ties, unambiguous client sequence determine order. Acceptance includes successful deduplication. "
+                       "Missing stage observations, ambiguous order and small counts have no rate.")
+REPORT_ENTRY = re.compile(r"/(?:[a-z]{2,3}(?:-[a-zA-Z]{2,4})?/)?(?:(?P<static>reports/[a-f0-9]{16,64}\.html)|report\.html|doc\.html)")
 HOME_SCOPE = "All referral sources; explicit sessions entering the Chinese root with an observed root page_view. Classify the first view by placement; signed-in requires a server-authenticated account on that same view. Missing authentication and membership are unclassified."
 HOME_RATES = "Observed action sessions divided by landing sessions in that group and window. Count each session once per action. Research starts at composer_start or prompt_selected; submits require submit. Rates are session associations, not sequential or causal conversion."
 HOME_PRIVACY = "Counts from 1 through the minimum minus one and their rates are withheld. No observed members of a group and unavailable application instrumentation have no outcome rate."
@@ -93,6 +98,66 @@ def experience_group(sessions, minimum, home, signed_in=0):
     return result
 
 
+def report_stage_depth(times, *, allow_uncertain):
+    previous = None
+    for index, stage in enumerate(REPORT_STAGES):
+        stamps = times.get(stage, [])
+        if allow_uncertain and None in stamps:
+            continue
+        valid = [stamp for stamp in stamps if stamp is not None and
+                 (previous is None or stamp > previous or allow_uncertain and stamp == previous)]
+        if not valid:
+            return index
+        previous = min(valid)
+    return len(REPORT_STAGES)
+
+
+def report_landing_application(sessions, minimum):
+    observed = set()
+    definite = [0] * len(REPORT_STAGES)
+    possible = [0] * len(REPORT_STAGES)
+    for session in sessions:
+        match = REPORT_ENTRY.fullmatch(session.landing_path)
+        if not match or not match["static"]:
+            continue
+        by_time = defaultdict(set)
+        for event in growth.membership_events(session, {"membership"}):
+            if (event.get("placement") != "report_landing" or event.get("measurement_version") != growth.MEMBERSHIP_MEASUREMENT_VERSION
+                    or growth.normalize_path(event.get("path")) != session.landing_path):
+                continue
+            action = event.get("action")
+            if action in growth.MEMBERSHIP_SUCCESS_ACTIONS and event.get("status") == "success":
+                action = "application_accepted"
+            elif action not in REPORT_STAGES[:-1]:
+                continue
+            observed.add(action)
+            seq = event.get("journey_sequence")
+            if type(seq) is not int or not 1 <= seq <= 1_000_000:
+                seq = None
+            by_time[growth.parse_instant(event.get("client_ts"))].add((action, seq))
+        times = defaultdict(list)
+        for stamp, events in by_time.items():
+            sequences = {seq for _, seq in events}
+            ordered = None not in sequences and len(sequences) == len(events)
+            for action, seq in events:
+                times[action].append((stamp, seq if ordered else 0) if stamp is not None else None)
+        for counts, uncertain in ((definite, False), (possible, True)):
+            depth = report_stage_depth(times, allow_uncertain=uncertain)
+            for index in range(depth):
+                counts[index] += 1
+    counts = {}
+    rates = {}
+    previous = None
+    coverage = len(sessions) >= minimum
+    for index, stage in enumerate(REPORT_STAGES):
+        coverage = coverage and stage in observed
+        value = definite[index]
+        counts[stage] = value if coverage and value == possible[index] and (value == 0 or value >= minimum) else None
+        rates[stage] = growth.safe_rate(counts[stage], previous)
+        previous = counts[stage]
+    return {"scope": REPORT_FUNNEL_SCOPE, "counts": counts, "rates_from_previous": rates}
+
+
 def experience_window(sessions, start, end, covered, minimum):
     dates = {day.isoformat() for day in growth.date_range(start, end)}
     groups = defaultdict(list)
@@ -115,7 +180,8 @@ def experience_window(sessions, start, end, covered, minimum):
     return {"start_date": start.isoformat(), "end_date": end.isoformat(), "days_with_events": len(dates & covered),
             "complete": dates.issubset(covered),
             "layouts": {layout: experience_group(groups[layout], minimum, True, signed_in[layout]) for layout in HOME_MODES},
-            "report_detail_entry": experience_group(groups["report_detail_entry"], minimum, False)}
+            "report_detail_entry": experience_group(groups["report_detail_entry"], minimum, False),
+            "report_landing_application": report_landing_application(groups["report_detail_entry"], minimum)}
 
 
 def validate_homepage_experience(value, start, end, minimum, current_days, comparable):
@@ -130,7 +196,7 @@ def validate_homepage_experience(value, start, end, minimum, current_days, compa
                 raise ValueError("Missing comparable homepage window")
             continue
         offset = timedelta(days=length if period == "previous" else 0)
-        if (not isinstance(window, dict) or set(window) != {"start_date", "end_date", "days_with_events", "complete", "layouts", "report_detail_entry"}
+        if (not isinstance(window, dict) or set(window) - {"report_landing_application"} != {"start_date", "end_date", "days_with_events", "complete", "layouts", "report_detail_entry"}
                 or (window["start_date"], window["end_date"]) != ((start-offset).isoformat(), (end-offset).isoformat())
                 or type(window["days_with_events"]) is not int or not 0 <= window["days_with_events"] <= length
                 or window["complete"] is not (window["days_with_events"] == length) or set(window["layouts"]) != set(HOME_MODES)
@@ -153,6 +219,25 @@ def validate_homepage_experience(value, start, end, minimum, current_days, compa
                     raise ValueError("Invalid homepage outcome count")
                 if group["rates"][label] != growth.safe_rate(count, n):
                     raise ValueError("Invalid homepage outcome rate")
+        if "report_landing_application" in window:
+            funnel = window["report_landing_application"]
+            if (not isinstance(funnel, dict) or set(funnel) != {"scope", "counts", "rates_from_previous"}
+                    or funnel["scope"] != REPORT_FUNNEL_SCOPE
+                    or any(not isinstance(funnel[key], dict) or set(funnel[key]) != set(REPORT_STAGES)
+                           for key in ("counts", "rates_from_previous"))):
+                raise ValueError("Invalid report entry stage measurements")
+            limit = window["report_detail_entry"]["sessions"]
+            denominator = limit
+            previous = None
+            for stage in REPORT_STAGES:
+                count = funnel["counts"][stage]
+                if count is not None:
+                    if type(count) is not int or not denominator or not 0 <= count <= limit or 0 < count < minimum:
+                        raise ValueError("Invalid report entry stage count")
+                    limit = count
+                if funnel["rates_from_previous"][stage] != growth.safe_rate(count, previous):
+                    raise ValueError("Invalid report entry stage rate")
+                previous = count
 
 
 def landing_funnel(current, previous, paths, start, end, covered, referral_channel, minimum):

@@ -8151,6 +8151,10 @@ function membershipAnalyticsPayload(payload) {
     "utm_campaign", "utm_term", "utm_content", "language", "screen",
     "navigation_type", "device_type", "bot_hint",
   ]) context[key] = data[key];
+  if (data.measurement_version === "membership-v1" && data.placement === "report_landing" && data.request_kind === "membership"
+      && Number.isInteger(data.journey_sequence) && data.journey_sequence >= 1 && data.journey_sequence <= 1_000_000) {
+    context.journey_sequence = data.journey_sequence;
+  }
   const controlled = (key, choices) => choices.includes(data[key]) ? data[key] : "";
   return {
     type: "membership_request",
@@ -8162,8 +8166,8 @@ function membershipAnalyticsPayload(payload) {
       ...context,
       measurement_version: controlled("measurement_version", ["membership-v1"]),
       request_kind: controlled("request_kind", ["membership", "access", "support", "privacy", "refund"]),
-      action: controlled("action", ["form_impression", "form_open", "form_start", "form_submit", "submitted", "deduplicated", "form_error", "form_abandon"]),
-      placement: controlled("placement", ["account", "membership", "access", "support", "privacy", "refund", "deep_link", "research_result"]),
+      action: controlled("action", ["cta_impression", "cta_click", "form_impression", "form_open", "form_start", "form_submit", "submitted", "deduplicated", "form_error", "form_abandon"]),
+      placement: controlled("placement", ["account", "membership", "access", "support", "privacy", "refund", "deep_link", "research_result", "report_landing"]),
       status: controlled("status", ["guest", "signed_in", "pending", "success", "error", "abandoned"]),
       error: controlled("error", ["validation_email", "validation_contact", "network", "server", "unknown"]),
     },
@@ -8232,6 +8236,7 @@ function analyticsEventFromPayload(request, payload, user, ipHash) {
       measurement_version: data.measurement_version,
       request_kind: data.request_kind,
     } : {}),
+    ...(type === "membership_request" && data.journey_sequence !== undefined ? { journey_sequence: data.journey_sequence } : {}),
     ...(["journey_interaction", "form_confirmation"].includes(type) ? {
       acknowledgement_status: data.acknowledgement_status,
       deduplicated: data.deduplicated,

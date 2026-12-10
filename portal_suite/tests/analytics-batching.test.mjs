@@ -50,10 +50,19 @@ function events(call) {
 
 test("membership funnel events survive client batching and Worker ingestion without form contents", async () => {
   const client = browser();
-  const actions = ["form_impression", "form_open", "form_start", "form_submit", "submitted", "deduplicated", "form_error", "form_abandon"];
-  const outcomes = await Promise.all(actions.map((action) => client.track("membership_request", {
+  const actions = ["cta_impression", "cta_click", "form_impression", "form_open", "form_start", "form_submit", "submitted", "deduplicated", "form_error", "form_abandon"];
+  for (const action of actions) {
+    const payload = client.window.PortalSuiteAnalytics.membershipRequestPayload(action, {}, {
+      placement: "report_landing", request_kind: "membership", report_id: "a".repeat(24), report_title: "private-contact",
+    });
+    assert.equal(payload?.action, action);
+    assert.equal(payload?.placement, "report_landing");
+    assert.equal(payload?.report_title, undefined);
+  }
+  const outcomes = await Promise.all(actions.map((action, index) => client.track("membership_request", {
     action, request_kind: "membership", measurement_version: "membership-v1",
-    placement: "membership", status: "guest", error: "validation_email",
+    placement: "report_landing", status: "guest", error: "validation_email",
+    journey_sequence: index + 1,
     requester_email: "private-form@example.invalid", contact_value: "private-contact",
     note: "private-note", query: "private-note", report_title: "private-contact",
     target: "private-contact", contact_channel: "private-contact",
@@ -72,6 +81,8 @@ test("membership funnel events survive client batching and Worker ingestion with
   const archived = [...writes].filter(([key]) => key.startsWith("_analytics/events/")).map(([, value]) => value);
   assert.deepEqual(archived.map((row) => row.action).sort(), [...actions].sort());
   assert.ok(archived.every((row) => row.request_kind === "membership" && row.measurement_version === "membership-v1" && row.session_id));
+  assert.ok(archived.every((row) => row.placement === "report_landing"));
+  assert.ok(archived.every((row) => row.journey_sequence === actions.indexOf(row.action) + 1));
   assert.doesNotMatch(JSON.stringify(archived), /private-form|private-contact|private-note/);
 });
 
@@ -96,6 +107,24 @@ test("membership ingestion rejects arbitrary labels and keeps other analytics se
   assert.equal(form.path, "/");
   assert.doesNotMatch(JSON.stringify(form), /private-note|secret/);
   assert.equal(writes.find((row) => row.type === "search").query, "research");
+});
+
+test("report landing sequence only accepts bounded integers for membership events on the enabled placement", async () => {
+  const base = { action: "form_open", measurement_version: "membership-v1", placement: "report_landing", request_kind: "membership" };
+  const invalid = [
+    ...[0, -1, 1.5, "4", 1_000_001, true].map(journey_sequence => ({ ...base, journey_sequence })),
+    { ...base, journey_sequence: 4, request_kind: "access" }, { ...base, journey_sequence: 4, placement: "account" },
+    { ...base, journey_sequence: 4, measurement_version: "unknown" },
+  ];
+  const writes = [];
+  const response = await worker.fetch(new Request("https://worker.test/analytics", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://portal.example.invalid" },
+    body: JSON.stringify({ events: invalid.map(data => ({ type: "membership_request", visitor_id: "visitor", session_id: "session", data })) }),
+  }), { ALLOWED_ORIGIN: "https://portal.example.invalid",
+    REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) writes.push(JSON.parse(value)); } } });
+  assert.equal(response.status, 204);
+  assert.equal(writes.length, invalid.length);
+  assert.ok(writes.every(row => !Object.hasOwn(row, "journey_sequence")));
 });
 
 test("12 popular impressions use one POST and preserve each event's attribution", async () => {

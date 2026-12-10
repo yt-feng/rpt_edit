@@ -1648,6 +1648,7 @@ def render_report_seo_page(
             detail_params[key] = "1" if bool(item.get(key)) else "0"
     detail_href = f"../report.html?{urlencode(detail_params)}"
     access_href = f"../report.html?{urlencode({'id': report_id, 'request': 'access'})}"
+    membership_href = f"../report.html?{urlencode({'id': report_id, 'request': 'membership'})}"
     search_href = f"../?{urlencode({'q': title[:200]})}"
     text_only = not (bool(item.get("available")) and not bool(item.get("pdf_archived")))
     description = item_meta_description(item)
@@ -1831,6 +1832,7 @@ def render_report_seo_page(
         <nav aria-label="面包屑"><a href="../">首页</a> › <a href="./">报告索引</a> › <span aria-current="page">报告详情</span></nav>
         <h1>{html_escape(title)}</h1>
         <p class="subtle">{html_escape(description)}</p>
+        <noscript><p>启用 JavaScript 后可<a href="{html_escape(membership_href, quote=True)}" rel="nofollow">填写会员申请表</a>。</p></noscript>
         <h2>核心信息（可引用）</h2>
         <p>{html_escape(citable_summary)}</p>
         {render_report_article_links(source_articles or [], base_url)}
