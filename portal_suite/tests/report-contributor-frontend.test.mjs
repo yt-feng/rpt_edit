@@ -38,7 +38,7 @@ function render(path, page, { token, reportId, heading = true, form = false, fet
     window: {}, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, document: {
       body: { dataset: { page, reportId } }, documentElement: { lang },
       createElement: (tag) => new Element(tag),
-      querySelector: () => panel,
+      querySelector: selector => selector === "main" ? panel : null,
       getElementById: () => panel,
     },
     localStorage: { getItem: () => JSON.stringify({ token }) },

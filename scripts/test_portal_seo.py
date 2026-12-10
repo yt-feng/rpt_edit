@@ -604,6 +604,7 @@ class SeoOutputTests(unittest.TestCase):
                 item = sample_item(report_id, "报告访问上下文", "2026-07-17")
                 item.update(available=available, pdf_archived=not available)
                 page = builder.render_report_seo_page(item, "https://portal.example.invalid", "2026-11-23")
+                self.assertIn(f'<noscript><p>启用 JavaScript 后可<a href="../report.html?id={report_id}&amp;request=membership" rel="nofollow">', page)
                 match = re.search(r'<a href="([^"]+)">申请报告访问</a>', page)
                 self.assertIsNotNone(match)
                 link = urlsplit(unescape(match.group(1)))

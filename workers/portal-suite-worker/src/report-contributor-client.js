@@ -1,3 +1,5 @@
+import { reportLandingMembership } from "./report-landing-membership.js";
+
 // This standalone script also runs on previously published, translated report pages.
 const client = String.raw`(() => {
   "use strict";
@@ -106,7 +108,7 @@ const client = String.raw`(() => {
 })();`;
 
 export function reportContributorClientResponse(request) {
-  return new Response(request.method === "HEAD" ? null : client, {
+  return new Response(request.method === "HEAD" ? null : client + "\n" + reportLandingMembership, {
     headers: {
       "Content-Type": "text/javascript; charset=utf-8",
       "Cache-Control": "public, max-age=300",
