@@ -292,6 +292,7 @@ class AssemblyTests(BuildFixture, unittest.TestCase):
         originals={HOME:html(body='<h1>Research library</h1><p>Independent market research.</p><p><a href="/blog/20260922-test.html">Research note</a></p>'),
                    BLOG:html(BLOG,body='<h1>Research note</h1><p>Source based analysis for readers.</p>',extra='<script type="application/ld+json">'+json.dumps({'@type':'Article','url':BLOG,'datePublished':'2026-09-22','dateModified':'2026-09-22'})+'</script>')}
         for url,raw in originals.items():p=root/file_for_url(url);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+        (root/'sitemap-pages.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>')
         (root/'robots.txt').write_text('User-agent: GPTBot\nDisallow: /\nUser-agent: *\nAllow: /\n')
         return root,originals
     def test_dry_run_writes_nothing(self):
@@ -318,6 +319,7 @@ class AssemblyTests(BuildFixture, unittest.TestCase):
         self.assertIn('content="index,follow"',(root/'fr/index.html').read_text())
         self.assertEqual((root/'index.html').read_text().split('</head>',1)[1],originals[HOME].decode().split('</head>',1)[1])
         self.assertIn('User-agent: GPTBot\nDisallow: /',(root/'robots.txt').read_text())
+        self.assertIn('<loc>'+ORIGIN+'/fr/</loc>', (root/'sitemap-pages.xml').read_text())
     def test_reciprocal_alternates_and_sitemap(self):
         self.runbuild();root,_=self.staging();assemble(root,self.c,[self.base/'candidate'],('fr',),apply=True)
         parsers=[]

@@ -40,6 +40,7 @@ class PublicationTests(unittest.TestCase):
         homepage = homepage.replace('<body data-page="index" data-analytics-auto="manual">', '<body>')
         (self.root/'index.html').write_text(homepage)
         (self.root/'robots.txt').write_text('User-agent: GPTBot\nDisallow: /\n')
+        (self.root/'sitemap-pages.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+ORIGIN+'/</loc></url></urlset>')
         (self.root/'sitemap.xml').write_text('<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>'+ORIGIN+'/sitemap-pages.xml</loc></sitemap></sitemapindex>')
         self.number = 0
         self.approved_seeds = {}
@@ -460,9 +461,13 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(len(locations), len(set(locations)))
         self.assertEqual(set(locations), {ORIGIN+'/sitemap-pages.xml'} | {
             ORIGIN+f'/sitemap-extended-{locale}.xml' for locale in locales})
+        pages = ET.fromstring((self.root/'sitemap-pages.xml').read_bytes())
+        self.assertEqual([node.text for node in pages.findall('{*}url/{*}loc')],
+                         [ORIGIN+'/', ORIGIN+'/es/', ORIGIN+'/fr/', ORIGIN+'/zh-Hant/'])
         for locale in locales:
             shard = ET.fromstring((self.root/f'sitemap-extended-{locale}.xml').read_bytes())
             self.assertEqual(shard.tag.rsplit('}', 1)[-1], 'urlset')
+            self.assertEqual([node.text for node in shard.findall('{*}url/{*}loc')], [ORIGIN+'/'+locale+URL[len(ORIGIN):]])
         for locale in locales:
             parser = PublicParser()
             parser.feed((self.root/locale/file_for_url(URL)).read_text()); parser.close()

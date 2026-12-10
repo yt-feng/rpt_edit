@@ -12,6 +12,7 @@ from html import escape
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from portal_locale_home_sitemap import plan_locale_home_sitemap
 from portal_extended_locales import (
     ADDITIONAL, HREFLANG, NATIVE, OG_LOCALES, ORIGIN, ExpansionError, PublicParser,
     digest, direction, file_for_url, locale_url, select_locales, stable_bytes,
@@ -285,6 +286,7 @@ def assemble(
     original_robots = robots.read_text()
     line = f'Sitemap: {origin}/sitemap-extended.xml'
     planned['robots.txt'] = (original_robots.rstrip() + '\n' + (line + '\n' if line not in original_robots else '')).encode()
+    plan_locale_home_sitemap(root, planned, approved, origin=origin)
     result = {'status': 'assembled' if apply else 'dry-run', 'locales': list(approved),
               'source_documents_sha256': corpus['documents_sha256'],
               'pages_per_locale': len(docs), 'planned_files': len(planned),

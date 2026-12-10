@@ -11,6 +11,7 @@ import requests
 from portal_english_ui import account_session_key
 from portal_home_landing import INSTITUTION_LINK
 from portal_smoke_get import retry_public_get
+from verify_portal_market_discovery import verify_market_discovery
 
 
 def identity(receipt):
@@ -145,11 +146,13 @@ def verify(origin, receipt, session, *, expect_previous=False):
             if b'id="homeChatForm"' not in localized or research_institutions(localized, 'AI Research') != institutions:
                 raise ValueError('English research landing has different public navigation')
         for locale, expected_digest in receipt['retained_locale_home_hashes'].items():
-            if locale not in {'fr', 'zh-Hant', 'bg'} or f'{locale}/index.html' in changes:
+            if locale not in {'fr', 'es', 'zh-Hant', 'bg'} or f'{locale}/index.html' in changes:
                 raise ValueError('Unexpected locale catalog in release')
             response = fetch(session, origin + f'/{locale}/')
             if response.status_code != 200 or hashlib.sha256(response.content).hexdigest() != expected_digest:
                 raise ValueError('Live catalog differs from the previous public release: ' + locale)
+        if receipt.get('market_discovery'):
+            verify_market_discovery(origin, receipt['market_discovery'], lambda url: fetch(session, url))
     if static_samples:
         for name in static_samples:
             if b'/api/report-contributor-client.js?v=1' not in checked[origin + "/" + name]:

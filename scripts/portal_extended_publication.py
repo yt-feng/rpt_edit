@@ -23,6 +23,7 @@ from assemble_portal_extended_locales import (
 from build_portal_extended_locales import build
 from offline_translation import OfflineTranslationError
 from portal_extended_incremental import content_key
+from portal_locale_home_sitemap import plan_locale_home_sitemap
 from portal_extended_locales import (
     ORIGIN, HREFLANG, ExpansionError, PublicParser, daily_corpus_day, digest,
     document_from_html, file_for_url, locale_url, make_corpus, select_locales,
@@ -385,6 +386,7 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
         child = ET.SubElement(sitemap_root, f'{{{NS}}}sitemap')
         ET.SubElement(child, f'{{{NS}}}loc').text = ORIGIN+f'/sitemap-extended-{locale}.xml'
     planned['sitemap.xml'] = ET.tostring(sitemap_root, encoding='utf-8', xml_declaration=True)
+    plan_locale_home_sitemap(root, planned, locales, origin=ORIGIN)
     receipt = {'schema_version': 2, 'status': 'assembled', 'locales': list(locales),
         'batches': batches, 'page_counts': counts, 'pages_per_locale': min(counts.values()),
         'source_urls_by_locale': {locale: sorted(url for code, url in pages if code == locale) for locale in locales},
