@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -110,6 +111,24 @@ class FlashDraftTests(unittest.TestCase):
                     self.assertFalse(shifted["media_contract"][0]["matches_image_positions"])
                     returned["content"] = html.replace("段尾4。", "")
                     self.assertFalse(portal.summarize_draft_get_response(readback, 1, [article])["ok"])
+
+    def test_batch_commands_save_verified_dry_run_with_both_cards(self):
+        fixture, _, rows = self.fixture(2)
+        batch = self.root / "batch" / "261210"
+        batch.mkdir(parents=True)
+        report = fixture.rename(batch / fixture.name)
+        def materialized(path):
+            return report / rows[0 if "mid" in path else 1]["path"]
+        for module, source_arg in ((xhs, "--dropbox-output-root"), (portal, "--translated-root")):
+            output = self.root / module.__name__
+            argv = ["test", source_arg, str(batch.parent), "--output-root", str(output), "--dry-run"]
+            with patch.object(module, "resolve_repo_asset_path", side_effect=materialized), patch.object(sys, "argv", argv):
+                self.assertEqual(module.main(), 0)
+            summary = json.loads((output / batch.name / "wechat_draft_summary.json").read_bytes())
+            verified = summary["drafts"][0]["draft_get"]
+            self.assertTrue(verified["dry_run"] and verified["ok"], verified)
+            self.assertEqual(verified["media_contract"][0]["expected_mid_image_count"], 1)
+            self.assertEqual(summary["articles"][0]["source_image_count"], 2)
 
     def test_selected_originals_are_bound_to_bytes_and_markdown(self):
         directory, markdown, rows = self.fixture(2)

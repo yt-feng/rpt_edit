@@ -93,6 +93,7 @@ from push_portal_translated_to_wechat_drafts import (  # noqa: E402
     source_report_name_from_xhs_dir,
     submit_publish,
     summarize_draft_get_response,
+    dry_run_draft_response,
     translation_volunteer_for_article,
     truncate_chars,
     truncate_utf8_bytes,
@@ -934,7 +935,7 @@ def main(*, submit_draft=None, selected_reports=None, planned_routes=None, fixed
             publish_id = f"DRY_RUN_PUBLISH_{draft_index:02d}" if args.publish else ""
             reused_existing = False
             draft_get = summarize_draft_get_response(
-                {"news_item": articles},
+                dry_run_draft_response(articles),
                 len(articles),
                 articles,
             )
