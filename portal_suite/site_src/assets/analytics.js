@@ -315,7 +315,7 @@
 
   function membershipRequestPayload(action, options = {}, context = {}) {
     if (!["form_impression", "form_open", "form_start", "form_submit", "submitted", "deduplicated", "form_error", "form_abandon"].includes(action)) return null;
-    const placements = ["account", "membership", "access", "support", "privacy", "refund", "deep_link"];
+    const placements = ["account", "membership", "access", "support", "privacy", "refund", "deep_link", "research_result"];
     const kinds = ["membership", "access", "support", "privacy", "refund"];
     const payload = {
       measurement_version: "membership-v1", action,

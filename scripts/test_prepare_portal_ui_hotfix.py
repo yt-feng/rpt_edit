@@ -202,7 +202,12 @@ class HotfixTests(unittest.TestCase):
         (self.source / 'assets/home-mode.js').write_text('const SESSION = "deployment_auth_session";')
         old = strip_research_home(source).replace('</main>', '<a href="/reports/live.html">Live archive</a></main>')
         locale = b'<html><body>Localized catalog</body></html>'
-        self.replace_source_bodies({'index.html': old.encode(), 'de/index.html': locale})
+        traditional = '<html lang="zh-Hant"><head><title>歷史目錄</title></head><body><a href="/zh-Hant/blog/historical.html">歷史文章</a></body></html>'
+        institutions = ('bernstein', 'goldman-sachs')
+        self.replace_source_bodies({
+            'index.html': old.encode(), 'de/index.html': locale, 'fr/index.html': locale, 'zh-Hant/index.html': traditional.encode(),
+            **{f'reports/institutions/{slug}/index.html': b'Original public index' for slug in institutions},
+        })
         result = hotfix.prepare(self.client, self.bucket, active_state=self.active, release=self.new_release,
                                 source_root=self.source, locale_assets=self.locale, assert_active=self.guard, research_home=True)
         self.assertTrue(result['research_home'])
@@ -212,6 +217,16 @@ class HotfixTests(unittest.TestCase):
             self.assertIn('assets/' + name + '?v=' + digest, root)
         self.assertIn('id="guestResearchHome"', root)
         self.assertIn('href="/reports/live.html"', root)
+        from verify_portal_ui_hotfix_live import research_institutions
+        self.assertEqual(research_institutions(root.encode(), 'KC桌面 | AI 研究'), set(institutions))
+        english = self.client.objects[self.target_prefix + 'en/index.html']['Body']
+        self.assertEqual(research_institutions(english, 'AI Research'), set(institutions))
+        self.assertIn(b'id="homeChatForm"', english)
+        self.assertEqual(self.client.objects[self.target_prefix + 'zh-Hant/index.html']['Body'], traditional.encode())
+        self.assertEqual(self.client.objects[self.target_prefix + 'fr/index.html']['Body'], locale)
+        self.assertEqual(result['retained_locale_home_hashes'], {
+            'fr': hashlib.sha256(locale).hexdigest(), 'zh-Hant': hashlib.sha256(traditional.encode()).hexdigest(),
+        })
         self.assertEqual(self.client.objects[self.target_prefix + 'de/index.html']['Body'], locale)
 
     def test_backfills_detail_pages_in_all_locales_without_changing_article_text(self):

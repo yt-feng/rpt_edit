@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       research_home:
-        description: Apply the AI research landing page to the Chinese root
+        description: Update Chinese and English AI homepages and restore affected catalog metadata
         type: boolean
         default: false
       expected_release:

@@ -1988,6 +1988,7 @@ jobs:
           if [ "$PORTAL_MULTILINGUAL_ENABLED" = "true" ]; then
             locale_contract_args+=(
               --build-contract scripts/build_portal_locales.py
+              --build-contract scripts/portal_research_home.py
               --build-contract scripts/retain_published_core_locales.py
               --build-contract scripts/restore_published_chinese_source.py
               --build-contract portal_suite/locale_assets/locale.css
@@ -2038,6 +2039,7 @@ jobs:
             --build-contract "$RUNNER_TEMP/member-contact-card.jpg" \
             --build-contract scripts/compare_portal_release_semantics.py \
             --build-contract scripts/build_portal_suite_site.py \
+            --build-contract scripts/portal_home_landing.py \
             --build-contract scripts/portal_report_visibility.py \
             --private-runtime-dir "$RUNNER_TEMP/portal-private-runtime" \
             --build-contract scripts/portal_discovery_quality.py \

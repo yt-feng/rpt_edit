@@ -108,8 +108,9 @@ function createScheduler() {
   };
 }
 
-function createHarness({ authenticated = true, includePopular = false, contentLocale = "", pathname = "/", search = "", page = "index" } = {}) {
+function createHarness({ authenticated = true, includePopular = false, contentLocale = "", journey = "", homeMode = "", pathname = "/", search = "", page = "index" } = {}) {
   const form = new FakeElement("homeChatForm");
+  if (journey) form.setAttribute("data-research-result-journey", journey);
   const button = new FakeElement("homeChatSubmit");
   button.textContent = "开始查找";
   form.submitButton = button;
@@ -148,6 +149,7 @@ function createHarness({ authenticated = true, includePopular = false, contentLo
   const documentEvents = new Map();
   const document = {
     readyState: "complete",
+    documentElement: { dataset: { homeMode } },
     body: { dataset: { page } },
     getElementById(id) { return elements[id] || null; },
     createElement() { return new FakeElement(); },
@@ -733,4 +735,82 @@ test("historical excerpts are identified in source cards and research coverage w
   assert.match(harness.recommendations.innerHTML, /research-evidence-label">报告正文节选<\/span>/u);
   assert.match(harness.recommendations.innerHTML, /research-evidence-label">报告正文节选与图表<\/span>/u);
   assert.match(harness.recommendations.innerHTML, /research-evidence-label">正文来源<\/span>/u);
+});
+
+test("new home results open the localized membership and registration journey without replaying research", async () => {
+  for (const [language, registerText, applyText] of [
+    ["zh", "免费注册", "填写会员申请表单"],
+    ["en", "Create a free account", "Apply for membership"],
+  ]) {
+    const home = createHarness({ journey: language, homeMode: "research", authenticated: false, pathname: language === "zh" ? "/" : `/${language}/` });
+    const pending = home.form.dispatch("submit");
+    const body = JSON.parse(home.fetches[0].options.body);
+    assert.equal(body.output_language, language === "zh" ? undefined : language);
+    home.fetches[0].resolve({ mode: "research", question_hash: "testhash", executive_summary: "Research result", sources: [{ id: "source-report", title: "Report title" }] });
+    await pending;
+    assert.ok(home.messages.innerHTML.includes(registerText));
+    assert.ok(home.messages.innerHTML.includes(applyText));
+    assert.match(home.messages.innerHTML, /data-auth-placement="research_result"/u);
+    assert.match(home.messages.innerHTML, /data-membership-request-open="membership" data-membership-request-placement="research_result"/u);
+    assert.match(home.recommendations.innerHTML, /href="\/report\.html\?id=source-report/u);
+    if (language === "en") assert.match(home.messages.innerHTML, /Research summary[\s\S]*Download Word/u);
+    const apply = new FakeElement();
+    apply.setAttribute("data-result-action", "membership");
+    await home.messages.dispatch("click", { target: apply });
+    assert.deepEqual(home.analyticsEvents.map(event => event.data.action).filter(action => action.startsWith("result_")), ["result_cta_shown", "result_cta_click"]);
+    assert.equal(home.analyticsEvents.at(-1).data.question_hash, "testhash");
+    home.authenticate();
+    home.document.dispatchEvent(new CustomEvent("portal-auth-complete", { detail: { resumeIntent: false } }));
+    assert.equal(home.fetches.length, 1);
+    assert.ok(home.messages.innerHTML.includes("Research result"));
+  }
+});
+
+test("paid catalog, pending entitlement, legacy pages and discovery results retain their original result controls", async () => {
+  for (const [journey, homeMode, mode] of [["en", "catalog", "research"], ["en", "pending", "research"], ["", "research", "research"], ["en", "research", "discovery"]]) {
+    const home = createHarness({ journey, homeMode, pathname: "/en/" });
+    const pending = home.form.dispatch("submit");
+    if (homeMode !== "research" || !journey) assert.equal(JSON.parse(home.fetches[0].options.body).output_language, undefined);
+    home.fetches[0].resolve({ mode, answer: "Results", charts: [], sources: [] });
+    await pending;
+    assert.doesNotMatch(home.messages.innerHTML, /data-research-result-next/u);
+  }
+});
+
+test("curated English research is requested in English and signed-in ordinary accounts see only the application", async () => {
+  const home = createHarness({ journey: "en", homeMode: "research", includePopular: true, pathname: "/en/" });
+  assert.equal(home.fetches[0].url, "/api/report-chat/popular?output_language=en");
+  home.fetches[0].resolve({ items: [] });
+  const submitted = home.form.dispatch("submit");
+  home.fetches[1].resolve({ mode: "research", executive_summary: "Example", sources: [{ id: "source", title: "A source" }] });
+  await submitted;
+  assert.match(home.messages.innerHTML, /data-result-action="register" hidden/u);
+  assert.match(home.messages.innerHTML, /Apply for membership/u);
+});
+
+test("a discovery match links to the application after source cards without labeling the list a draft", async () => {
+  const home = createHarness({ journey: "en", homeMode: "research", authenticated: false });
+  const submitting = home.form.dispatch("submit");
+  home.fetches[0].resolve({ mode: "discovery", question_hash: "candidatehash", answer: "Related reading", charts: [], sources: [{ id: "source", title: "A report" }] });
+  await submitting;
+  assert.doesNotMatch(home.messages.innerHTML, /draft|data-report-research-export/u);
+  assert.match(home.recommendations.innerHTML, /A report[\s\S]*Explore the reports listed above[\s\S]*Apply for membership/u);
+  const trigger = new FakeElement();
+  trigger.setAttribute("data-result-action", "membership");
+  await home.recommendations.dispatch("click", { target: trigger });
+  assert.equal(home.analyticsEvents.at(-1).data.question_hash, "candidatehash");
+});
+
+test("Taiwan's existing workspace keeps its localized source URLs and legacy Chinese request, cache and controls", async () => {
+  for (const journey of ["", "zh-Hant"]) {
+    const home = createHarness({ pathname: "/zh-Hant/research.html", contentLocale: "zh-Hant", journey, homeMode: "research", authenticated: false, includePopular: true });
+    assert.equal(home.fetches[0].url, "/api/report-chat/popular");
+    home.fetches[0].resolve({ items: [] });
+    const pending = home.form.dispatch("submit");
+    assert.equal(JSON.parse(home.fetches[1].options.body).output_language, undefined);
+    home.fetches[1].resolve({ mode: "research", answer: "既有研究", sources: [{ id: "tw-report", title: "歷史報告" }] });
+    await pending;
+    assert.doesNotMatch(home.messages.innerHTML, /data-research-result-next/u);
+    assert.ok(home.recommendations.innerHTML.includes('href="/zh-Hant/report.html?id=tw-report'));
+  }
 });

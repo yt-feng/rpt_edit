@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <title>KC桌面 | AI 研究 · 中文金融研报检索与报告索引</title>
+    <title>KC桌面 | AI 研究</title>
     <meta name="description" content="在 KC桌面用 AI 研究公司、行业和宏观问题，比较公开资料中的观点、数据和来源。中文金融研报检索与报告索引覆盖投行研报、公司研究、财报、招股书和国际智库。">
     <meta name="keywords" content="KC桌面,金融研报,金融研報,投行研报,投資銀行研報,宏观策略,總體經濟研究,行业研究,公司研究,股票研究,国际智库,中文研报检索,Chinese financial research,investment bank research">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
@@ -17,7 +17,7 @@
     <meta property="og:type" content="website">
     <meta property="og:locale" content="zh_CN">
     <meta property="og:site_name" content="KC桌面">
-    <meta property="og:title" content="KC桌面 | AI 研究 · 中文金融研报检索与报告索引">
+    <meta property="og:title" content="KC桌面 | AI 研究">
     <meta property="og:description" content="KC桌面提供基于公开资料的 AI 研究和中文金融研报检索，可围绕公司、行业及宏观问题比较数据、观点和来源。">
     <meta property="og:url" content="https://portal.example.invalid/">
     <meta property="og:image" content="https://portal.example.invalid/assets/social-card.jpg">
@@ -105,7 +105,7 @@
           <p>围绕公开资料和市场资讯提问，比较不同观点，查看数据与引用来源。</p>
         </div>
         <section aria-label="研究问答">
-          <form class="guest-composer" id="homeChatForm" action="/research.html" method="get">
+          <form class="guest-composer" id="homeChatForm" data-research-result-journey="zh" action="/research.html" method="get">
             <label for="homeChatInput">研究问题</label>
             <textarea name="q" id="homeChatInput" required minlength="2" maxlength="600" rows="3" placeholder="你想研究什么？可以写下主题、时间范围或比较对象。"></textarea>
             <div class="guest-composer-actions">
@@ -124,6 +124,7 @@
           <div id="homeChatRecommendations" class="report-chat-recommendations"></div>
         </section>
       </div>
+      <!-- research-institutions:start --><!-- research-institutions:end -->
       <footer class="guest-home-footer" aria-label="法律信息">
         <a href="/terms.html">服务条款</a><span aria-hidden="true">·</span><a href="/privacy.html">隐私政策</a>
       </footer>

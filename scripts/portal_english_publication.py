@@ -214,7 +214,9 @@ def verify_prepared_ledger(store, source_store, identity, workspace):
         asset_hashes[name] = descriptor['sha256']
     require(session_keys['app.js'] == session_keys['english-commentary.js'],
             'Prepared English commentary and account session keys differ')
-    expected = {'en/index.html': homepage(ordered, approved=True, asset_hashes=asset_hashes)}
+    root_html = read_verified_candidate_body(store.client, store.bucket, slot_prefix(identity['slot']) + 'index.html',
+                                             pinned['files']['index.html'], maximum=MAX_MANIFEST).decode()
+    expected = {'en/index.html': homepage(ordered, approved=True, asset_hashes=asset_hashes, research_root=root_html)}
     expected.update({f'en/blog/{item["id"]}.html': detail(item, approved=True, asset_hashes=asset_hashes)
                      for item in ordered})
     def verify_html(entry):
@@ -276,7 +278,8 @@ def compose(root, store, source_store, active, batches, workspace, *, excluded=(
     ledger = checked_ledger({'schema_version': 1, 'policy': POLICY, 'locale': 'en', 'status': 'approved',
                              'release_id': digest(stable_bytes(ordered)), 'items': ordered})
     raw_ledger = stable_bytes(ledger); ledger_hash = digest(raw_ledger)
-    planned = {'en/index.html': homepage(ordered, approved=True, asset_hashes=asset_hashes)}
+    planned = {'en/index.html': homepage(ordered, approved=True, asset_hashes=asset_hashes,
+                                         research_root=(root / 'index.html').read_text())}
     for item in ordered:
         planned[f'en/blog/{item["id"]}.html'] = detail(item, approved=True, asset_hashes=asset_hashes)
     xml = ET.Element(f'{{{NS}}}urlset')

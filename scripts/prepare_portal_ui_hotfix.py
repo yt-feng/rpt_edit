@@ -34,7 +34,8 @@ from resume_portal_locale_candidate import live_state, read_pinned_manifest
 from verify_prepared_static_slot import read_json_object, read_verified_candidate_body, static_tree_sha256
 import verify_portal_locale_routes as locale_routes
 import portal_terms_hotfix as terms
-from portal_research_home import patch_home
+from portal_research_home import patch_home, restore_locale_home_metadata
+from portal_home_landing import institution_slugs, patch_institution_footer
 from retire_locale_report_rewards import patch_bundle as retire_locale_report_rewards
 
 ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js',
@@ -378,6 +379,7 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         require(account_session_key(bodies['assets/app.js'], 'AUTH_SESSION_KEY')
                 == account_session_key(bodies['assets/home-mode.js'], 'SESSION'),
                 'Research homepage and current account use different storage keys')
+    research_root = None
     for relative in sorted(old):
         if '/' in relative or not relative.endswith('.html'):
             continue
@@ -385,7 +387,10 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         page = current_terms(relative, raw) if relative == "terms.html" else raw
         if research_home and relative == 'index.html':
             page = patch_home(page.decode('utf-8'), home_source).encode('utf-8')
+            page = patch_institution_footer(page.decode('utf-8'), institution_slugs(old)).encode('utf-8')
         updated = root_html_versions(root_html_analytics_patch(relative, page), files)
+        if relative == 'index.html':
+            research_root = updated.decode('utf-8')
         if updated != raw:
             bodies[relative] = updated; files[relative] = descriptor_with_body(old[relative], updated)
     for locale in locale_routes.LOCALES:
@@ -411,10 +416,13 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         # Report detail, login, and tool pages may be readers' first entry.
         for page in sorted(path for path in old if re.fullmatch(rf'{locale}/[A-Za-z0-9_-]+\.html', path)):
             is_terms = page == f'{locale}/terms.html'
-            if not (app_changed or is_terms):
+            is_research_home = research_home and page == f'{locale}/index.html'
+            if not (app_changed or is_terms or is_research_home):
                 continue
             raw_page = read_verified_candidate_body(client, bucket, prefix + page, old[page], maximum=MAX_HTML_BYTES)
             versioned = current_terms(page, raw_page, locale) if is_terms else raw_page
+            if is_research_home:
+                versioned = restore_locale_home_metadata(versioned.decode('utf-8'), locale).encode('utf-8')
             if app_changed:
                 versioned = root_html_versions(versioned, files, locale=locale, require_locale_app=page == f'{locale}/index.html')
             if versioned != raw_page:
@@ -447,7 +455,7 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
     if approved:
         ledger = english.read_ledger(store, approved['ledger_sha256'])
         hashes = {name: files['assets/' + name]['sha256'] for name in PUBLIC_ASSET_NAMES}
-        previews = {'en/index.html': homepage(ledger['items'], approved=True, asset_hashes=hashes)}
+        previews = {'en/index.html': homepage(ledger['items'], approved=True, asset_hashes=hashes, research_root=research_root)}
         previews.update({f'en/blog/{row["id"]}.html': detail(row, approved=True, asset_hashes=hashes) for row in ledger['items']})
         assembly = {**approved, 'public_files': {key: dict(row) for key, row in approved['public_files'].items()}}
         for relative, raw in previews.items():
@@ -475,6 +483,13 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     print('UI hotfix phase=build_ui_patch', flush=True)
     bodies, files, approved = build_patch(client, bucket, active, original, source_root, locale_assets, store,
                                            report_contributors=report_contributors, research_home=research_home)
+    retained_homes = {}
+    if research_home:
+        for locale in ('zh-Hant', 'fr', 'bg'):
+            path = f'{locale}/index.html'
+            if path in original['files']:
+                require(files[path] == original['files'][path], 'Unexpected catalog edit: ' + path)
+                retained_homes[locale] = original['files'][path]['sha256']
     slot = publish.target_slot(active['slot']); prefix = publish.slot_prefix(slot)
     runtime = publish.valid_runtime_manifest(read_json_object(client, bucket, publish.runtime_manifest_key(active['release_id'])), active['release_id'])
     require(runtime is not None, 'Active immutable runtime manifest is invalid')
@@ -603,7 +618,8 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
             'file_count': len(files), 'copied_files': outcomes.count('copied'), 'reused_files': outcomes.count('reused'),
             'patched_files': outcomes.count('patched'), 'deleted_files': len(set(target_objects) - set(expected)),
             'runtime_tree_sha256': runtime['tree_sha256'], 'english_ledger_sha256': approved['ledger_sha256'] if approved else '',
-            'research_home': research_home, 'content_changed': False, 'deployed': False}
+            'research_home': research_home, 'retained_locale_home_hashes': retained_homes,
+            'content_changed': False, 'deployed': False}
 
 
 def main() -> int:

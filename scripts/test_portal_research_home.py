@@ -3,7 +3,10 @@ import re
 import unittest
 from pathlib import Path
 
-from portal_research_home import patch_home, strip_research_home
+from portal_research_home import (
+    CATALOG_METADATA, PUBLISHED_LOCALE_TEMPLATES, RESEARCH_METADATA,
+    catalog_home_source_for_locales, patch_home, restore_locale_home_metadata, strip_research_home,
+)
 
 
 SOURCE = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/index.html').read_text(encoding='utf-8')
@@ -27,6 +30,62 @@ LIVE = f'''<!doctype html><html lang='zh-Hans'><head>
 
 
 class ResearchHomePatchTests(unittest.TestCase):
+    def test_restores_only_the_five_regressed_fields_on_core_locale_homepages(self):
+        title, description, social = RESEARCH_METADATA
+        # Exercise the same value in an independent entity and escaped JSON.
+        graph = {**GRAPH, '@graph': [{**ORGANIZATION, 'description': social},
+                                     {**WEBSITE, 'description': social}]}
+        initial = LIVE.replace('Previous title', title).replace("CONTENT='Old'", f"CONTENT='{description}'")
+        initial = initial.replace('<head>', '<head><meta property="og:site_name" content="Example Research">', 1)
+        initial = initial.replace('property="og:title" content="old"', f'property="og:title" content="{title}"')
+        initial = initial.replace('content="old" property="og:description"', f'content="{social}" property="og:description"')
+        initial = SCHEMA.sub(lambda m: m[0].replace(m[1], json.dumps(graph, indent=2)) if 'WebSite' in m[1] else m[0], initial)
+        for locale, templates in PUBLISHED_LOCALE_TEMPLATES.items():
+            with self.subTest(locale=locale):
+                old_title, old_desc, old_social = (value.format(site_name='Example Research') for value in templates)
+                expected = initial.replace(title, old_title).replace(description, old_desc).replace(social, old_social)
+                marker = json.dumps(social)
+                start = expected.rindex(marker)
+                expected = expected[:start] + json.dumps(old_social, ensure_ascii=False) + expected[start + len(marker):]
+                self.assertEqual(restore_locale_home_metadata(initial, locale), expected)
+                self.assertEqual(restore_locale_home_metadata(expected, locale), expected)
+                mixed = initial.replace('>'+title+'<', '>Curated title<')
+                self.assertIn('>Curated title<', restore_locale_home_metadata(mixed, locale))
+                self.assertEqual(restore_locale_home_metadata(LIVE, locale), LIVE)
+        no_brand = initial.replace('property="og:site_name"', 'property="unused"')
+        with self.assertRaisesRegex(ValueError, 'site name'):
+            restore_locale_home_metadata(no_brand, 'ja')
+        json_brand = no_brand.replace('"@type": [', '"name": "New & Public", "@type": [', 1)
+        restored = restore_locale_home_metadata(json_brand, 'ja')
+        self.assertIn('New &amp; Public | ', restored)
+        self.assertTrue(json.loads(SCHEMA.search(restored)[1])['@graph'][1]['description'].startswith('New & Public'))
+        for locale in ('en', 'fr', 'zh-Hant', 'zh-Hans'):
+            self.assertEqual(restore_locale_home_metadata(initial, locale), initial)
+
+    def test_locale_translation_uses_catalog_source_and_preserves_live_titles(self):
+        title, description, social = RESEARCH_METADATA
+        source = LIVE.replace('Previous title', title).replace("CONTENT='Old'", f"CONTENT='{description}'")
+        source = source.replace('Historic description', social)
+        source = source.replace(BODY, '<!-- guest-research-home:start -->AI shell<!-- guest-research-home:end -->' + BODY)
+        actual = catalog_home_source_for_locales(source)
+        self.assertIn(BODY, actual)
+        self.assertNotIn('AI shell', actual)
+        self.assertIn('>' + CATALOG_METADATA[0] + '<', actual)
+        self.assertIn("CONTENT='" + CATALOG_METADATA[1] + "'", actual)
+        self.assertEqual(json.loads(SCHEMA.search(actual)[1])['@graph'][0]['description'], CATALOG_METADATA[2])
+        self.assertEqual(catalog_home_source_for_locales(actual), actual)
+
+    def test_new_research_template_supplies_historical_keys_to_core_locales(self):
+        catalog = catalog_home_source_for_locales(SOURCE)
+        title, description, social = CATALOG_METADATA
+        self.assertIn(f'<title>{title}</title>', catalog)
+        self.assertIn(f'<meta property="og:title" content="{title}">', catalog)
+        self.assertIn(f'<meta name="description" content="{description}">', catalog)
+        self.assertIn(f'<meta property="og:description" content="{social}">', catalog)
+        self.assertEqual(json.loads(SCHEMA.search(catalog)[1])['description'], social)
+        revised = SOURCE.replace(RESEARCH_METADATA[1], 'A new editorial description')
+        self.assertIn('content="A new editorial description"', catalog_home_source_for_locales(revised))
+
     def test_preserves_active_page_entities_navigation_and_runtime(self):
         new = patch_home(LIVE, SOURCE)
         web_description = json.loads(SCHEMA.search(SOURCE)[1])['description']

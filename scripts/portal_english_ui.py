@@ -2,6 +2,7 @@
 from html import escape
 from pathlib import Path
 import re
+from portal_home_landing import localize_home
 from portal_english_commentary import ID, text, require
 from portal_extended_locales import ORIGIN, digest, publication_day, stable_bytes
 
@@ -119,7 +120,7 @@ After the allowance, join as a website member to continue.</p></aside>
 </article></main>{footer()}</body></html>\n''').encode()
 
 
-def homepage(items, *, approved=False, asset_hashes=None):
+def homepage(items, *, approved=False, asset_hashes=None, research_root=None):
     require(isinstance(items, list) and 1 <= len(items) <= 5000, 'English collection needs real completed previews')
     values = [preview_item(item) for item in items]
     require(len({item['id'] for item in values}) == len(values), 'Duplicate English preview ID')
@@ -128,7 +129,7 @@ def homepage(items, *, approved=False, asset_hashes=None):
 <div class="blog-card-meta"><time datetime="{row['datePublished']}">{row['datePublished']}</time><span>KC commentary</span></div>
 <h2><a href="/en/blog/{row['id']}.html">{escape(row['title'])}</a></h2><p>{escape(row['preview'])}</p></article>'''
                     for row in values)
-    return (head('English commentary | KC Commentary', 'Our latest secondary interpretations. Public previews; member full reading.',
+    html = (head('English commentary | KC Commentary', 'Our latest secondary interpretations. Public previews; member full reading.',
                  ORIGIN+'/en/', approved=approved, asset_hashes=asset_hashes) +
             f'''<body class="blog-page extended-page english-commentary-page" data-page="english-commentary">
 {chrome()}<main class="blog-shell"><h1>English commentary</h1>
@@ -143,4 +144,5 @@ def homepage(items, *, approved=False, asset_hashes=None):
 <section id="extendedResults" class="blog-card-grid">{cards}</section><p id="extendedEmpty" hidden>No matching commentary.</p>
 <nav class="pagination-bar" aria-label="Commentary pages"><button id="extendedPrev" type="button">Previous</button>
 <span id="extendedPage">1</span><button id="extendedNext" type="button">Next</button></nav>
-</main>{footer()}</body></html>\n''').encode()
+</main>{footer()}</body></html>\n''')
+    return localize_home(html, research_root or '', 'en').encode()

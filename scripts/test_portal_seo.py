@@ -490,7 +490,7 @@ class SeoOutputTests(unittest.TestCase):
 
     def test_homepage_establishes_the_public_editorial_keyword(self) -> None:
         page = (ROOT / "portal_suite" / "site_src" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("<title>KC桌面 | AI 研究 · 中文金融研报检索与报告索引</title>", page)
+        self.assertIn("<title>KC桌面 | AI 研究</title>", page)
         self.assertIn('<meta name="keywords" content="KC桌面,', page)
         self.assertIn('<meta property="og:site_name" content="KC桌面">', page)
         self.assertIn('"name": "KC桌面"', page)

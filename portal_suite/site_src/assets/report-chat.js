@@ -65,6 +65,21 @@
     }
   }
 
+  function journeyLanguage() {
+    if (document.documentElement?.dataset.homeMode !== "research") return "";
+    const language = document.getElementById("homeChatForm")?.getAttribute("data-research-result-journey");
+    return language === "zh" || language === "en" ? language : "";
+  }
+
+  function journeyText(zh, en) {
+    return journeyLanguage() === "en" ? en : zh;
+  }
+
+  function languageParams() {
+    const language = journeyLanguage();
+    return language === "en" ? { output_language: language } : {};
+  }
+
   function pagePath() {
     return String(window.location && window.location.pathname || "/").slice(0, 240);
   }
@@ -115,10 +130,16 @@
     if (!usage || typeof usage !== "object") return "";
     const tier = String(usage.tier || "").trim().toLowerCase();
     if (tier === "public_cache" || tier === "popular_cache") {
-      return "热门问题 · 历史精选结果，不计使用次数。";
+      return journeyText("热门问题 · 历史精选结果，不计使用次数。", "Curated research. Viewing it uses no research credits.");
     }
     if (usage.debit_source === "credits" && Number.isFinite(usage.extra_credits_remaining)) {
-      return `已使用额外研究次数，额外剩余 ${Math.max(0, Math.floor(usage.extra_credits_remaining))} 次。`;
+      const remaining = Math.max(0, Math.floor(usage.extra_credits_remaining));
+      return journeyText(`已使用额外研究次数，额外剩余 ${remaining} 次。`, `Extra research credits remaining: ${remaining}.`);
+    }
+    if (journeyLanguage() === "en") {
+      if (usage.unlimited === true || tier === "admin" || usage.limit === null) return journeyText("", "Unlimited research.");
+      if (Number.isFinite(usage.remaining)) return journeyText("", `Research requests remaining: ${usage.remaining}.`);
+      return "";
     }
     const tierLabels = {
       anonymous: "游客",
@@ -166,7 +187,7 @@
     }
     const chartSource = String(id || "").match(/^chart:([0-9a-f]{64})$/u);
     if (chartSource) {
-      const localePrefix = pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
+      const localePrefix = !journeyLanguage() && pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
       return `${localePrefix ? `/${localePrefix[1]}` : ""}/charts.html?image=${chartSource[1]}`;
     }
     const params = [["id", String(id || "")]];
@@ -184,14 +205,14 @@
     for (const [key, value] of Object.entries(preview)) {
       if (value !== undefined && value !== null && value !== "") params.push([key, String(value)]);
     }
-    const localePrefix = pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
+    const localePrefix = !journeyLanguage() && pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
     return `${localePrefix ? `/${localePrefix[1]}` : ""}/report.html?${params.map(([key, value]) => (
       `${encodeURIComponent(key)}=${encodeURIComponent(value)}`
     )).join("&")}`;
   }
 
   function reportSearchUrl(title) {
-    const localePrefix = pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
+    const localePrefix = !journeyLanguage() && pagePath().match(/^\/(ko|ja|ar|en|zh-Hant)(?:\/|$)/i);
     return `${localePrefix ? `/${localePrefix[1]}` : ""}/?q=${encodeURIComponent(String(title || "").trim().slice(0, 300))}`;
   }
 
@@ -246,7 +267,7 @@
   function openChartLightbox(trigger) {
     const overlay = ensureChartLightbox();
     const image = overlay.querySelector(".chart-lightbox-canvas img");
-    const title = String(trigger.getAttribute("data-chart-title") || "研究图表");
+    const title = String(trigger.getAttribute("data-chart-title") || journeyText("研究图表", "Research chart"));
     const description = String(trigger.getAttribute("data-chart-description") || "");
     const sourceLabel = String(trigger.getAttribute("data-chart-source-label") || "来源报告");
     const sourceUrl = String(trigger.getAttribute("data-chart-source-url") || "/");
@@ -272,7 +293,7 @@
         .map((value) => String(value || "").trim()).filter(Boolean).join(" · ");
       const entities = (Array.isArray(item.entities) ? item.entities : []).slice(0, 5).join(" · ");
       return `<a class="report-chat-card" href="#courseResourceDirectory" data-course-query="${escapeHtml(item.title)}">
-        <span class="report-chat-score" aria-label="资料吸引力 ${escapeHtml(item.attraction_score)} 星">${stars}</span>
+        <span class="report-chat-score" aria-label="${journeyText(`资料吸引力 ${escapeHtml(item.attraction_score)} 星`, `Source score: ${escapeHtml(item.attraction_score)} stars`)}">${stars}</span>
         <strong>${escapeHtml(item.title || "课程资料")}</strong>
         <span>${escapeHtml(meta)}</span>
         ${entities ? `<p>${escapeHtml(entities)}</p>` : ""}
@@ -281,15 +302,15 @@
     }
     const isNews = /^news:/u.test(String(item.id || ""));
     const newsDate = item.published_at ? `发布时间 ${item.published_at.slice(0, 10)}` : item.observed_at ? `监测时间 ${item.observed_at.slice(0, 10)}` : "";
-    const meta = [item.institution, item.industry, isNews ? newsDate : item.date_folder, item.page_count ? `${item.page_count}页` : ""]
+    const meta = [item.institution, item.industry, isNews ? newsDate : item.date_folder, item.page_count ? journeyText(`${item.page_count}页`, `${item.page_count} pages`) : ""]
       .map((value) => String(value || "").trim()).filter(Boolean).join(" · ");
     const partialExcerpt = item.partial_excerpt === true || item.text_scope === "partial_excerpt";
     const evidenceLabel = partialExcerpt
-      ? (item.evidence_kind === "full_text_and_charts" ? "报告正文节选与图表" : "报告正文节选")
-      : (({ chart_metadata: "图表来源", full_text_and_charts: "正文与图表", full_text: "正文来源", news_description: "新闻简介", news_snippet: "官方来源摘要" })[item.evidence_kind] || "");
+      ? (item.evidence_kind === "full_text_and_charts" ? journeyText("报告正文节选与图表", "Report excerpts and charts") : journeyText("报告正文节选", "Report excerpt"))
+      : (({ chart_metadata: journeyText("图表来源", "Chart source"), full_text_and_charts: journeyText("正文与图表", "Text and charts"), full_text: journeyText("正文来源", "Report text"), news_description: journeyText("新闻简介", "News description"), news_snippet: journeyText("官方来源摘要", "Official source summary") })[item.evidence_kind] || "");
     return `<a class="report-chat-card" href="${escapeHtml(reportUrl(item.id, item))}" target="_blank" rel="noopener noreferrer">
-      <span class="report-chat-score" aria-label="资料吸引力 ${escapeHtml(item.attraction_score)} 星">${stars}</span>
-      <strong>${escapeHtml(item.title || "报告资料")}</strong>
+      <span class="report-chat-score" aria-label="${journeyText(`资料吸引力 ${escapeHtml(item.attraction_score)} 星`, `Source score: ${escapeHtml(item.attraction_score)} stars`)}">${stars}</span>
+      <strong>${escapeHtml(item.title || journeyText("报告资料", "Report"))}</strong>
       <span>${escapeHtml(meta)}</span>
       ${evidenceLabel ? `<span class="research-evidence-label">${evidenceLabel}</span>` : ""}
     </a>`;
@@ -308,7 +329,7 @@
   function sourceChipsHtml(value, sources) {
     return sourceIds(value, sources).map((id) => {
       const item = sources.get(id);
-      return `<a class="report-research-source-chip" href="${escapeHtml(reportUrl(id, item))}" target="_blank" rel="noopener noreferrer">来源 · ${escapeHtml(item.institution || item.title || id)}</a>`;
+      return `<a class="report-research-source-chip" href="${escapeHtml(reportUrl(id, item))}" target="_blank" rel="noopener noreferrer">${journeyText("来源", "Source")} · ${escapeHtml(item.institution || item.title || id)}</a>`;
     }).join("");
   }
 
@@ -318,25 +339,25 @@
     const chartReportTitle = String(item.report_title || "").trim();
     const report = sources.get(reportId) || {
       id: reportId,
-      title: chartReportTitle || "图表所在报告",
-      report_title: chartReportTitle || "图表所在报告",
+      title: chartReportTitle || journeyText("图表所在报告", "Source report"),
+      report_title: chartReportTitle || journeyText("图表所在报告", "Source report"),
       date_folder: String(item.date_folder || "").trim(),
     };
-    const reportTitle = String(report.report_title || report.title || chartReportTitle || "图表所在报告").trim();
+    const reportTitle = String(report.report_title || report.title || chartReportTitle || journeyText("图表所在报告", "Source report")).trim();
     const sourceUrl = sourceReportUrl(reportId, report);
-    const sourceAction = reportId.startsWith("chart:") ? "查看图表来源" : reportId ? `来源报告 · ${reportTitle}` : `搜索来源报告 · ${reportTitle}`;
-    const title = String(item.title || "研究图表").trim();
+    const sourceAction = reportId.startsWith("chart:") ? journeyText("查看图表来源", "View chart source") : reportId ? `${journeyText("来源报告", "Source report")} · ${reportTitle}` : `${journeyText("搜索来源报告", "Find the source report")} · ${reportTitle}`;
+    const title = String(item.title || journeyText("研究图表", "Research chart")).trim();
     const description = String(item.description || item.trend_summary || "").trim();
     const metrics = (Array.isArray(item.metrics) ? item.metrics : [])
       .map((value) => String(value || "").trim()).filter(Boolean).slice(0, 5).join(" · ");
     const imageSrc = `/api/charts/image?id=${imageId}`;
     return `<figure class="report-research-chart">
-      <button class="report-research-chart-media" type="button" aria-label="放大图表：${escapeHtml(title)}" aria-haspopup="dialog"
+      <button class="report-research-chart-media" type="button" aria-label="${journeyText("放大图表：", "Enlarge chart: ")}${escapeHtml(title)}" aria-haspopup="dialog"
         data-chart-lightbox data-chart-image-src="${escapeHtml(imageSrc)}" data-chart-title="${escapeHtml(title)}"
         data-chart-description="${escapeHtml(description)}" data-chart-source-url="${escapeHtml(sourceUrl)}"
         data-chart-source-label="${escapeHtml(sourceAction)}">
         <img src="${escapeHtml(imageSrc)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-        <span class="chart-zoom-hint" aria-hidden="true">放大</span>
+        <span class="chart-zoom-hint" aria-hidden="true">${journeyText("放大", "Enlarge")}</span>
       </button>
       <figcaption><strong>${escapeHtml(title)}</strong>${description ? `<p>${escapeHtml(description)}</p>` : ""}${metrics ? `<span>${escapeHtml(metrics)}</span>` : ""}<a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sourceAction)}</a></figcaption>
     </figure>`;
@@ -358,11 +379,11 @@
   }
 
   function researchExportHtml() {
-    return `<section class="report-research-export" aria-label="导出当前研究结果">
-      <div><strong>保存当前研究结果</strong><span>直接使用上方已生成内容，不会再次调用模型或消耗额度。</span></div>
+    return `<section class="report-research-export" aria-label="${journeyText("导出当前研究结果", "Export research")}">
+      <div><strong>${journeyText("保存当前研究结果", "Save this research draft")}</strong><span>${journeyText("直接使用上方已生成内容，不会再次调用模型或消耗额度。", "Downloads use the draft above and cost no additional credits.")}</span></div>
       <div class="report-research-export-actions">
-        <button type="button" class="secondary-button" data-report-research-export="docx">下载 Word (.docx)</button>
-        <button type="button" class="secondary-button" data-report-research-export="pdf">下载 PDF</button>
+        <button type="button" class="secondary-button" data-report-research-export="docx">${journeyText("下载 Word (.docx)", "Download Word (.docx)")}</button>
+        <button type="button" class="secondary-button" data-report-research-export="pdf">${journeyText("下载 PDF", "Download PDF")}</button>
       </div>
       <p class="status-line" data-report-research-export-status role="status" aria-live="polite"></p>
     </section>`;
@@ -383,33 +404,33 @@
     const sections = [];
     const coverageNotes = (Array.isArray(data.research_scope) ? data.research_scope : [data.research_scope]).filter(Boolean).map((value) => String(value));
     const partialSourceCount = sourceRows.filter((item) => item.partial_excerpt === true || item.text_scope === "partial_excerpt").length;
-    if (partialSourceCount) coverageNotes.push(`本次包含 ${partialSourceCount} 份报告正文节选，相关结论仅基于已索引的节选内容。`);
+    if (partialSourceCount) coverageNotes.push(journeyText(`本次包含 ${partialSourceCount} 份报告正文节选，相关结论仅基于已索引的节选内容。`, `Findings for ${partialSourceCount} reports rely on indexed excerpts.`));
     const scope = coverageNotes.join(" · ");
-    if (scope) sections.push(`<aside class="research-coverage-note"><strong>本次研究覆盖</strong><p>${escapeHtml(scope)}</p></aside>`);
-    if (sourceRows.some((item) => item.evidence_kind === "news_description")) sections.push('<p class="research-coverage-note">新闻来源摘要仅作辅助参考，原文请见各条来源链接。</p>');
+    if (scope) sections.push(`<aside class="research-coverage-note"><strong>${journeyText("本次研究覆盖", "Evidence coverage")}</strong><p>${escapeHtml(scope)}</p></aside>`);
+    if (sourceRows.some((item) => item.evidence_kind === "news_description")) sections.push(`<p class="research-coverage-note">${journeyText("新闻来源摘要仅作辅助参考，原文请见各条来源链接。", "News summaries provide context. Open each source for the original material.")}</p>`);
     if (executiveSummary) {
-      sections.push(`<section class="report-research-summary"><span>研究摘要</span><p>${escapeHtml(executiveSummary)}</p><div class="report-research-source-row">${sourceChipsHtml(data.summary_source_ids, sources)}</div></section>`);
+      sections.push(`<section class="report-research-summary"><span>${journeyText("研究摘要", "Research summary")}</span><p>${escapeHtml(executiveSummary)}</p><div class="report-research-source-row">${sourceChipsHtml(data.summary_source_ids, sources)}</div></section>`);
     }
     if (findings.length) {
-      sections.push(`<section class="report-research-section"><h3>主要发现</h3><div class="report-research-findings">${findings.map((item, index) => {
-        const title = String(item.title || "核心发现").trim();
+      sections.push(`<section class="report-research-section"><h3>${journeyText("主要发现", "Findings")}</h3><div class="report-research-findings">${findings.map((item, index) => {
+        const title = String(item.title || journeyText("核心发现", "Finding")).trim();
         const summary = String(item.summary || item.analysis || "").trim();
         const inlineCharts = chartPlacement.grouped[index] || [];
-        return `<article class="report-research-finding"><div class="report-research-finding-copy"><strong>${escapeHtml(title)}</strong><p>${escapeHtml(summary)}</p><div class="report-research-source-row">${sourceChipsHtml(item.source_ids, sources)}</div></div>${inlineCharts.length ? `<div class="report-research-inline-charts" aria-label="图表证据"><h4>图表证据</h4>${inlineCharts.map((chart) => chartFigureHtml(chart, sources)).join("")}</div>` : ""}</article>`;
+        return `<article class="report-research-finding"><div class="report-research-finding-copy"><strong>${escapeHtml(title)}</strong><p>${escapeHtml(summary)}</p><div class="report-research-source-row">${sourceChipsHtml(item.source_ids, sources)}</div></div>${inlineCharts.length ? `<div class="report-research-inline-charts" aria-label="${journeyText("图表证据", "Chart evidence")}"><h4>${journeyText("图表证据", "Chart evidence")}</h4>${inlineCharts.map((chart) => chartFigureHtml(chart, sources)).join("")}</div>` : ""}</article>`;
       }).join("")}</div></section>`);
     }
     if (chartPlacement.unmatched.length) {
-      sections.push(`<section class="report-research-section"><h3>补充图表证据</h3><div class="report-research-chart-grid">${chartPlacement.unmatched.map((item) => chartFigureHtml(item, sources)).join("")}</div></section>`);
+      sections.push(`<section class="report-research-section"><h3>${journeyText("补充图表证据", "Additional charts")}</h3><div class="report-research-chart-grid">${chartPlacement.unmatched.map((item) => chartFigureHtml(item, sources)).join("")}</div></section>`);
     }
     if (dataPoints.length) {
-      sections.push(`<section class="report-research-section"><h3>关键数据</h3><div class="report-research-data-grid">${dataPoints.map((item) => {
-        const label = String(item.label || item.metric || "数据").trim();
+      sections.push(`<section class="report-research-section"><h3>${journeyText("关键数据", "Key figures")}</h3><div class="report-research-data-grid">${dataPoints.map((item) => {
+        const label = String(item.label || item.metric || journeyText("数据", "Figure")).trim();
         const value = String(item.value || "").trim();
         const context = String(item.context || item.period || "").trim();
         return `<article><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>${context ? `<p>${escapeHtml(context)}</p>` : ""}<div class="report-research-source-row">${sourceChipsHtml(item.source_ids, sources)}</div></article>`;
       }).join("")}</div></section>`);
     }
-    if (sections.length && !charts.length) sections.push('<p class="research-coverage-note">本次没有匹配到可引用图表，导出以文字和来源为主。</p>');
+    if (sections.length && !charts.length) sections.push(`<p class="research-coverage-note">${journeyText("本次没有匹配到可引用图表，导出以文字和来源为主。", "No supporting chart was found. The export includes text and sources.")}</p>`);
     return sections.length ? `${sections.join("")}${researchExportHtml()}` : "";
   }
 
@@ -424,19 +445,36 @@
   }
 
   function paintResponse(data, surface, messages, recommendations) {
-    const researchHtml = surface.context === "report" && (
+    const journey = surface.context === "report" && journeyLanguage();
+    const discovery = journey && data.mode === "discovery";
+    const researchHtml = surface.context === "report" && !discovery && (
       data.mode === "research"
       || Array.isArray(data.findings)
       || Array.isArray(data.charts)
       || Array.isArray(data.data_points)
     ) ? researchResultHtml(data) : "";
-    messages.innerHTML = researchHtml || `<article class="report-chat-answer"><span>AI 推荐</span><p>${escapeHtml(data.answer || "")}</p></article>`;
-    const recommendationRows = surface.context === "report" && Array.isArray(data.sources)
-      ? data.sources
-      : data.recommendations;
-    recommendations.innerHTML = (Array.isArray(recommendationRows) ? recommendationRows : [])
-      .filter((item) => !window.PortalReportRetired?.(item)).map(recommendationHtml).join("");
+    const answerHtml = researchHtml || `<article class="report-chat-answer"><span>${journeyText("AI 推荐", "Suggested sources")}</span><p>${escapeHtml(data.answer || "")}</p></article>`;
+    const rows = surface.context === "report" && Array.isArray(data.sources) ? data.sources : data.recommendations;
+    const sources = (Array.isArray(rows) ? rows : []).filter((item) => item && !window.PortalReportRetired?.(item));
+    const showJourney = Boolean(journey && sources.length && (discovery || researchHtml));
+    messages.innerHTML = answerHtml + (showJourney && !discovery ? resultJourneyHtml(false) : "");
+    recommendations.innerHTML = sources.map(recommendationHtml).join("") + (showJourney && discovery ? resultJourneyHtml(true) : "");
+    if (showJourney) trackInteraction("result_cta_shown", { context: surface.context, placement: "research_result", question_hash: responseQuestionHash(data), status: discovery ? "discovery" : "research" });
     return researchHtml;
+  }
+
+  function resultJourneyHtml(discovery) {
+    const title = discovery
+      ? journeyText("查阅上方列出的报告", "Explore the reports listed above")
+      : journeyText("继续查阅研究来源", "Explore the sources behind this draft");
+    const register = `<button type="button" class="primary" data-guest-only data-auth-open="register" data-auth-placement="research_result" data-result-action="register"${session() ? " hidden" : ""}>${journeyText("免费注册", "Create a free account")}</button>`;
+    return `<section class="research-signup-prompt" data-research-result-next>
+      <strong>${title}</strong>
+      <p>${journeyText("如需查阅更多报告，可提交会员申请表单。我们会通过你留下的联系方式回复。", "For access to more reports, submit the membership application. Our team will reply using the contact details you provide.")}</p>
+      <div class="report-research-export-actions">${register}
+        <button type="button" class="secondary-button" data-membership-request-open="membership" data-membership-request-placement="research_result" data-result-action="membership">${journeyText("填写会员申请表单", "Apply for membership")}</button>
+      </div>
+    </section>`;
   }
 
   function popularRows(data) {
@@ -466,22 +504,22 @@
   function popularListHtml(rows) {
     return rows.map((item, index) => {
       const question = String(item.question || item.title || "").trim();
-      return `<button class="report-chat-popular-question" type="button" data-popular-id="${escapeHtml(item.id)}" aria-label="查看热门研究：${escapeHtml(question)}">
-        <span>${String(index + 1).padStart(2, "0")}</span><strong>${escapeHtml(question)}</strong><em>查看研究 →</em>
+      return `<button class="report-chat-popular-question" type="button" data-popular-id="${escapeHtml(item.id)}" aria-label="${journeyText("查看热门研究：", "Read curated research: ")}${escapeHtml(question)}">
+        <span>${String(index + 1).padStart(2, "0")}</span><strong>${escapeHtml(question)}</strong><em>${journeyText("查看研究 →", "Read research →")}</em>
       </button>`;
     }).join("");
   }
 
   function limitRequestHtml(auth, usage) {
     const accountEmail = auth && auth.user ? String(auth.user.email || "").trim() : "";
-    const emailHelp = accountEmail ? "将发送至当前登录账号邮箱" : "请填写接收后续回复的邮箱";
+    const emailHelp = accountEmail ? journeyText("将发送至当前登录账号邮箱", "Replies will go to your account email address.") : journeyText("请填写接收后续回复的邮箱", "Enter an email address for replies.");
     return `<article class="report-chat-limit-card">
-      <div class="report-chat-limit-copy"><span>本次额度已用完</span><h3>申请继续研究</h3><p>${escapeHtml(usageStatusText(usage) || "提交后，研究问题会通过邮件转交人工继续处理。")}</p></div>
-      ${!auth ? '<div class="research-signup-prompt"><strong>免费注册，使用账号研究额度</strong><p>刚才的问题会保留，登录后继续提交。已有账号也可直接登录。</p><button type="button" class="primary" data-research-auth="register">注册并继续研究</button><button type="button" class="secondary-button" data-research-auth="login">登录并继续</button></div>' : ""}
+      <div class="report-chat-limit-copy"><span>${journeyText("本次额度已用完", "Research allowance used")}</span><h3>${journeyText("申请继续研究", "Request further research")}</h3><p>${escapeHtml(usageStatusText(usage) || journeyText("提交后，研究问题会通过邮件转交人工继续处理。", "Your inquiry will be sent to the research team."))}</p></div>
+      ${!auth ? `<div class="research-signup-prompt"><strong>${journeyText("免费注册，使用账号研究额度", "Register for a free account research allowance")}</strong><p>${journeyText("刚才的问题会保留，登录后继续提交。已有账号也可直接登录。", "Your question will be submitted after you register or sign in.")}</p><button type="button" class="primary" data-research-auth="register">${journeyText("注册并继续研究", "Register and continue")}</button><button type="button" class="secondary-button" data-research-auth="login">${journeyText("登录并继续", "Sign in and continue")}</button></div>` : ""}
       <form class="report-chat-limit-form" data-report-chat-request>
-        <label><span>接收回复的邮箱</span><input type="email" name="requester_email" value="${escapeHtml(accountEmail)}" placeholder="name@example.com" autocomplete="email" required${accountEmail ? " readonly" : ""}></label>
-        <label class="report-chat-honeypot" aria-hidden="true">请勿填写<input type="text" name="honeypot" tabindex="-1" autocomplete="off"></label>
-        <div class="report-chat-limit-actions"><button class="primary" type="submit">申请继续研究</button><button class="secondary-button" type="button" data-report-chat-request-dismiss>取消</button></div>
+        <label><span>${journeyText("接收回复的邮箱", "Reply email address")}</span><input type="email" name="requester_email" value="${escapeHtml(accountEmail)}" placeholder="name@example.com" autocomplete="email" required${accountEmail ? " readonly" : ""}></label>
+        <label class="report-chat-honeypot" aria-hidden="true">${journeyText("请勿填写", "Leave blank")}<input type="text" name="honeypot" tabindex="-1" autocomplete="off"></label>
+        <div class="report-chat-limit-actions"><button class="primary" type="submit">${journeyText("申请继续研究", "Request further research")}</button><button class="secondary-button" type="button" data-report-chat-request-dismiss>${journeyText("取消", "Cancel")}</button></div>
         <p class="report-chat-limit-help">${escapeHtml(emailHelp)}</p>
         <p class="status-line" data-report-chat-request-status role="status" aria-live="polite"></p>
       </form>
@@ -494,13 +532,13 @@
     card.setAttribute("role", "region");
     card.setAttribute("aria-label", "资料查找进度");
     card.innerHTML = `<div class="async-action-meta">
-        <strong data-chat-progress-label role="status" aria-live="polite" aria-atomic="true">检索目录</strong>
-        <span data-chat-progress-time aria-hidden="true">已用时 0.0 秒</span>
+        <strong data-chat-progress-label role="status" aria-live="polite" aria-atomic="true">${journeyText("检索目录", "Searching the catalog")}</strong>
+        <span data-chat-progress-time aria-hidden="true">${journeyText("已用时 0.0 秒", "0.0 seconds elapsed")}</span>
       </div>
       <div class="async-action-track" aria-hidden="true"><span data-chat-progress-bar></span></div>
       <div class="async-action-meta">
-        <span data-chat-progress-hint>${context === "course" ? "正在匹配会员资料" : "正在匹配站内报告"}</span>
-        <button class="secondary-button" type="button" data-chat-cancel>取消</button>
+        <span data-chat-progress-hint>${context === "course" ? "正在匹配会员资料" : journeyText("正在匹配站内报告", "Finding relevant reports")}</span>
+        <button class="secondary-button" type="button" data-chat-cancel>${journeyText("取消", "Cancel")}</button>
       </div>`;
     form.insertAdjacentElement("afterend", card);
     return {
@@ -516,18 +554,18 @@
   function updateProgress(progress, startedAt, context) {
     const elapsedMs = Math.max(0, Date.now() - startedAt);
     const elapsedSeconds = (elapsedMs / 1000).toFixed(1);
-    progress.elapsed.textContent = `已用时 ${elapsedSeconds} 秒`;
+    progress.elapsed.textContent = journeyText(`已用时 ${elapsedSeconds} 秒`, `${elapsedSeconds} seconds elapsed`);
     if (elapsedMs < 1800) {
-      progress.label.textContent = context === "report" ? "检索证据" : "检索目录";
-      progress.hint.textContent = context === "report" ? "正在跨报告查找正文、数据与 Charts" : "正在查找最匹配的资料";
+      progress.label.textContent = context === "report" ? journeyText("检索证据", "Searching for evidence") : "检索目录";
+      progress.hint.textContent = context === "report" ? journeyText("正在跨报告查找正文、数据与 Charts", "Finding text, figures and charts across reports") : "正在查找最匹配的资料";
       progress.bar.style.width = "24%";
     } else if (elapsedMs < 5500) {
-      progress.label.textContent = context === "report" ? "交叉验证" : "整理候选";
-      progress.hint.textContent = context === "report" ? "正在对照多份报告并绑定来源" : "正在排序并校验实际候选";
+      progress.label.textContent = context === "report" ? journeyText("交叉验证", "Comparing evidence") : "整理候选";
+      progress.hint.textContent = context === "report" ? journeyText("正在对照多份报告并绑定来源", "Comparing reports and linking sources") : "正在排序并校验实际候选";
       progress.bar.style.width = "58%";
     } else {
-      progress.label.textContent = context === "report" ? "生成研究" : "生成推荐";
-      progress.hint.textContent = context === "report" ? "证据已就绪，正在形成综合结论" : "候选已就绪，正在组织答案";
+      progress.label.textContent = context === "report" ? journeyText("生成研究", "Drafting research") : "生成推荐";
+      progress.hint.textContent = context === "report" ? journeyText("证据已就绪，正在形成综合结论", "Drafting conclusions from the evidence") : "候选已就绪，正在组织答案";
       progress.bar.style.width = "84%";
     }
   }
@@ -535,12 +573,12 @@
   function finishProgress(progress, kind, message) {
     progress.label.textContent = message;
     progress.hint.textContent = ({
-      success: "推荐已更新",
-      limit: "可以提交邮件申请继续研究",
-      cancelled: "本次请求已停止",
-      timeout: "可以点击重试",
-      error: "可以修改问题后再试",
-    })[kind] || "可以修改问题后再试";
+      success: journeyText("推荐已更新", "Sources updated"),
+      limit: journeyText("可以提交邮件申请继续研究", "Submit a request for follow-up by email"),
+      cancelled: journeyText("本次请求已停止", "Request stopped"),
+      timeout: journeyText("可以点击重试", "You can retry"),
+      error: journeyText("可以修改问题后再试", "Edit your question and retry"),
+    })[kind] || journeyText("可以修改问题后再试", "Edit your question and retry");
     progress.bar.style.width = kind === "success" || kind === "limit" ? "100%" : "0%";
     progress.cancel.hidden = true;
     progress.card.setAttribute("data-state", kind);
@@ -564,6 +602,7 @@
     let activeLimitRequest = null;
     let activeExport = null;
     let exportPayload = null;
+    let displayedQuestionHash = "";
     let limitedQuestion = "";
     let limitedQuestionHash = "";
     let limitedArchiveId = "";
@@ -608,7 +647,7 @@
       if (!waitingForAuth || !event.detail || !event.detail.resumeIntent || !session()) return;
       waitingForAuth = false;
       trackInteraction("auth_resume", { context: surface.context, placement });
-      status.textContent = "已登录，继续刚才的研究问题。";
+      status.textContent = journeyText("已登录，继续刚才的研究问题。", "Signed in. Resuming your research question.");
       if (typeof form.requestSubmit === "function") form.requestSubmit();
     });
     recommendations.addEventListener("click", (event) => {
@@ -621,6 +660,14 @@
       directorySearch.dispatchEvent(new Event("input", { bubbles: true }));
       document.getElementById("courseResourceDirectory")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
+    function trackResultAction(event) {
+      const button = event.target.closest("[data-result-action]");
+      if (!button) return;
+      persistDraft();
+      trackInteraction("result_cta_click", { context: surface.context, placement: "research_result", question_hash: displayedQuestionHash, status: button.getAttribute("data-result-action") });
+    }
+    messages.addEventListener("click", trackResultAction);
+    recommendations.addEventListener("click", trackResultAction);
     messages.addEventListener("click", async (event) => {
       const authButton = event.target.closest("[data-research-auth]");
       if (authButton) {
@@ -649,19 +696,19 @@
         };
         activeExport = kind;
         exportButton.disabled = true;
-        exportButton.textContent = kind === "docx" ? "正在生成 Word…" : "正在生成 PDF…";
+        exportButton.textContent = kind === "docx" ? journeyText("正在生成 Word…", "Preparing Word…") : journeyText("正在生成 PDF…", "Preparing PDF…");
         messages.setAttribute("aria-busy", "true");
-        if (exportStatus) exportStatus.textContent = kind === "docx" ? "正在嵌入图表并生成 Word 文件…" : "正在排版文字与图表，生成 PDF 文件…";
+        if (exportStatus) exportStatus.textContent = kind === "docx" ? journeyText("正在嵌入图表并生成 Word 文件…", "Preparing the Word document and charts…") : journeyText("正在排版文字与图表，生成 PDF 文件…", "Preparing the PDF and charts…");
         trackInteraction(`export_${kind}_started`, meta);
         try {
           if (kind === "docx") await exportApi.downloadDocx(exportPayload);
           else await exportApi.downloadPdf(exportPayload);
-          if (exportStatus) exportStatus.textContent = kind === "docx" ? "Word 文件已开始下载。" : "PDF 文件已开始下载。";
+          if (exportStatus) exportStatus.textContent = kind === "docx" ? journeyText("Word 文件已开始下载。", "Word download started.") : journeyText("PDF 文件已开始下载。", "PDF download started.");
           trackInteraction(kind === "docx" ? "export_docx_ready" : "export_pdf_ready", meta);
         } catch (_error) {
           if (exportStatus) exportStatus.textContent = kind === "docx"
-            ? "Word 文件生成失败，请检查图表后重试。"
-            : "PDF 文件生成失败，请稍后重试。";
+            ? journeyText("Word 文件生成失败，请检查图表后重试。", "Word export failed. Please retry.")
+            : journeyText("PDF 文件生成失败，请稍后重试。", "PDF export failed. Please retry.");
           trackInteraction(`export_${kind}_error`, { ...meta, status: "failed" });
         } finally {
           activeExport = null;
@@ -699,18 +746,19 @@
       const requestButton = requestForm.querySelector("button[type=submit]");
       const requesterEmail = String(emailInput && emailInput.value || "").trim().slice(0, 254);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(requesterEmail)) {
-        requestStatus.textContent = "请填写有效的回复邮箱。";
+        requestStatus.textContent = journeyText("请填写有效的回复邮箱。", "Enter a valid email address.");
         trackInteraction("limit_request_error", { context: surface.context, question_hash: limitedQuestionHash, status: "validation" });
         return;
       }
       const auth = session();
       const controller = new AbortController();
       const request = { abortReason: "", controller, form: requestForm };
+      let submitted = false;
       activeLimitRequest = request;
       requestButton.disabled = true;
-      requestButton.textContent = "正在提交…";
+      requestButton.textContent = journeyText("正在提交…", "Submitting…");
       requestForm.setAttribute("aria-busy", "true");
-      requestStatus.textContent = "正在把研究申请发送给资料团队。";
+      requestStatus.textContent = journeyText("正在把研究申请发送给资料团队。", "Sending your request to the research team.");
       trackInteraction("limit_request_submit", { context: surface.context, question_hash: limitedQuestionHash });
       const timeoutId = window.setTimeout(() => {
         if (activeLimitRequest !== request || request.abortReason) return;
@@ -737,9 +785,10 @@
         if (!response.ok) throw new Error(String(data.detail || "申请暂时未能发送，请稍后重试。"));
         const duplicate = String(data.status || "").toLowerCase() === "duplicate";
         requestStatus.textContent = duplicate
-          ? "这条申请已经收到，无需重复提交。"
-          : "申请已发送。资料团队会通过邮件继续处理。";
-        requestButton.textContent = duplicate ? "已收到" : "已发送";
+          ? journeyText("这条申请已经收到，无需重复提交。", "This request has already been received.")
+          : journeyText("申请已发送。资料团队会通过邮件继续处理。", "Request received. The research team will follow up by email.");
+        submitted = true;
+        requestButton.textContent = duplicate ? journeyText("已收到", "Already received") : journeyText("已发送", "Sent");
         trackInteraction("limit_request_success", {
           context: surface.context,
           question_hash: limitedQuestionHash || responseQuestionHash(data),
@@ -747,10 +796,10 @@
         });
       } catch (error) {
         if (request.abortReason === "cancelled") {
-          requestStatus.textContent = "已取消本次申请。";
+          requestStatus.textContent = journeyText("已取消本次申请。", "Request cancelled.");
           trackInteraction("limit_request_cancel", { context: surface.context, question_hash: limitedQuestionHash });
         } else if (request.abortReason === "timeout" || error && error.name === "AbortError") {
-          requestStatus.textContent = "申请提交超过 20 秒，已停止等待，请重试。";
+          requestStatus.textContent = journeyText("申请提交超过 20 秒，已停止等待，请重试。", "The request timed out. Please retry.");
           trackInteraction("limit_request_timeout", { context: surface.context, question_hash: limitedQuestionHash });
         } else {
           requestStatus.textContent = `${error && error.message || "申请暂时未能发送。"} 请稍后重试。`;
@@ -760,8 +809,10 @@
         window.clearTimeout(timeoutId);
         requestForm.setAttribute("aria-busy", "false");
         if (activeLimitRequest === request) activeLimitRequest = null;
-        if (!requestButton.textContent.includes("已")) requestButton.textContent = "申请继续研究";
-        if (!requestButton.textContent.includes("已")) requestButton.disabled = false;
+        if (!submitted) {
+          requestButton.textContent = journeyText("申请继续研究", "Request further research");
+          requestButton.disabled = false;
+        }
       }
     });
 
@@ -782,11 +833,11 @@
         input.value = question;
         popularButton.disabled = true;
         popularList.setAttribute("aria-busy", "true");
-        status.textContent = "正在载入已生成的热门研究…";
+        status.textContent = journeyText("正在载入已生成的热门研究…", "Loading curated research…");
         const request = {};
         activePopularRequest = request;
         try {
-          const response = await fetch(`/api/report-chat/popular?id=${encodeURIComponent(popularId)}`, {
+          const response = await fetch(`/api/report-chat/popular?id=${encodeURIComponent(popularId)}${languageParams().output_language ? `&output_language=${languageParams().output_language}` : ""}`, {
             method: "GET",
             cache: "no-store",
             headers: optionalAuthHeaders(session()),
@@ -794,6 +845,7 @@
           const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(String(data.detail || "热门研究暂时无法载入。"));
           const cachedResearch = popularResponse(data);
+          displayedQuestionHash = responseQuestionHash(data) || knownQuestionHash;
           const researchHtml = paintResponse(cachedResearch, surface, messages, recommendations);
           exportPayload = researchHtml ? {
             question,
@@ -805,7 +857,7 @@
             { role: "assistant", content: String(cachedResearch.answer || cachedResearch.executive_summary || "") },
           );
           while (history.length > 6) history.shift();
-          status.textContent = "热门研究已载入，不消耗本次生成额度。";
+          status.textContent = journeyText("热门研究已载入，不消耗本次生成额度。", "Curated research loaded. No credits were used.");
           trackInteraction("popular_success", {
             context: surface.context,
             popular_id: popularId,
@@ -814,7 +866,7 @@
           });
           messages.scrollIntoView?.({ behavior: "smooth", block: "start" });
         } catch (_error) {
-          status.textContent = "热门研究暂时无法载入，请稍后重试。";
+          status.textContent = journeyText("热门研究暂时无法载入，请稍后重试。", "Curated research is temporarily unavailable. Please retry.");
           trackInteraction("popular_error", {
             context: surface.context,
             popular_id: popularId,
@@ -832,13 +884,13 @@
       event.preventDefault();
       if (activeRequest || activePopularRequest) {
         status.textContent = activeRequest
-          ? "上一次查找仍在进行，可先取消后再试。"
-          : "热门研究仍在载入，请稍候。";
+          ? journeyText("上一次查找仍在进行，可先取消后再试。", "A request is still running. Cancel it to start another.")
+          : journeyText("热门研究仍在载入，请稍候。", "A saved study is loading.");
         return;
       }
       const question = String(input.value || "").trim();
       if (question.length < 2) {
-        status.textContent = "请输入公司、行业、主题、岗位或指标。";
+        status.textContent = journeyText("请输入公司、行业、主题、岗位或指标。", "Enter a company, industry, topic, role or metric.");
         return;
       }
       const auth = session();
@@ -859,17 +911,17 @@
       activeRequest = request;
       const startedAt = Date.now();
       button.disabled = true;
-      button.textContent = "正在查找…";
+      button.textContent = journeyText("正在查找…", "Researching…");
       button.classList.add("is-loading");
       form.setAttribute("aria-busy", "true");
-      status.textContent = "已提交，下方会实时显示查找进度。";
+      status.textContent = journeyText("已提交，下方会实时显示查找进度。", "Submitted. Research progress appears below.");
       updateProgress(progressCard, startedAt, surface.context);
       const progressId = window.setInterval(() => updateProgress(progressCard, startedAt, surface.context), 1000);
       progressCard.cancel.addEventListener("click", () => {
         if (activeRequest !== request || request.abortReason) return;
         request.abortReason = "cancelled";
-        progressCard.label.textContent = "正在取消…";
-        progressCard.hint.textContent = "正在停止本次查找";
+        progressCard.label.textContent = journeyText("正在取消…", "Cancelling…");
+        progressCard.hint.textContent = journeyText("正在停止本次查找", "Stopping this request");
         progressCard.cancel.disabled = true;
         controller.abort();
       });
@@ -885,7 +937,7 @@
           cache: "no-store",
           signal: controller.signal,
           headers: optionalAuthHeaders(auth, true),
-          body: JSON.stringify({ question, history, context: surface.context, visitor_id: visitorId(), include_news: surface.context === "report" }),
+          body: JSON.stringify({ question, history, context: surface.context, visitor_id: visitorId(), include_news: surface.context === "report", ...(surface.context === "report" ? languageParams() : {}) }),
         });
         const data = await response.json().catch(() => ({}));
         responseMeta = {
@@ -903,9 +955,9 @@
             .replace(/<article class="report-chat-limit-card">[\s\S]*$/u, "");
           messages.innerHTML = `${previousMessages}${limitRequestHtml(auth, data.usage)}`;
           const usageText = usageStatusText(data.usage);
-          status.textContent = `${usageText ? `${usageText} ` : ""}如需继续，可提交下方邮件申请。`;
+          status.textContent = `${usageText ? `${usageText} ` : ""}${journeyText("如需继续，可提交下方邮件申请。", "Use the form below for follow-up by email.")}`;
           trackInteraction("limit_reached", { context: surface.context, ...responseMeta });
-          finishProgress(progressCard, "limit", "本周期额度已用完");
+          finishProgress(progressCard, "limit", journeyText("本周期额度已用完", "Research allowance used"));
           progressRemovalId = window.setTimeout(() => {
             if (progressCard === request.progress) {
               progressCard.card.remove();
@@ -915,17 +967,18 @@
           return;
         }
         if (!response.ok) {
-          const detail = String(data.detail || "资料 Chat 请求失败，请稍后点击重试。");
+          const detail = journeyText(String(data.detail || "资料 Chat 请求失败，请稍后点击重试。"), "The research request could not be completed.");
           const stage = String(data.stage_code || "").replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
           const hint = String(data.request_hint || "").replace(/[^A-Z0-9-]/gi, "").slice(0, 16);
           const diagnostics = [`HTTP ${response.status}`];
           if (stage) diagnostics.push(stage);
-          if (hint) diagnostics.push(`请求 ${hint}`);
+          if (hint) diagnostics.push(`${journeyText("请求", "Request")} ${hint}`);
           throw new Error(`${detail}（${diagnostics.join(" · ")}）`);
         }
         history.push({ role: "user", content: question }, { role: "assistant", content: data.answer || data.executive_summary || "" });
         while (history.length > 6) history.shift();
         // Keep the previous answer visible until every part of the new response is ready.
+        displayedQuestionHash = responseQuestionHash(data);
         const researchHtml = paintResponse(data, surface, messages, recommendations);
         exportPayload = researchHtml ? {
           question,
@@ -934,10 +987,10 @@
         } : null;
         const followUps = Array.isArray(data.follow_up_questions) ? data.follow_up_questions : [];
         const statusParts = [usageStatusText(data.usage)];
-        if (followUps.length) statusParts.push(`还可以继续问：${followUps.join("；")}`);
-        status.textContent = statusParts.filter(Boolean).join(" ") || "研究已生成。";
+        if (followUps.length) statusParts.push(journeyText(`还可以继续问：${followUps.join("；")}`, `Follow-up questions: ${followUps.join(" · ")}`));
+        status.textContent = statusParts.filter(Boolean).join(" ") || journeyText("研究已生成。", "Your draft is ready.");
         trackInteraction("success", { context: surface.context, ...responseMeta });
-        finishProgress(progressCard, "success", surface.context === "report" && researchHtml ? "研究已生成" : "推荐已生成");
+        finishProgress(progressCard, "success", surface.context === "report" && researchHtml ? journeyText("研究已生成", "Draft ready") : journeyText("推荐已生成", "Sources ready"));
         progressRemovalId = window.setTimeout(() => {
           if (progressCard === request.progress) {
             progressCard.card.remove();
@@ -946,19 +999,19 @@
         }, 1200);
       } catch (error) {
         if (request.abortReason === "cancelled") {
-          status.textContent = "已取消本次查找，上一次结果仍保留。";
+          status.textContent = journeyText("已取消本次查找，上一次结果仍保留。", "Research cancelled. Your previous result is still here.");
           trackInteraction("cancel", { context: surface.context, ...responseMeta });
-          finishProgress(progressCard, "cancelled", "已取消");
+          finishProgress(progressCard, "cancelled", journeyText("已取消", "Cancelled"));
         } else if (request.abortReason === "timeout" || error && error.name === "AbortError") {
           status.textContent = surface.context === "report"
-            ? "研究请求超过 60 秒，已停止等待。上一次结果已保留，可点击重试。"
+            ? journeyText("研究请求超过 60 秒，已停止等待。上一次结果已保留，可点击重试。", "This request timed out after 60 seconds. Your last result is still here. You can retry.")
             : "资料 Chat 请求超过 20 秒，已停止等待。上一次结果已保留，可点击重试。";
           trackInteraction("timeout", { context: surface.context, ...responseMeta });
-          finishProgress(progressCard, "timeout", "请求超时");
+          finishProgress(progressCard, "timeout", journeyText("请求超时", "Request timed out"));
         } else {
-          status.textContent = `${error && error.message || "资料 Chat 暂时不可用。"}；上一次结果已保留，请点击重试。`;
+          status.textContent = journeyText(`${error && error.message || "资料 Chat 暂时不可用。"}；上一次结果已保留，请点击重试。`, `${error?.message || "Research is temporarily unavailable."} Your last result is still here. You can retry.`);
           trackInteraction("error", { context: surface.context, ...responseMeta });
-          finishProgress(progressCard, "error", "查找未完成");
+          finishProgress(progressCard, "error", journeyText("查找未完成", "Research incomplete"));
         }
       } finally {
         window.clearTimeout(timeoutId);
@@ -973,7 +1026,7 @@
 
     if (popular && popularList) {
       startNoncriticalRequest(() => {
-        fetch("/api/report-chat/popular", {
+        fetch("/api/report-chat/popular" + (languageParams().output_language ? `?output_language=${languageParams().output_language}` : ""), {
           method: "GET",
           cache: "no-store",
           headers: optionalAuthHeaders(session()),

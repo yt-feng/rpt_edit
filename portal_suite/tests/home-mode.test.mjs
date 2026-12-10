@@ -17,14 +17,15 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const access = (mode = "all", end = future) => ({ active: true, access_mode: mode, lifetime: end === null, current_period_end: end });
 const denied = { active: false, access_mode: "none", lifetime: false };
 
-function browser({ pathname = "/", account, receipt } = {}) {
+function browser({ pathname = "/", account, receipt, title = researchTitle, memberTitle } = {}) {
   const storage = new Map(), pending = [], timers = new Map();
   const win = new EventTarget(), doc = new EventTarget();
   let clock = now, serial = 0, reloads = 0;
   if (account) storage.set(SESSION, JSON.stringify(account));
   if (receipt) storage.set(CACHE, JSON.stringify(receipt));
   doc.documentElement = { dataset: {} };
-  doc.title = researchTitle;
+  doc.title = title;
+  doc.currentScript = { dataset: { catalogTitle: memberTitle } };
   Object.assign(win, { location: { href: new URL(pathname, "https://portal.example.invalid/").href, reload() { reloads++; } },
     setTimeout(fn, delay) { timers.set(++serial, { at: clock + delay, fn }); return serial; }, clearTimeout(id) { timers.delete(id); } });
   vm.runInNewContext(script, {
@@ -57,11 +58,26 @@ test("anonymous root is immediately research, search and membership URLs retain 
     const page = browser({ pathname }); assert.equal(page.mode(), "catalog"); assert.equal(page.win.PortalHomeMode, undefined);
     assert.equal(page.doc.title, catalogTitle);
   }
-  for (const pathname of ["/report.html?id=123", "/reports/123.html", "/doc.html", "/research.html", "/ko/"]) {
+  for (const pathname of ["/report.html?id=123", "/reports/123.html", "/doc.html", "/research.html", "/ko/", "/zh-Hant/", "/zh-Hant/index.html", "/zh-Hant/?q=AI"]) {
     const page = browser({ pathname }); assert.equal(page.mode(), undefined); assert.equal(page.pending.length, 0);
   }
-  assert.match(app, /if \(await managedHome\.start\(\) === "catalog"\) return initIndex\(\)/);
+  assert.match(app, /if \(mode === "catalog"\) return initIndex\(\)/);
   assert.match(app, /await initResearch\(\);[\s\S]{0,450}guest\.startGuestResearch\(\)/);
+});
+
+test("English guests see AI and paid accounts retain their original commentary collection", async () => {
+  const title = "AI Research", memberTitle = "English commentary | KC Commentary";
+  const opts = { pathname: "/en/", title, memberTitle };
+  const anon = browser(opts);
+  assert.equal(await anon.start(), "research"); assert.equal(anon.doc.title, title);
+  for (const query of ["?view=commentary", "?q=AI", "?type=blog"]) {
+    const explicit = browser({ ...opts, pathname: "/en/" + query });
+    assert.equal(explicit.mode(), "catalog"); assert.equal(explicit.doc.title, memberTitle);
+  }
+  const paid = browser({ ...opts, account: member }); const first = paid.start();
+  await paid.reply({ user: member.user, effective_access: access(), effective_access_kind: "entitlement" });
+  assert.equal(await first, "catalog"); assert.equal(paid.doc.title, memberTitle);
+  assert.equal(paid.storage.get(SESSION), JSON.stringify(member));
 });
 
 test("existing annual, admin, filtered, trial and revoked rights follow the Worker's effective grant", async () => {
@@ -165,17 +181,21 @@ test("app.js boots only the chosen root workspace and keeps the native form if i
   const dispatch = app.slice(start, end);
   const moduleUrl = '"/assets/guest-research-home.js?v=home-v1"';
   assert.ok(dispatch.includes(`import(${moduleUrl})`), "full builds and UI hotfixes fingerprint this URL using the child module contents");
-  const load = new Function("managedHome", "initIndex", "initResearch", "asset",
+  const load = new Function("managedHome", "initIndex", "initResearch", "initEnglishCommentaryAccount", "page", "asset",
     `return (${dispatch.replace(moduleUrl, "asset")})();`);
   const guestModule = "data:text/javascript,export let starts=0;export function startGuestResearch(){starts++}";
   const guest = await import(guestModule);
   const calls = [];
-  const boot = (mode, asset = guestModule) => load({ start: async () => mode },
-    async () => calls.push("catalog"), async () => calls.push("research"), asset);
+  const boot = (mode, asset = guestModule, page = "index") => load({ start: async () => mode },
+    async () => calls.push("catalog"), async () => calls.push("research"), async () => calls.push("english-account"), page, asset);
   await boot("catalog"); assert.deepEqual(calls.splice(0), ["catalog"]); assert.equal(guest.starts, 0);
   await boot("research"); assert.deepEqual(calls.splice(0), ["research"]); assert.equal(guest.starts, 1);
   await boot("research", "data:text/javascript,throw new Error('asset unavailable')");
-  assert.deepEqual(calls, ["research"]); assert.equal(guest.starts, 1);
+  assert.deepEqual(calls.splice(0), ["research"]); assert.equal(guest.starts, 1);
+  await boot("catalog", guestModule, "english-commentary");
+  assert.deepEqual(calls.splice(0), ["english-account"]); assert.equal(guest.starts, 1);
+  await boot("research", guestModule, "english-commentary");
+  assert.deepEqual(calls, ["english-account"]); assert.equal(guest.starts, 2);
 });
 
 
