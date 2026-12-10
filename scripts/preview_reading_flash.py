@@ -12,6 +12,7 @@ import reading_proof_budget as budget
 import reading_proof_flash_search as search
 import reading_proof_mineru as mineru
 from reading_proof_packet import select_indices, source_packet
+from reading_flash_format import to_markdown
 
 
 SOP = Path(__file__).resolve().parents[1] / "prompts/reading_flash.md"
@@ -33,7 +34,7 @@ def run(root, meta):
         mineru.export_png(item["path"], dest)
         paths.append(dest)
         caption = re.sub(r"(?:[a-f0-9]{32,}|!\[[^\]]*\]\([^)]*\))", "", item["context"]).strip()[:420]
-        labels.append(f"[[FIG{number}]] {caption}")
+        labels.append(f"附件{number} {caption}")
         selection.append(dict(id=index, context=caption))
     writer.dump("selection.json", selection)
     writer.dump("meta.json", dict(report=meta["report"], author=meta["author"],
@@ -41,10 +42,15 @@ def run(root, meta):
     (out / "original_excerpt.txt").write_text(raw)
 
     quota = budget.plan_article(daily_capacity=int(os.environ.get("READING_DAILY_CAPACITY", "50")),
-                                max_output_tokens=6500)
+                                max_output_tokens=5500)
     sop = SOP.read_text()
     prefix = writer.headline_prefix(meta["institution"])
-    instructions = (sop + "\n本期机构名 " + prefix + "\n报告 " + meta["report"]
+    schema = """
+仅返回一份 JSON，不写 Markdown 标题或图片标记。结构为
+{"title":"机构名：完整标题","opening":["导语第一段","导语第二段"],"sections":[{"heading":"本节标题","paragraphs":["完整的一段","完整的另一段"]}],"figure_sections":[2,4,5]}。
+示例只说明结构。sections 按实际文章写足。figure_sections 按附件顺序，每张填一个已写出的节号（第1节记作1，导语不计），尽量分属不同节。程序会自动插图，正文只写文章，不写图号、图注、附件、占位符或编校笔记。
+"""
+    instructions = (sop + schema + "\n本期机构名 " + prefix + "\n报告 " + meta["report"]
                     + "\n资料截止 " + meta["as_of"] + "\n图注（可能带有邻图文字）\n"
                     + "\n".join(labels) + "\n")
     base = budget.estimate_input_tokens(writer.SYSTEM, instructions, image_count=len(paths))
@@ -70,7 +76,8 @@ def run(root, meta):
     writer.dump("input.json", dict(kind="mineru", source_chars=len(raw), packet_bytes=len(packet.encode()),
                                    request_upper_tokens=estimate, mapped_candidates=len(candidates),
                                    figures=["mineru"] * len(paths), sop_sha256=hashlib.sha256(sop.encode()).hexdigest()))
-    article = writer.call("draft", prompt, paths, fast=True, output_cap=quota.max_output_tokens)
+    response = writer.call("draft", prompt, paths, fast=True, output_cap=quota.max_output_tokens)
+    article = to_markdown(response, len(paths))
     (out / "article.md").write_text(article)
     receipt = writer.CALLS[-1]
     if "flash" not in receipt["model"].lower() or len(writer.CALLS) != 1:
@@ -79,7 +86,8 @@ def run(root, meta):
     fetches = sum(a == "fetch" and status == 200 for a, status in research["attempts"])
     peak = budget.usage_cost_yuan(receipt["usage"], searches=searches, fetches=fetches)
     review = writer.editorial_notes(article)
-    writer.dump("decision.json", dict(sha256=receipt["sha256"], review_only=True,
+    writer.dump("decision.json", dict(sha256=hashlib.sha256(article.encode()).hexdigest(), review_only=True,
+                format="flash-json-v1", figure_count=len(paths),
                 automatic_rewrites=0, copyedit=dict(status="disabled"), editorial_notes=review,
                 format_issues=writer.issues(article, len(ids), prefix)))
     usage = receipt["usage"]

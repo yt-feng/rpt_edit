@@ -63,7 +63,11 @@ def verify(root):
 
     draft = model_text("draft")
     decision = json.loads((root / "decision.json").read_text())
-    if decision["copyedit"]["status"] == "applied":
+    if decision.get("format") == "flash-json-v1":
+        from reading_flash_format import to_markdown
+
+        draft = to_markdown(draft, decision["figure_count"])
+    elif decision["copyedit"]["status"] == "applied":
         draft = apply_edits(draft, model_text("copyedit"))
     if draft != (root / "article.md").read_text() or sha(draft) != decision["sha256"]:
         raise ValueError("Cannot reproduce final copy from cloud responses")
