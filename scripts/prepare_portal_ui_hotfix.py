@@ -36,6 +36,9 @@ import verify_portal_locale_routes as locale_routes
 import portal_terms_hotfix as terms
 from portal_research_home import patch_home, restore_locale_home_metadata
 from portal_home_landing import institution_slugs, patch_institution_footer
+from portal_extended_locales import ORIGIN
+from portal_locale_home_sitemap import LOCALE_HOMES, add_locale_homepages
+from verify_portal_market_discovery import market_discovery_pins
 from retire_locale_report_rewards import patch_bundle as retire_locale_report_rewards
 
 ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js',
@@ -451,6 +454,22 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
             if updated != raw:
                 bodies[path] = updated
                 files[path] = descriptor_with_body(old[path], updated)
+    pages_sitemap = 'sitemap-pages.xml'
+    if research_home and pages_sitemap in old:
+        prefix = publish.slot_prefix(active['slot'])
+        homepages = {}
+        for locale in LOCALE_HOMES:
+            path = f'{locale}/index.html'
+            if path in old and f'sitemap-extended-{locale}.xml' in old:
+                homepages[locale] = read_verified_candidate_body(client, bucket, prefix + path, old[path], maximum=MAX_HTML_BYTES)
+        if homepages:
+            previous = bodies.get(pages_sitemap)
+            if previous is None:
+                previous = read_verified_candidate_body(client, bucket, prefix + pages_sitemap, old[pages_sitemap], maximum=MAX_HTML_BYTES)
+            updated = add_locale_homepages(previous, homepages, origin=ORIGIN)
+            if updated != previous:
+                bodies[pages_sitemap] = updated
+                files[pages_sitemap] = descriptor_with_body(old[pages_sitemap], updated)
     approved = english.read_active(store, active)
     if approved:
         ledger = english.read_ledger(store, approved['ledger_sha256'])
@@ -484,12 +503,19 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
     bodies, files, approved = build_patch(client, bucket, active, original, source_root, locale_assets, store,
                                            report_contributors=report_contributors, research_home=research_home)
     retained_homes = {}
+    discovery_pins = {}
     if research_home:
-        for locale in ('zh-Hant', 'fr', 'bg'):
+        for locale in (*LOCALE_HOMES, 'bg'):
             path = f'{locale}/index.html'
             if path in original['files']:
                 require(files[path] == original['files'][path], 'Unexpected catalog edit: ' + path)
                 retained_homes[locale] = original['files'][path]['sha256']
+        def read_home(path):
+            if path in bodies:
+                return bodies[path]
+            return read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + path,
+                                                original['files'][path], maximum=MAX_HTML_BYTES)
+        discovery_pins = market_discovery_pins(files, read_home, ORIGIN)
     slot = publish.target_slot(active['slot']); prefix = publish.slot_prefix(slot)
     runtime = publish.valid_runtime_manifest(read_json_object(client, bucket, publish.runtime_manifest_key(active['release_id'])), active['release_id'])
     require(runtime is not None, 'Active immutable runtime manifest is invalid')
@@ -618,7 +644,7 @@ def prepare(client: Any, bucket: str, *, active_state: dict[str, Any], release: 
             'file_count': len(files), 'copied_files': outcomes.count('copied'), 'reused_files': outcomes.count('reused'),
             'patched_files': outcomes.count('patched'), 'deleted_files': len(set(target_objects) - set(expected)),
             'runtime_tree_sha256': runtime['tree_sha256'], 'english_ledger_sha256': approved['ledger_sha256'] if approved else '',
-            'research_home': research_home, 'retained_locale_home_hashes': retained_homes,
+            'research_home': research_home, 'retained_locale_home_hashes': retained_homes, 'market_discovery': discovery_pins,
             'content_changed': False, 'deployed': False}
 
 

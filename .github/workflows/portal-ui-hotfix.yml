@@ -56,8 +56,10 @@ jobs:
           python3 -B scripts/check_public_identity.py
           node --test portal_suite/tests/home-mode.test.mjs portal_suite/tests/guest-research-examples.test.mjs
           python3 -B scripts/test_portal_research_home.py
+          python3 -B scripts/test_portal_locale_home_sitemap.py
           python3 -B scripts/test_prepare_portal_ui_hotfix.py
           python3 -B scripts/test_verify_portal_ui_hotfix_live.py
+          python3 -B scripts/test_verify_portal_market_discovery.py
           python3 -B scripts/test_portal_ui_hotfix_workflow.py
           node --test portal_suite/tests/report-detail-performance.test.mjs portal_suite/tests/download-password-context.test.mjs portal_suite/tests/report-monthly-access-frontend.test.mjs portal_suite/tests/admin-report-refresh-frontend.test.mjs
           node scripts/test_portal_english_ui.js

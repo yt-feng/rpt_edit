@@ -2006,6 +2006,7 @@ jobs:
               --build-contract scripts/portal_extended_publication.py
               --build-contract scripts/assemble_portal_extended_locales.py
               --build-contract scripts/portal_extended_ui.py
+              --build-contract scripts/portal_locale_home_sitemap.py
               --build-contract portal_suite/locale_assets/extended-locales.css
               --build-contract portal_suite/locale_assets/extended-locales.js
               --build-contract _neutral_site/data/extended-locales/assembly.json
