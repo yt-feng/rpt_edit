@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from reading_flash_format import to_markdown
+from reading_flash_format import from_markdown, to_markdown
 from reading_proof_copyedit import sha, verify
 from reading_proof_layout import parse
 
@@ -120,6 +120,53 @@ class FlashFormatTests(unittest.TestCase):
             (p / "article.md").write_text(md.replace("[[FIG1]]", ""))
             with self.assertRaisesRegex(ValueError, "Cannot reproduce"):
                 verify(p)
+
+    def test_markdown_keeps_prose_and_can_match_an_opening(self):
+        prose = "# 某机构：订单变化\n\n两家公司收入占比分别是42%和18%。\n\n## 客户\n交货期延长。\n[[FIG99]]\n## 供应\n订单增多。\n![伪造](unused.png)\n## 估值\n盈利回升。"
+        raw = "```markdown\n" + prose + "\n```"
+        final = from_markdown(raw, ["Revenue mix is 42% and 18%."])
+        self.assertIn("两家公司收入占比分别是42%和18%。\n\n[[FIG1]]\n\n## 客户", final)
+        self.assertNotIn("FIG99", final)
+        self.assertNotIn("unused.png", final)
+        self.assertEqual(parse(final, 1)[0], "某机构：订单变化")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "draft.txt").write_text(raw)
+            (p / "calls.json").write_text(
+                json.dumps([dict(stage="draft", sha256=sha(raw))])
+            )
+            (p / "decision.json").write_text(
+                json.dumps(
+                    dict(format="flash-markdown-v1", figure_count=1, sha256=sha(final))
+                )
+            )
+            (p / "selection.json").write_text(
+                json.dumps([dict(context="Revenue mix is 42% and 18%.")])
+            )
+            (p / "article.md").write_text(final)
+            self.assertEqual(verify(p), final)
+            (p / "article.md").write_text(final.replace("客户", "买家"))
+            with self.assertRaisesRegex(ValueError, "Cannot reproduce"):
+                verify(p)
+
+    def test_market_share_percentage_next_to_chinese_text(self):
+        text = "# 机构：供应变化\n导语提到份额42%。\n## 月度订单\n订单上升。\n## 成本\n库存更高。\n## 供应\n供给增加。"
+        self.assertIn("份额42%。\n\n[[FIG1]]", from_markdown(text, ["Market share 42%"]))
+
+    def test_close_alternative_avoids_stacking_figures(self):
+        self.data["sections"] = [
+            dict(
+                heading="公司收入",
+                paragraphs=["收入增长42%。", "收入增长42%，经营改善。"],
+            ),
+            dict(heading="供给", paragraphs=["发货增加。"]),
+            dict(heading="现金流", paragraphs=["现金周转。"]),
+        ]
+        self.data["figure_sections"] = [1, 1]
+        caps = ["Revenue increased 42%", "Revenue growth 42%"]
+        result = to_markdown(json.dumps(self.data), 2, captions=caps)
+        self.assertIn("收入增长42%。\n\n[[FIG1]]", result)
+        self.assertIn("收入增长42%，经营改善。\n\n[[FIG2]]", result)
 
     def test_replay_saved_response_and_tampering(self):
         raw = json.dumps(self.data, ensure_ascii=False)

@@ -40,7 +40,7 @@ def _paragraphs(values, field):
 
 # Comparable indicators in English exhibits and Chinese editorial paragraphs.
 _METRICS = (
-    r"market share|市场份额|市占率|市场占有率|国内.{0,4}份额",
+    r"market share|市占率|市场占有率|份额",
     r"(?:revenue|sales|营收|收入).{0,15}(?:mix|share|占比|占.{0,6}(?:销售额|收入))|account for.{0,45}(?:revenue|sales)",
     r"revenue|营收|营业收入|收入|销售额",
     r"gross margin|gross profit margin|毛利率",
@@ -104,7 +104,7 @@ def _caption_features(caption):
     return _features(re.split(r"(?im)^\s*(?:source\s*:|来源[：:])", text)[0])
 
 
-def _placements(sections, proposed, count, captions):
+def _placements(sections, proposed, count, captions, separate_figures=True):
     """Map (section, paragraph) to ordered figure numbers, using zero-based positions."""
     assigned = {}
     if captions is None:
@@ -166,11 +166,27 @@ def _placements(sections, proposed, count, captions):
             target = best
         else:
             target = local
+        if separate_figures and target in assigned:
+            nearby = [
+                pos
+                for pos in scores
+                if pos not in assigned and scores[pos] >= max(4, scores[target] - 1.5)
+            ]
+            if nearby:
+                target = max(
+                    nearby,
+                    key=lambda pos: (
+                        scores[pos],
+                        pos[0] == target[0],
+                        -pos[0],
+                        -pos[1],
+                    ),
+                )
         assigned.setdefault(target, []).append(i + 1)
     return assigned
 
 
-def to_markdown(response, figure_count, captions=None):
+def to_markdown(response, figure_count, captions=None, *, separate_figures=True):
     if type(figure_count) is not int or not 0 <= figure_count <= 5:
         raise ValueError("figure_count must be an integer from zero to five")
     if not isinstance(response, str):
@@ -198,11 +214,64 @@ def to_markdown(response, figure_count, captions=None):
             raise ValueError(f"Section {section_number} must contain a paragraph")
         normalized.append((heading, paragraphs))
     placements = _placements(
-        normalized, article.get("figure_sections"), figure_count, captions
+        normalized,
+        article.get("figure_sections"),
+        figure_count,
+        captions,
+        separate_figures,
     )
-    for section, (heading, paragraphs) in enumerate(normalized):
-        lines.append("## " + heading)
+    return _render_sections(lines, normalized, placements)
+
+
+def _render_sections(lines, sections, placements):
+    for section, (heading, paragraphs) in enumerate(sections):
+        if heading:
+            lines.append("## " + heading)
         for i, paragraph in enumerate(paragraphs):
             lines.append(paragraph)
             lines.extend(f"[[FIG{fig}]]" for fig in placements.get((section, i), ()))
     return "\n\n".join(lines)
+
+
+def from_markdown(response, captions):
+    """Keep the model's original title, headings and paragraphs; insert only selected figures."""
+    if (
+        not isinstance(response, str)
+        or not isinstance(captions, list)
+        or len(captions) > 5
+    ):
+        raise ValueError("Expected a Markdown response and up to five source captions")
+    raw = response.strip().removeprefix("\ufeff").strip()
+    fence = re.fullmatch(
+        r"```(?:markdown|md)?[ \t]*\r?\n(.*?)\r?\n```", raw, re.I | re.S
+    )
+    rows = [
+        line.strip()
+        for line in (fence[1] if fence else raw).splitlines()
+        if line.strip()
+    ]
+    if not rows or not re.fullmatch(r"#\s+\S.*", rows[0]):
+        raise ValueError("Expected a Markdown title beginning with #")
+    intro = []
+    sections = []
+    current = intro
+    for row in rows[1:]:
+        if re.fullmatch(r"\[{1,2}FIG\s*\d+\]{1,2}|!\[[^\]]*\]\([^\n]*\)", row, re.I):
+            continue
+        if row.startswith("## "):
+            current = []
+            sections.append((row[3:], current))
+        else:
+            current.append(_text(row, "paragraph"))
+    if len(sections) < 3 or any(not body for _, body in sections):
+        raise ValueError("Expected at least three Markdown sections with paragraphs")
+
+    # The opening participates in strong matches; the fallback never drops a
+    # figure into the opening purely because of its position.
+    count = len(captions)
+    suggested = [1 + (2 * i + 1) * len(sections) // (2 * count) for i in range(count)]
+    if intro:
+        sections.insert(0, ("", intro))
+        suggested = [section + 1 for section in suggested]
+    placements = _placements(sections, suggested, count, captions)
+    return _render_sections([rows[0]], sections, placements)

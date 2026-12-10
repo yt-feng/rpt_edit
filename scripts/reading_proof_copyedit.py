@@ -63,14 +63,32 @@ def verify(root):
 
     draft = model_text("draft")
     decision = json.loads((root / "decision.json").read_text())
-    if decision.get("format") in {"flash-json-v1", "flash-json-v2"}:
-        from reading_flash_format import to_markdown
+    if decision.get("format") in {
+        "flash-json-v1",
+        "flash-json-v2",
+        "flash-markdown-v1",
+    }:
+        from reading_flash_format import from_markdown, to_markdown
 
-        captions = None
-        if decision["format"] == "flash-json-v2":
+        if decision["format"] == "flash-json-v1":
+            draft = to_markdown(draft, decision["figure_count"])
+        else:
             selection = json.loads((root / "selection.json").read_text())
             captions = [item["context"] for item in selection]
-        draft = to_markdown(draft, decision["figure_count"], captions=captions)
+            if len(captions) != decision["figure_count"]:
+                raise ValueError(
+                    "Selected source figure count differs from the receipt"
+                )
+            if decision["format"] == "flash-markdown-v1":
+                draft = from_markdown(draft, captions)
+            else:
+                result = to_markdown(draft, len(captions), captions=captions)
+                if sha(result) != decision["sha256"]:
+                    # Earlier v2 proofs allowed nearly tied matches to stack.
+                    result = to_markdown(
+                        draft, len(captions), captions=captions, separate_figures=False
+                    )
+                draft = result
     elif decision["copyedit"]["status"] == "applied":
         draft = apply_edits(draft, model_text("copyedit"))
     if draft != (root / "article.md").read_text() or sha(draft) != decision["sha256"]:
