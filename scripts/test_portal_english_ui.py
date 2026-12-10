@@ -8,6 +8,7 @@ import unittest
 from portal_english_commentary import build, make_source, extract_editorial
 from portal_english_ui import account_session_key, bind_account_session, detail, homepage, preview_item, ui_assets
 from portal_extended_locales import ExpansionError
+from portal_home_landing import institution_slugs, localize_home, patch_institution_footer
 from test_portal_english_commentary import DAY, IDENTIFIER, URL, COMMENT, SyntheticTranslator, page
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,46 @@ class EnglishUITests(unittest.TestCase):
         schema = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', rendered, re.S)[1])
         self.assertFalse(schema['isAccessibleForFree']); self.assertEqual(schema['description'], item()['preview'])
         self.assertEqual(schema['hasPart']['cssSelector'], '#englishFullCommentary')
+
+    def test_research_landing_reuses_localized_public_institution_links_and_approved_previews(self):
+        root = (ROOT / 'portal_suite/site_src/index.html').read_text()
+        paths = ['reports/institutions/goldman-sachs/index.html', 'reports/institutions/bernstein/index.html',
+                 'reports/institutions/index.html', 'reports/institutions/ubs/page/2/index.html',
+                 'ja/reports/institutions/ubs/index.html', 'reports/012345678901234567890123.html']
+        slugs = institution_slugs(paths)
+        self.assertEqual(slugs, {'goldman-sachs', 'bernstein'})
+        root = patch_institution_footer(root, slugs)
+        self.assertIn('伯恩斯坦研报（Bernstein Research）', root)
+        legacy = homepage([item()], approved=True)
+        rendered = homepage([item()], approved=True, research_root=root).decode()
+        self.assertIn('<title>AI Research</title>', rendered)
+        self.assertIn('<meta property="og:title" content="AI Research">', rendered)
+        self.assertIn('data-catalog-title="English commentary | KC Commentary"', rendered)
+        self.assertIn('data-research-result-journey="en"', rendered)
+        self.assertIn('href="/en/?view=commentary"', rendered)
+        self.assertIn('href="/assets/guest-research-home.css?v=', rendered)
+        self.assertIn('src="/assets/home-mode.js?v=', rendered)
+        self.assertIn('<h1>AI Research</h1>', rendered)
+        self.assertIn('<h1>English commentary</h1>', rendered)
+        self.assertIn('/en/blog/' + item()['id'] + '.html', rendered)
+        self.assertNotIn('SECRET', rendered)
+        self.assertEqual(re.findall(r'href="(/reports/[^"]+)"', rendered), [
+            '/reports/institutions/goldman-sachs/', '/reports/institutions/bernstein/', '/reports/topics.html'])
+        self.assertLess(len(rendered.encode()) - len(legacy), 8192)
+        self.assertEqual(localize_home(rendered, root, 'en'), rendered)
+        duplicate = legacy.decode().replace('</head>', '<meta content="Old" property="og:title"><meta name="og:title" content="Old again">'
+                                           '<meta name="twitter:title" content="Old"></head>')
+        normalized = localize_home(duplicate, root, 'en')
+        self.assertEqual(normalized.count('og:title'), 1)
+        self.assertEqual(normalized.count('name="description"'), 1)
+        self.assertIn('name="twitter:title" content="AI Research"', normalized)
+        self.assertNotIn('Old again', normalized)
+        self.assertIn('"headline":"AI Research"', normalized)
+        self.assertEqual(localize_home(legacy.decode(), 'archived root', 'en'), legacy.decode())
+        for locale in ('zh-Hant', 'yue', 'ja', 'ko', 'ar'):
+            self.assertEqual(localize_home(legacy.decode(), root, locale), legacy.decode())
+        for name in ('q', 'request', 'type'):
+            self.assertNotIn('?'+name+'=', re.search(r'<nav class="guest-institutions".*?</nav>', rendered)[0])
 
     def test_same_search_date_sort_pagination_granularity_without_a_report_or_chart_scope(self):
         rendered = homepage([item(index) for index in range(1, 30)]).decode()

@@ -1093,7 +1093,8 @@
       event.preventDefault();
       showAccountModal(workerUrl, {
         requestKind: membershipRequestKind(trigger.getAttribute("data-membership-request-open")),
-        requestPlacement: membershipRequestKind(trigger.getAttribute("data-membership-request-open")),
+        requestPlacement: trigger.getAttribute("data-membership-request-placement") === "research_result"
+          ? "research_result" : membershipRequestKind(trigger.getAttribute("data-membership-request-open")),
         trigger,
       });
     });
@@ -14468,12 +14469,18 @@
   }
 
   window.PortalReportRetired = isMemberReport;
-  const managedHome = page === "index" && window.PortalHomeMode;
+  const managedHome = ["index", "english-commentary"].includes(page) && window.PortalHomeMode;
   if (!managedHome && ["index", "report", "external", "research"].includes(page)) watchReportAccount();
   initSiteFeedback();
   async function initManagedHome() {
-    if (await managedHome.start() === "catalog") return initIndex();
-    await initResearch();
+    const mode = await managedHome.start();
+    if (page === "english-commentary") {
+      await initEnglishCommentaryAccount();
+      if (mode === "catalog") return;
+    } else {
+      if (mode === "catalog") return initIndex();
+      await initResearch();
+    }
     // If the optional composer asset is unavailable its ordinary HTML form
     // still opens the existing research workspace with the original question.
     const guest = await import("/assets/guest-research-home.js?v=home-v1").catch(() => null);

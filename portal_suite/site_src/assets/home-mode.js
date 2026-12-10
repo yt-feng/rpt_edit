@@ -2,16 +2,16 @@
 // presentation hint. Report access always goes through the existing Worker.
 (() => {
   const url = new URL(window.location.href);
-  if (url.pathname !== "/" && url.pathname !== "/index.html") return;
+  if (!/^\/(?:en\/)?(?:index\.html)?$/.test(url.pathname)) return;
   const html = document.documentElement;
   const researchTitle = document.title;
-  const catalogTitle = researchTitle.replace(" | AI 研究 · ", " | ");
+  const catalogTitle = document.currentScript?.dataset.catalogTitle || "KC桌面 | 中文金融研报检索与报告索引";
   function display(mode) {
     html.dataset.homeMode = mode;
     if (mode !== "pending") document.title = mode === "catalog" ? catalogTitle : researchTitle;
   }
   const params = url.searchParams;
-  if (params.has("q") || params.has("request") || params.get("view") === "catalog" || url.hash) {
+  if (params.has("q") || params.has("request") || ["catalog", "commentary"].includes(params.get("view")) || params.has("type") || url.hash) {
     display("catalog");
     return;
   }

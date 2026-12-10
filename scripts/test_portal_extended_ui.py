@@ -8,6 +8,7 @@ from portal_extended_locales import COPY, ORIGIN, ExpansionError, render_documen
 from portal_extended_ui import UI_VERSION, PUBLIC_ASSET_NAMES, page_parts, standard_detail, standard_homepage, ui_assets, public_asset_hashes
 from portal_lazy_assets import fingerprint_reader_loaders
 from audit_portal_extended_live import check_page
+from portal_research_home import strip_research_home
 
 URL = ORIGIN + '/blog/20260930-layout.html'
 
@@ -21,6 +22,17 @@ def fixture(locale='fr', title='Layout & markup <test>'):
 
 
 class SharedUITests(unittest.TestCase):
+    def test_traditional_and_other_extended_homes_keep_the_existing_catalog(self):
+        source = (Path(__file__).resolve().parent.parent / 'portal_suite/site_src/index.html').read_text()
+        catalog_source = strip_research_home(source)
+        for locale in ('zh-Hant', 'fr', 'yue'):
+            with self.subTest(locale=locale):
+                approved = [(URL, fixture(locale))]
+                home = standard_homepage(locale, approved, portal_home=source)
+                self.assertEqual(home, standard_homepage(locale, approved, portal_home=catalog_source))
+                self.assertIn((ORIGIN + '/' + locale + '/blog/20260930-layout.html').encode(), home)
+                self.assertNotIn(b'id="guestResearchHome"', home)
+
     def test_full_home_reuses_actual_source_search_and_source_data_routes(self):
         source = (Path(__file__).resolve().parent.parent/'portal_suite/site_src/index.html').read_text()
         for locale in select_locales('all-supported'):

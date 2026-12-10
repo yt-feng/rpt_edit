@@ -1514,6 +1514,58 @@ test("report chat archives privately, supports admin curation and public cache r
   assert.equal(removed.response.status, 404);
 });
 
+test("curated research, archive hashes and fallback answers use the requested language while the device allowance is shared", async () => {
+  const bucket = new MemoryR2();
+  const env = envFor(bucket);
+  const report = { id: "locale-report", title: "A public AI report", attraction_score: 5 };
+  await seedReportChatLookup(bucket, [report], { ai: [report.id] });
+  const { token } = seedSuperAccount(bucket);
+  const question = "AI report";
+  const hashes = new Set();
+  const answers = {};
+  for (const language of ["zh", "en"]) {
+    const ask = await jsonRequest(env, "/report-chat", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question, output_language: language, visitor_id: `locale-study-device-${language}` }),
+    });
+    assert.equal(ask.response.status, 200, JSON.stringify(ask.data));
+    assert.equal(ask.data.output_language, language === "en" ? "en" : undefined);
+    assert.ok(!hashes.has(ask.data.question_hash));
+    hashes.add(ask.data.question_hash);
+    answers[language] = ask.data;
+    const curated = await jsonRequest(env, "/account-admin/report-chat-curation", {
+      method: "POST", headers: { "content-type": "application/json", ...bearer(token) },
+      body: JSON.stringify({ archive_id: ask.data.archive_id, published: true }),
+    });
+    assert.equal(curated.response.status, 200, JSON.stringify(curated.data));
+  }
+  assert.match(answers.en.answer, /Related sources|No reports|The following excerpts|The index matched/u);
+  for (const language of ["zh", "en"]) {
+    const list = await jsonRequest(env, `/report-chat/popular?output_language=${language}`);
+    assert.deepEqual(list.data.items.map(item => item.id), [answers[language].archive_id]);
+    const detail = await jsonRequest(env, `/report-chat/popular?output_language=${language}&q=${encodeURIComponent(question)}`);
+    assert.equal(detail.data.question_hash, answers[language].question_hash);
+    assert.equal(detail.data.output_language, language === "en" ? "en" : undefined);
+  }
+  const taiwan = await jsonRequest(env, "/report-chat", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question, visitor_id: "locale-study-device-taiwan", output_language: "zh-Hant" }),
+  });
+  assert.equal(taiwan.response.status, 200);
+  assert.equal(taiwan.data.output_language, undefined);
+  assert.equal(taiwan.data.question_hash, answers.zh.question_hash);
+  assert.equal(taiwan.data.answer, answers.zh.answer);
+  const taiwanCache = await jsonRequest(env, `/report-chat/popular?output_language=zh-Hant&q=${encodeURIComponent(question)}`);
+  assert.equal(taiwanCache.data.id, answers.zh.archive_id);
+  const crossed = await jsonRequest(env, `/report-chat/popular?id=${answers.en.archive_id}`);
+  assert.equal(crossed.response.status, 404);
+  const switched = await jsonRequest(env, "/report-chat", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question, output_language: "zh", visitor_id: "locale-study-device-en" }),
+  });
+  assert.equal(switched.response.status, 429);
+});
+
 test("public analytics accepts report chat and course material events without storing the raw RAG question", async () => {
   const bucket = new MemoryR2();
   const env = envFor(bucket);

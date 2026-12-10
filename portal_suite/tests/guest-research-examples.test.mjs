@@ -40,3 +40,39 @@ test("keep the static examples when a visitor has started or data is absent", as
     assert.equal(s.links[0].textContent, "published");
   }
 });
+
+test("localized research registration and application keep their fields and translate updated UI labels", () => {
+  const locale = "en";
+  const observers = [];
+  const element = (children = [], attributes = {}) => ({
+    nodeType: 1, childNodes: children, attributes,
+    getAttribute(name) { return this.attributes[name] || null; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    closest() { return this; },
+  });
+  const text = nodeValue => ({ nodeType: 3, nodeValue });
+  const label = text("  常用邮箱\n");
+  const secretValue = "我的研究账号";
+  const input = element([], { placeholder: "请填写对应账号或手机号", value: secretValue });
+  const form = element([label, input]);
+  const modal = { querySelectorAll: () => [form] };
+  const document = { body: {}, getElementById: () => modal };
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe() {}
+    disconnect() {}
+  }
+  vm.runInNewContext(source.replace("export function startGuestResearch", "function startGuestResearch")
+    + "\nlocalizeGuestAccountForms(locale)", { document, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 }, locale, MutationObserver });
+  assert.equal(label.nodeValue, "  Email\n");
+  assert.equal(input.attributes.placeholder, "Enter the username or phone number");
+  assert.equal(input.attributes.value, secretValue);
+  const message = text("申请已记录");
+  observers[1].callback([{ type: "childList", target: form, addedNodes: [message] }]);
+  assert.equal(message.nodeValue, "Application received");
+  const outside = text(secretValue);
+  observers[1].callback([{ type: "childList", target: elementOutside(), addedNodes: [outside] }]);
+  assert.equal(outside.nodeValue, secretValue);
+
+  function elementOutside() { return { closest() { return null; } }; }
+});

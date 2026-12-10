@@ -41,7 +41,7 @@ from zoneinfo import ZoneInfo
 from compare_hymt_translation import LANGUAGES
 from portal_report_visibility import member_only_report
 from portal_lazy_assets import fingerprint_newsfeed_loader
-from portal_research_home import strip_research_home
+from portal_research_home import catalog_home_source_for_locales
 from portal_locale_history import plan_history_release
 from portal_locale_literals import is_chart_geography_identity_label, is_chart_metric_identity_label, is_japanese_identity_label, is_latin_name_literal, is_machine_asset_reference, is_optical_acronym_label, is_shared_japanese_keyword, is_short_latin_label_translation
 from portal_locale_scope import deferred_locale_source, restrict_html_to_cohort
@@ -3696,9 +3696,81 @@ def javascript_literal_is_transport_data(source: str, start: int, end: int) -> b
     return any(range_start <= start and end <= range_end for range_start, range_end in _javascript_transport_ranges(source))
 
 
+@lru_cache(maxsize=64)
+def _english_journey_arguments(source: str) -> tuple[tuple[int, int], ...]:
+    """Only the second argument of the research UI's bilingual selector is English-only."""
+    mask = _javascript_code_mask(source)
+    ranges = []
+    for callee, opening, closing in _javascript_calls(source):
+        if callee == "journeyText":
+            args = _javascript_top_level_segments(mask, opening + 1, closing)
+            if len(args) == 2:
+                ranges.append(args[1])
+    return tuple(ranges)
+
+
+def _preserve_javascript_literal(source: str, asset_name: str, start: int, end: int) -> bool:
+    if asset_name == "report-chat.js" and "journeyText" in source:
+        if any(a <= start and end <= b for a, b in _english_journey_arguments(source)):
+            return True
+    return javascript_literal_is_transport_data(source, start, end)
+
+
+def _journey_literal_for_template(expression: str) -> str | None:
+    """Inline only a complete bilingual selection with a literal local-language branch."""
+    expression = expression.strip()
+    call = re.match(r"journeyText\s*\(", expression)
+    if not call or not expression.endswith(")"):
+        return None
+    opening = call.end() - 1
+    if _javascript_delimiter_pairs(expression).get(opening) != len(expression) - 1:
+        return None
+    args = _javascript_top_level_segments(_javascript_code_mask(expression), opening + 1, len(expression) - 1)
+    if len(args) != 2:
+        return None
+    first, english = (expression[slice(*span)].strip() for span in args)
+    for value in (first, english):
+        if not value or value[0] not in {"'", '"', "`"} or _skip_javascript_string(value, 0) != len(value):
+            return None
+    inner = first[1:-1]
+    if first[0] != "`" and any(char in inner for char in ("\\", "`", "${")):
+        return None
+    if english[0] == "`":
+        # An argument is evaluated even if its language is not selected. Only
+        # discard interpolations that read a value or use our pure HTML escaper.
+        simple_read = r'(?:[\w$]+(?:\.[\w$]+)*|escapeHtml\([\w$.]+\))'
+        for is_expression, part in template_literal_parts(english[1:-1]):
+            if is_expression and not re.fullmatch(simple_read, part[2:-1].strip()):
+                return None
+    return inner
+
+
+@lru_cache(maxsize=64)
+def catalog_javascript_source(source: str, asset_name: str) -> str:
+    """Rejoin the localized side of research labels to the markup used by the published cache."""
+    if asset_name != "report-chat.js" or "journeyText" not in source:
+        return source
+    edits = []
+    for start, end, quote, inner in scan_quoted_javascript(source):
+        if quote != "`" or "journeyText" not in inner or javascript_literal_is_transport_data(source, start, end):
+            continue
+        parts = []
+        for is_expression, part in template_literal_parts(inner):
+            if not is_expression:
+                parts.append(part)
+                continue
+            expression = part[2:-1]
+            literal = _journey_literal_for_template(expression)
+            parts.append(literal if literal is not None else "${" + catalog_javascript_source(expression, asset_name) + "}")
+        edits.append((start + 1, end - 1, "".join(parts)))
+    for start, end, replacement in reversed(edits):
+        source = source[:start] + replacement + source[end:]
+    return source
+
+
 def collect_javascript_units(source: str, asset_name: str, units: dict[str, TranslationUnit]) -> None:
     for start, end, quote, inner in scan_quoted_javascript(source):
-        if javascript_literal_is_transport_data(source, start, end):
+        if _preserve_javascript_literal(source, asset_name, start, end):
             continue
         parts = template_literal_parts(inner) if quote == "`" else [(False, inner)]
         values = [part for is_expression, part in parts if not is_expression]
@@ -3890,7 +3962,7 @@ def render_localized_javascript(source: str, asset_name: str, locale: str, cache
     cursor = 0
     for start, end, quote, inner in scan_quoted_javascript(source):
         pieces.append(source[cursor:start])
-        if javascript_literal_is_transport_data(source, start, end):
+        if _preserve_javascript_literal(source, asset_name, start, end):
             pieces.append(source[start:end])
             cursor = end
             continue
@@ -5692,7 +5764,7 @@ def _build_localized_release(
     for path, source in html_source_inventory.items():
         relative = path.relative_to(root)
         if relative.as_posix() == "index.html":
-            source = strip_research_home(source)
+            source = catalog_home_source_for_locales(source)
         if relative.parts and relative.parts[0] == "blog":
             source = remove_chinese_only_bbg_module(source)
         if history_plan is not None:
@@ -5739,7 +5811,7 @@ def _build_localized_release(
         path = root / "assets" / asset_name
         if not path.is_file():
             continue
-        javascript_sources[asset_name] = path.read_text(encoding="utf-8")
+        javascript_sources[asset_name] = catalog_javascript_source(path.read_text(encoding="utf-8"), asset_name)
         # Check the materialized application contract before any paid provider
         # request. Deployment profiles may rename storage keys in this source.
         # Keep the raw Chinese asset unchanged; actual injection remains below,

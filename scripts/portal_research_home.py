@@ -11,6 +11,38 @@ META = {'description', 'og:title', 'og:description'}
 ATTR = re.compile(r'''([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?''')
 
 
+# Each group contains the title, search description, and social/WebSite description.
+# The pre-research release archived candidate/{ja,ko,ar}/index.html in run 48318914236.
+RESEARCH_METADATA = (
+    'KC桌面 | AI 研究 · 中文金融研报检索与报告索引',
+    '在 KC桌面用 AI 研究公司、行业和宏观问题，比较公开资料中的观点、数据和来源。中文金融研报检索与报告索引覆盖投行研报、公司研究、财报、招股书和国际智库。',
+    'KC桌面提供基于公开资料的 AI 研究和中文金融研报检索，可围绕公司、行业及宏观问题比较数据、观点和来源。',
+)
+RESEARCH_LANDING_TITLE = 'KC桌面 | AI 研究'
+CATALOG_METADATA = (
+    'KC桌面 | 中文金融研报检索与报告索引',
+    'KC桌面面向全球中文用户提供金融研报检索与报告索引，覆盖投行研报、宏观策略、行业分析、公司研究、财报、招股书、国际智库和市场观点。',
+    'KC桌面中文金融研报检索与报告索引，覆盖宏观策略、行业分析、公司研究、财报、招股书、国际智库和市场观点。',
+)
+PUBLISHED_LOCALE_TEMPLATES = {
+    'ja': (
+        '{site_name} | 中国語金融調査レポート検索とレポート索引',
+        '{site_name}は世界中の中国語ユーザー向けに金融リサーチレポートの検索とレポート索引を提供し、投資銀行レポート、マクロ戦略、業界分析、企業調査、財務諸表、目論見書、国際シンクタンク、市場見解をカバーしています。',
+        '{site_name}中文金融研報検索とレポート索引。マクロ戦略、業界分析、企業調査、財務報告、目論見書、国際シンクタンク、市場見解をカバー。',
+    ),
+    'ko': (
+        '{site_name} | 중국어 금융 리서치 검색 및 보고서 인덱스',
+        '{site_name}는 전 세계 중국어 사용자에게 금융 리서치 보고서 검색 및 보고서 인덱스를 제공하며, 투자은행 리서치 보고서, 매크로 전략, 업종 분석, 기업 연구, 재무제표, IPO 투자설명서, 국제 싱크탱크 및 시장 관점을 포괄합니다.',
+        '{site_name} 중국어 금융 리서치 검색 및 보고서 인덱스로, 매크로 전략, 산업 분석, 기업 연구, 실적, 투자설명서, 국제 싱크탱크 및 시장 관점을 포괄합니다.',
+    ),
+    'ar': (
+        '{site_name} | البحث في التقارير المالية الصينية وفهرس التقارير',
+        '{site_name}تقدم خدمة البحث عن التقارير المالية وفهرستها للمستخدمين الناطقين باللغة الصينية في جميع أنحاء العالم، وتشمل تقارير البنوك الاستثمارية، والاستراتيجيات الكلية، والتحليلات القطاعية، والأبحاث الخاصة بالشركات، والتقارير المالية، ونشرات الاكتتاب، ومراكز الفكر الدولية، وآراء السوق.',
+        '{site_name}أداة البحث عن التقارير المالية الصينية وفهرس التقارير، والتي تغطي الاستراتيجيات الكلية، والتحليلات القطاعية، والأبحاث الخاصة بالشركات، والتقارير المالية، ونشرات الاكتتاب، ومراكز الفكر الدولية، وآراء السوق.',
+    ),
+}
+
+
 def _block(html, name):
     start = f'<!-- guest-research-{name}:start -->'
     end = f'<!-- guest-research-{name}:end -->'
@@ -41,11 +73,12 @@ def strip_research_home(html: str) -> str:
 class _Head(HTMLParser):
     """Record offsets in the original HTML; never reserialize the published page."""
 
-    def __init__(self, html):
+    def __init__(self, html, *, require_all_fields=True):
         super().__init__(convert_charrefs=False)
         self.lines = [0] + [m.end() for m in re.finditer('\n', html)]
         self.head_end = self.body_start = None
         self.fields = {}
+        self.site_name = None
         self.schema = []
         self.open_tag = None
         self.in_head = False
@@ -53,7 +86,7 @@ class _Head(HTMLParser):
         self.close()
         if self.head_end is None or self.body_start is None or self.head_end >= self.body_start:
             raise ValueError('Missing or misordered home head/body boundaries')
-        if self.fields.keys() != META | {'title'}:
+        if require_all_fields and self.fields.keys() != META | {'title'}:
             raise ValueError('Missing required home metadata')
 
     def position(self):
@@ -79,6 +112,8 @@ class _Head(HTMLParser):
                 self.open_tag = (tag, start + len(raw))
             elif tag == 'meta':
                 key = (values.get('property') or values.get('name') or '').lower()
+                if key == 'og:site_name':
+                    self.site_name = values.get('content')
                 if key in META:
                     tokens = [m for m in ATTR.finditer(raw, 5) if m[1].lower() == 'content' and m[2] is not None]
                     if len(tokens) != 1:
@@ -101,7 +136,7 @@ class _Head(HTMLParser):
             self.open_tag = None
 
 
-def _website(html, head):
+def _website(html, head, *, required=True):
     found = []
     for start, end in head.schema:
         value = json.loads(html[start:end])
@@ -115,9 +150,85 @@ def _website(html, head):
                 types = entity.get('@type', [])
                 if 'WebSite' in (types if isinstance(types, list) else [types]):
                     found.append((start, end, value, entity))
+    if not found and not required:
+        return None
     if len(found) != 1:
         raise ValueError('Expected exactly one home WebSite entity')
     return found[0]
+
+
+def _metadata_fields(values):
+    title, description, social = values
+    return {'title': title, 'og:title': title, 'description': description, 'og:description': social}
+
+
+def _json_for_script(value):
+    encoded = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    for char in ('<', '>', '&', '\u2028', '\u2029'):
+        encoded = encoded.replace(char, f'\\u{ord(char):04x}')
+    return encoded
+
+
+def _restore_metadata(html, published, *, landing_title=False):
+    """Replace only values left by the research launch, leaving all other bytes intact."""
+    head = _Head(html, require_all_fields=False)
+    record = _website(html, head, required=False)
+    site_name = head.site_name or (record[3].get('name') if record else None)
+    original = _metadata_fields(published)
+    research = _metadata_fields(RESEARCH_METADATA)
+
+    def published_value(key):
+        value = original[key]
+        if '{site_name}' in value and not (isinstance(site_name, str) and site_name.strip()):
+            raise ValueError('Missing published homepage site name for localized metadata')
+        return value.format(site_name=site_name)
+
+    edits = []
+    for key, (start, end) in head.fields.items():
+        raw = html[start:end]
+        quoted = key != 'title' and raw.startswith(('"', "'"))
+        value = unescape(raw[1:-1] if quoted else raw)
+        known_landing_title = landing_title and key in ('title', 'og:title') and value == RESEARCH_LANDING_TITLE
+        if value != research[key] and not known_landing_title:
+            continue
+        if key == 'title':
+            replacement = escape(published_value(key), quote=False)
+        else:
+            quote = raw[0] if quoted else '"'
+            replacement = quote + escape(published_value(key), quote=True) + quote
+        edits.append((start, end, replacement))
+
+    if record:
+        start, end, document, website = record
+        expected = research['og:description']
+        if website.get('description') == expected:
+            # The same string may appear in a different entity. Validate the
+            # candidate edit against the intended WebSite node without rewriting
+            # unrelated formatting, escaped URLs, or other structured data.
+            website['description'] = published_value('og:description')
+            encoded = _json_for_script(website['description'])
+            raw = html[start:end]
+            for token in re.finditer(r'"(?:[^"\\]|\\.)*"', raw):
+                if json.loads(token[0]) != expected:
+                    continue
+                if json.loads(raw[:token.start()] + encoded + raw[token.end():]) == document:
+                    edits.append((start + token.start(), start + token.end(), encoded))
+                    break
+            else:
+                raise ValueError('Cannot isolate the homepage WebSite description')
+    return _replace_spans(html, edits)
+
+
+def restore_locale_home_metadata(active_html: str, locale: str) -> str:
+    """Restore the verified public catalog metadata for an affected core locale."""
+    if locale not in PUBLISHED_LOCALE_TEMPLATES:
+        return active_html
+    return _restore_metadata(active_html, PUBLISHED_LOCALE_TEMPLATES[locale])
+
+
+def catalog_home_source_for_locales(source_html: str) -> str:
+    """Give locale translation its original catalog source strings and cache keys."""
+    return _restore_metadata(strip_research_home(source_html), CATALOG_METADATA, landing_title=True)
 
 
 def patch_home(active_html: str, source_html: str) -> str:
@@ -152,8 +263,5 @@ def patch_home(active_html: str, source_html: str) -> str:
     if website.get('description') != description:
         website['description'] = description
         # JSON inside an HTML raw-text script must never emit a closing tag.
-        encoded = json.dumps(document, ensure_ascii=False, separators=(',', ':'))
-        for char in ('<', '>', '&', '\u2028', '\u2029'):
-            encoded = encoded.replace(char, f'\\u{ord(char):04x}')
-        edits.append((start, end, encoded))
+        edits.append((start, end, _json_for_script(document)))
     return _replace_spans(active_html, edits)

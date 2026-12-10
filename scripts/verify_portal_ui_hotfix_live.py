@@ -9,6 +9,7 @@ import re
 from urllib.parse import urlsplit
 import requests
 from portal_english_ui import account_session_key
+from portal_home_landing import INSTITUTION_LINK
 from portal_smoke_get import retry_public_get
 
 
@@ -62,6 +63,19 @@ def verify_english_account_session(origin, page, session, *, cached=None):
     return {"english_account_session": "matched"}
 
 
+def research_institutions(page, title):
+    html = page.decode('utf-8')
+    if re.findall(r'<title>([^<]*)</title>', html) != [title]:
+        raise ValueError('Unexpected public research homepage title')
+    footer = re.findall(r'<nav class="guest-institutions"[^>]*>(.*?)</nav>', html, re.S)
+    if len(footer) != 1:
+        raise ValueError('Expected one public institution directory')
+    slugs = INSTITUTION_LINK.findall(footer[0])
+    if len(slugs) != len(set(slugs)) or not {'bernstein', 'goldman-sachs'} <= set(slugs):
+        raise ValueError('Missing or duplicate institution links in the public directory')
+    return set(slugs)
+
+
 def verify(origin, receipt, session, *, expect_previous=False):
     parsed = urlsplit(origin)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
@@ -78,10 +92,11 @@ def verify(origin, receipt, session, *, expect_previous=False):
         raise ValueError("Missing changed asset inventory")
     samples = {name for name in changes if name.startswith("assets/") or "/" not in name}
     locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:app|download-invitation)\.js)", name)}
+    locale_paths.update({"en/index.html"} & changes.keys())
     samples.update(locale_paths)
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))
     if english:
-        samples.update(["en/index.html", english[0], english[-1]])
+        samples.update([english[0], english[-1]])
     # Endpoints and generated pages must agree after the archive-wide hotfix.
     detail_pattern = re.compile(r"(?:(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?)/)?reports/([a-f0-9]{16,64})\.html")
     details = sorted(name for name in changes if detail_pattern.fullmatch(name))
@@ -124,6 +139,17 @@ def verify(origin, receipt, session, *, expect_previous=False):
                 raise ValueError("Live homepage is missing a research, catalog or membership entry")
         if b'guest-research-head:start' not in home or b'guest-research-home:end' not in home:
             raise ValueError("Incomplete research homepage")
+        institutions = research_institutions(home, 'KC桌面 | AI 研究')
+        if 'en/index.html' in changes:
+            localized = checked[origin + '/en/']
+            if b'id="homeChatForm"' not in localized or research_institutions(localized, 'AI Research') != institutions:
+                raise ValueError('English research landing has different public navigation')
+        for locale, expected_digest in receipt['retained_locale_home_hashes'].items():
+            if locale not in {'fr', 'zh-Hant', 'bg'} or f'{locale}/index.html' in changes:
+                raise ValueError('Unexpected locale catalog in release')
+            response = fetch(session, origin + f'/{locale}/')
+            if response.status_code != 200 or hashlib.sha256(response.content).hexdigest() != expected_digest:
+                raise ValueError('Live catalog differs from the previous public release: ' + locale)
     if static_samples:
         for name in static_samples:
             if b'/api/report-contributor-client.js?v=1' not in checked[origin + "/" + name]:

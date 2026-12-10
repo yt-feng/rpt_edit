@@ -2073,6 +2073,7 @@ if (mode === "程序枚举") document.getElementById("中文节点");
         translator = RecordingTranslator()
         for asset_name in builder.LOCALIZED_JS_ASSETS:
             source = (ROOT / "portal_suite" / "site_src" / "assets" / asset_name).read_text(encoding="utf-8")
+            source = builder.catalog_javascript_source(source, asset_name)
             units: dict[str, builder.TranslationUnit] = {}
             builder.collect_javascript_units(source, asset_name, units)
             for locale in ("ko", "ar"):
@@ -2340,6 +2341,7 @@ const markup = `<section>${ready ? "嵌套第一分支" : `<span aria-label="图
         app = ROOT.joinpath("portal_suite/site_src/assets/report-chat.js").read_text(encoding="utf-8")
         start = app.index("  function recommendationHtml(item) {")
         source = app[start:app.index("\n  function ", start + 10)]
+        source = builder.catalog_javascript_source(source, "report-chat.js")
         units: dict[str, builder.TranslationUnit] = {}
         builder.collect_javascript_units(source, "report-chat.js", units)
         translations = {
@@ -2360,15 +2362,44 @@ const markup = `<section>${ready ? "嵌套第一分支" : `<span aria-label="图
             builder.validate_translation_quality("ar", unit, translated)
             cache["locales"]["ar"][unit.key] = builder._translation_cache_row(unit, translated)
         rendered = builder.render_localized_javascript(source, "report-chat.js", "ar", cache)
-        self.assertEqual(rendered.count(
-            '<span class="report-chat-score" aria-label="جاذبية المادة ${escapeHtml(item.attraction_score)} نجوم">${stars}</span>'
-        ), 2)
+        self.assertNotIn("Report excerpts and charts", {unit.source for unit in units.values()})
+        self.assertIn('"Report excerpts and charts"', rendered)
+        if shutil.which("node"):
+            # Render both real card branches and inspect what assistive technology reads.
+            runtime = rendered + '''
+const journeyText = (localized, english) => localized;
+const escapeHtml = String;
+const reportUrl = () => '/reports/example.html';
+const cards = ['course', 'report'].map(kind => recommendationHtml({kind, attraction_score: 4}));
+console.log(JSON.stringify(cards));
+'''
+            cards = json.loads(subprocess.run(["node", "-e", runtime], check=True, capture_output=True, text=True).stdout)
+            for card in cards:
+                self.assertIn('<span class="report-chat-score" aria-label="جاذبية المادة 4 نجوم">★★★★</span>', card)
         builder.validate_localized_javascript_residuals(source, rendered, "report-chat.js", "ar")
         source = '输入 <input placeholder="请输入内容'
         protected, _unit = builder.unit_for_text(source, "javascript:app.js")
         self.assertIn("请输入内容", protected.canonical)
         self.assertNotIn("placeholder=", protected.canonical)
         self.assertEqual(protected.restore(protected.canonical), source)
+
+    def test_journey_templates_reuse_catalog_cache_keys_without_translating_english_home_copy(self) -> None:
+        label = '资料吸引力 ${escapeHtml(item.score)} 星'
+        catalog = '<span aria-label="' + label + '">评分</span>'
+        bilingual = catalog.replace(label, '${journeyText(`' + label + '`, `Source score: ${escapeHtml(item.score)} stars`)}')
+        expected = 'const card = `' + catalog + '`;'
+        source = 'const card = `' + bilingual + '`;'
+        old_units, units = {}, {}
+        builder.collect_javascript_units(expected, "report-chat.js", old_units)
+        builder.collect_javascript_units(builder.catalog_javascript_source(source, "report-chat.js"), "report-chat.js", units)
+        self.assertTrue(old_units)
+        self.assertEqual(units, old_units)
+        self.assertEqual(builder.catalog_javascript_source(source, "report-chat.js"), expected)
+        # Arbitrary English UI outside the explicit language selector must still be translated.
+        builder.collect_javascript_units('label.textContent = "Report excerpts and charts";', "report-chat.js", units)
+        self.assertIn('Report excerpts and charts', {unit.source for unit in units.values()})
+        effect = 'const label = `${journeyText("中文", `English: ${sideEffect()}`)}`;'
+        self.assertEqual(builder.catalog_javascript_source(effect, "report-chat.js"), effect)
 
     def test_javascript_transport_literals_never_enter_translation_inventory(self) -> None:
         source = r'''

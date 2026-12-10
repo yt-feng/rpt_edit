@@ -15,7 +15,7 @@ def audit(assets: Path, cache_path: Path, output: Path) -> dict:
     report = {"schema_version": 1, "provider_requests": 0, "status": "passed", "assets": []}
     public_units = {}
     for name in builder.LOCALIZED_JS_ASSETS:
-        source = (assets / name).read_text(encoding="utf-8")
+        source = builder.catalog_javascript_source((assets / name).read_text(encoding="utf-8"), name)
         builder.collect_javascript_units(source, name, public_units)
         for locale in builder.LOCALES:
             row = {"asset": name, "locale": locale, "status": "passed"}

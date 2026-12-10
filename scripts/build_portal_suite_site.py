@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from portal_report_visibility import member_only_report, public_catalog_projection, retired_report_ids, retirement_floor, retired_runtime_catalog
+from portal_home_landing import INSTITUTION_HUBS, patch_institution_footer
 from portal_lazy_assets import fingerprint_newsfeed_loader, fingerprint_reader_loaders
 from portal_discovery_quality import (
     ReportSourceIndex, editorial_topic_labels, original_report_names,
@@ -287,85 +288,6 @@ SEO_INDUSTRY_RULES = [
         ),
     ),
 ]
-
-# Stable public entities used by report detail pages, crawlable collection
-# pages, sitemaps and machine-readable discovery files.  Alias matching is
-# deliberately centralized so variants such as GS / Goldman Sachs / 高盛 never
-# split into competing index pages.
-INSTITUTION_HUBS: tuple[dict[str, Any], ...] = (
-    {
-        "slug": "goldman-sachs",
-        "name": "Goldman Sachs",
-        "name_zh": "高盛",
-        "aliases": ("Goldman Sachs", "Goldman", "高盛", "GS"),
-    },
-    {
-        "slug": "morgan-stanley",
-        "name": "Morgan Stanley",
-        "name_zh": "摩根士丹利",
-        "aliases": ("Morgan Stanley", "摩根士丹利", "MS"),
-    },
-    {
-        "slug": "ubs",
-        "name": "UBS",
-        "name_zh": "瑞银",
-        "aliases": ("UBS", "瑞银", "Union Bank of Switzerland"),
-    },
-    {
-        "slug": "jpmorgan",
-        "name": "JPMorgan",
-        "name_zh": "摩根大通",
-        "aliases": ("JPMorgan", "JP Morgan", "J P Morgan", "摩根大通", "JPM"),
-    },
-    {
-        "slug": "bernstein",
-        "name": "Bernstein Research",
-        "name_zh": "伯恩斯坦",
-        "aliases": ("Bernstein Research", "Bernstein", "Sanford C. Bernstein", "伯恩斯坦"),
-    },
-    {
-        "slug": "nomura",
-        "name": "Nomura",
-        "name_zh": "野村",
-        "aliases": ("Nomura", "Nomura Securities", "野村", "野村证券", "NOM"),
-    },
-    {
-        "slug": "citi",
-        "name": "Citi",
-        "name_zh": "花旗",
-        "aliases": ("Citi", "Citigroup", "Citi Research", "花旗", "花旗银行"),
-    },
-    {
-        "slug": "bank-of-america",
-        "name": "Bank of America",
-        "name_zh": "美银",
-        "aliases": ("Bank of America", "Bank of America Merrill Lynch", "BofA", "BAML", "美银", "美银美林"),
-    },
-    {
-        "slug": "deutsche-bank",
-        "name": "Deutsche Bank",
-        "name_zh": "德意志银行",
-        "aliases": ("Deutsche Bank", "Deutsche", "德意志银行", "德银", "DB"),
-    },
-    {
-        "slug": "barclays",
-        "name": "Barclays",
-        "name_zh": "巴克莱",
-        "aliases": ("Barclays", "Barclays Research", "巴克莱", "巴克莱银行", "BARC"),
-    },
-    {
-        "slug": "jefferies",
-        "name": "Jefferies",
-        "name_zh": "杰富瑞",
-        "aliases": ("Jefferies", "Jefferies Research", "杰富瑞", "JEF"),
-    },
-    {
-        "slug": "hsbc",
-        "name": "HSBC",
-        "name_zh": "汇丰",
-        "aliases": ("HSBC", "HSBC Global Research", "汇丰", "汇丰银行"),
-    },
-)
 
 TOPIC_HUBS: tuple[dict[str, str], ...] = (
     {"label": "Macro / FX / Rates", "slug": "macro-fx-rates", "name_zh": "宏观、外汇与利率", "keywords": "宏观研报,外汇研报,利率研报,债券研究,macro research,FX research,rates research"},
@@ -4768,6 +4690,8 @@ def enhance_public_landing_pages(output: Path, base_url: str,
                 f'<a href="about.html">关于{BLOG_PUBLIC_BRAND}</a>\n      <a href="terms.html">Terms of Service</a>',
                 1,
             )
+        groups = institution_hub_groups(report_items or [], "")
+        home = patch_institution_footer(home, [definition["slug"] for definition, _ in groups])
         discovery = render_home_discovery(report_items or [], blog_articles or [], base_url)
         marker = r"<!-- PUBLIC_DISCOVERY_START -->.*?<!-- PUBLIC_DISCOVERY_END -->"
         block = "<!-- PUBLIC_DISCOVERY_START -->" + discovery + "<!-- PUBLIC_DISCOVERY_END -->"

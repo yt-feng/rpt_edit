@@ -130,3 +130,14 @@ html[data-home-mode="research"] #guestResearchHome {
   #guestResearchHome :is(a, button, summary, textarea):focus-visible { outline-color: #9bd4ba; }
   .guest-menu-panel a[aria-current] { color: #b6e2c9; }
 }
+
+html:is([data-home-mode="research"], [data-home-mode="pending"]) body[data-page="english-commentary"] > :is(.topbar, .blog-shell, .legal-footer, .site-runtime-banner) { display: none; }
+.guest-institutions {
+  width: min(960px, calc(100% - 48px)); margin: 26px auto 4px;
+  padding-top: 16px; border-top: 1px solid var(--guest-line); color: var(--guest-muted);
+  font-size: 13px; line-height: 1.6;
+}
+.guest-institutions > span { display: block; margin-bottom: 5px; font-weight: 600; }
+.guest-institutions > div { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.guest-institutions a { color: inherit; padding-block: 3px; text-underline-offset: .2em; }
+.guest-institutions a:hover { color: var(--guest-accent); }
