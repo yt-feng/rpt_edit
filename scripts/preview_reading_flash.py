@@ -11,7 +11,7 @@ import preview_readings_once as writer
 import reading_proof_budget as budget
 import reading_proof_flash_search as search
 import reading_proof_mineru as mineru
-from reading_proof_packet import select_indices, source_packet
+from reading_proof_packet import named_decisions, select_indices, source_packet
 from reading_flash_format import to_markdown
 
 
@@ -76,6 +76,9 @@ def run(root, meta):
                        for v in research["documents"])
     if public:
         instructions += "参考公司披露\n" + public.encode()[:1100].decode(errors="ignore") + "\n"
+    anchors = named_decisions(raw)
+    if anchors:
+        instructions += "原文具名公司、预测与估值调整（按原节归属）\n" + anchors + "\n"
     instructions += "原报告节选\n"
     remaining = quota.max_input_tokens - budget.estimate_input_tokens(
         writer.SYSTEM, instructions, schema_bytes, image_count=len(paths)
@@ -90,8 +93,8 @@ def run(root, meta):
                                    request_upper_tokens=estimate, mapped_candidates=len(candidates),
                                    figures=["mineru"] * len(paths), sop_sha256=hashlib.sha256(sop.encode()).hexdigest()))
     response = writer.call("draft", prompt, paths, fast=True, output_cap=quota.max_output_tokens,
-                           response_format=fmt, reasoning_effort="low")
-    article = to_markdown(response, len(paths))
+                           response_format=fmt)
+    article = to_markdown(response, len(paths), captions=[item["context"] for item in selection])
     (out / "article.md").write_text(article)
     receipt = writer.CALLS[-1]
     if "flash" not in receipt["model"].lower() or len(writer.CALLS) != 1:
@@ -101,7 +104,7 @@ def run(root, meta):
     peak = budget.usage_cost_yuan(receipt["usage"], searches=searches, fetches=fetches)
     review = writer.editorial_notes(article)
     writer.dump("decision.json", dict(sha256=hashlib.sha256(article.encode()).hexdigest(), review_only=True,
-                format="flash-json-v1", figure_count=len(paths),
+                format="flash-json-v2", figure_count=len(paths),
                 automatic_rewrites=0, copyedit=dict(status="disabled"), editorial_notes=review,
                 format_issues=writer.issues(article, len(ids), prefix)))
     usage = receipt["usage"]

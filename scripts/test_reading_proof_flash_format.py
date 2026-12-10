@@ -47,6 +47,80 @@ class FlashFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "JSON object"):
             to_markdown("[]", 0)
 
+    def test_v2_matches_paragraphs_and_overrides_wrong_section(self):
+        self.data["sections"] = [
+            dict(
+                heading="交付",
+                paragraphs=["2027年订单持续增加。", "蓝河的毛利率在36%附近。"],
+            ),
+            dict(
+                heading="公司",
+                paragraphs=["今年收入还在增长。", "库存下降12%，去年下降4%。"],
+            ),
+            dict(heading="区域", paragraphs=["亚洲出口额增长8%，欧洲增长2%。"]),
+        ]
+        raw = json.dumps(self.data)
+        captions = [
+            "Exhibit 9: Inventory declined by 12% vs 4%",
+            "Figure 10: Gross margin reached 36% in 2027",
+            "Figure 11: Exports: Asia 8%, Europe 2%",
+        ]
+        md = to_markdown(raw, 3, captions)
+        for n, (s, p) in enumerate([(1, 1), (0, 1), (2, 0)], 1):
+            self.assertIn(
+                self.data["sections"][s]["paragraphs"][p] + f"\n\n[[FIG{n}]]", md
+            )
+        self.data.pop("figure_sections")
+        self.assertEqual(md, to_markdown(json.dumps(self.data), 3, captions))
+        # Removing insertions leaves the same model text and paragraph order.
+        from reading_proof_copyedit import paragraphs
+
+        without_figures = [v for v in paragraphs(md) if not v.startswith("[[FIG")]
+        self.data["figure_sections"] = []
+        self.assertEqual(
+            without_figures, paragraphs(to_markdown(json.dumps(self.data), 0))
+        )
+
+    def test_v2_respects_valid_hints_and_spreads_unrelated_figures(self):
+        self.data["sections"][0]["paragraphs"] = ["2027年的价格。", "第二季度产能。"]
+        self.data["sections"][1]["paragraphs"] = ["2027年的订单。"]
+        self.data["sections"][2]["paragraphs"] = ["2028年的投资。"]
+        captions = ["2027E", "图 2", "Figure 13: 2028"]
+        self.data["figure_sections"] = [3, None, 0]
+        md = to_markdown(json.dumps(self.data), 3, captions)
+        self.assertIn("2028年的投资。\n\n[[FIG1]]", md)
+        self.assertIn("2027年的订单。\n\n[[FIG2]]", md)
+        self.data.pop("figure_sections")
+        md = to_markdown(json.dumps(self.data), 3, captions)
+        self.assertIn("2027年的价格。\n\n[[FIG1]]", md)
+        self.assertIn("2027年的订单。\n\n[[FIG2]]", md)
+        self.assertIn("2028年的投资。\n\n[[FIG3]]", md)
+        with self.assertRaisesRegex(ValueError, "one source caption"):
+            to_markdown(json.dumps(self.data), 3, captions[:2])
+
+    def test_v2_provenance_replays_selected_source_captions(self):
+        self.data["sections"][1]["paragraphs"] = ["净利润增长60%。"]
+        raw = json.dumps(self.data)
+        captions = ["Net profit grew 60%", "", ""]
+        md = to_markdown(raw, 3, captions)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "draft.txt").write_text(raw)
+            (p / "calls.json").write_text(
+                json.dumps([dict(stage="draft", sha256=sha(raw))])
+            )
+            (p / "article.md").write_text(md)
+            (p / "selection.json").write_text(
+                json.dumps([dict(context=c) for c in captions])
+            )
+            (p / "decision.json").write_text(
+                json.dumps(dict(format="flash-json-v2", figure_count=3, sha256=sha(md)))
+            )
+            self.assertEqual(verify(p), md)
+            (p / "article.md").write_text(md.replace("[[FIG1]]", ""))
+            with self.assertRaisesRegex(ValueError, "Cannot reproduce"):
+                verify(p)
+
     def test_replay_saved_response_and_tampering(self):
         raw = json.dumps(self.data, ensure_ascii=False)
         final = to_markdown(raw, 3)

@@ -63,10 +63,14 @@ def verify(root):
 
     draft = model_text("draft")
     decision = json.loads((root / "decision.json").read_text())
-    if decision.get("format") == "flash-json-v1":
+    if decision.get("format") in {"flash-json-v1", "flash-json-v2"}:
         from reading_flash_format import to_markdown
 
-        draft = to_markdown(draft, decision["figure_count"])
+        captions = None
+        if decision["format"] == "flash-json-v2":
+            selection = json.loads((root / "selection.json").read_text())
+            captions = [item["context"] for item in selection]
+        draft = to_markdown(draft, decision["figure_count"], captions=captions)
     elif decision["copyedit"]["status"] == "applied":
         draft = apply_edits(draft, model_text("copyedit"))
     if draft != (root / "article.md").read_text() or sha(draft) != decision["sha256"]:

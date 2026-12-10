@@ -1,6 +1,6 @@
 import unittest
 
-from reading_proof_packet import select_indices, source_packet
+from reading_proof_packet import named_decisions, select_indices, source_packet
 
 
 def exhibit(name):
@@ -40,6 +40,13 @@ class Exhibits(unittest.TestCase):
 
 
 class Excerpts(unittest.TestCase):
+    def test_decision_packet_locates_opposite_revisions_under_each_issuer(self):
+        source = "## Sample (示例甲)\nWe cut our 2027 profit estimate by 5%.\n## Another\nWe raise our net profit forecast by 11%."
+        text = named_decisions(source)
+        self.assertIn("示例甲", text)
+        self.assertIn("Another\nWe raise our net profit forecast by 11%", text)
+        self.assertLessEqual(len(named_decisions(source, 80).encode()), 80)
+
     def test_bound_order_and_distributed_analysis(self):
         blocks = ["# Outlook", "An opening for the report."]
         for year in range(2005, 2030):

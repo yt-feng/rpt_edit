@@ -157,6 +157,31 @@ def _utf8_prefix(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore").rstrip()
 
 
+def named_decisions(raw, byte_limit=2600):
+    """Preserve the issuer's own changes under their original company headings."""
+    change = re.compile(
+        r"^(?:we\s+(?:(?:modestly|marginally|slightly)\s+)?"
+        r"(?:raise|cut|lower|lift|upgrade|downgrade|increase|reduce|revise)\b.{0,110}"
+        r"(?:forecast|estimate|target price)|our\b.{0,32}target price (?:consists|comprises)|"
+        r"我们(?:上调|上修|调高|下调|下修|调低).{0,50}(?:目标价|预测))", re.I)
+    aliases = re.compile(r"\b([A-Z][A-Za-z0-9-]*(?: [A-Z][A-Za-z0-9-]*){0,3})\s*[（(]([\u3400-\u9fff]{2,12})(?=[;，,）)])")
+    names = list(dict.fromkeys(name + " (" + local + ")" for name, local in aliases.findall(raw[:100000])))
+    chosen = [" / ".join(names[:12])] if names else []
+    current, last = "", None
+    for line in raw.splitlines():
+        line = line.strip()
+        if heading := HEADING.match(line):
+            current = heading[2]
+        elif change.search(line):
+            part = _utf8_prefix(line, 520)
+            if current != last:
+                part = _utf8_prefix(current, 170) + "\n" + part
+            if len(("\n".join(chosen + [part])).encode()) <= byte_limit:
+                chosen.append(part)
+                last = current
+    return _utf8_prefix("\n".join(chosen), byte_limit)
+
+
 def _passages(raw):
     text = html.unescape(TAG.sub(" ", IMAGE.sub("", TABLE.sub(_small_table, raw))))
     blocks = []

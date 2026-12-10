@@ -35,7 +35,7 @@ class FlashReading(unittest.TestCase):
                 post.assert_called_once()
                 payload = post.call_args.kwargs["json"]
                 self.assertEqual((payload["model"], payload["reasoning"], payload["max_output_tokens"]),
-                                 ("deepseek-flash", {"effort": "low"}, 5500))
+                                 ("deepseek-flash", {"effort": "none"}, 5500))
                 self.assertTrue(payload["text"]["format"]["strict"])
                 self.assertEqual(payload["input"][0]["content"][1]["type"], "input_image")
                 self.assertEqual(provenance.verify(out), article)
