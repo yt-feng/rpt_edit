@@ -80,13 +80,15 @@ def run(root, meta):
     if anchors:
         instructions += "原文具名公司、预测与估值调整（按原节归属）\n" + anchors + "\n"
     instructions += "原报告节选\n"
+    finish = """
+交稿时保留最强的一条主线。本期若有具名预测调整，优先从同家公司两个意外并存的变化中拟题，把产量、价格、盈利或目标价写成有主语的完整判断。供应商对大客户的预期、尚在申请的交易、带上限的备产规划放在正文归给原说话的人。小标题有个自检：只读它会不会把一项业务的订单跌幅理解成整家公司？会就补上业务名称。一句话里利润预测的修订幅度和单价的同比跌幅不能互证。末段可以收在分部估值里最出乎意料的一笔钱；不总结读法，不对读者说应该怎样。不保留行文中的自我更正、半句英文或校稿口吻。"""
     remaining = quota.max_input_tokens - budget.estimate_input_tokens(
-        writer.SYSTEM, instructions, schema_bytes, image_count=len(paths)
+        writer.SYSTEM, instructions + finish, schema_bytes, image_count=len(paths)
     )
     packet = source_packet(raw, remaining)
     if not packet:
         raise ValueError("No analytical report text within the input allowance")
-    prompt = instructions + packet
+    prompt = instructions + packet + finish
     estimate = budget.estimate_input_tokens(writer.SYSTEM, prompt, schema_bytes, image_count=len(paths))
     quota.check_request(estimate, search_calls=1, fetch_calls=1)
     writer.dump("input.json", dict(kind="mineru", source_chars=len(raw), packet_bytes=len(packet.encode()),
