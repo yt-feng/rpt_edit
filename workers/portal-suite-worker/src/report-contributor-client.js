@@ -28,25 +28,24 @@ const client = String.raw`(() => {
   if (!panel) return;
   window.PortalReportContributorMounted = true;
   const locale = document.documentElement.lang.split("-")[0];
-  const labels = {
-    zh: ["Contributor · 系统分配化名", "重新加载贡献者"],
-    en: ["Contributor · assigned alias", "Reload contributor"],
-    ja: ["Contributor · システムが割り当てた仮名", "再読み込み"],
-    ko: ["Contributor · 시스템 지정 가명", "다시 불러오기"],
-    ar: ["Contributor · اسم مستعار يعيّنه النظام", "إعادة التحميل"],
+  const retryLabels = {
+    zh: "重新加载贡献者",
+    en: "Reload contributor",
+    ja: "再読み込み",
+    ko: "다시 불러오기",
+    ar: "إعادة التحميل",
   };
-  const [label, retryLabel] = labels[locale] || labels.en;
   const row = document.createElement("p");
   row.className = "subtle report-contributor";
   row.style.cssText = "display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin:.6rem 0";
   row.setAttribute("aria-live", "polite");
   const caption = document.createElement("span");
-  caption.textContent = label;
+  caption.textContent = "Contributor";
   row.append(caption);
   const retry = document.createElement("button");
   retry.type = "button";
   retry.className = "secondary-button";
-  retry.textContent = retryLabel;
+  retry.textContent = retryLabels[locale] || retryLabels.en;
   retry.addEventListener("click", () => {
     retry.remove();
     load().catch(showRetry);

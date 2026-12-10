@@ -25,7 +25,7 @@ class Element {
   remove() { this.removed = true; }
 }
 
-function render(path, page, { token, reportId, heading = true, form = false, fetcher } = {}) {
+function render(path, page, { token, reportId, heading = true, form = false, fetcher, lang = "zh-Hans" } = {}) {
   const location = new URL(path, "https://portal.example.invalid/");
   const panel = {
     heading: heading ? new Element("h1") : null,
@@ -36,7 +36,7 @@ function render(path, page, { token, reportId, heading = true, form = false, fet
   let observe = null;
   const context = {
     window: {}, location, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, document: {
-      body: { dataset: { page, reportId } }, documentElement: { lang: "zh-Hans" },
+      body: { dataset: { page, reportId } }, documentElement: { lang },
       createElement: (tag) => new Element(tag),
       querySelector: () => panel,
       getElementById: () => panel,
@@ -56,10 +56,10 @@ test("catalog, localized and extended static report pages request the same ident
   const id = "a10bd75c6140e829ca590162";
   const routes = [
     ["/report.html?id=" + id, "report", {}],
-    ["/ko/report.html?id=" + id, "report", {}],
+    ["/ko/report.html?id=" + id, "report", { lang: "ko" }],
     ["/reports/" + id + ".html", "seo-report", { reportId: id }],
-    ["/ar/reports/" + id + ".html", "seo-report", { reportId: id }],
-    ["/fr/reports/" + id + ".html", "blog-article", {}],
+    ["/ar/reports/" + id + ".html", "seo-report", { reportId: id, lang: "ar" }],
+    ["/fr/reports/" + id + ".html", "blog-article", { lang: "fr" }],
   ];
   for (const [path, page, options] of routes) {
     const { panel, calls, rerender } = render(path, page, options);
@@ -67,7 +67,8 @@ test("catalog, localized and extended static report pages request the same ident
     const row = panel.heading.nextElementSibling;
     assert.equal(calls.length, 1);
     assert.deepEqual(Object.fromEntries(calls[0].url.searchParams), {source: "catalog", report_id: id});
-    assert.equal(row.children[0].textContent, "Contributor · 系统分配化名");
+    assert.equal(row.children.length, 3);
+    assert.equal(row.children[0].textContent, "Contributor");
     assert.equal(row.children[1].src, profile.avatar);
     assert.equal(row.children[2].textContent, profile.name);
     if (page === "report") {
