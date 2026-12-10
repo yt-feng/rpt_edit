@@ -288,6 +288,38 @@ def generic_research(key, queries, domains, as_of, sites=()):
     return dict(documents=docs, queries=executed_queries, attempts=log)
 
 
+def chart_indices(picks, hints, limit):
+    # Distinct letter labels keep source figure numbers separate from attachment ids.
+    labels = {h["id"]: i for i, h in enumerate(hints)}
+    printed = {}
+    for i, h in enumerate(hints):
+        match = re.match(
+            r"(?i)\s*(?:Figure|Chart|Exhibit|图(?:表)?)\s*(\d+)\b", h["context"]
+        )
+        if match:
+            printed.setdefault(int(match[1]), []).append(i)
+    ids = []
+    for pick in picks if isinstance(picks, list) else ():
+        if isinstance(pick, str) and pick in labels:
+            i = labels[pick]
+        elif (
+            isinstance(pick, (str, int))
+            and re.fullmatch(r"[0-9]{1,3}", str(pick))
+            and len(printed.get(int(pick), [])) == 1
+        ):
+            i = printed[int(pick)][0]
+        else:
+            continue
+        if i not in ids:
+            ids.append(i)
+    # The runner has already excluded covers, contact details and unreadable files.
+    # Prefer source-captioned backup exhibits when the returned shortlist is short.
+    backups = sorted(
+        range(len(hints)), key=lambda i: not bool(hints[i]["context"].strip())
+    )
+    return (ids + [i for i in backups if i not in ids])[:limit]
+
+
 def run(root=None, meta=None):
     import reading_proof_evidence as evidence
     import reading_proof_math as math
@@ -341,7 +373,10 @@ def run(root=None, meta=None):
         []
         if sample
         else [
-            dict(id=i, context=c["context"][:300])
+            dict(
+                id="IMG-" + chr(65 + i // 26) + chr(65 + i % 26),
+                context=c["context"][:300],
+            )
             for i, c in enumerate(candidates[:45])
         ]
     )
@@ -368,13 +403,13 @@ def run(root=None, meta=None):
             + "\n图表候选"
             + json.dumps(hints, ensure_ascii=False)
             + f"""
-只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。headline为选定的完整标题。angles为三个不同选题的简短比较，各写题目、读者关心的变化、导语用什么事实兑现。比较行业前景、公司取舍和具体事件等角度，淘汰需要看表才能懂的题目。brief为约1200字的编前笔记。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks为按叙述顺序选出的{limit}张互补原图的整数id数组（候选不足时按实际数量，严格照抄id，排除封面、标志、人物和联系信息），候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。search_sites与queries逐项对应，从给定域名中选出能直接查到该份公司披露、交易所公告或历史资料的域名。优先为关键机制找一个外部历史案例或公司披露，有合适的检索方向时给出英文检索词组。""",
+只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。headline为选定的完整标题。angles为三个不同选题的简短比较，各写题目、读者关心的变化、导语用什么事实兑现。比较行业前景、公司取舍和具体事件等角度，淘汰需要看表才能懂的题目。brief为约1200字的编前笔记。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks按重要性列出{limit}张互补原图和至多两张备选，用候选的IMG-字母代号组成字符串数组（候选不足时按实际数量，原报告的数字图号不同于IMG代号，排除封面、标志、人物和联系信息），候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。search_sites与queries逐项对应，从给定域名中选出能直接查到该份公司披露、交易所公告或历史资料的域名。优先为关键机制找一个外部历史案例或公司披露，有合适的检索方向时给出英文检索词组。""",
             fast=True,
         )
     )
     if not sample:
-        ids = list(dict.fromkeys(plan["picks"]))[:limit]
-        if not ids or any(type(i) != int or not 0 <= i < len(hints) for i in ids):
+        ids = chart_indices(plan.get("picks"), hints, limit)
+        if not ids:
             raise ValueError("No valid source selection")
         paths = []
         for i in ids:

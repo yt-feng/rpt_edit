@@ -107,6 +107,21 @@ class StoryTests(unittest.TestCase):
             research["queries"], [v.args[1]["query"] for v in tool.call_args_list]
         )
 
+    def test_graph_selection_supports_ids_and_printed_figures(self):
+        hints = [
+            dict(id="IMG-A" + chr(65 + i), context="Figure " + str(i + 1) + ": results")
+            for i in range(8)
+        ]
+        self.assertEqual(writer.chart_indices([5, 6, 8], hints, 3), [4, 5, 7])
+        self.assertEqual(
+            writer.chart_indices(["IMG-AH", "IMG-AF", "IMG-AB", 99], hints, 3),
+            [7, 5, 1],
+        )
+        self.assertEqual(
+            writer.chart_indices(["invalid", {}, "IMG-AF", "IMG-AF"], hints, 3),
+            [5, 0, 1],
+        )
+
     def test_report_match(self):
         self.assertTrue(
             restore.matches(
@@ -132,7 +147,7 @@ class StoryTests(unittest.TestCase):
             Image.new("RGB", (600, 400), "blue").save(root / "chart.png")
             responses = dict(
                 copyedit='{"edits":[]}',
-                plan='{"picks":[0],"queries":[],"brief":"库存","headline":"示例：铜去了哪里","angles":["库存流向"]}',
+                plan='{"picks":["IMG-AA"],"queries":[],"brief":"库存","headline":"示例：铜去了哪里","angles":["库存流向"]}',
                 charts="铜库存",
                 draft="# 示例：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n运价下降后，买家才有利润。",
             )
