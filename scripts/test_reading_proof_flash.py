@@ -11,7 +11,7 @@ import reading_proof_copyedit as provenance
 
 
 class FlashReading(unittest.TestCase):
-    def test_single_non_thinking_multimodal_request_replays_exactly(self):
+    def test_single_budgeted_multimodal_request_replays_exactly(self):
         report = "# 需求\n2026年产能同比增长12%，当年出货量取决于客户排期。"
         response = json.dumps(dict(title="示例：产能扩大，交货仍要等", opening=["导语"],
                              sections=[dict(heading=s, paragraphs=[s+"的变化"]) for s in ["订单", "产能", "毛利", "价格"]],
@@ -35,7 +35,8 @@ class FlashReading(unittest.TestCase):
                 post.assert_called_once()
                 payload = post.call_args.kwargs["json"]
                 self.assertEqual((payload["model"], payload["reasoning"], payload["max_output_tokens"]),
-                                 ("deepseek-flash", {"effort": "none"}, 5500))
+                                 ("deepseek-flash", {"effort": "low"}, 5500))
+                self.assertTrue(payload["text"]["format"]["strict"])
                 self.assertEqual(payload["input"][0]["content"][1]["type"], "input_image")
                 self.assertEqual(provenance.verify(out), article)
                 self.assertEqual(json.loads((out / "usage.json").read_text())["pro_calls"], 0)

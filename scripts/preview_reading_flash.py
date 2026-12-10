@@ -1,4 +1,4 @@
-"""Generate one sealed WeChat proof with a single non-thinking Flash response."""
+"""Generate one sealed WeChat proof with a single Flash response."""
 
 import argparse
 import hashlib
@@ -16,6 +16,17 @@ from reading_flash_format import to_markdown
 
 
 SOP = Path(__file__).resolve().parents[1] / "prompts/reading_flash.md"
+
+
+def article_format(count):
+    string = {"type": "string"}
+    paragraphs = {"type": "array", "items": string}
+    def record(fields):
+        return dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
+    section = record(dict(heading=string, paragraphs=paragraphs))
+    placements = dict(type="array", items={"type": "integer"}, minItems=count, maxItems=count)
+    return dict(type="json_schema", name="wechat_article", strict=True, schema=record(dict(
+        figure_sections=placements, title=string, opening=paragraphs, sections=dict(type="array", items=section))))
 
 
 def run(root, meta):
@@ -45,6 +56,8 @@ def run(root, meta):
                                 max_output_tokens=5500)
     sop = SOP.read_text()
     prefix = writer.headline_prefix(meta["institution"])
+    fmt = article_format(len(paths))
+    schema_bytes = json.dumps(fmt, ensure_ascii=False)
     schema = """
 仅返回一份 JSON，不写 Markdown 标题或图片标记。结构为
 {"title":"机构名：完整标题","opening":["导语第一段","导语第二段"],"sections":[{"heading":"本节标题","paragraphs":["完整的一段","完整的另一段"]}],"figure_sections":[2,4,5]}。
@@ -53,7 +66,7 @@ def run(root, meta):
     instructions = (sop + schema + "\n本期机构名 " + prefix + "\n报告 " + meta["report"]
                     + "\n资料截止 " + meta["as_of"] + "\n图注（可能带有邻图文字）\n"
                     + "\n".join(labels) + "\n")
-    base = budget.estimate_input_tokens(writer.SYSTEM, instructions, image_count=len(paths))
+    base = budget.estimate_input_tokens(writer.SYSTEM, instructions, schema_bytes, image_count=len(paths))
     if quota.max_input_tokens - base < 2200:
         raise ValueError("Insufficient allowance for report text")
     quota.check_request(base, search_calls=1, fetch_calls=1)
@@ -65,18 +78,19 @@ def run(root, meta):
         instructions += "参考公司披露\n" + public.encode()[:1100].decode(errors="ignore") + "\n"
     instructions += "原报告节选\n"
     remaining = quota.max_input_tokens - budget.estimate_input_tokens(
-        writer.SYSTEM, instructions, image_count=len(paths)
+        writer.SYSTEM, instructions, schema_bytes, image_count=len(paths)
     )
     packet = source_packet(raw, remaining)
     if not packet:
         raise ValueError("No analytical report text within the input allowance")
     prompt = instructions + packet
-    estimate = budget.estimate_input_tokens(writer.SYSTEM, prompt, image_count=len(paths))
+    estimate = budget.estimate_input_tokens(writer.SYSTEM, prompt, schema_bytes, image_count=len(paths))
     quota.check_request(estimate, search_calls=1, fetch_calls=1)
     writer.dump("input.json", dict(kind="mineru", source_chars=len(raw), packet_bytes=len(packet.encode()),
                                    request_upper_tokens=estimate, mapped_candidates=len(candidates),
                                    figures=["mineru"] * len(paths), sop_sha256=hashlib.sha256(sop.encode()).hexdigest()))
-    response = writer.call("draft", prompt, paths, fast=True, output_cap=quota.max_output_tokens)
+    response = writer.call("draft", prompt, paths, fast=True, output_cap=quota.max_output_tokens,
+                           response_format=fmt, reasoning_effort="low")
     article = to_markdown(response, len(paths))
     (out / "article.md").write_text(article)
     receipt = writer.CALLS[-1]

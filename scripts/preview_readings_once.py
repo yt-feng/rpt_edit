@@ -19,7 +19,7 @@ def dump(name, obj):
     )
 
 
-def call(stage, prompt, images=(), *, fast=False, output_cap=None):
+def call(stage, prompt, images=(), *, fast=False, output_cap=None, response_format=None, reasoning_effort=None):
     parts = [dict(type="input_text", text=prompt)]
     for path in images:
         parts.append(
@@ -43,7 +43,8 @@ def call(stage, prompt, images=(), *, fast=False, output_cap=None):
             model=model,
             instructions=SYSTEM,
             input=[dict(role="user", content=parts)],
-            reasoning={"effort": "none" if fast else effort},
+            reasoning={"effort": reasoning_effort or ("none" if fast else effort)},
+            **({"text": {"format": response_format}} if response_format else {}),
             max_output_tokens=limit,
             stream=False,
         ),
