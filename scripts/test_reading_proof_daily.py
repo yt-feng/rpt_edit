@@ -56,6 +56,42 @@ class DailyProof(unittest.TestCase):
         )
         self.assertNotIn("Do not use", str(meta))
 
+    def test_exact_replay_skips_other_sources_and_dates(self):
+        right = b"exact report " * 1600
+        digest = hashlib.sha256(right).hexdigest()
+        row = {
+            "Key": "_workflow-cache/report-generation/v1/261208/shard_0/"
+            + "a" * 64
+            + ".tar.gz",
+            "Size": 2048,
+        }
+        self.pages.return_value = [{"Contents": [row]}]
+
+        def populate(key, dest, **kw):
+            self.report(dest / "first", "Goldman Sachs-Equity Outlook.pdf")
+            self.report(dest / "second", "Citi-Metals.pdf")
+            (dest / "second/source_mineru.md").write_bytes(right)
+
+        with patch.object(
+            daily.store, "download_directory", side_effect=populate
+        ), patch.object(daily.mineru, "load", return_value=(right.decode(), [1, 2, 3])):
+            daily.select(self.root, self.today, self.client, "test", "261208/" + digest)
+            self.assertEqual(
+                (self.root / "reading-input/source_mineru.md").read_bytes(), right
+            )
+            with self.assertRaisesRegex(ValueError, "No recent eligible input"):
+                daily.select(
+                    self.root, self.today, self.client, "test", "261208/" + "b" * 64
+                )
+        self.assertFalse((self.root / "reading-meta.json").exists())
+        self.assertEqual(self.pages.call_count, 2)
+        self.assertTrue(
+            all(
+                call.kwargs["Prefix"].endswith("261208/")
+                for call in self.pages.call_args_list
+            )
+        )
+
     def test_no_reuse_when_cache_empty(self):
         self.report(self.root / "reading-input", "old.pdf")
         (self.root / "reading-meta.json").write_text("{}")

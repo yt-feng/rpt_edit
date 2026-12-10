@@ -31,7 +31,7 @@ def call(stage, prompt, images=(), *, fast=False):
         )
     # Each stage has one paid attempt. Never retry a possibly billed completion.
     model = "deepseek-flash" if fast or images else "deepseek-v4-pro"
-    limit = {"plan": 6000, "charts": 5000, "draft": 17000}[stage]
+    limit = {"plan": 6000, "charts": 5000, "draft": 17000, "copyedit": 11500}[stage]
     if any(c["stage"] == stage for c in CALLS):
         raise RuntimeError("Duplicate generation stage")
     r = requests.post(
@@ -40,7 +40,13 @@ def call(stage, prompt, images=(), *, fast=False):
             model=model,
             instructions=SYSTEM,
             input=[dict(role="user", content=parts)],
-            reasoning={"effort": "high" if stage == "draft" else "none"},
+            reasoning={
+                "effort": (
+                    "high"
+                    if stage == "draft"
+                    else "low" if stage == "copyedit" else "none"
+                )
+            },
             max_output_tokens=limit,
             stream=False,
         ),
@@ -216,7 +222,7 @@ def digest_source(text):
     return "\n[…]\n".join([text[:8000]] + [blocks[i] for i in sorted(ids)])
 
 
-def generic_research(key, queries, domains, as_of):
+def generic_research(key, queries, domains, as_of, sites=()):
     # Public keys only. Search and read through DeepSeek. Never fetch model URLs directly.
     import reading_proof_evidence as ev
 
@@ -225,12 +231,16 @@ def generic_research(key, queries, domains, as_of):
     log = []
     deadline = time.monotonic() + 110
     remaining = 3
-    for q in queries[:2]:
+    executed_queries = []
+    for index, q in enumerate(queries[:2]):
         if not remaining:
             break
+        site = sites[index] if index < len(sites) else None
+        query = f"site:{site} {q}" if site in domains else q
+        executed_queries.append(query)
         hits = ev._tool(
             "search",
-            {"query": q, "count": 12, "need_content": False},
+            {"query": query, "count": 12, "need_content": False},
             key,
             log,
             deadline,
@@ -275,7 +285,7 @@ def generic_research(key, queries, domains, as_of):
             n += 1
             if n == 2:
                 break
-    return dict(documents=docs, queries=queries, attempts=log)
+    return dict(documents=docs, queries=executed_queries, attempts=log)
 
 
 def run(root=None, meta=None):
@@ -353,10 +363,12 @@ def run(root=None, meta=None):
             + scope
             + "\n报告节选\n"
             + "\n".join(f"[段{i}] {v}" for i, v in enumerate(passages))
+            + "\n外部公开资料域名（按需选取）"
+            + json.dumps(meta.get("domains", []))
             + "\n图表候选"
             + json.dumps(hints, ensure_ascii=False)
             + f"""
-只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。headline为选定的完整标题。angles为三个不同选题的简短比较，各写题目、读者关心的变化、导语用什么事实兑现。比较行业前景、公司取舍和具体事件等角度，淘汰需要看表才能懂的题目。brief为约1200字的编前笔记。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks为按叙述顺序选出的{limit}张互补原图的整数id数组（候选不足时按实际数量，严格照抄id，排除封面、标志、人物和联系信息），候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。优先为关键机制找一个外部历史案例或公司披露，有合适的检索方向时给出英文检索词组。""",
+只输出JSON。evidence为最值得带入成稿的原文段号整数数组，最多六段，优先选报告后半部的具体比较。headline为选定的完整标题。angles为三个不同选题的简短比较，各写题目、读者关心的变化、导语用什么事实兑现。比较行业前景、公司取舍和具体事件等角度，淘汰需要看表才能懂的题目。brief为约1200字的编前笔记。给出导语和各节独占的证据、转折、原表数字和具体公司，写明开头兑现什么、读者学到什么、最后还想查哪项有价值的分歧。续读动机只供内部选材，正文收在投行判断，不写邀请。picks为按叙述顺序选出的{limit}张互补原图的整数id数组（候选不足时按实际数量，严格照抄id，排除封面、标志、人物和联系信息），候选为空时留空。queries为零到两个英文检索词组，只用公开公司、行业、日期，不含报告名或私有信息。search_sites与queries逐项对应，从给定域名中选出能直接查到该份公司披露、交易所公告或历史资料的域名。优先为关键机制找一个外部历史案例或公司披露，有合适的检索方向时给出英文检索词组。""",
             fast=True,
         )
     )
@@ -419,12 +431,22 @@ def run(root=None, meta=None):
         + bindings,
         paths,
     )
-    queries = [
-        q
-        for q in plan.get("queries", [])[:2]
-        if isinstance(q, str) and re.fullmatch(r"[a-zA-Z0-9 ,.()'-]{5,120}", q)
-    ]
-    research = generic_research(key, queries, meta.get("domains", []), meta["as_of"])
+    search_plan = plan.get("queries") or []
+    site_plan = plan.get("search_sites") or []
+    queries, sites = [], []
+    for i, q in enumerate(search_plan[:2]):
+        if isinstance(q, str) and re.fullmatch(r"[a-zA-Z0-9 ,.()'-]{5,120}", q):
+            queries.append(q)
+            sites.append(
+                site_plan[i]
+                if isinstance(site_plan, list)
+                and i < len(site_plan)
+                and isinstance(site_plan[i], str)
+                else None
+            )
+    research = generic_research(
+        key, queries, meta.get("domains", []), meta["as_of"], sites
+    )
     calc = math.collect(key) if sample else {}
     dump("evidence.json", research)
     dump("calculation.json", calc)
@@ -469,8 +491,45 @@ def run(root=None, meta=None):
         + "\n"
         + spec
         + """
-一次写完。开头交代一件市场上已经发生的事。禁止辩论句式、步骤式讲解和教读者看表。用公司动作、实际金额和时间把原因讲清。评级、目标价和盈利预测各自说明。买入和持有不能说成相反评级，维持评级不能说成调级。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文避免用图1、图2等内部序号，直接说图中哪家公司、哪一年。无需逐格复述；指标无法核实时不做推论。禁止“说完这个对比”“判断已经完整”等写作旁白。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
+一次写完。用一个读者能看懂的商业反差开头，导语亮出公司名与本期判断。少报目标价和评级代码，预测放在场景里讲。禁止辩论句式、步骤式讲解和教读者看表。用公司动作、实际金额和时间把原因讲清。评级、目标价和盈利预测各自说明。买入和持有不能说成相反评级，维持评级不能说成调级。不要连报几行缩写和倍数。每节写透一件事，图后讲清这会改变哪家公司或哪一类买家的行为。末节用一两个自然段落在投行最有分量的取舍上。点出具体对象，讲清一个让人意外的理由，说完就停。不要总结读法、布置核算任务、解释为什么要看原文。正文避免用图1、图2等内部序号，直接说图中哪家公司、哪一年。无需逐格复述；指标无法核实时不做推论。禁止“说完这个对比”“判断已经完整”等写作旁白。正文不得出现知识星球、扫码或任何邀请，程序另起一段统一添加。""",
     )
+    from reading_proof_copyedit import apply_edits, paragraphs
+
+    numbered = "\n".join(f"{i}. {line}" for i, line in enumerate(paragraphs(draft), 1))
+    info = dict(status="unchanged", edits=0)
+    try:
+        editor = call(
+            "copyedit",
+            facts
+            + "\n待审稿（每一行开头的数字是段落id）\n"
+            + numbered
+            + "\n格式提示 "
+            + json.dumps(issues(draft, count, prefix), ensure_ascii=False)
+            + """
+你是中文财经公众号终审编辑，做一次局部编辑。读者应在开头读到一个实事和一个值得追的判断，读完能用自己的话讲给别人。找出初稿中真正败坏阅读体验和原报告意思的地方，优先处理下列问题。
+核对标题是否说顺了、主体动作、两项预测是否被当成事实、百分比与百分点、财年、时间跨度、产能与出货、对比的两个单位、图上到底是什么指标；图注和图身不一致时只写两者能证实的部分。原材料有两个不同数字时可用约数，或只采用同一口径。不得把目标价变动写成评级变动，不得写成投资者必须如何操作。原报告明确写了财报口径或公司管理层预测时，写明谁说的。
+发现连续几段报数、讲作者写法、替读者下指令、把主观推论说成定论或重复开头，改成一段公司真正会遇到的生意问题或删掉。必要时用证据做一个单位清楚的简短演算，让读者看见量、价格与盈利之间的关系。可写清是哪种条件下的估算。将一段塞进三个以上分句的分号拆成手机好读的短段。最后一个小标题和末段收在本期最值得深究的具体公司、订单、估值假设或时间差上。不要重复全文或谈文章本身。
+正文希望有约4000个汉字。若格式提示篇幅偏短，用材料中的新增事实、具体原因或公司案例补足薄弱处；把补写内容接在相关原段后面，保留原图前后的解释，避免填充。若整体已经讲透，用少量修改即可。优先使用报告和核对过的原图，宁可删去外部材料也不要引入题外内容。
+只输出JSON对象 {"edits":[{"id":行号,"text":"完整替换文字"}]}，最多18个行号。标题、小标题保留各自 # 或 ## 前缀，普通段换段用换行。不编辑、添加或调换图片标记。无须修改可返回空数组。""",
+            fast=False,
+        )
+        candidate = apply_edits(draft, editor)
+        title, blocks, _ = layout.parse(candidate, count)
+        for tag, value in blocks:
+            if tag != "img":
+                layout.inline(value)
+        if (
+            not title.startswith(prefix + "：")
+            or "知识星球" in candidate
+            or "扫码加入" in candidate
+        ):
+            raise ValueError("Edited draft contradicts template")
+        info = dict(status="applied", edits=len(structured(editor)["edits"]))
+        draft = candidate
+    except (ValueError, TypeError, KeyError):
+        info["status"] = "invalid_edits"
+    except (requests.RequestException, RuntimeError) as exc:
+        info.update(status="editor_unavailable", error=type(exc).__name__)
     (OUT / "article.md").write_text(draft)
     dump(
         "decision.json",
@@ -479,6 +538,7 @@ def run(root=None, meta=None):
             editorial_notes=editorial_notes(draft),
             review_only=True,
             automatic_rewrites=0,
+            copyedit=info,
             sha256=hashlib.sha256(draft.encode()).hexdigest(),
         ),
     )
@@ -486,7 +546,7 @@ def run(root=None, meta=None):
     summary = dict(
         editorial_flags=len(editorial_notes(draft)),
         model_calls=len(CALLS),
-        pro_calls=sum(c["stage"] == "draft" for c in CALLS),
+        pro_calls=sum(c["model"].startswith("deepseek-v4-pro") for c in CALLS),
         tool_attempts=len(research.get("attempts", [])),
         input_tokens=sum(u.get("input_tokens", 0) for u in usage),
         output_tokens=sum(u.get("output_tokens", 0) for u in usage),

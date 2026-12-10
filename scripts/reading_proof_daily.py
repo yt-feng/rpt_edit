@@ -16,7 +16,7 @@ from reading_proof_select import KEY, clear, source_file
 BANKS = set(
     "高盛 摩根士丹利 摩根大通 汇丰 瑞银 花旗 美银 巴克莱 德意志银行 德银 野村 伯恩斯坦 杰富瑞 麦格理 法兴".split()
 )
-DOMAINS = """sec.gov federalreserve.gov bls.gov bea.gov treasury.gov eia.gov usgs.gov iea.org imf.org worldbank.org oecd.org bis.org ecb.europa.eu stats.gov.cn pbc.gov.cn hkexnews.hk sse.com.cn szse.cn gold.org silverinstitute.org lme.com cmegroup.com copperalliance.org spglobal.com wsts.org semiconductors.org tsmc.com nvidia.com microsoft.com alphabet.com amazon.com meta.com apple.com samsung.com skhynix.com micron.com asml.com amd.com intel.com goldmansachs.com jpmorgan.com morganstanley.com""".split()
+DOMAINS = """sec.gov federalreserve.gov bls.gov bea.gov treasury.gov eia.gov usgs.gov iea.org imf.org worldbank.org oecd.org bis.org ecb.europa.eu stats.gov.cn pbc.gov.cn hkexnews.hk sse.com.cn szse.cn gold.org silverinstitute.org lme.com cmegroup.com copperalliance.org spglobal.com wsts.org semiconductors.org tsmc.com nvidia.com microsoft.com alphabet.com amazon.com meta.com apple.com samsung.com skhynix.com micron.com asml.com amd.com intel.com goldmansachs.com jpmorgan.com morganstanley.com hds.co.jp jpx.co.jp tesla.com""".split()
 
 
 def inspect(path, today, day):

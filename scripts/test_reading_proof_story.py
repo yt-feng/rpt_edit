@@ -93,6 +93,20 @@ class StoryTests(unittest.TestCase):
             writer.generic_research("test", [], ["example.org"], "2026-12-01")
             self.assertFalse(seen)
 
+    def test_site_queries_use_allowed_publisher(self):
+        with patch("reading_proof_evidence._tool", return_value={}) as tool:
+            research = writer.generic_research(
+                "test",
+                ["orders", "investment"],
+                ["example.org"],
+                "2026-12-10",
+                ["example.org", "unlisted.com"],
+            )
+        self.assertEqual(research["queries"], ["site:example.org orders", "investment"])
+        self.assertEqual(
+            research["queries"], [v.args[1]["query"] for v in tool.call_args_list]
+        )
+
     def test_report_match(self):
         self.assertTrue(
             restore.matches(
@@ -117,6 +131,7 @@ class StoryTests(unittest.TestCase):
             (root / "source_mineru.md").write_text("铜库存\n![仓储成本](chart.png)")
             Image.new("RGB", (600, 400), "blue").save(root / "chart.png")
             responses = dict(
+                copyedit='{"edits":[]}',
                 plan='{"picks":[0],"queries":[],"brief":"库存","headline":"示例：铜去了哪里","angles":["库存流向"]}',
                 charts="铜库存",
                 draft="# 示例：铜去了哪里\n库存\n## 运费\n运费\n[[FIG1]]\n## 仓储\n仓储\n## 到港\n到港\n## 买家\n买家\n## 期限\n期限\n## 运价\n运价下降后，买家才有利润。",
@@ -153,7 +168,13 @@ class StoryTests(unittest.TestCase):
                     ),
                 )
             self.assertEqual(
-                stages, [("plan", True), ("charts", True), ("draft", False)]
+                stages,
+                [
+                    ("plan", True),
+                    ("charts", True),
+                    ("draft", False),
+                    ("copyedit", False),
+                ],
             )
             for name, color in [("mid", "red"), ("footer", "green")]:
                 Image.new("RGB", (40, 30), color).save(out / (name + ".jpg"))

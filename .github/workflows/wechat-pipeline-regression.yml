@@ -284,7 +284,7 @@ jobs:
             mv review/zsxq_img.jpg review/footer.jpg
           fi
           unset WECHAT_MID_CARD_KEY PORTAL_PRIVATE_PUBLISH_ASSET_KEY
-          if [[ -s review/article.md ]] && python scripts/reading_proof_layout.py && cmp review/article.md review/draft.txt; then
+          if [[ -s review/article.md ]] && python scripts/reading_proof_layout.py && python scripts/reading_proof_copyedit.py; then
             sha256sum review/article.html
             touch "$RUNNER_TEMP/proof-ok"
           fi
