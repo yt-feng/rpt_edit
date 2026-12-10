@@ -122,6 +122,8 @@ jobs:
             scripts/wechat_draft_grouping.py
             scripts/wechat_editorial_binding.py
             scripts/wechat_editorial_output.py
+            scripts/wechat_flash_receipt.py
+            scripts/wechat_flash_draft.py
             scripts/wechat_generation_result.py
             scripts/wechat_jefferies.py
             scripts/wechat_image_quality.py

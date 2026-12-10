@@ -214,6 +214,12 @@ jobs:
         timeout-minutes: 45
         if: ${{ steps.replay.outputs.enabled != 'true' && steps.fetch.outputs.article_count != '0' }}
         env:
+          WECHAT_FLASH_READING: "1"
+          WECHAT_FLASH_DAILY_LEDGER: r2
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-article
           DEEPSEEK_API_KEY_BACKUP: ""
@@ -270,6 +276,15 @@ jobs:
           echo "article_count=$ARTICLE_COUNT" >> "$GITHUB_OUTPUT"
           echo "::notice::ARK handoff date=$DATE_FOLDER article_count=$ARTICLE_COUNT replay=$REPLAY_ENABLED."
 
+      - name: Store private Flash articles and exhibits
+        if: ${{ steps.replay.outputs.enabled != 'true' && steps.fetch.outputs.article_count != '0' }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python scripts/wechat_flash_handoff.py save "portal_translated_reports/ark/${{ steps.handoff.outputs.date_folder }}"
+
       - name: Upload run artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -282,6 +297,8 @@ jobs:
             portal_translated_reports/ark
             !**/kc_editor_notes.md
             !**/kc_commentary.json
+            !**/wechat_flash.json
+            !**/assets/flash_*
           if-no-files-found: error
           overwrite: true
 
@@ -361,10 +378,19 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
+      - name: Restore private Flash articles and exhibits
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python scripts/wechat_flash_handoff.py restore "portal_translated_reports/ark/${{ needs.fetch-and-build.outputs.date_folder }}"
+
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics

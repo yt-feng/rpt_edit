@@ -124,6 +124,8 @@ jobs:
             portal_translated_reports
             !**/kc_editor_notes.md
             !**/kc_commentary.json
+            !**/wechat_flash.json
+            !**/assets/flash_*
             portal_translated_reports_progress.log
           if-no-files-found: error
 

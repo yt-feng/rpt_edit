@@ -34,3 +34,8 @@ portal_suite/site_src/assets/social-card.jpg
 # local. Only the authenticated AES-256-GCM envelope may be tracked.
 .course-directory/*
 !.course-directory/*.aesgcm
+
+# WeChat generation receipts and decrypted publishing images stay private.
+wechat_flash.json
+prompts/zsxq_mid.jpg
+prompts/zsxq_img.jpg

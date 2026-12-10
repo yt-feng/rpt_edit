@@ -1511,14 +1511,26 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         if valid_wechat_skip(report_dir, prior):
             evidence = prior["wechat_skip_evidence"]
             return pdf_without_wechat(evidence["field"], evidence["matched_text"])
-    reused = reusable_upstream_editorial(report_dir, figures) if article_style or full_translation else None
+    import wechat_flash_producer as flash
+    offline = getattr(args, "offline_only", False)
+    flash_result = None
+    use_flash = flash.enabled() and full_translation and (
+        not offline or any((directory / "wechat_flash.json").is_file() for directory in (report_dir, report_out_dir))
+    )
+    reused = reusable_upstream_editorial(report_dir, figures) if (article_style or full_translation) and not use_flash else None
+    reuse_source_excerpt = False
     if full_translation:
         offline_translator(args, cache_root / "hymt")
         source_translation = translate_markdown(clean_md, args, preserve_source=True)
         if match := jefferies_wechat_match(source_translation):
             return pdf_without_wechat("generated_wechat_body", match)
         reuse_source_excerpt = bool(reused and prior.get("wechat_source_excerpt_edition") == edition.isoformat())
-        if reuse_source_excerpt:
+        if use_flash:
+            flash_result = flash.reading(report_dir, report_out_dir, extraction.path.read_text(encoding="utf-8"),
+                                        source_title, institution_name, prior, offline=offline,
+                                        cache_dir=cache_root / "editorial")
+            translated_md = flash_result["markdown"]
+        elif reuse_source_excerpt:
             translated_md = reused[0]
         else:
             translated_md = attributed_excerpt(translated_excerpt(source_translation, figures, source_title), institution_name)
@@ -1534,44 +1546,51 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         translated_md = translate_markdown(clean_md, args)
     if match := jefferies_wechat_match(translated_md):
         return pdf_without_wechat("generated_wechat_body", match)
-    translated_md, stock_changes = sanitize_wechat_stock_language(translated_md)
-    if reused:
-        display_title, title_decision = reused[1].title, {**reused[1].decision, "upstream_editorial_reused": True}
+    if flash_result:
+        title_decision = flash.title_metadata(flash_result)["wechat_title_decision"]
+        display_title = flash_result["title"]
+        if match := jefferies_wechat_match(display_title):
+            return pdf_without_wechat("generated_wechat_title", match)
+        stock_changes, title_stock_changes, stock_changes_after_title = [], [], []
     else:
-        display_title, title_decision = wechat_title_from_filename(
-            source_title,
-            translated_md,
+        translated_md, stock_changes = sanitize_wechat_stock_language(translated_md)
+        if reused:
+            display_title, title_decision = reused[1].title, {**reused[1].decision, "upstream_editorial_reused": True}
+        else:
+            display_title, title_decision = wechat_title_from_filename(
+                source_title,
+                translated_md,
+                institution_name,
+                args,
+                editorial=article_style and not (full_translation and getattr(args, "offline_only", False)),
+            )
+        if match := jefferies_wechat_match(display_title):
+            return pdf_without_wechat("generated_wechat_title", match)
+        display_title, title_stock_changes = sanitize_wechat_stock_language(display_title, strict_wording=False)
+        title_before_neutralization = display_title
+        display_title, title_neutralization_changes = ensure_publishable_neutral_title(
+            display_title,
             institution_name,
-            args,
-            editorial=article_style and not (full_translation and getattr(args, "offline_only", False)),
+            source_title,
+            evidence_text=translated_md,
         )
-    if match := jefferies_wechat_match(display_title):
-        return pdf_without_wechat("generated_wechat_title", match)
-    display_title, title_stock_changes = sanitize_wechat_stock_language(display_title, strict_wording=False)
-    title_before_neutralization = display_title
-    display_title, title_neutralization_changes = ensure_publishable_neutral_title(
-        display_title,
-        institution_name,
-        source_title,
-        evidence_text=translated_md,
-    )
-    if title_neutralization_changes:
-        log(
-            "  [title-neutralizer] "
-            f"{title_before_neutralization[:80]} -> {display_title[:80]} "
-            f"({', '.join(title_neutralization_changes)})"
+        if title_neutralization_changes:
+            log(
+                "  [title-neutralizer] "
+                f"{title_before_neutralization[:80]} -> {display_title[:80]} "
+                f"({', '.join(title_neutralization_changes)})"
+            )
+            title_decision["pre_neutralization_title"] = title_before_neutralization
+            title_decision["pre_neutralization_selection_reason"] = title_decision.get("selection_reason", "")
+            title_decision["selection_reason"] = "deterministic_neutralization"
+            title_decision["neutralization_changes"] = title_neutralization_changes
+            title_decision["selected_title"] = display_title
+        title_decision["final_title_after_wording_guard"] = display_title
+        translated_md = replace_first_heading(translated_md, display_title)
+        translated_md, stock_changes_after_title = sanitize_wechat_stock_language(
+            translated_md,
+            strict_h1_wording=False,
         )
-        title_decision["pre_neutralization_title"] = title_before_neutralization
-        title_decision["pre_neutralization_selection_reason"] = title_decision.get("selection_reason", "")
-        title_decision["selection_reason"] = "deterministic_neutralization"
-        title_decision["neutralization_changes"] = title_neutralization_changes
-        title_decision["selected_title"] = display_title
-    title_decision["final_title_after_wording_guard"] = display_title
-    translated_md = replace_first_heading(translated_md, display_title)
-    translated_md, stock_changes_after_title = sanitize_wechat_stock_language(
-        translated_md,
-        strict_h1_wording=False,
-    )
     source_fallbacks = list(args._translation_source_fallbacks)
     if source_fallbacks and not full_translation:
         heading, separator, rest = translated_md.partition('\n')
@@ -1583,7 +1602,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
             source_translation = "> 部分内容保留原文。\n\n" + source_translation
         translated_path.write_text(source_translation, encoding="utf-8")
         reused_commentary = reuse_source_excerpt and prior.get("kc_commentary_edition") == edition.isoformat()
-        if not reused_commentary and not getattr(args, "offline_only", False):
+        if not flash_result and not reused_commentary and not offline:
             from kc_commentary import enrich_kc_commentary
             cache = cache_root / "editorial" / extraction.sha256 / "kc_commentary.json"
             receipt = report_dir / "kc_commentary.json"
@@ -1598,7 +1617,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
                 shutil.copyfile(receipt, cache)
         if match := jefferies_wechat_match(translated_md):
             return pdf_without_wechat("wechat_commentary", match)
-        wechat_binding = write_wechat_edition(report_out_dir, translated_md)
+        wechat_binding = write_wechat_edition(report_out_dir, translated_md, preserve_body=True) if flash_result else write_wechat_edition(report_out_dir, translated_md)
     else:
         translated_path.write_text(translated_md, encoding="utf-8")
 
@@ -1636,6 +1655,9 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
                       body_provider=offline_translation_provider(),
                       translation_model=offline_translator(args).model_id,
                       wechat_body_provider="upstream-editorial-cache" if reuse_source_excerpt else "translated-source-excerpt")
+    if flash_result:
+        status.update(flash.title_metadata(flash_result), title_provider=flash_result["model"],
+                      wechat_body_provider=flash_result["model"])
     (report_out_dir / "translation_status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return {**status, "output_dir": str(report_out_dir), "pdf_path": str(output_pdf)}
 

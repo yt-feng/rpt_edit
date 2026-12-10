@@ -347,6 +347,7 @@ jobs:
           python scripts/test_merge_continued_report_pdfs.py
           python scripts/test_continue_recovered_report_pdfs.py
           python scripts/test_private_workflow_handoff.py
+          python -m unittest discover -s scripts -p 'test_wechat_flash*.py'
           python scripts/test_archive_market_views_originals.py
           python scripts/test_recover_private_wechat_handoff.py
           python scripts/test_market_views_workflow_contract.py

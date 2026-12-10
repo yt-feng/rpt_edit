@@ -30,6 +30,9 @@ GENERATION_FILES = (
     "scripts/wechat_jefferies.py", "scripts/wechat_generation_result.py",
     "scripts/wechat_article_quality.py", "scripts/institution_names.py",
     "scripts/deepseek_http.py", "scripts/wechat_editorial_binding.py",
+    "scripts/wechat_flash_reading.py", "scripts/wechat_flash_draft.py", "scripts/wechat_flash_evidence.py",
+    "scripts/wechat_flash_packet.py", "scripts/wechat_flash_format.py",
+    "scripts/wechat_flash_budget.py", "scripts/wechat_flash_ledger.py", "scripts/wechat_flash_receipt.py",
 )
 OPTION_NAMES = (
     "model", "deepseek_base_url", "mineru_model", "language", "ocr",

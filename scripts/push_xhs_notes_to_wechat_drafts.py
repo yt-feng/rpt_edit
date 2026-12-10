@@ -51,6 +51,10 @@ from push_portal_translated_to_wechat_drafts import (  # noqa: E402
     add_draft,
     add_draft_with_checkpoint,
     article_payload,
+    build_flash_article,
+    flash_guard_skip_record,
+    flash_title_metadata,
+    has_flash_reading,
     content_within_limits,
     checkpoint_wechat_drafts,
     checkpoint_draft_submission,
@@ -89,6 +93,7 @@ from push_portal_translated_to_wechat_drafts import (  # noqa: E402
     source_report_name_from_xhs_dir,
     submit_publish,
     summarize_draft_get_response,
+    dry_run_draft_response,
     translation_volunteer_for_article,
     truncate_chars,
     truncate_utf8_bytes,
@@ -270,6 +275,10 @@ def xhs_article_title_metadata(report_dir: Path) -> dict[str, Any]:
                 "source_report_name": source_name, "title": source_name,
                 "wechat_title": source_name, "institution_name": status.get("institution_name") or infer_institution_name(source_name),
                 "wechat_skip_reason": JEFFERIES_SKIP}
+    if has_flash_reading(report_dir):
+        article = markdown_path.read_bytes().decode()
+        return flash_title_metadata(report_dir, article, status, source_report_name_from_xhs_dir(report_dir),
+                                    infer_institution_name(report_dir.name, status.get("source_pdf"), article[:1200]))
     markdown, stock_changes = sanitize_wechat_stock_language(
         clean_xhs_markdown(markdown_path.read_text(encoding="utf-8", errors="ignore")),
         strict_h1_wording=False,
@@ -324,6 +333,8 @@ def xhs_article_title_metadata(report_dir: Path) -> dict[str, Any]:
 
 def hard_blocked_xhs_title_record(metadata: dict[str, Any]) -> dict[str, Any] | None:
     """Return an auditable skip record for any original or final XHS title."""
+    if record := flash_guard_skip_record(metadata):
+        return record
     if record := jefferies_skip_record(metadata):
         return record
     seen: set[str] = set()
@@ -449,8 +460,13 @@ def build_article(
     access_token: str | None,
     output_dir: Path,
     trailing_image_url: str,
+    mid_image_url: str = "",
 ) -> dict[str, Any]:
     markdown_path = report_dir / "wechat_article.md"
+    if has_flash_reading(report_dir):
+        return build_flash_article(report_dir, index, args, session, access_token, output_dir,
+                                   trailing_image_url, mid_image_url, markdown_path.read_bytes().decode(),
+                                   read_json(report_dir / "status.json"), xhs_article_title_metadata(report_dir))
     markdown = clean_xhs_markdown(markdown_path.read_text(encoding="utf-8", errors="ignore"))
     placeholder_reason = generation_failure_skip_reason(markdown)
     if placeholder_reason:
@@ -919,7 +935,7 @@ def main(*, submit_draft=None, selected_reports=None, planned_routes=None, fixed
             publish_id = f"DRY_RUN_PUBLISH_{draft_index:02d}" if args.publish else ""
             reused_existing = False
             draft_get = summarize_draft_get_response(
-                {"news_item": articles},
+                dry_run_draft_response(articles),
                 len(articles),
                 articles,
             )
@@ -1045,7 +1061,7 @@ def main(*, submit_draft=None, selected_reports=None, planned_routes=None, fixed
     for idx, report_dir in enumerate(selected, 1):
         log(f"Building WeChat article {idx}/{len(selected)}: {report_dir.name}")
         target = destinations[routes[report_dir]]
-        article = build_article(report_dir, idx, args, session, target.token, output_dir, target.trailing_image_url)
+        article = build_article(report_dir, idx, args, session, target.token, output_dir, *target.image_args())
         if target.account is not None:
             article["account"] = target.account
         built_articles.append(article)

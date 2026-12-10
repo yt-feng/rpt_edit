@@ -70,6 +70,56 @@ class ReadyTests(unittest.TestCase):
             ready.publish_ready(self.pdf, self.item, self.args, env=self.env)
         return uploaded, post
 
+    def flash_edition(self):
+        from PIL import Image
+        import wechat_flash_reading as writer
+        from wechat_flash_producer import title_metadata
+        from test_wechat_flash_reading import EXAMPLE, USAGE
+
+        image = self.item / 'chart.png'
+        Image.new('RGB', (25, 25), color='blue').save(image)
+        with patch.dict(os.environ, WECHAT_FLASH_DAILY_LEDGER=''), patch.object(writer, '_respond', return_value=(EXAMPLE, USAGE)):
+            receipt = writer.generate_reading(source_text=(self.item / 'source_mineru.md').read_text(),
+                source_title='客户订单', institution='高盛', as_of='2026-12-10', api_key='test',
+                figures=[dict(path=image, context='Figure 1. Customer orders')], report_dir=self.item,
+                source_id=self.status['original_pdf_sha256'])
+        (self.item / 'wechat_article.md').write_text(receipt['markdown'])
+        self.status.update(title_metadata(receipt))
+        self.assertTrue(binding.bind_generated_article(self.item, self.status))
+        (self.item / 'status.json').write_text(json.dumps(self.status))
+        return receipt
+
+    def test_flash_preserves_original_body_figures_and_named_title_through_full_shard(self):
+        receipt = self.flash_edition()
+        figure = receipt['figures'][0]
+        expected = (self.item / figure['path']).read_bytes()
+        def verify_ready(directory, *args, **kwargs):
+            self.assertEqual((directory / 'wechat_article.md').read_text(), receipt['markdown'])
+            self.assertEqual((directory / figure['path']).read_bytes(), expected)
+            self.assertEqual(binding.read_bound_article(directory).title, receipt['title'])
+            self.assertEqual(json.loads((directory / 'status.json').read_bytes())['wechat_flash_guard']['state'], 'passed')
+        self.publish(verify_ready)
+        with patch.object(guard, 'free_api_check', side_effect=AssertionError('checked article')), \
+                patch.object(guard, 'deepseek_rewrite', side_effect=AssertionError('unchecked rewrite')):
+            ready.prepare_article(self.out, self.item, self.args)
+        verify_ready(self.item)
+        (self.item / figure['path']).write_bytes(b'invalid original')
+        self.assertIsNone(binding.read_bound_article(self.item))
+
+    def test_flash_confirmed_hit_sticks_to_source_across_fallback_without_paid_rewrite(self):
+        receipt = self.flash_edition()
+        with patch.object(guard, 'free_api_check', return_value={'hit': True, 'hits': ['test'], 'errors': []}) as api, \
+                patch.object(guard, 'deepseek_rewrite') as rewrite, patch.object(handoff, 'upload_directory') as upload:
+            with self.assertRaisesRegex(ValueError, 'guard_failed'):
+                ready.publish_ready(self.pdf, self.item, self.args, env=self.env)
+            self.assertFalse(binding.read_bound_article(self.item))
+            self.assertEqual((self.item / 'wechat_article.md').read_text(), receipt['markdown'])
+            guard.guard_file(self.item / 'wechat_article.md', self.args)
+            api.assert_called_once()
+            rewrite.assert_not_called()
+            upload.assert_not_called()
+        self.assertEqual(packaging.iter_files_for_shard(self.out, [self.item], True), [])
+
     def test_policy_skip_notifies_without_creating_or_finalizing_an_article(self):
         (self.item / 'wechat_article.md').unlink()
         raw = b'Source cites Jefferies.'

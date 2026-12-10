@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wechat_flash_draft import guard_reason as flash_guard_reason
+from wechat_flash_receipt import is_flash_edition
 from wechat_generation_result import load_status, valid_wechat_skip
 from wechat_jefferies import report_reason
 
@@ -90,6 +92,8 @@ def is_excluded_file(path: Path, exclude_source_mineru: bool) -> bool:
     if any(part.lower() == "figure_source_evidence" for part in path.parts):
         return True
     name = path.name.strip()
+    if path.parent.name == "assets" and name.startswith("flash_"):
+        return True
     if name in EXCLUDED_FILENAMES:
         return True
     if exclude_source_mineru and name == "source_mineru.md":
@@ -136,14 +140,19 @@ def iter_files_for_shard(shard_dir: Path, report_dirs: list[Path], exclude_sourc
     for report_dir in report_dirs:
         wechat = ("wechat_article.md", "wechat_article_en.md")
         english = report_dir / "wechat_article_en.md"
-        excluded = report_reason(report_dir, load_status(report_dir),
+        status = load_status(report_dir)
+        excluded = report_reason(report_dir, status,
             english.read_text(encoding="utf-8", errors="replace") if english.is_file() else "")
+        if is_flash_edition(report_dir, status):
+            article = report_dir / "wechat_article.md"
+            if article.is_file():
+                excluded = excluded or flash_guard_reason(report_dir, article.read_text(encoding="utf-8"))
         has_publishable_text = any((report_dir / name).is_file() for name in
                                    (PUBLISH_TEXT_FILES - set(wechat) if excluded else PUBLISH_TEXT_FILES))
         if not has_publishable_text:
             continue
         for path in sorted(report_dir.rglob("*")):
-            if path.is_dir() or (excluded and path.name in wechat):
+            if path.is_dir() or (excluded and (path.name in wechat or path.name.startswith("flash_"))):
                 continue
             if any(is_raw_dir(parent) for parent in path.parents if parent.resolve() not in report_set and parent != shard_dir):
                 continue

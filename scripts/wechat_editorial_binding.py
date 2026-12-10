@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from wechat_flash_receipt import TITLE_SOURCE, is_flash_edition, load_receipt
+
 FIELD = "wechat_editorial_binding"
 VERSION = 1
 
@@ -34,7 +36,7 @@ def _title_metadata(status: dict[str, Any], article: str) -> dict[str, Any] | No
     title, decision = status.get("wechat_title"), status.get("wechat_title_decision")
     heading = re.search(r"(?m)^#\s+(.+?)\s*$", article)
     if (status.get("error") or status.get("wechat_article") != "wechat_article.md"
-            or status.get("wechat_title_source") != "source_filename_weighted_finetune"
+            or status.get("wechat_title_source") not in ("source_filename_weighted_finetune", TITLE_SOURCE)
             or not isinstance(title, str) or not title.strip()
             or not isinstance(decision, dict) or decision.get("needs_model_repair")
             or decision.get("repair_error") or decision.get("selected_quality_issues")
@@ -92,6 +94,22 @@ def _fingerprints(directory: Path, status: dict[str, Any]) -> tuple[dict[str, An
     metadata = _title_metadata(status, body)
     if not source_bytes or not body.strip() or metadata is None:
         return None
+    if is_flash_edition(directory, status):
+        if status.get("wechat_title_source") != TITLE_SOURCE:
+            return None
+        try:
+            receipt = load_receipt(directory)
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            return None
+        proof = status.get("wechat_flash_guard")
+        if (body != receipt["markdown"] or status.get("wechat_editorial_model") != receipt["model"]
+                or receipt["source_id"] not in {status.get("original_pdf_sha256"), digest(source_bytes)}
+                or (proof is not None and (not isinstance(proof, dict) or proof.get("state") != "passed"
+                    or proof.get("markdown_sha256") != receipt["markdown_sha256"]))):
+            return None
+        extra["flash_receipt_sha256"] = digest(json.dumps(
+            {key: receipt[key] for key in ("source_id", "source_text_sha256", "markdown_sha256", "figures", "format", "model")},
+            sort_keys=True, ensure_ascii=True).encode())
     return {"version": 2 if extra else VERSION, **extra, "source_sha256": digest(source_bytes),
             "article_sha256": digest(article_bytes),
             "title_metadata_sha256": digest(json.dumps(metadata, sort_keys=True, ensure_ascii=True).encode())}, body

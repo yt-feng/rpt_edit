@@ -26,7 +26,7 @@ from check_public_identity import confusable_skeleton, private_markers  # noqa: 
 from sensitive_content_guard import nomura_sensitive_wechat_report_reasons  # noqa: E402
 
 
-ORIGINAL_REPORT_RE = re.compile(r"Original report:\s*([^<\n]+)", re.IGNORECASE)
+ORIGINAL_REPORT_RE = re.compile(r"(?:Original report:|本期研报[\s：:]+)\s*([^<\n]+)", re.IGNORECASE)
 NOMURA_TITLE_MARKER_RE = re.compile(
     r"(?:野村(?:证券)?|(?<![A-Za-z])NOM(?:$|[\s_\\/\-]))",
     re.IGNORECASE,

@@ -554,6 +554,12 @@ jobs:
       - name: Translate and render the selected report
         timeout-minutes: 330
         env:
+          WECHAT_FLASH_READING: "1"
+          WECHAT_FLASH_DAILY_LEDGER: r2
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-article
           DEEPSEEK_API_KEY_BACKUP: ""
@@ -776,7 +782,8 @@ jobs:
       - name: Materialize private publishing image
         env:
           PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
       - name: Restore accepted WeChat draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics

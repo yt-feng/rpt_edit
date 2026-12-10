@@ -20,6 +20,7 @@ from typing import Any
 
 import requests
 
+from wechat_flash_receipt import is_flash_edition
 from deepseek_http import deepseek_api_keys_from_env, request_with_key_fallback
 
 try:
@@ -35,7 +36,7 @@ except Exception:
     def sanitize_wechat_stock_language(text: str) -> tuple[str, list[str]]:
         return text, []
     def is_source_material(path: Path) -> bool:
-        return path.name.lower() in {"source_mineru.md", "source_image_map.json", "source_figure_map.json",
+        return path.name.lower() in {"source_mineru.md", "source_ocr.md", "source_image_map.json", "source_figure_map.json",
                                       "kc_editor_notes.md", "kc_commentary.json"} or any(
             part.lower() in {"mineru_raw", "figure_source_evidence"} for part in path.parts
         )
@@ -210,6 +211,10 @@ def normalize_wechat_articles(output_dir: Path) -> int:
     for path in output_dir.rglob("wechat_article.md"):
         if is_source_material(path):
             continue
+        if is_flash_edition(path.parent):
+            # The uploader renders the approved two cards and account footer.
+            count += 1
+            continue
         try:
             binding_before = read_bound_article(path.parent)
             path.write_text(normalize_wechat_ending(path.read_text(encoding="utf-8", errors="ignore"), include_zsxq=True), encoding="utf-8")
@@ -231,7 +236,8 @@ def normalize_wechat_articles(output_dir: Path) -> int:
 def sanitize_file(path: Path) -> bool:
     from wechat_editorial_binding import advance_binding, read_bound_article
 
-    if path.suffix.lower() == '.json' or is_source_material(path):
+    if (path.suffix.lower() == '.json' or is_source_material(path)
+            or (path.name == 'wechat_article.md' and is_flash_edition(path.parent))):
         return False
     try:
         original = path.read_text(encoding="utf-8", errors="ignore")

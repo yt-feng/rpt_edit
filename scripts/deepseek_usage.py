@@ -84,9 +84,19 @@ def record_attempt(
             except Exception:
                 pass
         counters = {name: _integer(usage.get(name)) for name in TOKEN_FIELDS}
+        # The Responses endpoint uses input/output names for the same units.
+        if "input_tokens" in usage:
+            counters["prompt_tokens"] = _integer(usage["input_tokens"])
+            counters["completion_tokens"] = _integer(usage.get("output_tokens"))
+            details = usage.get("input_tokens_details")
+            if isinstance(details, dict):
+                hit = _integer(details.get("cached_tokens"))
+                counters["prompt_cache_hit_tokens"] = hit
+                if hit is not None and counters["prompt_tokens"] is not None and hit <= counters["prompt_tokens"]:
+                    counters["prompt_cache_miss_tokens"] = counters["prompt_tokens"] - hit
         # Reasoning is a subset of completion tokens, never an extra charge or
         # an addition to the provider's total_tokens.
-        completion_details = usage.get("completion_tokens_details")
+        completion_details = usage.get("completion_tokens_details") or usage.get("output_tokens_details")
         counters["reasoning_tokens"] = _integer(
             completion_details.get("reasoning_tokens")
             if isinstance(completion_details, dict) else None
