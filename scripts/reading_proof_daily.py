@@ -70,13 +70,20 @@ def stage_report(root, dest):
             shutil.copyfile(p, out)
 
 
-def select(base, today, client, bucket):
+def select(base, today, client, bucket, replay=""):
+    days = [(today - timedelta(days=delta)).strftime("%y%m%d") for delta in range(7)]
+    digest = ""
+    if replay:
+        match = re.fullmatch(r"([0-9]{6})/([0-9a-f]{64})", replay)
+        if match is None:
+            raise ValueError("Expected a source day and SHA-256")
+        days = [match[1]]
+        digest = match[2]
     dest = base / "reading-input"
     metadata = base / "reading-meta.json"
     clear((dest, metadata))
     counts = dict(archives=0, sources=0, eligible=0, errors=0)
-    for delta in range(7):
-        day = (today - timedelta(days=delta)).strftime("%y%m%d")
+    for day in days:
         prefix = f"_workflow-cache/report-generation/v1/{day}/"
         pages = client.get_paginator("list_objects_v2").paginate(
             Bucket=bucket, Prefix=prefix
@@ -103,6 +110,8 @@ def select(base, today, client, bucket):
                 for path in sorted(root.rglob("source_mineru.md")):
                     counts["sources"] += 1
                     try:
+                        if digest and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                            continue
                         result = inspect(path, today, day)
                     except Exception:
                         counts["errors"] += 1
@@ -114,7 +123,7 @@ def select(base, today, client, bucket):
                             best = score, meta, path.parent
                 if best is None or root not in (best[2], *best[2].parents):
                     shutil.rmtree(root)
-                if counts["eligible"] >= 8:
+                if (digest and best) or counts["eligible"] >= 8:
                     break
             if best:
                 _, meta, root = best
@@ -148,6 +157,7 @@ if __name__ == "__main__":
             datetime.now(timezone(timedelta(hours=8))).date(),
             store.build_r2_client(),
             store.r2_bucket(),
+            os.environ.get("READING_REPLAY", ""),
         )
     except Exception as e:
         raise SystemExit("No daily reading input staged: " + type(e).__name__) from None

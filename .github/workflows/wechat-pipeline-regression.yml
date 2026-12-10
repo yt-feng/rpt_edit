@@ -217,6 +217,10 @@ on:
       - ".github/actions/resilient-diagnostic-artifact/**"
   workflow_dispatch:
     inputs:
+      reading_replay:
+        description: "Optional source day/SHA-256 from a previous sealed proof"
+        type: string
+        default: ""
       check_live_kc_commentary:
         description: "Build one sealed DeepSeek reading proof with original figures and both cards"
         type: boolean
@@ -248,9 +252,12 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          READING_REPLAY: ${{ inputs.reading_replay }}
           READING_SELECTOR: ${{ secrets.READING_PROOF_SELECTOR }}
         run: |
-          if [[ -n "$READING_SELECTOR" ]]; then
+          if [[ -n "$READING_REPLAY" ]]; then
+            python scripts/reading_proof_daily.py
+          elif [[ -n "$READING_SELECTOR" ]]; then
             python scripts/reading_proof_select.py
           else
             python scripts/reading_proof_daily.py
