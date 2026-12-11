@@ -638,6 +638,139 @@ def upload_ready_groups(plan, source_dirs, output_dir, workspace, client, bucket
     return summary
 
 
+def observe_accepted_drafts(drafts):
+    """Read original IDs and resolve invalid IDs against the owning account once."""
+    import requests
+    from wechat_accounts import draft_account, draft_tokens
+    from push_portal_translated_to_wechat_drafts import (
+        WeChatError, article_prose_text, draft_news_items, get_draft, get_stable_access_token,
+        sleep_before_wechat_retry,
+    )
+    from wechat_relocated_articles import verify_relocated
+
+    tokens, token_errors, observed = {}, {}, []
+    with requests.Session() as session:
+        for draft in drafts:
+            account = draft_account(draft)
+            expected = draft['articles']
+            row = {'account': draft.get('account'), 'media_id': draft['media_id'],
+                   'expected_article_count': len(expected), 'ok': False}
+            observed.append(row)
+            if account not in tokens and account not in token_errors:
+                try:
+                    tokens[account] = draft_tokens(session, [draft], 120, get_stable_access_token)[account]
+                except (WeChatError, requests.RequestException, ValueError) as error:
+                    token_errors[account] = {'readback_error': 'account_token_unavailable',
+                                             'token_errcode': getattr(error, 'errcode', None)}
+            if account in token_errors:
+                row.update(token_errors[account])
+                continue
+            for attempt in range(1, 4):
+                try:
+                    current = draft_news_items(get_draft(session, tokens[account], draft['media_id'], 120))
+                    break
+                except (WeChatError, requests.RequestException) as error:
+                    code = getattr(error, 'errcode', None)
+                    if attempt < 3 and code in (None, -1, 45011):
+                        sleep_before_wechat_retry('draft/get', attempt, 3, 'temporary read failure')
+                        continue
+                    row.update(errcode=code, readback_error='original_read_failed')
+                    break
+            if 'readback_error' in row:
+                continue
+            row.update(id_exists=True, article_count=len(current))
+            if len(current) != len(expected) or not all(
+                    isinstance(item.get('title'), str) and item['title'].strip()
+                    and isinstance(item.get('content'), str) and item['content'].strip() for item in current):
+                row['readback_error'] = 'current_group_changed_or_incomplete'
+                continue
+            changed = [index for index, (actual, original) in enumerate(zip(current, expected), 1)
+                       if actual.get('title') != original.get('title')
+                       or actual.get('author', '') != original.get('author', '')
+                       or article_prose_text(actual.get('content')) != article_prose_text(original.get('content'))]
+            row.update(ok=True, editorial_changes_preserved=bool(changed), changed_article_indices=changed)
+        return verify_relocated(drafts, observed, session, tokens, 120)
+
+
+def current_presence_counts(observed, rows, drafts):
+    """Keep first acceptance independent of the later, possibly partial observation."""
+    from wechat_accounts import draft_account
+    from wechat_relocated_articles import delivery_counts
+    proofs = observed.get('drafts')
+    version = observed.get('schema_version', 1)
+    require(version in (1, 2) and isinstance(proofs, list) and len(proofs) == len(rows),
+            'progressive_presence_incomplete')
+    current = []
+    for index, (proof, row) in enumerate(zip(proofs, rows), 1):
+        expected = row['article_count']
+        require(proof.get('media_id') == row['media_id'] and proof.get('account') == row.get('account'),
+                'progressive_presence_owner_changed')
+        if version == 1:
+            require(proof.get('id_exists') is True and proof.get('article_count') == expected,
+                    'progressive_presence_incomplete')
+            current.append({**proof, 'ok': True, 'current_group_indices': [index]})
+            continue
+        status = proof.get('original_id_status')
+        count = proof.get('verified_article_count')
+        relocated = proof.get('relocated_article_count')
+        indices = proof.get('current_group_indices')
+        require(proof.get('progressive_group_id') == row['progressive_group_id']
+                and proof.get('progressive_source_ids') == row['progressive_source_ids'], 'progressive_presence_owner_changed')
+        require(proof.get('expected_article_count') == expected and type(count) is int and 0 <= count <= expected
+                and isinstance(indices, list) and all(type(i) is int and i > 0 for i in indices)
+                and bool(indices) == bool(count) and len(set(indices)) == len(indices) <= count,
+                'progressive_presence_incomplete')
+        if status == 'verified':
+            changed = proof.get('changed_article_indices')
+            valid = (proof.get('id_exists') is True and proof.get('ok') is True and len(indices) == 1
+                     and proof.get('article_count') == count == expected and relocated == 0
+                     and isinstance(changed, list) and all(type(i) is int and 1 <= i <= expected for i in changed)
+                     and len(set(changed)) == len(changed) and proof.get('editorial_changes_preserved') is bool(changed))
+        elif status == 'invalid_media_id':
+            relocation = proof.get('relocation_status')
+            outcomes = proof.get('relocation_articles')
+            valid = (proof.get('original_id_errcode') == 40007 and proof.get('id_exists') is None
+                     and count == relocated and proof.get('ok') is (count == expected)
+                     and ((relocation == 'catalog_unavailable' and count == 0)
+                          or (relocation == ('verified' if count == expected else 'unresolved')
+                              and isinstance(outcomes, list) and len(outcomes) == expected
+                              and outcomes.count('verified') == count)))
+        else:
+            valid = (status == 'unverified' and proof.get('ok') is False and count == relocated == 0
+                     and proof.get('readback_error') in
+                     ('account_token_unavailable', 'original_read_failed', 'current_group_changed_or_incomplete'))
+        require(valid, 'progressive_presence_incomplete')
+        current.append(proof)
+    counts = delivery_counts(drafts, current)
+    edited_groups = dict.fromkeys(counts['verified_draft_counts_by_alias'], 0)
+    edited_articles = dict.fromkeys(edited_groups, 0)
+    for draft, proof in zip(drafts, current):
+        if proof.get('editorial_changes_preserved'):
+            account = draft_account(draft)
+            edited_groups[account] += 1
+            if version == 1:
+                # Older receipts recorded a group-level change flag only.
+                edited_articles[account] = None
+            else:
+                edited_articles[account] += len(proof['changed_article_indices'])
+    return {
+        'original_readable_edited_drafts_by_account': edited_groups,
+        'original_readable_edited_draft_count': sum(edited_groups.values()),
+        'original_readable_edited_articles_by_account': edited_articles,
+        'original_readable_edited_article_count': (None if None in edited_articles.values() else sum(edited_articles.values())),
+        'current_presence_complete': counts['unverified_article_count'] == 0,
+        'current_located_article_count': counts['verified_article_count'],
+        'current_located_draft_count': counts['verified_draft_count'],
+        'current_unlocated_article_count': counts['unverified_article_count'],
+        'original_readable_article_count': counts['original_id_verified_article_count'],
+        'original_readable_draft_count': counts['original_id_verified_draft_count'],
+        'invalid_original_id_count': counts['missing_original_id_count'],
+        'relocated_article_count': counts['relocated_article_count'],
+        'current_located_articles_by_account': counts['verified_article_counts_by_alias'],
+        'current_located_drafts_by_account': counts['verified_draft_counts_by_alias'],
+    }
+
+
 def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=False):
     """Validate source-bound first acceptance, then read existing IDs without edits."""
     validate_plan(plan)
@@ -660,20 +793,28 @@ def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=Fa
             and summary.get('skipped_title_policy_count') == len(policies), 'progressive_count_mismatch')
     from verify_existing_wechat_drafts import load_drafts
     from push_portal_translated_to_wechat_drafts import draft_group_key
-    drafts = load_drafts(output_dir) if articles else []
+    drafts = load_drafts(output_dir, with_acceptance=True) if articles else []
     rows = summary.get('drafts', [])
     require(len(drafts) == summary.get('draft_count') == len(rows), 'progressive_draft_count_mismatch')
-    delivered, media_ids, presence = [], set(), []
+    delivered, media_ids = [], set()
+    articles_by_source = {row['progressive_source_id']: row for row in articles}
     groups = {row['group_id']: row for row in plan['groups']}
     for row, payload in zip(rows, drafts):
         sources = row.get('progressive_source_ids', [])
         group = groups.get(row.get('progressive_group_id'))
         require(group and row.get('progressive_plan_sha256') == plan['plan_sha256']
-                and 0 < len(sources) <= plan['articles_per_draft'] and set(sources).issubset(group['source_ids'])
+                and group['account'] == row.get('account')
+                and 0 < len(sources) <= plan['articles_per_draft'] and set(sources).issubset(articles_by_source)
+                and sources == [source for source in group['source_ids'] if source in sources]
                 and all(selected[source]['account'] == row.get('account') for source in sources)
                 and len(sources) == row.get('article_count') == len(payload['articles']), 'progressive_draft_source_mismatch')
         require(row.get('group_key') == draft_group_key(payload['articles'], account=row.get('account')),
                 'progressive_payload_changed')
+        if row.get('account') is not None or 'report_dirs' in row:
+            require([str(articles_by_source[source]['report_dir']) for source in sources] == row.get('report_dirs'),
+                    'progressive_payload_source_order_changed')
+        require(all(articles_by_source[source].get('wechat_title', item.get('title')) == item.get('title')
+                    for source, item in zip(sources, payload['articles'])), 'progressive_payload_source_order_changed')
         identity = (row.get('account'), row.get('media_id'))
         require(identity not in media_ids and identity[1], 'progressive_media_duplicate')
         media_ids.add(identity)
@@ -681,38 +822,25 @@ def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=Fa
         require(row.get('status') == 'verified' and all(acceptance.get(key) is True for key in
                 ('ok', 'matches_editorial_contract', 'matches_expected_article_count', 'matches_expected_titles', 'matches_media_contract')),
                 'progressive_initial_acceptance_missing')
+        require(payload.get('initially_verified') is True, 'progressive_initial_acceptance_missing')
         require(acceptance.get('article_count') == len(sources) and acceptance.get('expected_article_count') == len(sources), 'progressive_initial_count_changed')
         delivered.extend(sources)
     require(len(delivered) == len(set(delivered)) and set(delivered) == set(article_ids), 'progressive_payload_partition_mismatch')
     # The first strict acceptance remains immutable. Later edits are observed,
     # never replaced by the original generated payload or reported as unchanged.
-    if live and not drafts:
-        write_json(output_dir / 'progressive_presence.json', {'plan_sha256': plan['plan_sha256'], 'checked_at': datetime.now(timezone.utc).isoformat(), 'drafts': []})
-    if live and drafts:
-        import requests
-        from wechat_accounts import draft_tokens, draft_account
-        from push_portal_translated_to_wechat_drafts import get_stable_access_token, get_draft, draft_news_items, article_prose_text
-        with requests.Session() as session:
-            tokens = draft_tokens(session, drafts, 120, get_stable_access_token)
-            for row, payload in zip(rows, drafts):
-                current = draft_news_items(get_draft(session, tokens[draft_account(payload)], payload['media_id'], 120))
-                require(len(current) == len(payload['articles']) and all(isinstance(item, dict)
-                        and isinstance(item.get('title'), str) and item['title'].strip()
-                        and isinstance(item.get('content'), str) and item['content'].strip() for item in current), 'progressive_existing_draft_missing_or_resized')
-                edited = any(str(actual.get('title')) != str(original.get('title'))
-                             or str(actual.get('author', '')) != str(original.get('author', ''))
-                             or article_prose_text(actual.get('content')) != article_prose_text(original.get('content'))
-                             for actual, original in zip(current, payload['articles']))
-                presence.append({'account': row.get('account'), 'media_id': row['media_id'], 'article_count': len(current),
-                                 'id_exists': True, 'editorial_changes_preserved': edited})
-        write_json(output_dir / 'progressive_presence.json', {'plan_sha256': plan['plan_sha256'], 'checked_at': datetime.now(timezone.utc).isoformat(), 'drafts': presence})
+    presence_path = output_dir / 'progressive_presence.json'
+    if live:
+        observed = {'schema_version': 2, 'plan_sha256': plan['plan_sha256'],
+                    'checked_at': datetime.now(timezone.utc).isoformat(),
+                    'drafts': observe_accepted_drafts(drafts) if drafts else []}
+        for proof, row in zip(observed['drafts'], rows):
+            proof.update(progressive_group_id=row['progressive_group_id'], progressive_source_ids=row['progressive_source_ids'])
     else:
-        observed = read_json(output_dir / 'progressive_presence.json')
-        require(observed.get('plan_sha256') == plan['plan_sha256'], 'progressive_presence_owner_changed')
-        presence = observed.get('drafts', [])
-    require(len(presence) == len(rows) and all(proof.get('id_exists') is True and proof.get('media_id') == row['media_id']
-            and proof.get('account') == row.get('account') and proof.get('article_count') == row['article_count']
-            for proof, row in zip(presence, rows)), 'progressive_presence_incomplete')
+        observed = read_json(presence_path)
+    require(observed.get('plan_sha256') == plan['plan_sha256'], 'progressive_presence_owner_changed')
+    current = current_presence_counts(observed, rows, drafts)
+    if live:
+        write_json(presence_path, observed)
     image_verified = True
     for row in articles:
         source = selected[row['progressive_source_id']]
@@ -739,13 +867,14 @@ def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=Fa
         actual = hard_blocked_xhs_title_record(audit.get('metadata', {}))
         require(actual and all(policy.get(key) == actual.get(key) for key in ('skip_reason', 'hard_block_reason', 'matched_title', 'matched_title_field')), 'progressive_policy_unproven')
     result = {'ok': True, 'complete': True, 'delivery_complete': True, 'wechat_verified': True,
-              'status': 'verified', 'verification_scope': 'progressive_accepted_source_and_live_identity',
+              'status': 'verified', 'verification_scope': 'progressive_initial_acceptance_and_separate_current_presence',
               'article_count': len(articles), 'draft_count': len(rows), 'source_report_count': len(plan['sources']),
               'expected_count': len(plan['sources']), 'expected_article_count': len(articles),
               'verified_article_count': len(articles), 'verified_draft_count': len(rows),
               'policy_excluded_count': len(policies), 'institution_excluded_count': 0,
               'accounted_report_count': len(articles) + len(policies), 'figure_verification_complete': image_verified,
-              'editorial_changes_preserved': any(row.get('editorial_changes_preserved') for row in presence),
+              'editorial_changes_preserved': any(row.get('editorial_changes_preserved') for row in observed['drafts']),
+              'initially_accepted_article_count': len(articles), 'initially_accepted_draft_count': len(rows), **current,
               'progressive_plan_sha256': plan['plan_sha256']}
     if any(source['account'] is not None for source in selected.values()):
         result['verified_drafts_by_account'] = verified_drafts_by_account(rows)

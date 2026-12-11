@@ -540,10 +540,142 @@ class ProgressiveTests(unittest.TestCase):
         with patch('wechat_accounts.draft_tokens', return_value={account: 'fixture-token' for account in progressive.ACCOUNT_NAMES}), patch.object(api, 'get_draft', side_effect=lambda session, token, media, timeout: {'news_item': [{'title': 'Manually edited title', 'author': 'Human editor', 'content': '<p>Manually edited body</p>'} for _ in range(counts[media])]}), patch.object(api, 'post_wechat_json') as post:
             result = progressive.validate_progressive_delivery(self.output, self.plan, directories, live=True)
             self.assertTrue(result['editorial_changes_preserved'])
+            self.assertEqual(result['original_readable_edited_drafts_by_account'], {'kc': 3, 'tt': 3, 'pankou': 3})
+            self.assertEqual(result['original_readable_edited_article_count'], 12)
+            self.assertEqual(result['original_readable_edited_articles_by_account'], {'kc': 4, 'tt': 4, 'pankou': 4})
             self.assertTrue(result['figure_verification_complete'])
             post.assert_not_called()
         # Local recovery admission uses the same bound presence proof.
         self.assertTrue(progressive.validate_progressive_delivery(self.output, self.plan, directories)['complete'])
+
+    def test_final_readback_checks_all_nine_groups_and_keeps_unlocated_separate_from_first_acceptance(self):
+        import wechat_relocated_articles as relocated
+        from test_wechat_relocated_articles import article, live, catalog_item
+        directories = self.materialize()
+        self.send(directories)
+        path = self.output / 'wechat_draft_summary.json'
+        summary = progressive.read_json(path)
+        drafts = summary['drafts']
+        self.assertEqual(len(drafts), 9)
+        sources = {row['progressive_source_id']: row for row in summary['articles']}
+        payloads = {}
+        owners = {row['media_id']: row['account'] for row in drafts}
+        for row in drafts:
+            members = [article(source) for source in row['progressive_source_ids']]
+            for source, member in zip(row['progressive_source_ids'], members):
+                sources[source]['wechat_title'] = member['title']
+            row['group_key'] = api.draft_group_key(members, account=row['account'])
+            progressive.write_json(row['payload'], {'account': row['account'], 'articles': members})
+            payloads[row['media_id']] = [live(member) for member in members]
+        progressive.write_json(path, summary)
+
+        moved, unresolved = drafts[0], drafts[1]
+        self.assertNotEqual(moved['account'], unresolved['account'])
+        other_draft = catalog_item(100, *payloads[moved['media_id']])
+        read_ids, catalogs = [], []
+        def original_get(session, token, media, timeout):
+            self.assertEqual(token, owners[media])
+            read_ids.append(media)
+            if media in (moved['media_id'], unresolved['media_id']):
+                raise api.WeChatError('invalid media id', errcode=40007)
+            return {'news_item': payloads[media]}
+        def catalog(session, token, timeout):
+            catalogs.append(token)
+            return [other_draft] if token == moved['account'] else []
+        def relocated_get(session, token, media, timeout):
+            self.assertEqual((token, media), (moved['account'], other_draft['media_id']))
+            return other_draft['content']
+        with (patch('wechat_accounts.draft_tokens', return_value={k: k for k in progressive.ACCOUNT_NAMES}),
+              patch.object(api, 'get_draft', side_effect=original_get),
+              patch.object(relocated, 'get_draft', side_effect=relocated_get) as reread,
+              patch.object(relocated, 'read_complete_draft_catalog', side_effect=catalog),
+              patch.object(api, 'post_wechat_json') as post):
+            result = progressive.validate_progressive_delivery(self.output, self.plan, directories, live=True)
+            self.assertIs(result['delivery_complete'], True)
+            self.assertIs(result['current_presence_complete'], False)
+            self.assertEqual(result['initially_accepted_draft_count'], 9)
+            self.assertEqual(result['initially_accepted_article_count'], 12)
+            self.assertEqual(result['current_located_draft_count'], 8)
+            self.assertEqual(result['original_readable_draft_count'], 7)
+            self.assertEqual(result['invalid_original_id_count'], 2)
+            self.assertEqual(result['relocated_article_count'], moved['article_count'])
+            self.assertEqual(result['current_located_article_count'], 12 - unresolved['article_count'])
+            self.assertEqual(result['current_unlocated_article_count'], unresolved['article_count'])
+            self.assertEqual(read_ids, [row['media_id'] for row in drafts])
+            self.assertCountEqual(catalogs, [moved['account'], unresolved['account']])
+            reread.assert_called_once()
+            post.assert_not_called()
+        self.assertEqual(progressive.validate_progressive_delivery(self.output, self.plan, directories), result)
+        captured = progressive.read_json(self.output / 'progressive_presence.json')
+        self.assertEqual(captured['drafts'][0]['relocation_status'], 'verified')
+        self.assertEqual(captured['drafts'][1]['relocation_status'], 'unresolved')
+        captured['drafts'][0]['progressive_source_ids'] = captured['drafts'][1]['progressive_source_ids']
+        progressive.write_json(self.output / 'progressive_presence.json', captured)
+        with self.assertRaisesRegex(ValueError, 'presence_owner_changed'):
+            progressive.validate_progressive_delivery(self.output, self.plan, directories)
+
+    def test_token_failure_and_retry_exhaustion_continue_other_accounts_without_catalog_lookup(self):
+        import wechat_relocated_articles as relocated
+        from requests import Timeout
+        directories = self.materialize()
+        self.send(directories)
+        rows = progressive.read_json(self.output / 'wechat_draft_summary.json')['drafts']
+        bad_account = rows[0]['account']
+        transient = next(row['media_id'] for row in rows if row['account'] != bad_account)
+        counts = {row['media_id']: row['article_count'] for row in rows}
+        def token(session, groups, timeout, fetch):
+            account = groups[0]['account']
+            if account == bad_account:
+                raise api.WeChatError('token unavailable', errcode=40007)
+            return {account: account}
+        def get(session, token, media, timeout):
+            if media == transient:
+                raise Timeout('private detail')
+            return {'news_item': [{'title': 'edited', 'content': '<p>edited</p>'}] * counts[media]}
+        with (patch('wechat_accounts.draft_tokens', side_effect=token) as tokens,
+              patch.object(api, 'get_draft', side_effect=get),
+              patch.object(api, 'sleep_before_wechat_retry') as delay,
+              patch.object(relocated, 'read_complete_draft_catalog') as catalog,
+              patch.object(api, 'post_wechat_json') as post):
+            result = progressive.validate_progressive_delivery(self.output, self.plan, directories, live=True)
+            self.assertEqual(result['initially_accepted_draft_count'], 9)
+            self.assertEqual(result['invalid_original_id_count'], 0)
+            self.assertEqual(result['current_unlocated_article_count'],
+                             counts[transient] + sum(r['article_count'] for r in rows if r['account'] == bad_account))
+            self.assertEqual(tokens.call_count, 3)
+            self.assertEqual(delay.call_count, 2)
+            post.assert_not_called()
+            catalog.assert_not_called()
+
+    def test_legacy_primary_account_receipts_without_report_dirs_retain_acceptance(self):
+        with patch.dict(os.environ, {'WECHAT_ROUTING_START_DATE': '2027-01-01'}):
+            self.plan = self.make_plan(source_run_id='9988')
+        directories = self.materialize()
+        self.send(directories)
+        self.presence(edited=True)
+        path = self.output / 'wechat_draft_summary.json'
+        summary = progressive.read_json(path)
+        for draft in summary['drafts']:
+            del draft['account'], draft['report_dirs']
+            payload = progressive.read_json(draft['payload'])
+            del payload['account']
+            progressive.write_json(draft['payload'], payload)
+        progressive.write_json(path, summary)
+        result = progressive.validate_progressive_delivery(self.output, self.plan, directories)
+        self.assertEqual(result['current_located_article_count'], 12)
+        self.assertEqual(result['original_readable_edited_drafts_by_account'], {'kc': 4})
+        self.assertIsNone(result['original_readable_edited_article_count'])
+
+    def test_invalid_initial_contract_prevents_all_final_reads(self):
+        directories = self.materialize()
+        self.send(directories)
+        path = self.output / 'wechat_draft_summary.json'
+        summary = progressive.read_json(path)
+        summary['drafts'][-1]['draft_get']['matches_media_contract'] = False
+        progressive.write_json(path, summary)
+        with patch.object(api, 'get_draft') as read, self.assertRaisesRegex(ValueError, 'initial_acceptance_missing'):
+            progressive.validate_progressive_delivery(self.output, self.plan, directories, live=True)
+        read.assert_not_called()
 
     def test_unknown_post_cannot_be_replayed_with_regenerated_payload(self):
         from recovered_article_delivery import guarded_add_draft

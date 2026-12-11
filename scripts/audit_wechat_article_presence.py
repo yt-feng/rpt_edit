@@ -10,10 +10,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 from datetime import datetime, timezone
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+from time import monotonic
 import unicodedata
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -21,6 +23,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import requests
 
 from push_portal_translated_to_wechat_drafts import (
+    article_prose_text,
     get_stable_access_token,
     parse_wechat_json,
     post_wechat_json,
@@ -44,6 +47,11 @@ def safe_error(exc: Exception) -> dict[str, Any]:
 
 def title_key(value: Any) -> str:
     return " ".join(unicodedata.normalize("NFC", value).split()) if isinstance(value, str) else ""
+
+
+def prose_digest(content: Any) -> str:
+    text = article_prose_text(content)
+    return hashlib.sha256(text.encode()).hexdigest() if text else ""
 
 
 def public_url(value: Any) -> str:
@@ -75,7 +83,8 @@ def empty_inventory(kind: str) -> dict[str, Any]:
 
 
 def scan_inventory(session: requests.Session, token: str, kind: str, timeout: int,
-                   max_pages: int = 10, page_size: int = 20) -> dict[str, Any]:
+                   max_pages: int = 10, page_size: int = 20, *,
+                   compare_prose: bool = False, deadline: float | None = None) -> dict[str, Any]:
     if kind not in ENDPOINTS or max_pages < 1 or not 1 <= page_size <= 20:
         raise ValueError("Invalid inventory scan bounds")
     result = empty_inventory(kind)
@@ -83,6 +92,9 @@ def scan_inventory(session: requests.Session, token: str, kind: str, timeout: in
     seen: set[str] = set()
     unstable = False
     for _ in range(max_pages):
+        if deadline is not None and monotonic() >= deadline:
+            result["stop_reason"] = "time_limit"
+            break
         result["pages_requested"] += 1
         try:
             # A single attempt prevents the shared retry logger from emitting
@@ -124,6 +136,7 @@ def scan_inventory(session: requests.Session, token: str, kind: str, timeout: in
             page_ids.append(identifier)
             for index, article in enumerate(news):
                 page_articles.append({
+                    **({"prose_sha256": prose_digest(article.get("content"))} if compare_prose else {}),
                     "title": article["title"], "author": article.get("author") if isinstance(article.get("author"), str) else "",
                     "url": public_url(article.get("url")),
                     "group_id": identifier, "article_index": index,
@@ -156,7 +169,7 @@ def scan_inventory(session: requests.Session, token: str, kind: str, timeout: in
     return result
 
 
-def build_report(drafts: list[dict[str, Any]], inventories: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def build_report(drafts: list[dict[str, Any]], inventories: dict[str, dict[str, Any]], *, compare_prose=False) -> dict[str, Any]:
     articles = []
     for draft in drafts:
         for index, expected in enumerate(draft["articles"]):
@@ -165,10 +178,13 @@ def build_report(drafts: list[dict[str, Any]], inventories: dict[str, dict[str, 
                 raise ValueError("Archived article has no title")
             article: dict[str, Any] = {"archived_media_id": draft["media_id"], "archived_article_index": index,
                                        "expected_title": expected["title"], "content_identity_verified": False}
+            expected_digest = prose_digest(expected.get("content")) if compare_prose else ""
             for kind, inventory in inventories.items():
-                matches = [{**item, "match_basis": "normalized_title_only",
+                matches = [{**item, "match_basis": ("normalized_title_only" if title_key(item["title"]) == title
+                                                     else "same_visible_prose_changed_title"),
                             "same_archived_media_id": kind == "draft" and item["group_id"] == draft["media_id"]}
-                           for item in inventory["articles"] if title_key(item["title"]) == title]
+                           for item in inventory["articles"] if title_key(item["title"]) == title
+                           or (expected_digest and expected_digest == item.get("prose_sha256"))]
                 article[kind] = {"status": "title_candidates_found" if matches else (
                     "not_found_in_complete_endpoint_inventory" if inventory["complete"] else "unknown"),
                     "candidates": matches}
@@ -188,14 +204,18 @@ def build_report(drafts: list[dict[str, Any]], inventories: dict[str, dict[str, 
 
 
 def audit_presence(drafts: list[dict[str, Any]], session: requests.Session, token: str,
-                   timeout: int = 60, max_pages: int = 10, page_size: int = 20) -> dict[str, Any]:
+                   timeout: int = 60, max_pages: int = 10, page_size: int = 20, *,
+                   compare_prose=False, deadline=None) -> dict[str, Any]:
     # Scan both independently even if one endpoint denies access or fails.
-    inventories = {kind: scan_inventory(session, token, kind, timeout, max_pages, page_size) for kind in ENDPOINTS}
-    return build_report(drafts, inventories)
+    inventories = {kind: scan_inventory(session, token, kind, timeout, max_pages, page_size,
+                                         compare_prose=compare_prose, deadline=deadline) for kind in ENDPOINTS}
+    return build_report(drafts, inventories, compare_prose=compare_prose)
 
 
-def authenticated_audit(drafts, session, timeout, max_pages, page_size, *, account='kc'):
+def authenticated_audit(drafts, session, timeout, max_pages, page_size, *, account='kc', compare_prose=False, deadline=None):
     try:
+        if deadline is not None and monotonic() >= deadline:
+            raise TimeoutError()
         # Shared authentication retries can print private provider responses.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             token = get_stable_access_token(session, *account_credentials(account), timeout)
@@ -204,7 +224,8 @@ def authenticated_audit(drafts, session, timeout, max_pages, page_size, *, accou
         for inventory in inventories.values():
             inventory.update(stop_reason='authentication_error', errors=[safe_error(exc)])
         return build_report(drafts, inventories)
-    return audit_presence(drafts, session, token, timeout, max_pages, page_size)
+    return audit_presence(drafts, session, token, timeout, max_pages, page_size,
+                          compare_prose=compare_prose, deadline=deadline)
 
 
 def audit_accounts(drafts, session, timeout, max_pages, page_size):
