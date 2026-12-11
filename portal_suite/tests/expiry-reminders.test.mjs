@@ -53,7 +53,7 @@ test("preview is read-only and shows actual BJT expiry and contact details", asy
   assert.equal(preview.reminder.next_stage, "before_7");
   assert.equal(preview.reminder.expires_bjt, "2030-01-17 10:00 北京时间");
   assert.ok(preview.preview.text.includes("info@kcdesk.com"));
-  assert.match(preview.preview.text, /MacroGate/u);
+  assert.doesNotMatch(preview.preview.text, /macrogate|微信|wechat/iu);
   assert.doesNotMatch(preview.preview.text, /支付|RAG|payment/iu);
   assert.equal(h.bucket.writes, 0);
   assert.equal(h.sent.length, 0);
@@ -99,6 +99,12 @@ test("three-stage cadence enforces minimum 48h and maximum three attempts per ex
     await h.service.attempt({}, h.user, NOW + offset * DAY);
   }
   assert.equal(h.sent.length, 3);
+  for (const { text, html } of h.sent) {
+    for (const content of [text, html]) {
+      assert.ok(content.includes("info@kcdesk.com"));
+      assert.doesNotMatch(content, /macrogate|微信|wechat/iu);
+    }
+  }
   const stages = h.bucket.value(key(h.user.id)).cycles[iso(NOW + 7 * DAY)];
   assert.deepEqual(Object.keys(stages), ["before_7", "before_2", "after_1"]);
   const times = Object.values(stages).map((row) => Date.parse(row.attempted_at));

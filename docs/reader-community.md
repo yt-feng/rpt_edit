@@ -8,7 +8,7 @@ for matching domains and their subdomains. Existing users can still log in.
 New registrations receive a Chinese/English account confirmation from the public
 info mailbox. Registration emails contain no WeChat or WhatsApp details.
 Accepted membership, report, research-quota, Newsfeed, course and feedback
-submissions retain their existing bilingual receipt and support contacts.
+submissions receive a bilingual receipt with WhatsApp as the support contact.
 Owner notifications retain their existing routing.
 Receipts use a separate private `_form-acknowledgements/v1` ledger. A receipt
 failure does not undo a saved application or account. Pending/unknown outcomes

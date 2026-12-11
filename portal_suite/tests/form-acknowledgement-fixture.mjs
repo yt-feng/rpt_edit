@@ -11,15 +11,15 @@ export function assertAcknowledgement(email, recipient, { registration = false }
   assert.match(email.subject, /[\u3400-\u9fff]/u);
   assert.match(email.subject, registration ? /registration confirmed/iu : /received/iu);
   for (const content of [email.textContent, email.htmlContent]) {
+    assert.doesNotMatch(content, /微信|wechat|macrogate/iu);
     if (registration) {
       assert.match(content, /账号已注册成功/u);
       assert.match(content, /account has been created/iu);
-      assert.doesNotMatch(content, /微信|wechat|whatsapp|macrogate|740\D*875\D*3400|wa\.me/iu);
+      assert.doesNotMatch(content, /whatsapp|740\D*875\D*3400|wa\.me/iu);
       continue;
     }
-    assert.match(content, /任何疑问.*微信.*macroGate/u);
-    assert.match(content, /questions.*WeChat.*macroGate/iu);
-    assert.match(content, /WhatsApp.*\+1 \(740\) 875-3400/u);
+    assert.match(content, /疑问.*WhatsApp.*\+1 \(740\) 875-3400/u);
+    assert.match(content, /questions.*WhatsApp.*\+1 \(740\) 875-3400/iu);
   }
   assert.equal(email.cc, undefined);
   assert.equal(email.bcc, undefined);
