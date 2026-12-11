@@ -1161,12 +1161,17 @@ def _flash_proof(directory, status, args=None):
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         return {**proof, "state": "unavailable", "reason": "flash_receipt_invalid"}
 
+    use_api = args is not None and str(getattr(args, "use_free_api", "true")).lower() in {"1", "true", "yes", "y", "on"}
     if prior.get("reason") in FLASH_API_REASONS:
         proof["review"] = {"reason": prior["reason"]}
-    elif prior.get("policy_version") == FLASH_GUARD_VERSION and prior.get("state") == "passed":
+    elif prior.get("state") == "passed" and not (prior.get("external_check") == "disabled" and use_api):
         if prior.get("review"):
             proof["review"] = prior["review"]
-    elif args is not None and str(getattr(args, "use_free_api", "true")).lower() in {"1", "true", "yes", "y", "on"}:
+        elif prior.get("hit_classes"):
+            proof["review"] = {"reason": "sensitive_api_hit"}
+        if prior.get("external_check") == "disabled":
+            proof["external_check"] = "disabled"
+    elif use_api:
         if len(chunks(receipt["markdown"])) > args.max_check_chunks:
             proof["review"] = {"reason": "article_exceeds_screened_chunks"}
         else:
@@ -1177,6 +1182,8 @@ def _flash_proof(directory, status, args=None):
                                        "hits": result.get("hits", []), "errors": result.get("errors", [])}
             except (requests.RequestException, OSError, ValueError) as exc:
                 proof["review"] = {"reason": "sensitive_api_unavailable", "errors": [type(exc).__name__]}
+    else:
+        proof["external_check"] = "disabled"
     return proof
 
 
@@ -1209,7 +1216,8 @@ def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     status["wechat_flash_guard"] = proof
     _write_guard_status(status_path, status)
     return {"path": str(path), "changed": False, "flash_guard": proof["state"],
-            "error": proof["reason"], "review": proof.get("review")}
+            "error": proof["reason"], "review": proof.get("review"),
+            "api_hit": (proof.get("review") or {}).get("reason") == "sensitive_api_hit"}
 
 
 def guard_file(path: Path, args: argparse.Namespace) -> dict[str, Any]:

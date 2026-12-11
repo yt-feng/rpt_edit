@@ -449,6 +449,27 @@ class ProgressiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inventory_incomplete'):
             progressive.validate_progressive_delivery(self.output, self.plan, directories)
 
+    def test_unreadable_source_or_restore_blocks_only_its_groups(self):
+        directories = self.materialize()
+        source_group, unreadable = self.plan["groups"][:2]
+        damaged = source_group["source_ids"][0]
+        directories.pop(damaged)
+        restore = progressive.restore_group
+        def read(plan, group, *args):
+            if group == unreadable:
+                raise ValueError("receipt from incorrect source")
+            return restore(plan, group, *args)
+        with patch.object(progressive, "restore_group", side_effect=read), \
+             patch.object(progressive, "upload_group", side_effect=self.fake_upload):
+            summary = progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, "private",
+                                                     [], source_failures={damaged: "invalid figure"})
+        self.assertEqual(summary["status"], "in_progress")
+        self.assertEqual({row["group_id"]: row["stage"] for row in summary["group_failures"]},
+                         {source_group["group_id"]: "source_review", unreadable["group_id"]: "restore"})
+        self.assertGreater(summary["draft_count"], 0)
+        accepted = {row["progressive_group_id"] for row in summary["drafts"]}
+        self.assertFalse(accepted & {source_group["group_id"], unreadable["group_id"]})
+
     def test_one_group_error_leaves_other_accounts_delivered_and_only_failed_group_retries(self):
         directories = self.materialize()
         failed = self.plan["groups"][0]["group_id"]

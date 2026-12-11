@@ -514,7 +514,7 @@ def group_result(plan, group, directories, output_dir, workspace):
         return [], {}, {}, False
     state = read_json(marker)
     summary = read_json(summary_path)
-    require(state['plan_sha256'] == plan['plan_sha256'], 'progressive_receipt_owner_changed')
+    require(state['plan_sha256'] == plan['plan_sha256'] and state['group_id'] == group['group_id'], 'progressive_receipt_owner_changed')
     # Original runner paths can differ on a resumed/recovered worker.
     ordered = summary.get('articles', [])
     exclusions = summary.get('skipped_title_policy', [])
