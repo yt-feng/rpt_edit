@@ -395,11 +395,12 @@ class SourceAuthenticationTests(unittest.TestCase):
 
     def test_current_daily_does_not_wait_for_future_translated_upload(self):
         run, pages = original_fixture()
-        run['status'] = 'in_progress'
         pages[0]['jobs'][-1].update(status='queued', conclusion=None)
-        delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))
-        with self.assertRaises(delivery.DeliveryError):
-            delivery.validate_original(run, pages, config(), 'owner/repo', '999')
+        for state in ('in_progress', 'queued', 'pending', 'waiting', 'requested'):
+            run['status'] = state
+            delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))
+            with self.assertRaisesRegex(delivery.DeliveryError, 'original_daily_not_complete'):
+                delivery.validate_original(run, pages, config(), 'owner/repo', '999')
         pages[0]['jobs'][-1].update(status='in_progress')
         with self.assertRaisesRegex(delivery.DeliveryError, 'already_started'):
             delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))

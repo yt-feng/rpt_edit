@@ -1113,6 +1113,59 @@ def should_process(path: Path) -> bool:
     return False
 
 
+# The upstream service returns a single literal dictionary hit per chunk and
+# makes no distinction between a phrase and a substring in a company name.
+# These ordinary report terms appeared in production channel diagnostics.
+FLASH_GUARD_VERSION = 2
+FLASH_ORDINARY_TERMS = frozenset("""
+中国 政府 销售 提高 放在 转化 持续 复制 表现 调整 系统 限制 代理 压制 电话 手机
+测试 公告 独立 保持 运营 贷款 制造 鹰派 方式 改善 场景 增值税 证监会 变得 招聘
+监管 一句话 暴露 香港 动作 导致
+""".split())
+# Require a specific surrounding expression for ambiguous fragments such as
+# “射” in 发射 or “性交” in 一次性交付. An unrelated occurrence stays reviewable.
+FLASH_REPORT_CONTEXT = re.compile(
+    r"阿拉斯加|阿拉伯|一次性交[付易割]|方法论|这轮公[告布开]|本轮公[告布开]|"
+    r"依靠|可靠|靠近|靠拢|靠前|靠后|靠着|靠的是|全靠|光靠|只靠|靠[0-9A-Z]|"
+    r"发射|射频|映射|反射|辐射|折射|投射|注射|射线|激光器|"
+    r"操作|操控|操盘|操纵|颜色|有色|角色|特色|成色|底色|绿色|黑色|红色|蓝色|"
+    r"购买|回购|买入|买方|买家|买单|买卖|买新|草案|草拟|起草|草稿|"
+    r"裸片|裸芯|裸价|抽样|抽取|抽水|抽成|抽查|功率|功能|成功|功耗|"
+    r"全套设备|全套流程|得克萨斯|德克萨斯|导[体电]棒"
+)
+
+
+def flash_hit_class(hit, parts):
+    """Classify only a literal, verifiable occurrence in the checked text."""
+    if not isinstance(hit, dict):
+        return "review"
+    term = hit.get("ci")
+    index = hit.get("chunk_index")
+    if not isinstance(term, str) or not term or type(index) is not int or not 1 <= index <= len(parts):
+        return "review"
+    chunk = parts[index - 1]
+    matches = list(re.finditer(re.escape(term), chunk, re.I))
+    if not matches:
+        return "review"
+    if term in FLASH_ORDINARY_TERMS:
+        return "report_term"
+    if re.fullmatch(r"[a-zA-Z]{1,3}", term):
+        # Preserve genuine stand-alone words. ASML, Mobility, etc. can contain
+        # the service's SM, BI or other short fragments at any position.
+        if all(re.search(r"[A-Za-z0-9]$", chunk[:m.start()]) or
+               re.match(r"[A-Za-z0-9]", chunk[m.end():]) for m in matches):
+            return "embedded_latin"
+    if term.isascii() and term.isdigit() and all(
+        re.search(r"[0-9.,]$", chunk[:m.start()]) or
+        re.match(r"[0-9.,%％]|个|倍|万|亿|美[元分]|纳米|基点", chunk[m.end():]) for m in matches
+    ):
+        return "numeric_measure"
+    spans = [m.span() for m in FLASH_REPORT_CONTEXT.finditer(chunk)]
+    if all(any(a <= m.start() and m.end() <= b for a, b in spans) for m in matches):
+        return "report_phrase"
+    return "review"
+
+
 def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Check the exact text. Record the outcome per article without editing the edition."""
     status_path = path.parent / "status.json"
@@ -1120,18 +1173,31 @@ def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     original = path.read_bytes()
     checksum = hashlib.sha256(original).hexdigest()
     prior = status.get("wechat_flash_guard") or {}
+    use_api = str(getattr(args, "use_free_api", "true")).lower() in {"1", "true", "yes", "y", "on"}
     check = {"hit": False, "hits": [], "errors": []}
+    classes = {}
     try:
         receipt = load_receipt(path.parent)
         if checksum != receipt["markdown_sha256"]:
             raise ValueError("Flash article differs from its receipt")
-        if prior.get("state") == "blocked" and prior.get("markdown_sha256") == checksum:
-            return {"path": str(path), "changed": False, "error": prior["reason"], "flash_guard": "blocked"}
+        if (prior.get("state") == "blocked" and prior.get("markdown_sha256") == checksum
+                and (not use_api or prior.get("reason") != "sensitive_api_hit"
+                     or prior.get("policy_version") == FLASH_GUARD_VERSION)):
+            return {"path": str(path), "changed": False, "error": prior["reason"], "flash_guard": "blocked",
+                    "hit_classes": prior.get("hit_classes", {})}
         reason = (hard_blocked_wechat_title_reason(receipt["title"])
                   or nomura_sensitive_wechat_report_reason(status, receipt["markdown"]))
-        if not reason and str(args.use_free_api).lower() in {"1", "true", "yes", "y", "on"}:
-            check = free_api_check(receipt["markdown"], args.sensitive_api_url, args.max_check_chunks)
-        if reason or check["hit"]:
+        parts = chunks(receipt["markdown"])
+        if not reason and use_api:
+            if len(parts) > args.max_check_chunks:
+                check["errors"] = ["article_exceeds_screened_chunks"]
+            else:
+                check = free_api_check(receipt["markdown"], args.sensitive_api_url, args.max_check_chunks)
+        if check["hit"]:
+            for hit in (check["hits"] or [None]):
+                category = flash_hit_class(hit, parts)
+                classes[category] = classes.get(category, 0) + 1
+        if reason or "review" in classes:
             state, reason = "blocked", reason or "sensitive_api_hit"
         elif check["errors"]:
             state, reason = "unavailable", "sensitive_api_unavailable"
@@ -1139,12 +1205,13 @@ def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
             state, reason = "passed", ""
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         state, reason = "unavailable", "flash_receipt_invalid"
-    status["wechat_flash_guard"] = {"state": state, "reason": reason, "markdown_sha256": checksum}
+    status["wechat_flash_guard"] = {"state": state, "reason": reason, "markdown_sha256": checksum,
+                                  "policy_version": FLASH_GUARD_VERSION, "hit_classes": classes}
     tmp = status_path.with_suffix(".flash-guard.tmp")
     tmp.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(status_path)
     return {"path": str(path), "changed": False, "api_hit": check["hit"], "api_hits": check["hits"],
-            "api_errors": check["errors"], "flash_guard": state, "error": reason}
+            "api_errors": check["errors"], "flash_guard": state, "error": reason, "hit_classes": classes}
 
 
 def guard_file(path: Path, args: argparse.Namespace) -> dict[str, Any]:

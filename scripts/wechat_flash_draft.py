@@ -52,6 +52,41 @@ def headline(markdown):
     return lines[0][2:].strip().replace("**", "")
 
 
+def draft_title(markdown):
+    """Select a complete, source-written headline for the 32-character draft/add field."""
+    original = headline(markdown)
+    if len(original) <= 32:
+        return original
+    match = re.match(r"^(.{1,24}?[：:｜|])\s*(.+)$", original)
+    prefix, subject = (match[1], match[2]) if match else ("", original)
+    limit = 32 - len(prefix)
+    # Keep the entire contrast when equivalent shorter notation makes it fit.
+    compact = re.sub(r"(?<!\d)((?:19|20))(\d{2})年?(?:至|到)\1(\d{2})年", r"\1\2–\3年", subject)
+    compact = re.sub(r"(从|由)\d+(?:\.\d+)?(美元|港元|元)(上调|下调)(?:到|至)(\d+(?:\.\d+)?)\2",
+                     r"\3至\4\2", compact)
+    if len(compact) <= limit:
+        return prefix + compact
+    # Try whole leading clauses, preserving numeric groups such as 4,000万元.
+    for boundary in reversed(list(re.finditer(r"[，；;。！？!?]|,(?!\d{3}(?!\d))", subject))):
+        clause = subject[:boundary.start()].strip()
+        if 4 <= len(clause) <= limit and not re.search(r"(?:如果|假如|假设|倘若|一旦|只要|若|当).{0,16}$|(?:之前|之后|以前|以后|之际|退役前|之下|期间|时)$", clause):
+            return prefix + clause
+    # When the premise depends on its following clause, use a complete finding
+    # already present in the story. Rank headings by overlap with the original.
+    headings = [line[3:].strip().replace("**", "") for line in markdown.splitlines() if line.startswith("## ")]
+    candidates = [s for s in headings if 3 <= len(s) <= limit and not re.match(r"^(?:它|这笔|这一|上述|前者|后者)", s)]
+    if candidates:
+        def overlap(value):
+            return sum(value[i:i + 2] in subject for i in range(len(value) - 1))
+        return prefix + max(candidates, key=overlap)
+    # An unpunctuated long title and long section heads offer no safe cut.
+    # Use a complete company/product name if the original supplies one.
+    for topic in re.findall(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9.-]*(?![A-Za-z0-9])", subject):
+        if len(topic) > 1 and len(topic) + len("研报解读") <= limit:
+            return prefix + topic + "研报解读"
+    return prefix + ("本期研报的主要判断" if limit >= 9 else "研报解读")
+
+
 def article_blocks(markdown, count):
     blocks = []
     found = []
@@ -74,9 +109,11 @@ def article_blocks(markdown, count):
         raise ValueError("Flash paragraph placements do not match its selected exhibits")
     sizes = [len(s.replace("**", "")) if kind != "image" else 0 for kind, s in blocks]
     headings = [i for i, (kind, _) in enumerate(blocks) if kind == "h2"]
-    if len(headings) < 3:
-        raise ValueError("Flash article missing section for its middle card")
-    middle = min(headings[2:4], key=lambda i: abs(2 * sum(sizes[:i]) - sum(sizes)))
+    # Short source reports can support just one or two sections.
+    breaks = headings[2:4] or headings[1:2] or [i for i, (kind, _) in enumerate(blocks) if i and kind == "p"]
+    if not any(kind == "p" for kind, _ in blocks):
+        raise ValueError("Flash article has no body for its middle card")
+    middle = min(breaks, key=lambda i: abs(2 * sum(sizes[:i]) - sum(sizes))) if breaks else len(blocks)
     blocks.insert(middle, ("image", "mid"))
     return blocks
 

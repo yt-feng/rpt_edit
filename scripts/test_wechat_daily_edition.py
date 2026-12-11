@@ -180,6 +180,21 @@ class DailyEdition(unittest.TestCase):
                 self.assertFalse(json.loads(target.read_bytes())["applied"])
             api.assert_not_called()
 
+    def test_empty_receipts_distinguish_known_source_from_empty_edition(self):
+        source = {"id": 731, "head_branch": "main", "event": "workflow_dispatch", "path": edition.DAILY_WORKFLOW,
+                  "repository": {"full_name": "org/repo"},
+                  "display_title": f"Daily report articles and translations [{(DAY-edition.timedelta(days=1)):%y%m%d}]"}
+        artifact = {"name":"selected-macro-manifest-731","workflow_run":{"id":731,"head_branch":"main"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"GITHUB_REPOSITORY":"org/repo","GH_TOKEN":"test"}), \
+                patch.object(edition, "today", return_value=DAY), patch.object(edition, "recent_artifacts", return_value=[artifact]), \
+                patch.object(edition, "github_api", return_value=source):
+            result = Path(tmp, "result.json")
+            edition.run(DAY, result)
+            self.assertEqual(json.loads(result.read_bytes())["source_run_id"], "731")
+            source["display_title"] = "Daily report articles and translations [older]"
+            edition.run(DAY, result)
+            self.assertNotIn("source_run_id", json.loads(result.read_bytes()))
+
     def test_progressive_receipt_defers_regroup_without_certifying_delivery(self):
         row = artifact("xhs-notes-wechat-drafts-261201-731-attempt-1", 731, 221)
         source = {"id": 731, "head_repository": {"full_name": REPO}, "repository": {"full_name": REPO},

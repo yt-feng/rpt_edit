@@ -120,6 +120,50 @@ class ReadyTests(unittest.TestCase):
             upload.assert_not_called()
         self.assertEqual(packaging.iter_files_for_shard(self.out, [self.item], True), [])
 
+    def test_flash_recovery_rechecks_old_generic_hit_on_the_original_bytes(self):
+        from test_wechat_flash_reading import EXAMPLE
+        with patch('test_wechat_flash_reading.EXAMPLE', EXAMPLE + '\n\n合成的待审核词。'):
+            receipt = self.flash_edition()
+        args = guard.build_arg_parser().parse_args(['--output-dir', str(self.out)])
+        path = self.item / 'wechat_article.md'
+        status_file = self.item / 'status.json'
+        status = json.loads(status_file.read_bytes())
+        status['wechat_flash_guard'] = {'state': 'blocked', 'reason': 'sensitive_api_hit',
+                                        'markdown_sha256': receipt['markdown_sha256']}
+        status_file.write_text(json.dumps(status))
+        self.assertIsNone(binding.read_bound_article(self.item))
+        args.use_free_api = 'false'
+        with patch.object(guard, 'free_api_check', side_effect=AssertionError('disabled API')):
+            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'blocked')
+        self.assertNotIn('policy_version', json.loads(status_file.read_bytes())['wechat_flash_guard'])
+        args.use_free_api = 'true'
+        result = {'hit': True, 'hits': [{'chunk_index': 1, 'ci': '待审核词'}], 'errors': []}
+        # A new, unrecognized dictionary entry still merits review.
+        with patch.object(guard, 'free_api_check', return_value=result) as check:
+            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'blocked')
+            check.assert_called_once_with(receipt['markdown'], args.sensitive_api_url, args.max_check_chunks)
+        status_file.write_text(json.dumps(status))
+        with patch.object(guard, 'free_api_check', return_value={'hit': False, 'hits': [], 'errors': []}):
+            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'passed')
+        self.assertIsNotNone(binding.read_bound_article(self.item))
+        self.assertEqual(path.read_bytes(), receipt['markdown'].encode())
+
+    def test_flash_screens_literal_terms_in_the_reported_chunk(self):
+        for text, term, expected in (
+            ('高盛：强生把新药销售额上调三倍', '销售', 'report_term'),
+            ('航空企业这次靠的是发射运力。', '射', 'report_phrase'),
+            ('ASML 收到订单', 'SM', 'embedded_latin'),
+            ('阿拉斯加航空', '阿拉', 'report_phrase'),
+            ('一次性交付', '性交', 'report_phrase'),
+            ('一次性交付，另一处出现性交。', '性交', 'review'),
+            ('ASML 和独立词 SM', 'SM', 'review'),
+            ('北京公司', '审核词不在文中', 'review'),
+        ):
+            with self.subTest(term=term, text=text):
+                hit = dict(chunk_index=2, ci=term)
+                self.assertEqual(guard.flash_hit_class(hit, ['前文', text]), expected)
+        self.assertIsNotNone(guard.hard_blocked_wechat_title_reason('中国研究：人民币定价变化'))
+
     def test_policy_skip_notifies_without_creating_or_finalizing_an_article(self):
         (self.item / 'wechat_article.md').unlink()
         raw = b'Source cites Jefferies.'
