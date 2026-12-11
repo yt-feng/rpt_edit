@@ -83,8 +83,8 @@ def restore_primary_sources(plan, root, client, bucket):
     return progressive.restore_ready_sources(plan, root, client, bucket)
 
 
-def prepare_sources(plan, article_root, workspace, client, bucket, *, failures=None):
-    from sensitive_content_guard import guard_flash_article
+def prepare_sources(plan, article_root, workspace, client, bucket, *, failures=None, receipts_only=False):
+    from sensitive_content_guard import guard_flash_article, refresh_flash_advisory
     recovery = progressive.recovery_source_dirs(plan, article_root)
     root = workspace / "frozen-sources" / plan["date_folder"]
     directories = restore_primary_sources(plan, root, client, bucket)
@@ -102,12 +102,21 @@ def prepare_sources(plan, article_root, workspace, client, bucket, *, failures=N
                 directories[source] = target
             report = directories[source]
             status = progressive.read_json(report / "status.json")
+            require(status.get("original_pdf_sha256") == row["content_sha256"], "frozen_original_changed")
             if progressive.valid_wechat_skip(report, status):
                 continue
             receipt = load_receipt(report, source_id=row["content_sha256"])
             article = report / "wechat_article.md"
             require(receipt["markdown_sha256"] == progressive.digest(article.read_bytes()), "frozen_article_changed")
             prior = status.get("wechat_flash_guard")
+            if receipts_only:
+                if prior is not None:
+                    require(isinstance(prior, dict) and prior.get("markdown_sha256") == receipt["markdown_sha256"],
+                            "frozen_guard_identity_changed")
+                    # The group audit proves any first-pass exclusion. Normalize
+                    # only a historical API advisory in this local source copy.
+                    refresh_flash_advisory(report, status=status)
+                continue
             if stale_guard(prior):
                 require(prior["markdown_sha256"] == receipt["markdown_sha256"], "frozen_guard_identity_changed")
                 stale_ids.add(source)
@@ -158,6 +167,42 @@ def verify_frozen_delivery(plan, workspace, output_dir):
     return progressive.validate_progressive_delivery(output_dir, plan, dirs)
 
 
+def restore_accepted_groups(plan, output_dir, workspace, client, bucket):
+    """A fully acknowledged edition resumes through readback only, even without complete.json."""
+    summary_path = output_dir / "wechat_draft_summary.json"
+    prior = progressive.read_json(summary_path) if summary_path.is_file() else {}
+    prior_drafts = prior.get("drafts", [])
+    if prior_drafts:
+        require(prior.get("progressive_plan_sha256") == plan["plan_sha256"], "frozen_accepted_plan_changed")
+    required = bool(prior_drafts and prior.get("status") == "verified")
+    stored = set()
+    for group in plan["groups"]:
+        directory = progressive.group_directory(workspace, plan, group)
+        try:
+            marker = progressive.restore_group(plan, group, directory, client, bucket)
+            summary = progressive.read_json(directory / "wechat_draft_summary.json") if marker.get("complete") is True else {}
+        except Exception:
+            if required:
+                raise
+            # Let ordinary partial recovery isolate and retry just the failed group.
+            return False
+        if marker.get("complete") is not True:
+            require(not required, "frozen_accepted_group_missing")
+            return False
+        drafts = summary.get("drafts", [])
+        if not drafts and not required:
+            # An old all-exclusion group may still need its first real upload.
+            return False
+        if not all(row.get("status") == "verified" and row.get("media_id")
+                   and row.get("draft_get", {}).get("ok") is True for row in drafts):
+            require(not required, "frozen_group_acceptance_missing")
+            return False
+        stored.update((group["group_id"], row.get("account"), row["media_id"]) for row in drafts)
+    previous = {(row.get("progressive_group_id"), row.get("account"), row.get("media_id")) for row in prior_drafts}
+    require(previous.issubset(stored) and (not required or previous == stored), "frozen_accepted_receipts_changed")
+    return bool(stored)
+
+
 def resume(plan, article_root, output_dir, workspace, client, bucket):
     base = workspace / ".frozen-upload" / plan["date_folder"]
     base.mkdir(parents=True)
@@ -181,15 +226,24 @@ def resume(plan, article_root, output_dir, workspace, client, bucket):
                     progressive.restore_group(plan, group, progressive.group_directory(workspace, plan, group), client, bucket)
                 progressive.aggregate(plan, directories, output_dir, workspace)
                 progressive.write_json(output_dir / "frozen_source_inventory.json", identity)
-                counts = progressive.read_json(saved / "frozen_review_counts.json")
+                previous = progressive.read_json(saved / "frozen_review_counts.json")
+                counts = {**previous, "legacy_guards_rechecked": 0, "rechecked_exclusions_by_reason": {},
+                          "rechecked_exclusions_by_class": {}}
                 progressive.write_json(workspace / "frozen_review_counts.json", counts)
                 return progressive.validate_progressive_delivery(output_dir, plan, directories, live=True) | counts
+        receipts_only = restore_accepted_groups(plan, output_dir, workspace, client, bucket)
         failed_sources = {}
-        directories, stale_ids, primary = prepare_sources(plan, article_root, workspace, client, bucket, failures=failed_sources)
+        directories, stale_ids, primary = prepare_sources(plan, article_root, workspace, client, bucket,
+                                                         failures=failed_sources, receipts_only=receipts_only)
         def review(group, directory):
             return reopen_exclusions(plan, group, directory, stale_ids, client, bucket)
-        summary = progressive.upload_ready_groups(plan, directories, output_dir, workspace, client, bucket, args,
-                                                 before_group=review, source_failures=failed_sources)
+        if receipts_only:
+            require(not failed_sources, "frozen_accepted_sources_incomplete")
+            print(json.dumps({"mode": "read_existing_drafts", "group_count": len(plan["groups"])}), flush=True)
+            summary = progressive.aggregate(plan, directories, output_dir, workspace)
+        else:
+            summary = progressive.upload_ready_groups(plan, directories, output_dir, workspace, client, bucket, args,
+                                                     before_group=review, source_failures=failed_sources)
         if summary.get("group_failures"):
             # All independent groups have now been attempted. Preserve their
             # receipts before the existing workflow reports partial completion.
