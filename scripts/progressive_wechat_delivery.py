@@ -808,13 +808,13 @@ def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=Fa
                 and sources == [source for source in group['source_ids'] if source in sources]
                 and all(selected[source]['account'] == row.get('account') for source in sources)
                 and len(sources) == row.get('article_count') == len(payload['articles']), 'progressive_draft_source_mismatch')
+        require(row.get('group_key') == draft_group_key(payload['articles'], account=row.get('account')),
+                'progressive_payload_changed')
         if row.get('account') is not None or 'report_dirs' in row:
             require([str(articles_by_source[source]['report_dir']) for source in sources] == row.get('report_dirs'),
                     'progressive_payload_source_order_changed')
         require(all(articles_by_source[source].get('wechat_title', item.get('title')) == item.get('title')
                     for source, item in zip(sources, payload['articles'])), 'progressive_payload_source_order_changed')
-        require(row.get('group_key') == draft_group_key(payload['articles'], account=row.get('account')),
-                'progressive_payload_changed')
         identity = (row.get('account'), row.get('media_id'))
         require(identity not in media_ids and identity[1], 'progressive_media_duplicate')
         media_ids.add(identity)
