@@ -108,6 +108,7 @@ jobs:
             scripts/push_portal_translated_to_wechat_drafts.py
             scripts/push_xhs_notes_to_wechat_drafts.py
             scripts/recovered_article_delivery.py
+            scripts/repair_wechat_draft_images.py
             scripts/report_extraction_source.py
             scripts/reuse_completed_progressive_sources.py
             scripts/run_pdf_to_xhs_in_batches.py
@@ -127,6 +128,7 @@ jobs:
             scripts/wechat_generation_result.py
             scripts/wechat_jefferies.py
             scripts/wechat_image_quality.py
+            scripts/wechat_relocated_articles.py
             scripts/wechat_title_optimizer.py
 
       # Match PR validation and the UI hotfix, including basic ISO date parsing.
