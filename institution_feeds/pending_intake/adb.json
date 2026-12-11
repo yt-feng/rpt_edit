@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-11T00:00:00+08:00",
+  "retry_at": "2026-12-12T00:00:00+08:00",
   "items": {
     "1192451": {
       "source_url": "https://www.adb.org/publications/asia-bond-monitor-november-2026",
@@ -51,6 +51,38 @@
       "since_days": 7,
       "run_id": "47204824798"
     },
+    "1198056": {
+      "source_url": "https://www.adb.org/publications/viet-nam-enterprises-country-diagnotic-study",
+      "published": "2026-12-10",
+      "title": "Advancing Viet Nam’s Enterprises in Regional and Global Value Chains: A Country Diagnostic Study",
+      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+      "since_days": 7,
+      "run_id": "48521382311"
+    },
+    "1197726": {
+      "source_url": "https://www.adb.org/publications/property-tax-performance-evidence-india",
+      "published": "2026-12-10",
+      "title": "Key Drivers and Policy Pathways for Enhancing Property Tax Performance: Evidence from India",
+      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+      "since_days": 7,
+      "run_id": "48521382311"
+    },
+    "1197881": {
+      "source_url": "https://www.adb.org/publications/gender-matter-education-technology",
+      "published": "2026-12-10",
+      "title": "How Does Gender Matter for Education Technology? Evidence from Randomized Access to Technology and Remote Tutoring for Out-of-School Children",
+      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+      "since_days": 7,
+      "run_id": "48521382311"
+    },
+    "27788": {
+      "source_url": "https://www.adb.org/publications/papua-new-guinea-fact-sheet",
+      "published": "2026-12-09",
+      "title": "Asian Development Bank and Papua New Guinea: Fact Sheet",
+      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+      "since_days": 7,
+      "run_id": "48521382311"
+    },
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
       "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
@@ -83,37 +115,37 @@
       "since_days": 7,
       "run_id": "48242641287"
     },
-    "1198056": {
-      "source_url": "https://www.adb.org/publications/viet-nam-enterprises-country-diagnotic-study",
-      "published": "2026-12-10",
-      "title": "Advancing Viet Nam’s Enterprises in Regional and Global Value Chains: A Country Diagnostic Study",
-      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+    "1198266": {
+      "source_url": "https://www.adb.org/publications/natural-capital-accounting-sustainable-watershed-management",
+      "published": "2026-12-11",
+      "title": "Natural Capital Accounting for Sustainable Watershed Management",
+      "observed_at": "2026-12-11T11:22:30.640368+00:00",
       "since_days": 7,
-      "run_id": "48521382311"
+      "run_id": "48771606355"
     },
-    "1197726": {
-      "source_url": "https://www.adb.org/publications/property-tax-performance-evidence-india",
-      "published": "2026-12-10",
-      "title": "Key Drivers and Policy Pathways for Enhancing Property Tax Performance: Evidence from India",
-      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+    "1198191": {
+      "source_url": "https://www.adb.org/publications/poverty-inequality-research-asia-pacific",
+      "published": "2026-12-11",
+      "title": "Building Capacity for Poverty and Inequality Research in Asia and the Pacific",
+      "observed_at": "2026-12-11T11:22:30.640368+00:00",
       "since_days": 7,
-      "run_id": "48521382311"
+      "run_id": "48771606355"
     },
-    "1197881": {
-      "source_url": "https://www.adb.org/publications/gender-matter-education-technology",
-      "published": "2026-12-10",
-      "title": "How Does Gender Matter for Education Technology? Evidence from Randomized Access to Technology and Remote Tutoring for Out-of-School Children",
-      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+    "1197886": {
+      "source_url": "https://www.adb.org/publications/port-authorities-supply-chain-sufficiency-jnpt",
+      "published": "2026-12-11",
+      "title": "Port Authorities and Supply Chain Efficiency: A Case Study of Jawaharlal Nehru Port",
+      "observed_at": "2026-12-11T11:22:30.640368+00:00",
       "since_days": 7,
-      "run_id": "48521382311"
+      "run_id": "48771606355"
     },
-    "27788": {
-      "source_url": "https://www.adb.org/publications/papua-new-guinea-fact-sheet",
-      "published": "2026-12-09",
-      "title": "Asian Development Bank and Papua New Guinea: Fact Sheet",
-      "observed_at": "2026-12-10T10:07:51.224471+00:00",
+    "1193901": {
+      "source_url": "https://www.adb.org/publications/asia-sme-monitor-2026",
+      "published": "2026-12-10",
+      "title": "Asia Small and Medium-Sized Enterprise Monitor 2026: Global Trade Fragmentation and its Impact on Private Business in Asia and the Pacific",
+      "observed_at": "2026-12-11T11:22:30.640368+00:00",
       "since_days": 7,
-      "run_id": "48521382311"
+      "run_id": "48771606355"
     }
   }
 }
