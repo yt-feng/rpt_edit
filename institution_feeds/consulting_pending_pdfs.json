@@ -158,5 +158,55 @@
     "sha256": "8ca71f40b2337c2e81767dcdf815441e84e60b8017abce5c85050430df5ffba0",
     "feed_pdf_candidates": [],
     "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-11T11:42:21.818121+00:00",
+    "date": "261211",
+    "institution": "mckinsey",
+    "institution_en": "McKinsey",
+    "institution_cn": "麦肯锡",
+    "title": "PDF McKinsey on Risk & Resilience",
+    "published": "",
+    "source_page_url": "https://www.mckinsey.com/~/media/mckinsey/business%20functions/risk/our%20insights/mckinsey%20on%20risk%20number%2020/mckinsey-on-risk-and-resilience-number-20-2025.pdf",
+    "pdf_url": "https://www.mckinsey.com/~/media/mckinsey/business%20functions/risk/our%20insights/mckinsey%20on%20risk%20number%2020/mckinsey-on-risk-and-resilience-number-20-2025.pdf",
+    "local_filename": "McKinsey_PDF-McKinsey-on-Risk-Resilience_fabac0ae.pdf",
+    "bytes": 5315865,
+    "sha256": "c12eb871874b1ccb550992715bbf01763dd7efc3742352660cee5ba9c40e0648",
+    "feed_pdf_candidates": [
+      "https://www.mckinsey.com/~/media/mckinsey/business%20functions/risk/our%20insights/mckinsey%20on%20risk%20number%2020/mckinsey-on-risk-and-resilience-number-20-2025.pdf"
+    ],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-11T11:42:26.732213+00:00",
+    "date": "261211",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Le Canada investit de nouveau : comment faire durer cet élan?",
+    "published": "2026-12-10T14:46:15-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/le-canada-investit-de-nouveau-comment-faire-durer-cet-elan",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/le-canada-investit-de-nouveau-comment-faire-durer-cet-elan.pdf",
+    "local_filename": "BCG_Le-Canada-investit-de-nouveau-comment-faire-durer-cet-lan_81dd4d95.pdf",
+    "bytes": 3079071,
+    "sha256": "27b9358efc2aadafffb72bb874c3d3dde365b6cfbba8e1cbb4532e8c45a1712e",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-11T11:42:28.877636+00:00",
+    "date": "261211",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "2026 Retail Predictions",
+    "published": "2026-12-10T07:17:29-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/united-states-retail-predictions",
+    "pdf_url": "https://web-assets.bcg.com/34/d7/19023b7a4876b4732d5b0055ab69/2026-retail-predictions.pdf",
+    "local_filename": "BCG_2026-Retail-Predictions_fe194f9c.pdf",
+    "bytes": 3903271,
+    "sha256": "d63f08f9db8633026da7eab57774505d865c2874716210bd04de5bb69b8226f3",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
   }
 ]
