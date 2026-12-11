@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "cf4de1d330792fc6e028cf33984c80e8db71e1843406623d1048d66ea43f5aa4",
+  "slug": "bbg-20261211-cf4de1d330792fc6",
+  "date": "2026-12-11",
+  "title": "里维安携手Uber推出无人驾驶网约车",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-10/rivian-to-launch-driverless-rideshare-vehicle-with-uber-video",
+  "start": 0.0,
+  "end": 88.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 5.0,
+      "en": "Let's start on point to point, you know, it's interesting to see people's feedback on the experience.",
+      "zh": "我们从点对点开始，看到人们对体验的反馈很有意思。"
+    },
+    {
+      "start": 5.0,
+      "end": 10.0,
+      "en": "What surprised you about that? What did you learn from letting people get in in the car?",
+      "zh": "什么让你惊讶？让人们上车后你学到了什么？"
+    },
+    {
+      "start": 10.0,
+      "end": 16.0,
+      "en": "Well, I've had it on my car and going through multiplications for maybe six plus months.",
+      "zh": "我在自己车上用了大概六个多月。"
+    },
+    {
+      "start": 16.0,
+      "end": 24.0,
+      "en": "And so, for me, what I found is it's a really sticky experience to the extent where you can't imagine, you know, it's hard for me to be an Caribbean that doesn't have it.",
+      "zh": "对我来说，我发现这是一种非常粘性的体验，难以想象没有它。"
+    },
+    {
+      "start": 24.0,
+      "end": 34.0,
+      "en": "And so, yesterday, watching folks go through it, I think there's a lot of excitement and surprise just how much progress has been made. And then a lot of desire to have it delivered to their cars.",
+      "zh": "昨天看到大家体验，有很多兴奋和惊讶于进展，也渴望应用到自己的车上。"
+    },
+    {
+      "start": 34.0,
+      "end": 45.0,
+      "en": "We had a bunch of customers join. We also invited a bunch of folks that don't typically follow RIVian and it was great to see how they reacted to it to just say, wow, this is really powerful.",
+      "zh": "我们邀请了许多客户和平时不关注里维安的人，看到他们的反应很棒，说这真的很强大。"
+    },
+    {
+      "start": 45.0,
+      "end": 53.0,
+      "en": "It's put the address and it just drives me there. There is a little frustration out there because people are trying to understand the timelines for what's to come, particularly with different iterations of R2.",
+      "zh": "输入地址就能带我去，但人们有点沮丧，想了解未来时间线，尤其是R2的不同版本。"
+    },
+    {
+      "start": 53.0,
+      "end": 60.0,
+      "en": "So, at some point, the R2 will have your new LiDAR system in it, but that is not the BIO and Endol for the software and RAP1.",
+      "zh": "R2最终会配备新的激光雷达系统，但那并不是软件和RAP1的全部。"
+    },
+    {
+      "start": 60.0,
+      "end": 63.0,
+      "en": "And they're like, when does that start? That's what people want to know.",
+      "zh": "他们问什么时候开始？这是人们想知道的。"
+    },
+    {
+      "start": 63.0,
+      "end": 72.0,
+      "en": "Yeah. And so, the point-to-point capability we've showed yesterday, that's going to be on any model year 2025 and newer R1 and then all of our R2s.",
+      "zh": "昨天展示的点对点功能将用于2025年及更新的R1和所有R2。"
+    },
+    {
+      "start": 72.0,
+      "end": 81.0,
+      "en": "On existing hardware. On existing hardware. And we, as you said, we have a new hardware set coming that's much more capable of compute. So, it's our RAP1 or in-house processor.",
+      "zh": "基于现有硬件。基于现有硬件。正如你所说，我们即将推出全新的硬件套装，计算能力更强。这就是我们的RAP1或自研处理器。"
+    },
+    {
+      "start": 81.0,
+      "end": 85.0,
+      "en": "So, it's 800 tops per chip, two of those chips, 1600 tops in the vehicle.",
+      "zh": "每颗芯片算力800 TOPS，两颗芯片，整车算力1600 TOPS。"
+    },
+    {
+      "start": 85.0,
+      "end": 88.0,
+      "en": "Some additional sensors, as you said, inclusive of the LiDAR.",
+      "zh": "正如你所说，还有一些额外传感器，包括激光雷达。"
+    }
+  ]
+}
