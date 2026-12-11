@@ -19028,10 +19028,10 @@ function formAcknowledgementEmailContent(requestKind) {
   const subject = registration ? "注册成功 / Registration confirmed" : "已收到您的提交 / We received your submission";
   const text = registration ? "您的账号已注册成功。\n\nYour account has been created." : [
     "您好，我们已收到您提交的表单。",
-    "任何疑问，请联系微信：macroGate，或者 WhatsApp：+1 (740) 875-3400。",
+    "如有疑问，请通过 WhatsApp 联系我们：+1 (740) 875-3400。",
     "",
     "Thank you. We have received your form submission.",
-    "If you have any questions, please contact us on WeChat: macroGate, or WhatsApp: +1 (740) 875-3400.",
+    "If you have any questions, please contact us on WhatsApp at +1 (740) 875-3400.",
   ].join("\n");
   return {
     subject,

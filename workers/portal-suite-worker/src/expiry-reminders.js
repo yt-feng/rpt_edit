@@ -81,7 +81,7 @@ function emailContent(membership, stage, unsubscribeUrl = "") {
   const expired = stage === "after_1";
   const subject = expired ? "KC桌面会员到期提醒" : "KC桌面会员即将到期提醒";
   const text = ["您好，", "", `您在 KC桌面的${membership.kind === "trial" ? "体验" : "会员"}访问权限${expired ? "已于" : "将于"} ${membership.expires_bjt} 到期。`,
-    "如需续期或核对权限，请联系 info@kcdesk.com，或添加微信 MacroGate。", "如您已经续期，以账户中最新的权限状态为准。", "",
+    "请发邮件至 info@kcdesk.com 申请续期或核对权限。", "如您已经续期，以账户中最新的权限状态为准。", "",
     unsubscribeUrl ? `不再接收到期邮件提醒：${unsubscribeUrl}` : "可在网站账户中的“到期邮件提醒”关闭此类邮件。"].join("\n");
   return { subject, text, html: `<div style="font-family:sans-serif;line-height:1.7;white-space:pre-wrap">${escapeHtml(text)}</div>` };
 }
