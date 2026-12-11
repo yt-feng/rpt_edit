@@ -235,7 +235,11 @@ def validate_original(run, attempts, config, repository, current_run_id, *, prog
     if progressive_plan is not None:
         require_progressive_identity(progressive_plan, config, run['head_sha'])
     current = current_run_id == config['SOURCE_RUN_ID']
-    require(run.get('status') == 'completed' or (current and run.get('status') == 'in_progress'),
+    # GitHub may report the whole run as queued/waiting while its individual
+    # jobs acquire concurrency slots. For the owning run, the specific
+    # primary publisher and every earlier attempt are checked below.
+    active = {'requested', 'queued', 'pending', 'waiting', 'in_progress'}
+    require(run.get('status') == 'completed' or (current and run.get('status') in active),
             'original_daily_not_complete')
     count = run.get('run_attempt')
     require(type(count) is int and 1 <= count <= 10 and len(attempts) == count,
@@ -438,6 +442,12 @@ def prepare(workspace, config, env, client, bucket):
         write_json(checkpoint / 'context.json', context)
     if progressive:
         write_json(checkpoint / 'progressive_plan.json', progressive)
+        if env.get('WECHAT_FLASH_READING') == '1' and not (checkpoint / 'articles/article_recovery_receipt.json').exists():
+            from recovery_paid_wechat import primary_inputs
+            root = workspace / 'paid-primary-inputs'
+            retained = primary_inputs(progressive, root, client, bucket)
+            write_json(workspace / 'paid-primary-index.json', {
+                'plan_sha256': progressive['plan_sha256'], 'source_ids': sorted(retained)})
     (checkpoint / 'articles').mkdir(parents=True, exist_ok=True)
     return context
 
@@ -525,6 +535,10 @@ def restore_delivery(workspace, config, env, client, bucket):
     write_json(workspace / 'context.json', context)
     claim_original(context, client, bucket)
     article_receipt(workspace, context)
+    frozen = env.get("FROZEN_ARTICLE_RECEIPT_SHA256")
+    if frozen:
+        require(progressive and digest((checkpoint / "articles" / ARTICLE_RECEIPT).read_bytes()) == frozen,
+                "frozen_article_checkpoint_changed")
     destination = workspace / 'xhs' / context['date_folder'] / 'shard_0'
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(checkpoint / 'articles', destination)
@@ -541,7 +555,8 @@ def restore_delivery(workspace, config, env, client, bucket):
                 from recover_private_wechat_handoff import merge_receipts
                 merge_receipts(receipts, restored)
     write_json(receipts / 'delivery_identity.json', identity)
-    if (receipts / 'wechat_draft_summary.json').is_file() and read_json(receipts / 'wechat_draft_summary.json').get('status') == 'skipped_title_policy':
+    if (not frozen and (receipts / 'wechat_draft_summary.json').is_file()
+            and read_json(receipts / 'wechat_draft_summary.json').get('status') == 'skipped_title_policy'):
         validate_delivery(workspace)
     return context
 
@@ -752,7 +767,11 @@ def validate_progressive_recovery(workspace, context):
     from progressive_wechat_delivery import validate_recovery_delivery
     article_receipt(workspace, context)
     plan = progressive_plan_for_context(workspace, context)
-    result = validate_recovery_delivery(plan, workspace / 'checkpoint' / 'articles', receipt_root(workspace, context))
+    if os.environ.get("FROZEN_ARTICLE_RECEIPT_SHA256"):
+        from resume_frozen_wechat import verify_frozen_delivery
+        result = verify_frozen_delivery(plan, workspace, receipt_root(workspace, context))
+    else:
+        result = validate_recovery_delivery(plan, workspace / 'checkpoint' / 'articles', receipt_root(workspace, context))
     require(result.get('ok') is True and result.get('delivery_complete') is True
             and result.get('source_report_count') == context['expected_articles']
             and result.get('figure_verification_complete') is True,
@@ -760,6 +779,9 @@ def validate_progressive_recovery(workspace, context):
     result.update(schema_version=1, complete=True, source_run_id=context['source_run_id'],
                   date_folder=context['date_folder'], progressive_plan_sha256=plan['plan_sha256'],
                   article_receipt_sha256=digest((workspace / 'checkpoint' / 'articles' / ARTICLE_RECEIPT).read_bytes()))
+    counts = workspace / "frozen_review_counts.json"
+    if os.environ.get("FROZEN_ARTICLE_RECEIPT_SHA256") and counts.is_file():
+        result.update(read_json(counts))
     write_json(workspace / 'wechat_delivery_receipt.json', result)
     return result
 
@@ -840,8 +862,12 @@ def upload_wechat(workspace, client, bucket):
     if context.get('progressive_plan_sha256'):
         from progressive_wechat_delivery import resume_from_recovery
         plan = progressive_plan_for_context(workspace, context)
-        resume_from_recovery(plan, workspace / 'checkpoint' / 'articles', receipt_root(workspace, context),
-                             workspace, client, bucket)
+        if os.environ.get("FROZEN_ARTICLE_RECEIPT_SHA256"):
+            from resume_frozen_wechat import resume
+            resume(plan, workspace / 'checkpoint' / 'articles', receipt_root(workspace, context), workspace, client, bucket)
+        else:
+            resume_from_recovery(plan, workspace / 'checkpoint' / 'articles', receipt_root(workspace, context),
+                                 workspace, client, bucket)
         return validate_progressive_recovery(workspace, context)
     original_checkpoint = uploader.checkpoint_wechat_drafts
     prefix = context_prefix(context)

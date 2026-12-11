@@ -395,11 +395,12 @@ class SourceAuthenticationTests(unittest.TestCase):
 
     def test_current_daily_does_not_wait_for_future_translated_upload(self):
         run, pages = original_fixture()
-        run['status'] = 'in_progress'
         pages[0]['jobs'][-1].update(status='queued', conclusion=None)
-        delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))
-        with self.assertRaises(delivery.DeliveryError):
-            delivery.validate_original(run, pages, config(), 'owner/repo', '999')
+        for state in ('in_progress', 'queued', 'pending', 'waiting', 'requested'):
+            run['status'] = state
+            delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))
+            with self.assertRaisesRegex(delivery.DeliveryError, 'original_daily_not_complete'):
+                delivery.validate_original(run, pages, config(), 'owner/repo', '999')
         pages[0]['jobs'][-1].update(status='in_progress')
         with self.assertRaisesRegex(delivery.DeliveryError, 'already_started'):
             delivery.validate_original(run, pages, config(), 'owner/repo', str(run['id']))
@@ -755,7 +756,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
         self.assertIn('validate-delivery --workspace', deliver)
         self.assertIn('bash scripts/commit_output_dir.sh portal_suite/data/blog_archive', deliver)
         self.assertIn('needs: [deliver]', publish)
-        self.assertIn("if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' }}", publish)
+        self.assertIn("if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' }}", publish)
         self.assertIn('runs-on: ubuntu-latest', publish)
         self.assertNotIn('always()', publish.split('    steps:', 1)[0])
         self.assertIn('GH_TOKEN: ${{ github.token }}', publish)
@@ -838,13 +839,13 @@ class DeliveryWorkflowTests(unittest.TestCase):
         self.assertIn('--manifest _selected_macro_manifest/selected_to_process_manifest.json', reuse['run'])
         self.assertNotIn('continue-on-error', reuse)
         for key in ('article_handoff_prefix', 'article_count', 'manifest_sha256'):
-            self.assertEqual(generate['outputs'][key], '${{ steps.reuse.outputs.' + key + ' || steps.complete.outputs.' + key + ' }}')
+            self.assertEqual(generate['outputs'][key], '${{ steps.frozen.outputs.' + key + ' || steps.reuse.outputs.' + key + ' || steps.complete.outputs.' + key + ' }}')
         self.assertEqual(generate['outputs']['primary_reused'], '${{ steps.reuse.outputs.reuse }}')
         for name in ('Authenticate original upload and restore exact recovery sources',
                      'Generate only missing bound report articles'):
-            self.assertEqual(steps[names.index(name)]['if'], "${{ steps.reuse.outputs.reuse != 'true' }}")
+            self.assertEqual(steps[names.index(name)]['if'], "${{ steps.reuse.outputs.reuse != 'true' && inputs.frozen_generation_attempt == '' }}")
         complete = next(step for step in steps if step.get('id') == 'complete')
-        self.assertEqual(complete['if'], "${{ steps.reuse.outputs.reuse != 'true' }}")
+        self.assertEqual(complete['if'], "${{ steps.reuse.outputs.reuse != 'true' && inputs.frozen_generation_attempt == '' }}")
         checkpoint = steps[names.index('Save generation progress even after interruption')]
         self.assertIn("steps.prepare.outcome == 'success'", checkpoint['if'])
         self.assertIn("needs.generate.outputs.primary_reused != 'true'", workflow['jobs']['deliver']['if'])
@@ -871,7 +872,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
         steps = workflow['jobs']['generate']['steps']
         names = [step.get('name') for step in steps]
         guard = steps[names.index('Require verified recovery sources before regeneration')]
-        self.assertEqual(guard['if'], "${{ steps.reuse.outputs.reuse != 'true' }}")
+        self.assertEqual(guard['if'], "${{ steps.reuse.outputs.reuse != 'true' && inputs.frozen_generation_attempt == '' }}")
         self.assertEqual(guard['env']['RECOVERY_SOURCES_READY'], '${{ inputs.recovery_sources_ready }}')
         self.assertLess(names.index('Verify completed primary source reuse'), names.index(guard['name']))
         self.assertLess(names.index(guard['name']), names.index('Authenticate original upload and restore exact recovery sources'))

@@ -530,6 +530,7 @@ def validate_articles(output_dir, expected_reports, date_folder, *, source_kind=
         try:
             common = {"directory", "source_pdf", "content_sha256", "source_markdown", "source_markdown_sha256"}
             require(isinstance(row, dict) and (set(row) == common | {"article_sha256", "editorial_binding"}
+                    or set(row) == common | {"paid_primary_flash"}
                     or set(row) == common | {"wechat_skip_reason", "wechat_skip_evidence"}), "article_report_contract")
             name = row["directory"]
             require(isinstance(name, str) and re.fullmatch(r"report_[0-9]{4}_[a-f0-9]{12}", name)
@@ -542,7 +543,20 @@ def validate_articles(output_dir, expected_reports, date_folder, *, source_kind=
                     and row["source_markdown"] == original["source_markdown"]
                     and row["source_pdf"] == original["provenance"]["source_pdf"]
                     and row["content_sha256"] == original["provenance"]["content_sha256"], "article_binding")
-            if "wechat_skip_reason" in row:
+            if "paid_primary_flash" in row:
+                from recovery_paid_wechat import retained_directory, checked_reading
+                paid = row["paid_primary_flash"]
+                require(paid == status.get("paid_primary_flash") and paid["source_id"] == row["content_sha256"]
+                        and Path(paid["staged_name"]).name == paid["staged_name"], "primary_flash_receipt_changed")
+                checked = checked_reading(retained_directory(directory), {
+                    "content_sha256": row["content_sha256"], "staged_name": paid["staged_name"]}, screened=True)
+                require({**checked, "staged_name": paid["staged_name"]} == paid, "primary_flash_receipt_changed")
+                native = retained_directory(directory)
+                screened = read_json(native / "status.json")["wechat_flash_guard"]["state"]
+                copy = directory / "wechat_article.md"
+                require((copy.is_file() and digest(copy.read_bytes()) == paid["markdown_sha256"]) if screened == "passed"
+                        else not copy.exists(), "primary_flash_public_copy_changed")
+            elif "wechat_skip_reason" in row:
                 require(valid_wechat_skip(directory, status) and row["wechat_skip_reason"] == SKIP_REASON
                         and row["wechat_skip_evidence"] == status["wechat_skip_evidence"]
                         and row["source_markdown_sha256"] == status["wechat_skip_evidence"]["source_sha256"],
@@ -565,7 +579,7 @@ def validate_articles(output_dir, expected_reports, date_folder, *, source_kind=
 def recover_articles(source_dir, source_kind, output_dir, expected_reports, date_folder, args, *,
                      source_run_id=None, source_execution_sha=None, source_handoff_run_id=None,
                      source_handoff_execution_sha=None, checkpoint_progress=False,
-                     persist_progress=None, delivery_context=None, failure_summary=None):
+                     persist_progress=None, delivery_context=None, failure_summary=None, primary_editions=None):
     source_dir, output = Path(source_dir), Path(output_dir)
     require(not checkpoint_progress or callable(persist_progress), "progress_durable_callback_required")
     require(not output.resolve().is_relative_to(source_dir.resolve())
@@ -602,7 +616,21 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
             bound = usable_article(directory)
             excluded_source = jefferies_wechat_report_reason(plan["original_filename"], plan["source_pdf"],
                 plan["source_bytes"].decode("utf-8"), plan["status"].get("institution_name"))
-            if ((valid_wechat_skip(directory, existing) or (bound is not None and not excluded_source
+            identity = digest((plan["source_pdf"] + "\0" + plan["content_sha256"]).encode())
+            retained = (primary_editions or {}).get(identity)
+            if retained and not excluded_source and (retained[1] is not None or (directory / "paid-primary" / directory.name).is_dir()):
+                from recovery_paid_wechat import retain, sync_approved_article
+                source, primary = retained
+                require(source["content_sha256"] == plan["content_sha256"] and source["source_pdf"] == plan["source_pdf"],
+                        "primary_flash_pdf_mismatch")
+                status = _stage_source(plan, directory)
+                status["article_recovery"] = context
+                paid = retain(directory, source, primary)
+                sync_approved_article(directory)
+                status["paid_primary_flash"] = paid
+                write_json(directory / "status.json", status)
+                print(f"RECOVERED_ARTICLE ordinal={ordinal} reused=true origin=primary-flash", flush=True)
+            elif ((valid_wechat_skip(directory, existing) or (bound is not None and not excluded_source
                     and bound.binding["source_sha256"] == digest(plan["source_bytes"])))
                     and existing.get("wechat_source_provenance") == plan["provenance"]
                     and existing.get("article_recovery", {}).get("policy") == POLICY):
@@ -638,7 +666,8 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                 bound = usable_article(directory)
                 require(bound is not None or valid_wechat_skip(directory, status), "generated_article_unbound")
                 print(f"RECOVERED_ARTICLE ordinal={ordinal} reused=false", flush=True)
-            outcome = ({"article_sha256": bound.binding["article_sha256"], "editorial_binding": bound.binding}
+            outcome = ({"paid_primary_flash": status["paid_primary_flash"]} if status.get("paid_primary_flash")
+                       else {"article_sha256": bound.binding["article_sha256"], "editorial_binding": bound.binding}
                        if bound is not None else {"wechat_skip_reason": status["wechat_skip_reason"],
                                                   "wechat_skip_evidence": status["wechat_skip_evidence"]})
             reports.append({"directory": plan["directory"], "source_pdf": plan["source_pdf"],
@@ -722,7 +751,7 @@ def main():
     args.model, args.deepseek_base_url = options.model, options.deepseek_base_url
     args.wechat_prompt_template = str(Path(__file__).resolve().parents[1] / args.wechat_prompt_template)
     try:
-        persist_progress, delivery_context = None, None
+        persist_progress, delivery_context, primary_editions = None, None, None
         if options.checkpoint_workspace is not None:
             workspace = options.checkpoint_workspace.resolve()
             require(options.output_dir.resolve() == workspace/'checkpoint/articles'
@@ -732,12 +761,23 @@ def main():
             delivery_context = state(workspace)
             client, bucket = build_r2_client(), r2_bucket()
             persist_progress = lambda: save_generation(workspace,client,bucket)
+            from wechat_flash_producer import enabled
+            if enabled() and delivery_context.get("progressive_plan_sha256") and not (options.output_dir / RECEIPT).exists():
+                from recovered_article_delivery import progressive_plan_for_context
+                plan = progressive_plan_for_context(workspace, delivery_context)
+                index = read_json(workspace / "paid-primary-index.json")
+                require(index["plan_sha256"] == plan["plan_sha256"], "primary_flash_plan_changed")
+                source_ids = set(index["source_ids"])
+                primary_editions = {row["source_id"]: (row, workspace / "paid-primary-inputs" / row["report_relative"]
+                                                       if row["source_id"] in source_ids else None)
+                                    for row in plan["sources"]}
+                require(source_ids <= set(primary_editions), "primary_flash_inventory_changed")
         receipt = recover_articles(options.source_dir, options.source_kind, options.output_dir,
             options.expected_reports, options.date_folder, args, source_run_id=options.source_run_id,
             source_execution_sha=options.source_execution_sha, source_handoff_run_id=options.source_handoff_run_id,
             source_handoff_execution_sha=options.source_handoff_execution_sha,
             checkpoint_progress=options.checkpoint_workspace is not None, persist_progress=persist_progress,
-            delivery_context=delivery_context, failure_summary=options.failure_summary)
+            delivery_context=delivery_context, failure_summary=options.failure_summary, primary_editions=primary_editions)
     except Exception as error:
         if options.private_diagnostics:
             traceback.print_exc(file=sys.stderr)

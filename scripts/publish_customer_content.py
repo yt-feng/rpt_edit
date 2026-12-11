@@ -372,7 +372,7 @@ def report_directories(root: Path) -> list[Path]:
     directories = {path.parent for pattern in (*TEXT_FILES, "translation_status.json", "translation_status_en.json") for path in root.rglob(pattern)}
     result = []
     for directory in sorted(directories):
-        if any(part in {"mineru_raw", ".git", ".translation_cache", "_completed_primary_proof"}
+        if any(part in {"mineru_raw", ".git", ".translation_cache", "_completed_primary_proof", "paid-primary"}
                for part in directory.relative_to(root).parts):
             continue
         if directory.is_symlink() or root not in directory.resolve().parents and directory.resolve() != root:

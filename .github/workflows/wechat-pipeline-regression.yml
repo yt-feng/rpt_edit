@@ -334,6 +334,7 @@ jobs:
           python scripts/test_article_failure_diagnostics.py
           python scripts/test_recover_report_articles.py
           python scripts/test_recovered_article_delivery.py
+          python scripts/test_resume_frozen_wechat.py
           python scripts/test_watch_recovered_article_publication.py
           python scripts/test_report_extraction_source.py
           python scripts/test_chart_recovered_handoff.py

@@ -1515,7 +1515,8 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     offline = getattr(args, "offline_only", False)
     flash_result = None
     use_flash = flash.enabled() and full_translation and (
-        not offline or any((directory / "wechat_flash.json").is_file() for directory in (report_dir, report_out_dir))
+        not offline or bool(prior.get("paid_primary_flash"))
+        or any((directory / "wechat_flash.json").is_file() for directory in (report_dir, report_out_dir))
     )
     reused = reusable_upstream_editorial(report_dir, figures) if (article_style or full_translation) and not use_flash else None
     reuse_source_excerpt = False

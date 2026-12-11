@@ -134,6 +134,23 @@ def recent_artifacts(repository, day):
         page += 1
 
 
+def daily_source_without_receipt(repository, day, artifacts):
+    # Each production plan has a manifest keyed by the original Daily run ID.
+    # Only report a pending edition if GitHub confirms the exact source date.
+    ids = {str(item["workflow_run"]["id"]) for item in artifacts
+           if isinstance(item.get("workflow_run"), dict) and item["workflow_run"].get("head_branch") == "main"
+           and item.get("name") == f"selected-macro-manifest-{item['workflow_run'].get('id')}"}
+    date_folder = (day - timedelta(days=1)).strftime("%y%m%d")
+    for run_id in sorted(ids, key=int, reverse=True):
+        run = github_api(repository, f"actions/runs/{run_id}")
+        if (str(run.get("id")) == run_id and run.get("path") == DAILY_WORKFLOW
+                and run.get("repository", {}).get("full_name") == repository and run.get("head_branch") == "main"
+                and run.get("event") in {"schedule", "workflow_dispatch"}
+                and run.get("display_title") == f"Daily report articles and translations [{date_folder}]"):
+            return run_id
+    return ""
+
+
 def candidates(rows, day):
     by_run = defaultdict(list)
     for row in rows:
@@ -272,7 +289,8 @@ def run(day, result_path, trigger=None, *, inspect_receipts=False):
         return skip("这次触发不属于当前启用的刊期。")
     repository = os.environ["GITHUB_REPOSITORY"]
     token = os.environ["GH_TOKEN"]
-    by_run = candidates(recent_artifacts(repository, day), day)
+    artifacts = list(recent_artifacts(repository, day))
+    by_run = candidates(artifacts, day)
     if trigger and trigger not in by_run:
         return skip("触发任务没有本刊期的已上传草稿。")
     with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as temp:
@@ -285,6 +303,11 @@ def run(day, result_path, trigger=None, *, inspect_receipts=False):
                 raise
             return skip("来源批次的草稿回执尚未齐全，本次暂缓重排。",
                         reason_code="source_receipts_pending", source_run_id=pending.run_id)
+        if not receipts and not trigger:
+            source_id = daily_source_without_receipt(repository, day, artifacts)
+            if source_id:
+                return skip(f"本期研报已选入任务 {source_id}，尚未取得可用于核对的微信草稿回执。",
+                            reason_code="source_receipts_pending", source_run_id=source_id)
         if not receipts or (trigger and not any(row["run_id"] == trigger for row in receipts)):
             return skip("本次没有需要核对的当期草稿。")
         if inspect_receipts:

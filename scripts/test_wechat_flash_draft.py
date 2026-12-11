@@ -36,7 +36,7 @@ class FlashDraftTests(unittest.TestCase):
             trailing_image=portal.DEFAULT_TRAILING_IMAGE,
         )
 
-    def fixture(self, count):
+    def fixture(self, count, title=TITLE, sections=4):
         report = self.root / f"report-{count}"
         (report / "assets").mkdir(parents=True)
         rows = []
@@ -48,15 +48,15 @@ class FlashDraftTests(unittest.TestCase):
             name = f"assets/flash_{digest}.png"
             (report / name).write_bytes(b)
             rows.append(dict(path=name, source_sha256=digest, token=f"[[FIG{n}]]"))
-        lines = ["# " + TITLE, "订单的交付节奏让高盛重新估算了三家公司。"]
-        for n in range(1, 5):
+        lines = ["# " + title, "订单的交付节奏让高盛重新估算了三家公司。"]
+        for n in range(1, sections + 1):
             lines.extend([f"## 第{n}份订单", "订单结算日期比预期提前了两个月。" * 30 + f"段尾{n}。"])
             if n <= count:
                 lines.append(f"[[FIG{count + 1 - n}]]")
         article = "\n\n".join(lines) + "\n"
         (report / RECEIPT).write_text(json.dumps({
             "format": FORMAT, "model": MODEL, "source_text_sha256": "a" * 64, "source_id": "b" * 64,
-            "title": TITLE, "markdown": article, "markdown_sha256": sha256(article.encode()).hexdigest(), "figures": rows,
+            "title": title, "markdown": article, "markdown_sha256": sha256(article.encode()).hexdigest(), "figures": rows,
         }))
         binding = {}
         for name in ("wechat_article.md", "source_clean.md", "translated.md"):
@@ -67,6 +67,16 @@ class FlashDraftTests(unittest.TestCase):
         for name in ("status.json", "translation_status.json"):
             (report / name).write_text(json.dumps(status))
         return report, article, rows
+
+    def test_renderable_model_text_survives_markdown_variations(self):
+        from wechat_flash_format import from_markdown
+        from wechat_flash_draft import article_blocks
+        for first in ("**机构研报：经营时间**", "机构研报：经营时间", "### 机构研报：经营时间"):
+            result = from_markdown(first + "\n\n正文有 [[一般文字]]。\n### 正在变化的数字\n段落正文。\n## 空的小节", [])
+            self.assertTrue(result.startswith("# 机构研报：经营时间"))
+            self.assertIn(("p", "正文有 [[一般文字]]。"), article_blocks(result, 0))
+        ready = from_markdown("这是一整段正文。", [], fallback_title="本期研报")
+        self.assertEqual([s for k,s in article_blocks(ready, 0) if k=="p"], ["这是一整段正文。"])
 
     def test_normal_entrypoints_preserve_all_text_bound_figures_and_both_cards(self):
         for count in (0, 1, 2, 3):
@@ -111,6 +121,48 @@ class FlashDraftTests(unittest.TestCase):
                     self.assertFalse(shifted["media_contract"][0]["matches_image_positions"])
                     returned["content"] = html.replace("段尾4。", "")
                     self.assertFalse(portal.summarize_draft_get_response(readback, 1, [article])["ok"])
+
+    def test_api_title_uses_a_complete_finding_and_readback_uses_the_sent_title(self):
+        title = "摩根士丹利：阿拉斯加航空2027年每股收益预期比市场低17%，它却在此时给出增持"
+        expected = "摩根士丹利：阿拉斯加航空2027年每股收益预期比市场低17%"
+        directory, _, _ = self.fixture(1, title=title)
+        for module in (portal, xhs):
+            item = module.build_article(directory, 1, self.args, None, None, self.root / "output", FOOT, MID)
+            self.assertEqual(item["article"]["title"], expected)
+            self.assertEqual(item["wechat_title"], expected)
+            self.assertEqual(item["raw_title"], title)
+            self.assertIn(title, item["article"]["content"])
+            articles = [item["article"]]
+            response = portal.dry_run_draft_response(articles)
+            self.assertTrue(portal.summarize_draft_get_response(response, 1, articles)["ok"])
+            response["news_item"][0]["title"] = title
+            self.assertFalse(portal.summarize_draft_get_response(response, 1, articles)["ok"])
+
+    def test_shortening_preserves_conditions_date_ranges_and_number_groups(self):
+        examples = [
+            ("高盛：限制中国出口的草案若落地，ASML明年少赚的那笔钱可能只有它自己估的几分之一",
+             "高盛：出口草案可能怎样影响ASML"),
+            ("摩根士丹利：猎鹰9号退役前，美国2027至2028年将缺55次发射",
+             "摩根士丹利：猎鹰9号退役前，美国2027–28年将缺55次发射"),
+            ("摩根士丹利：双环传动人形机器人减速器月订单达4,000万元，2027年收入目标却只敢看到5亿元",
+             "摩根士丹利：双环传动人形机器人减速器月订单达4,000万元"),
+        ]
+        for title, expected in examples:
+            with self.subTest(title=title):
+                result = layout.draft_title("# " + title + "\n\n## 出口草案可能怎样影响ASML")
+                self.assertEqual(result, expected)
+                self.assertLessEqual(len(result), 32)
+
+    def test_two_section_report_keeps_both_cards_without_exhibits(self):
+        directory, markdown, _ = self.fixture(0, sections=2)
+        for module in (portal, xhs):
+            result = module.build_article(directory, 1, self.args, None, None, self.root / "output", FOOT, MID)
+            html = result["article"]["content"]
+            self.assertLess(html.index("段尾1。"), html.index(MID))
+            self.assertLess(html.index(MID), html.index("第2份订单"))
+            self.assertLess(html.index("段尾2。"), html.index(FOOT))
+            self.assertTrue(portal.summarize_draft_get_response(
+                portal.dry_run_draft_response([result["article"]]), 1, [result["article"]])["ok"])
 
     def test_batch_commands_save_verified_dry_run_with_both_cards(self):
         fixture, _, rows = self.fixture(2)

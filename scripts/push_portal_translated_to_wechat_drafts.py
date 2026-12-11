@@ -3132,11 +3132,12 @@ def has_flash_reading(directory: Path) -> bool:
 
 
 def flash_title_metadata(directory, markdown, status, source_report, institution):
-    from wechat_flash_draft import guard_reason, headline
-    title = headline(markdown)
+    from wechat_flash_draft import draft_title, guard_reason, headline
+    original_headline = headline(markdown)
+    title = draft_title(markdown)
     original_title = clean_source_report_name(status.get("source_title")) or source_report
     row = {"report_dir": str(directory), "wechat_markdown": str(directory / "wechat_article.md"),
-           "title": title, "raw_title": title, "header_title": title, "wechat_title": title,
+           "title": title, "raw_title": original_headline, "header_title": original_headline, "wechat_title": title,
            "original_title": original_title, "source_report_name": source_report, "institution_name": institution,
            "title_decision": {"selection_reason": "flash_single_pass", "selected_title": title}}
     if reason := guard_reason(directory, markdown):
@@ -3177,7 +3178,7 @@ def build_flash_article(report_dir, index, args, session, token, output_dir, foo
             pacing_sleep("After uploading an original exhibit", args.image_upload_delay_seconds, False)
         pictures[ref] = image_html(url, f"研报原图 {n}")
         images.append({"token": ref, "path": str(upload), "url": url, "source_sha256": digest, "source": "source_report"})
-    content = render(markdown, len(selected), pictures, brand_header_html(args.brand, title),
+    content = render(markdown, len(selected), pictures, brand_header_html(args.brand, metadata["header_title"]),
                      footer_html(args.disclaimer, volunteer), source_name, after_image_note_html(DEFAULT_AFTER_IMAGE_NOTE),
                      max_chars=args.max_content_chars, max_bytes=args.max_content_bytes)
     src = selected[0][1] if selected else choose_cover_image(report_dir, {}, output_dir / "_assets",

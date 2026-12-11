@@ -1033,13 +1033,29 @@ def free_api_check(text: str, api_url: str, max_chunks: int = 20) -> dict[str, A
     hits: list[dict[str, Any]] = []
     errors: list[str] = []
     for idx, chunk in enumerate(chunks(text)[:max_chunks], 1):
-        try:
-            response = requests.get(api_url, params={"msg": chunk}, timeout=12)
-            data = response.json()
-            if str(data.get("num")) == "1":
-                hits.append({"chunk_index": idx, "ci": data.get("ci", ""), "desc": data.get("desc", "存在敏感词")})
-        except Exception as exc:
-            errors.append(str(exc)[:200])
+        for attempt in range(3):
+            try:
+                response = requests.get(api_url, params={"msg": chunk}, timeout=12)
+                data = response.json()
+                # The configured service also sends its documented-in-body clean
+                # verdict with HTTP 500. A generic 500 must still be retried.
+                if (isinstance(data, dict) and str(data.get("code")) == "200"
+                        and data.get("desc") == "暂无敏感词" and not data.get("ci")
+                        and str(data.get("num", "0")) == "0"):
+                    break
+                response.raise_for_status()
+                if not isinstance(data, dict) or str(data.get("num")) not in {"0", "1"}:
+                    raise ValueError("unexpected_word_check_response")
+                if str(data["num"]) == "1":
+                    hits.append({"chunk_index": idx, "ci": data.get("ci", ""), "desc": data.get("desc", "存在敏感词")})
+                break
+            except (requests.RequestException, ValueError) as exc:
+                if attempt == 2:
+                    # Exception URLs can include the submitted paragraph.
+                    errors.append(type(exc).__name__)
+                    break
+                time.sleep(0.5 * (attempt + 1))
+        if errors:
             break
         time.sleep(0.1)
     return {"hit": bool(hits), "hits": hits, "errors": errors}
@@ -1113,38 +1129,95 @@ def should_process(path: Path) -> bool:
     return False
 
 
+# Editorial review accompanies a draft. Only explicit local exclusions and
+# invalid source/edition receipts prevent its handoff.
+FLASH_GUARD_VERSION = 4
+FLASH_API_REASONS = {"sensitive_api_hit", "sensitive_api_unavailable"}
+
+
+def _flash_proof(directory, status, args=None):
+    from wechat_jefferies import report_reason
+    path = directory / "wechat_article.md"
+    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+    prior = status.get("wechat_flash_guard")
+    proof = {"state": "passed", "reason": "", "markdown_sha256": checksum, "policy_version": FLASH_GUARD_VERSION}
+    try:
+        if prior is not None and (not isinstance(prior, dict) or prior.get("markdown_sha256") != checksum):
+            raise ValueError("Unbound previous guard result")
+        prior = prior or {}
+        receipt = load_receipt(directory, source_id=status.get("original_pdf_sha256"))
+        if checksum != receipt["markdown_sha256"]:
+            raise ValueError("Article differs from Flash receipt")
+        titles = (receipt["title"], status.get("wechat_title"), status.get("source_title"),
+                  status.get("original_filename"), Path(str(status.get("source_pdf") or "")).name)
+        metadata = {**status, "raw_title": receipt["title"], "title_decision": status.get("wechat_title_decision", {})}
+        reason = (next((local for title in titles if title and (local := hard_blocked_wechat_title_reason(title))), None)
+                  or nomura_sensitive_wechat_report_reason(metadata, receipt["markdown"])
+                  or report_reason(directory, status, receipt["markdown"]))
+        if not reason and prior.get("state") == "blocked" and prior.get("reason") not in FLASH_API_REASONS:
+            reason = prior.get("reason") or "existing_local_exclusion"
+        if reason:
+            return {**proof, "state": "blocked", "reason": reason}
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return {**proof, "state": "unavailable", "reason": "flash_receipt_invalid"}
+
+    use_api = args is not None and str(getattr(args, "use_free_api", "true")).lower() in {"1", "true", "yes", "y", "on"}
+    if prior.get("reason") in FLASH_API_REASONS:
+        proof["review"] = {"reason": prior["reason"]}
+    elif prior.get("state") == "passed" and not (prior.get("external_check") == "disabled" and use_api):
+        if prior.get("review"):
+            proof["review"] = prior["review"]
+        elif prior.get("hit_classes"):
+            proof["review"] = {"reason": "sensitive_api_hit"}
+        if prior.get("external_check") == "disabled":
+            proof["external_check"] = "disabled"
+    elif use_api:
+        if len(chunks(receipt["markdown"])) > args.max_check_chunks:
+            proof["review"] = {"reason": "article_exceeds_screened_chunks"}
+        else:
+            try:
+                result = free_api_check(receipt["markdown"], args.sensitive_api_url, args.max_check_chunks)
+                if result.get("hit") or result.get("errors"):
+                    proof["review"] = {"reason": "sensitive_api_hit" if result.get("hit") else "sensitive_api_unavailable",
+                                       "hits": result.get("hits", []), "errors": result.get("errors", [])}
+            except (requests.RequestException, OSError, ValueError) as exc:
+                proof["review"] = {"reason": "sensitive_api_unavailable", "errors": [type(exc).__name__]}
+    else:
+        proof["external_check"] = "disabled"
+    return proof
+
+
+def _write_guard_status(path, status):
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        json.dump(status, stream, ensure_ascii=False, indent=2)
+        temporary = Path(stream.name)
+    temporary.replace(path)
+
+
+def refresh_flash_advisory(directory, status_name="status.json", *, persist=True, status=None):
+    """Recheck hard exclusions on a legacy API-only hold without repeating its request."""
+    path = directory / status_name
+    status = json.loads(path.read_bytes()) if status is None else status
+    prior = status.get("wechat_flash_guard") if isinstance(status, dict) else None
+    if (not isinstance(prior, dict) or prior.get("state") not in {"blocked", "unavailable"}
+            or prior.get("reason") not in FLASH_API_REASONS):
+        return status
+    status = {**status, "wechat_flash_guard": _flash_proof(directory, status)}
+    if persist:
+        _write_guard_status(path, status)
+    return status
+
+
 def guard_flash_article(path: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Check the exact text. Record the outcome per article without editing the edition."""
     status_path = path.parent / "status.json"
     status = json.loads(status_path.read_bytes())
-    original = path.read_bytes()
-    checksum = hashlib.sha256(original).hexdigest()
-    prior = status.get("wechat_flash_guard") or {}
-    check = {"hit": False, "hits": [], "errors": []}
-    try:
-        receipt = load_receipt(path.parent)
-        if checksum != receipt["markdown_sha256"]:
-            raise ValueError("Flash article differs from its receipt")
-        if prior.get("state") == "blocked" and prior.get("markdown_sha256") == checksum:
-            return {"path": str(path), "changed": False, "error": prior["reason"], "flash_guard": "blocked"}
-        reason = (hard_blocked_wechat_title_reason(receipt["title"])
-                  or nomura_sensitive_wechat_report_reason(status, receipt["markdown"]))
-        if not reason and str(args.use_free_api).lower() in {"1", "true", "yes", "y", "on"}:
-            check = free_api_check(receipt["markdown"], args.sensitive_api_url, args.max_check_chunks)
-        if reason or check["hit"]:
-            state, reason = "blocked", reason or "sensitive_api_hit"
-        elif check["errors"]:
-            state, reason = "unavailable", "sensitive_api_unavailable"
-        else:
-            state, reason = "passed", ""
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
-        state, reason = "unavailable", "flash_receipt_invalid"
-    status["wechat_flash_guard"] = {"state": state, "reason": reason, "markdown_sha256": checksum}
-    tmp = status_path.with_suffix(".flash-guard.tmp")
-    tmp.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(status_path)
-    return {"path": str(path), "changed": False, "api_hit": check["hit"], "api_hits": check["hits"],
-            "api_errors": check["errors"], "flash_guard": state, "error": reason}
+    proof = _flash_proof(path.parent, status, args)
+    status["wechat_flash_guard"] = proof
+    _write_guard_status(status_path, status)
+    return {"path": str(path), "changed": False, "flash_guard": proof["state"],
+            "error": proof["reason"], "review": proof.get("review"),
+            "api_hit": (proof.get("review") or {}).get("reason") == "sensitive_api_hit"}
 
 
 def guard_file(path: Path, args: argparse.Namespace) -> dict[str, Any]:

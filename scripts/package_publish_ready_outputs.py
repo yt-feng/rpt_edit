@@ -84,7 +84,7 @@ def log(message: str) -> None:
 
 
 def is_raw_dir(path: Path) -> bool:
-    return path.name.strip().lower() == "figure_source_evidence" or any(
+    return path.name.strip().lower() in {"figure_source_evidence", "paid-primary"} or any(
         pattern.search(path.name.strip()) for pattern in RAW_DIR_PATTERNS)
 
 

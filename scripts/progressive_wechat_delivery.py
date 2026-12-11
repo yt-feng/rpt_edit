@@ -327,8 +327,17 @@ def recovery_source_dirs(plan, article_root):
         matches = [row for row in plan['sources'] if row['content_sha256'] == status.get('original_pdf_sha256')
                    and names.intersection({row['source_pdf'], row['staged_name']})]
         require(len(matches) == 1 and matches[0]['source_id'] not in result, 'progressive_recovery_source_ambiguous')
-        require((valid_wechat_skip(status_path.parent, status) or (status_path.parent / 'wechat_article.md').is_file()) and not status.get('error'), 'progressive_recovery_article_missing')
-        result[matches[0]['source_id']] = status_path.parent
+        directory = status_path.parent
+        if 'paid_primary_flash' in status:
+            from recovery_paid_wechat import checked_reading, retained_directory
+            directory = retained_directory(directory)
+            checked = checked_reading(directory, matches[0], screened=True)
+            require({**checked, 'staged_name': matches[0]['staged_name']} == status['paid_primary_flash'],
+                    'progressive_recovery_primary_changed')
+        else:
+            require((valid_wechat_skip(directory, status) or (directory / 'wechat_article.md').is_file())
+                    and not status.get('error'), 'progressive_recovery_article_missing')
+        result[matches[0]['source_id']] = directory
     require(set(result) == {row['source_id'] for row in plan['sources']}, 'progressive_recovery_source_incomplete')
     return result
 
@@ -488,55 +497,81 @@ def verified_drafts_by_account(drafts):
     return counts
 
 
-def aggregate(plan, directories, output_dir, workspace):
+def group_failure(group, stage, error):
+    # Public diagnostics contain only fixed error labels, never provider response text.
+    label = str(error)
+    if not re.fullmatch(r"(?:progressive|frozen|wechat)_[a-z0-9_]{1,80}", label):
+        label = type(error).__name__
+    return {"group_id": group["group_id"], "account": group["account"], "stage": stage, "category": label}
+
+
+def group_result(plan, group, directories, output_dir, workspace):
+    drafts, articles, policies = [], {}, {}
+    directory = group_directory(workspace, plan, group)
+    marker = directory / 'progressive_group.json'
+    summary_path = directory / 'wechat_draft_summary.json'
+    if not marker.is_file() or not summary_path.is_file():
+        return [], {}, {}, False
+    state = read_json(marker)
+    summary = read_json(summary_path)
+    require(state['plan_sha256'] == plan['plan_sha256'] and state['group_id'] == group['group_id'], 'progressive_receipt_owner_changed')
+    # Original runner paths can differ on a resumed/recovered worker.
+    ordered = summary.get('articles', [])
+    exclusions = summary.get('skipped_title_policy', [])
+    old_names = {Path(str(row['report_dir'])).name for row in [*ordered, *exclusions]}
+    source_by_name = {}
+    for source in group['source_ids']:
+        record = next(row for row in plan['sources'] if row['source_id'] == source)
+        source_by_name[Path(record['report_relative']).name] = source
+        if source in directories:
+            source_by_name[directories[source].name] = source
+    # Save each group's original identities before a recovery can rename dirs.
+    binding_path = directory / 'progressive_sources.json'
+    if binding_path.exists():
+        source_by_name.update(read_json(binding_path))
+    require(old_names.issubset(source_by_name), 'progressive_receipt_source_unbound')
+    audits = read_json(directory / 'progressive_figures.json') if (directory / 'progressive_figures.json').exists() else {}
+    frozen_metadata = read_json(directory / 'progressive_prepared.json').get('metadata', {}) if (directory / 'progressive_prepared.json').exists() else {}
+    for row in ordered:
+        source = source_by_name[Path(row['report_dir']).name]
+        articles[source] = {**row, 'report_dir': str(directories[source]) if source in directories else row['report_dir'], 'progressive_source_id': source, 'progressive_initial_figure_audit': audits.get(source)}
+    for row in exclusions:
+        source = source_by_name[Path(row['report_dir']).name]
+        report = directories.get(source, Path(row['report_dir']))
+        policies[source] = {**row, 'report_dir': str(report), 'wechat_markdown': str(report / 'wechat_article.md'), 'progressive_source_id': source, 'progressive_policy_audit': frozen_metadata.get(source)}
+    article_offset = 0
+    for row in summary.get('drafts', []):
+        report_dirs = row.get('report_dirs') or [item['report_dir'] for item in ordered[article_offset:article_offset + row['article_count']]]
+        article_offset += row['article_count']
+        sources = [source_by_name[Path(path).name] for path in report_dirs]
+        payload_name = f"draft_payload_{group['group_id']}_{row['draft_index']:02d}.json"
+        shutil.copyfile(directory / Path(row['payload']).name, output_dir / payload_name)
+        drafts.append({**row, 'payload': str(output_dir / payload_name), 'progressive_source_ids': sources,
+                       'progressive_group_id': group['group_id'], 'progressive_plan_sha256': plan['plan_sha256'],
+                       'report_dirs': [str(directories[source]) if source in directories else path for source, path in zip(sources, report_dirs)]})
+    return drafts, articles, policies, bool(state.get('complete'))
+
+
+def aggregate(plan, directories, output_dir, workspace, *, failures=None, unreadable=()):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     write_json(output_dir / 'progressive_plan.json', plan)
     drafts, articles, policies, completed = [], {}, {}, set()
     for group in plan['groups']:
-        directory = group_directory(workspace, plan, group)
-        marker = directory / 'progressive_group.json'
-        summary_path = directory / 'wechat_draft_summary.json'
-        if not marker.is_file() or not summary_path.is_file():
+        group_id = group['group_id']
+        if group_id in unreadable:
             continue
-        state = read_json(marker)
-        summary = read_json(summary_path)
-        require(state['plan_sha256'] == plan['plan_sha256'], 'progressive_receipt_owner_changed')
-        # Original runner paths can differ on a resumed/recovered worker.
-        ordered = summary.get('articles', [])
-        exclusions = summary.get('skipped_title_policy', [])
-        old_names = {Path(str(row['report_dir'])).name for row in [*ordered, *exclusions]}
-        source_by_name = {}
-        for source in group['source_ids']:
-            record = next(row for row in plan['sources'] if row['source_id'] == source)
-            source_by_name[Path(record['report_relative']).name] = source
-            if source in directories:
-                source_by_name[directories[source].name] = source
-        # Save each group's original identities before a recovery can rename dirs.
-        binding_path = directory / 'progressive_sources.json'
-        if binding_path.exists():
-            source_by_name.update(read_json(binding_path))
-        require(old_names.issubset(source_by_name), 'progressive_receipt_source_unbound')
-        audits = read_json(directory / 'progressive_figures.json') if (directory / 'progressive_figures.json').exists() else {}
-        frozen_metadata = read_json(directory / 'progressive_prepared.json').get('metadata', {}) if (directory / 'progressive_prepared.json').exists() else {}
-        for row in ordered:
-            source = source_by_name[Path(row['report_dir']).name]
-            articles[source] = {**row, 'report_dir': str(directories[source]) if source in directories else row['report_dir'], 'progressive_source_id': source, 'progressive_initial_figure_audit': audits.get(source)}
-        for row in exclusions:
-            source = source_by_name[Path(row['report_dir']).name]
-            report = directories.get(source, Path(row['report_dir']))
-            policies[source] = {**row, 'report_dir': str(report), 'wechat_markdown': str(report / 'wechat_article.md'), 'progressive_source_id': source, 'progressive_policy_audit': frozen_metadata.get(source)}
-        article_offset = 0
-        for row in summary.get('drafts', []):
-            report_dirs = row.get('report_dirs') or [item['report_dir'] for item in ordered[article_offset:article_offset + row['article_count']]]
-            article_offset += row['article_count']
-            sources = [source_by_name[Path(path).name] for path in report_dirs]
-            payload_name = f"draft_payload_{group['group_id']}_{row['draft_index']:02d}.json"
-            shutil.copyfile(directory / Path(row['payload']).name, output_dir / payload_name)
-            drafts.append({**row, 'payload': str(output_dir / payload_name), 'progressive_source_ids': sources,
-                           'progressive_group_id': group['group_id'], 'progressive_plan_sha256': plan['plan_sha256'],
-                           'report_dirs': [str(directories[source]) if source in directories else path for source, path in zip(sources, report_dirs)]})
-        if state.get('complete'):
+        try:
+            rows, content, exclusions, complete = group_result(plan, group, directories, output_dir, workspace)
+        except Exception as error:
+            if failures is None:
+                raise
+            failures[group_id] = group_failure(group, "receipt", error)
+            continue
+        drafts.extend(rows)
+        articles.update(content)
+        policies.update(exclusions)
+        if complete and not (failures and group_id in failures):
             completed.update(group['source_ids'])
     selected = [row['source_id'] for row in plan['sources'] if row['selected']]
     summary = {'date_folder': plan['date_folder'], 'source': 'xhs_notes/dropbox', 'dry_run': False, 'publish': False,
@@ -547,38 +582,60 @@ def aggregate(plan, directories, output_dir, workspace):
                'articles': [articles[source] for source in selected if source in articles],
                'skipped_title_policy_count': len(policies), 'skipped_title_policy': [policies[source] for source in selected if source in policies],
                'skipped_generation_failure_count': 0, 'skipped_generation_failures': []}
+    if failures:
+        summary["group_failures"] = list(failures.values())
     if any(group['account'] is not None for group in plan['groups']):
         summary['verified_drafts_by_account'] = verified_drafts_by_account(drafts)
     write_json(output_dir / 'wechat_draft_summary.json', summary)
     return summary
 
 
-def upload_ready_groups(plan, source_dirs, output_dir, workspace, client, bucket, uploader_args):
+def upload_ready_groups(plan, source_dirs, output_dir, workspace, client, bucket, uploader_args, *, before_group=None, source_failures=None):
     validate_plan(plan)
     output_dir = Path(output_dir)
     old_summary = output_dir / 'wechat_draft_summary.json'
     if old_summary.exists() and not (output_dir / 'progressive_plan.json').exists():
         require(not any(row.get('media_id') for row in read_json(old_summary).get('drafts', [])), 'progressive_legacy_receipt_requires_legacy_resume')
+    failures, unreadable = {}, set()
     for group in plan['groups']:
+        group_id = group['group_id']
         directory = group_directory(workspace, plan, group)
-        saved = restore_group(plan, group, directory, client, bucket)
-        if not set(group['source_ids']).issubset(source_dirs):
-            continue
-        if saved.get('complete'):
-            continue
-        directory.mkdir(parents=True, exist_ok=True)
-        binding_path = directory / 'progressive_sources.json'
-        bindings = read_json(binding_path) if binding_path.exists() else {}
-        for source in group['source_ids']:
-            name = source_dirs[source].name
-            require(name not in bindings or bindings[name] == source, 'progressive_source_basename_collision')
-            bindings[name] = source
-        write_json(binding_path, bindings)
+        stage = "restore"
         try:
+            saved = restore_group(plan, group, directory, client, bucket)
+            if source_failures and set(group["source_ids"]).intersection(source_failures):
+                stage = "source_review"
+                raise ProgressiveError("progressive_source_review_pending")
+            if not set(group['source_ids']).issubset(source_dirs):
+                continue
+            if before_group is not None:
+                stage = "review"
+                if before_group(group, directory):
+                    saved = restore_group(plan, group, directory, client, bucket)
+            if saved.get('complete'):
+                continue
+            stage = "prepare"
+            directory.mkdir(parents=True, exist_ok=True)
+            binding_path = directory / 'progressive_sources.json'
+            bindings = read_json(binding_path) if binding_path.exists() else {}
+            for source in group['source_ids']:
+                name = source_dirs[source].name
+                require(name not in bindings or bindings[name] == source, 'progressive_source_basename_collision')
+                bindings[name] = source
+            write_json(binding_path, bindings)
+            stage = "upload"
             upload_group(plan, group, source_dirs, directory, client, bucket, uploader_args)
-        finally:
-            aggregate(plan, source_dirs, output_dir, workspace)
-    return aggregate(plan, source_dirs, output_dir, workspace)
+        except Exception as error:
+            failures[group_id] = group_failure(group, stage, error)
+            if stage == "restore":
+                # A partial download may contain stale local files. Keep the original
+                # durable receipt intact and retry its exact group on the next pass.
+                unreadable.add(group_id)
+    summary = aggregate(plan, source_dirs, output_dir, workspace, failures=failures, unreadable=unreadable)
+    if failures:
+        print(json.dumps({"state": "partial", "group_failures": list(failures.values()),
+                          "accepted_draft_count": summary["draft_count"]}), flush=True)
+    return summary
 
 
 def validate_progressive_delivery(output_dir, plan, source_dirs=None, *, live=False):
@@ -825,7 +882,18 @@ def completed_source_directories(plan, source_root, complete):
                 'progressive_complete_source_binding_mismatch')
         provenance = status.get('wechat_source_provenance')
         require(provenance is None or provenance.get('content_sha256') == source['content_sha256'], 'progressive_complete_provenance_mismatch')
-        require(valid_wechat_skip(report, status) or read_bound_article(report) is not None, 'progressive_complete_editorial_binding_invalid')
+        bound = valid_wechat_skip(report, status) or read_bound_article(report) is not None
+        if not bound and (report / "wechat_flash.json").is_file():
+            # A completed group can legitimately exclude a byte-bound Flash reading.
+            # Match the receipt and the recorded policy decision before reusing it.
+            from wechat_flash_receipt import load_receipt
+            receipt = load_receipt(report, source_id=source["content_sha256"])
+            proof = status.get("wechat_flash_guard") or {}
+            from sensitive_content_guard import FLASH_GUARD_VERSION
+            bound = (proof.get("state") == "blocked" and proof.get("policy_version") == FLASH_GUARD_VERSION
+                     and bool(proof.get("reason")) and proof.get("markdown_sha256") == receipt["markdown_sha256"]
+                     and digest((report / "wechat_article.md").read_bytes()) == receipt["markdown_sha256"])
+        require(bound, 'progressive_complete_editorial_binding_invalid')
         resolve_extraction_source(report)
         result[source['source_id']] = report
     return result
@@ -938,7 +1006,7 @@ def main(argv=None):
         if 'verified_drafts_by_account' in summary:
             progress['verified_drafts_by_account'] = summary['verified_drafts_by_account']
         print(json.dumps(progress, ensure_ascii=False))
-        return 2 if args.complete_final else 0
+        return 2 if args.complete_final or summary.get('group_failures') else 0
 
 
 if __name__ == '__main__':

@@ -49,6 +49,19 @@ class DailyEntryPoints(unittest.TestCase):
         self.assertNotEqual((dest / "wechat_article.md").read_bytes(), (dest / "translated.md").read_bytes())
         self.assertEqual(self.calls.call_count, 1)
 
+    def test_old_advisory_is_reassessed_without_mutating_the_primary_package(self):
+        state = {"original_pdf_sha256": hashlib.sha256(b"PDF").hexdigest()}
+        daily.generate_wechat_article(self.source, "WorldBank-shipping.pdf", self.original, self.args, state)
+        body = (self.source / "wechat_article.md").read_bytes()
+        state["wechat_flash_guard"] = {"state": "blocked", "reason": "sensitive_api_hit",
+                                       "markdown_sha256": hashlib.sha256(body).hexdigest()}
+        frozen = json.dumps(state).encode()
+        (self.source / "status.json").write_bytes(frozen)
+        result = producer.reading(self.source, self.root / "copied", self.original, "", "", state, offline=True)
+        self.assertEqual(body, result["markdown"].encode())
+        self.assertEqual(frozen, (self.source / "status.json").read_bytes())
+        self.calls.assert_called_once()
+
     def test_portal_can_originate_flash_and_denies_upstream_screening_failure(self):
         output = portal.process_report(self.source, self.root / "output", 1, self.args)
         self.assertEqual(output["wechat_title_source"], "deepseek_flash_reading")

@@ -44,6 +44,21 @@ def source_figures(directory, text):
 
 def reading(source_dir, out_dir, source_text, source_title, institution, status, *, offline=False, cache_dir=None):
     from wechat_flash_reading import generate_reading, materialize_reading
+    if status.get("paid_primary_flash"):
+        from recovery_paid_wechat import checked_reading, retained_directory
+        paid = status["paid_primary_flash"]
+        native = retained_directory(source_dir)
+        bound = checked_reading(native, {"content_sha256": status["original_pdf_sha256"],
+                                        "staged_name": paid["staged_name"]}, screened=True)
+        if {**bound, "staged_name": paid["staged_name"]} != paid:
+            raise ValueError("Primary reading differs from the recovered receipt")
+        from sensitive_content_guard import refresh_flash_advisory
+        if refresh_flash_advisory(native, persist=False)["wechat_flash_guard"]["state"] != "passed":
+            raise ValueError("Upstream WeChat article has an unresolved screening result")
+        return materialize_reading(native, out_dir, source_id=status["original_pdf_sha256"])
+    if status.get("wechat_flash_guard"):
+        from sensitive_content_guard import refresh_flash_advisory
+        status = refresh_flash_advisory(source_dir, persist=False, status=status)
     if status.get("wechat_flash_guard", {}).get("state") in {"blocked", "unavailable"}:
         raise ValueError("Upstream WeChat article has an unresolved screening result")
     identity = status.get("original_pdf_sha256") or hashlib.sha256(source_text.encode()).hexdigest()
