@@ -80,6 +80,81 @@ class ArticleRecoveryTests(unittest.TestCase):
         self.assertTrue(all(row["editorial_binding"]["version"] == 2 for row in receipt["reports"]))
         self.assertEqual(fixture.provider.posts, [])
 
+    def test_authenticated_primary_editions_keep_their_text_figures_and_guard_without_rebuying(self):
+        from recovery_paid_wechat import retained_directory
+        from wechat_flash_receipt import FORMAT, MODEL
+        from wechat_flash_producer import reading, title_metadata
+        from wechat_editorial_binding import bind_generated_article
+        from wechat_image_quality import source_chart_images
+        from test_wechat_flash_reading import EXAMPLE
+        import progressive_wechat_delivery as progressive
+        import shutil
+
+        fixture = self.mineru(figures=True)
+        _, plans = articles.load_sources(fixture.output, 'mineru-recovery', 7, '261003')
+        primary_inputs, rows = {}, []
+        for n, entry in enumerate(plans):
+            identity = articles.digest((entry['source_pdf'] + '\0' + entry['content_sha256']).encode())
+            row = dict(source_id=identity, content_sha256=entry['content_sha256'],
+                       staged_name=entry['original_filename'], source_pdf=entry['source_pdf'])
+            rows.append(row)
+            if n > 1:
+                continue
+            native = self.root / 'primary' / str(n)
+            shutil.copytree(entry['copy_root'], native)
+            figures = source_chart_images(native, require_verified=True)
+            self.assertTrue(figures)
+            data = figures[0].read_bytes()
+            digest = articles.digest(data)
+            rel = f'assets/flash_{digest}.png'
+            (native / rel).write_bytes(data)
+            markdown = EXAMPLE + '\n\n[[FIG1]]\n'
+            if n == 1:
+                markdown = markdown.replace('高盛：库存见底', '高盛：北京库存见底', 1)
+            source_digest = articles.digest((native / 'source_mineru.md').read_bytes())
+            receipt = dict(format=FORMAT, model=MODEL, source_id=row['content_sha256'], source_text_sha256=source_digest,
+                           markdown=markdown, markdown_sha256=articles.digest(markdown.encode()), title=markdown.splitlines()[0][2:],
+                           figures=[dict(token='[[FIG1]]', path=rel, source_sha256=digest)])
+            articles.write_json(native / 'wechat_flash.json', receipt)
+            (native / 'wechat_article.md').write_text(markdown)
+            status = articles.read_json(native / 'status.json')
+            status.update(title_metadata(receipt), source_pdf=row['staged_name'], original_pdf_sha256=row['content_sha256'],
+                          wechat_article='wechat_article.md', source_markdown='source_mineru.md')
+            self.assertTrue(bind_generated_article(native, status))
+            articles.write_json(native / 'status.json', status)
+            primary_inputs[identity] = (row, native)
+        results = [dict(hit=False, hits=[], errors=[])]
+        with self.paid(), patch('sensitive_content_guard.free_api_check', side_effect=results) as screen:
+            receipt = self.recover(fixture, primary_editions=primary_inputs)
+        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(screen.call_count, 1)  # The second piece matches the explicit title policy.
+        root = self.root / 'articles'
+        unpacked = progressive.recovery_source_dirs(dict(sources=rows), root)
+        for n, (identity, (row, native)) in enumerate(primary_inputs.items()):
+            directory = retained_directory(root / receipt['reports'][n]['directory'])
+            self.assertEqual(unpacked[identity], directory)
+            self.assertEqual((directory / 'wechat_article.md').read_bytes(), (native / 'wechat_article.md').read_bytes())
+            before = articles.read_json(native / 'wechat_flash.json')
+            self.assertEqual((directory / before['figures'][0]['path']).read_bytes(), (native / before['figures'][0]['path']).read_bytes())
+            status = articles.read_json(directory / 'status.json')
+            self.assertEqual(status['wechat_flash_guard']['state'], ('passed', 'blocked')[n])
+            wrapper = directory.parent.parent
+            upstream = articles.read_json(wrapper / 'status.json')
+            with patch('wechat_flash_reading.generate_reading', side_effect=AssertionError('unexpected second generation')):
+                if n == 0:
+                    output = reading(wrapper, self.root / 'portal-approved', 'different OCR extraction', '', '', upstream, offline=True)
+                    self.assertEqual(output['markdown_sha256'], before['markdown_sha256'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'screening'):
+                        reading(wrapper, self.root / 'portal-blocked', '', '', '', upstream, offline=True)
+            self.assertEqual((wrapper / 'wechat_article.md').is_file(), n == 0)
+        with self.paid(), patch('sensitive_content_guard.free_api_check', side_effect=AssertionError('unnecessary guard')):
+            self.assertEqual(self.recover(fixture, primary_editions=primary_inputs), receipt)
+        self.assertEqual(len(self.calls), 5)
+        (directory / 'wechat_article.md').write_text('modified')
+        with self.assertRaises((ValueError, articles.ArticleRecoveryError)):
+            progressive.recovery_source_dirs(dict(sources=rows), root)
+
     def test_recovery_counts_generated_only_exclusions_without_creating_or_requiring_an_article(self):
         fixture = self.mineru()
         with self.paid(), patch.object(producer, "safe_generate_text", side_effect=[BODY + "\nJefferies Research", *([BODY] * 6)]):

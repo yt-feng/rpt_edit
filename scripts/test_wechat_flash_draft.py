@@ -68,6 +68,16 @@ class FlashDraftTests(unittest.TestCase):
             (report / name).write_text(json.dumps(status))
         return report, article, rows
 
+    def test_renderable_model_text_survives_markdown_variations(self):
+        from wechat_flash_format import from_markdown
+        from wechat_flash_draft import article_blocks
+        for first in ("**机构研报：经营时间**", "机构研报：经营时间", "### 机构研报：经营时间"):
+            result = from_markdown(first + "\n\n正文有 [[一般文字]]。\n### 正在变化的数字\n段落正文。\n## 空的小节", [])
+            self.assertTrue(result.startswith("# 机构研报：经营时间"))
+            self.assertIn(("p", "正文有 [[一般文字]]。"), article_blocks(result, 0))
+        ready = from_markdown("这是一整段正文。", [], fallback_title="本期研报")
+        self.assertEqual([s for k,s in article_blocks(ready, 0) if k=="p"], ["这是一整段正文。"])
+
     def test_normal_entrypoints_preserve_all_text_bound_figures_and_both_cards(self):
         for count in (0, 1, 2, 3):
             directory, markdown, rows = self.fixture(count)

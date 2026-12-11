@@ -202,6 +202,7 @@ jobs:
         if: ${{ steps.reuse.outputs.reuse != 'true' && inputs.frozen_generation_attempt == '' }}
         id: prepare
         env:
+          WECHAT_FLASH_READING: "1"
           GH_TOKEN: ${{ github.token }}
         run: python scripts/recovered_article_delivery.py prepare --workspace "$DELIVERY_WORKSPACE"
       - name: Generate only missing bound report articles
@@ -313,6 +314,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Update and commit the verified public Blog archive
+        if: inputs.frozen_generation_attempt == ''
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root "$DELIVERY_WORKSPACE/wechat_drafts" \
@@ -320,6 +322,7 @@ jobs:
           bash scripts/commit_output_dir.sh portal_suite/data/blog_archive \
             "Archive recovered report articles $DATE_FOLDER" 8 true
       - name: Resolve the acknowledged archive revision
+        if: inputs.frozen_generation_attempt == ''
         id: archive_revision
         run: |
           for attempt in 1 2 3; do
@@ -333,6 +336,7 @@ jobs:
           done
           exit 1
       - name: Bind publication request to the pushed archive and exact articles
+        if: inputs.frozen_generation_attempt == ''
         env:
           ARCHIVE_COMMIT: ${{ steps.archive_revision.outputs.sha }}
         run: |
@@ -342,6 +346,7 @@ jobs:
             --archive-commit "$ARCHIVE_COMMIT" \
             --output "$RUNNER_TEMP/recovered-publication-request.json"
       - name: Save the resumable public article publication request
+        if: inputs.frozen_generation_attempt == ''
         uses: actions/upload-artifact@v4
         with:
           name: recovered-publication-request-${{ github.run_id }}
@@ -354,7 +359,7 @@ jobs:
 
   publish:
     needs: [deliver]
-    if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' }}
+    if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:

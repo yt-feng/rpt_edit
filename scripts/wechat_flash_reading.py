@@ -228,7 +228,7 @@ def generate_reading(*, source_text, source_title, institution, as_of, figures, 
             usage, searches=sum(row == ["search", 200] for row in attempts),
             fetches=sum(row == ["fetch", 200] for row in attempts),
         )
-        article = from_markdown(response, [row["context"] for row in selected]) + "\n"
+        article = from_markdown(response, [row["context"] for row in selected], fallback_title=source_title) + "\n"
         title = article.splitlines()[0][2:].strip()
         result = dict(
             format=FORMAT, model=MODEL, source_id=source_id, source_text_sha256=source_digest,

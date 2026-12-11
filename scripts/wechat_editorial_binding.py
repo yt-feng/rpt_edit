@@ -101,6 +101,9 @@ def _fingerprints(directory: Path, status: dict[str, Any]) -> tuple[dict[str, An
             receipt = load_receipt(directory)
         except (OSError, ValueError, TypeError, KeyError, IndexError):
             return None
+        if status.get("wechat_flash_guard"):
+            from sensitive_content_guard import refresh_flash_advisory
+            status = refresh_flash_advisory(directory, status=status, persist=False)
         proof = status.get("wechat_flash_guard")
         if (body != receipt["markdown"] or status.get("wechat_editorial_model") != receipt["model"]
                 or receipt["source_id"] not in {status.get("original_pdf_sha256"), digest(source_bytes)}

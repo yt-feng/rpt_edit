@@ -29,7 +29,8 @@ def guard_reason(directory, markdown):
         status = json.loads(path.read_bytes())
         if not isinstance(status, dict) or "wechat_flash_guard" not in status:
             continue
-        guard = status["wechat_flash_guard"]
+        from sensitive_content_guard import refresh_flash_advisory
+        guard = refresh_flash_advisory(directory, name, status=status, persist=False)["wechat_flash_guard"]
         if not isinstance(guard, dict) or guard.get("markdown_sha256") != digest:
             return "wechat_flash_guard_unbound"
         state = guard.get("state")
@@ -101,8 +102,10 @@ def article_blocks(markdown, count):
             found.append(s)
         elif s.startswith("## "):
             blocks.append(("h2", s[3:].strip()))
-        elif "[[" in s or "]]" in s or s.startswith(("#", "```")):
-            raise ValueError("Unexpected markup in Flash article")
+        elif re.match(r"^#{1,6}\s+", s):
+            blocks.append(("h2", re.sub(r"^#{1,6}\s+", "", s)))
+        elif s.startswith("```"):
+            continue
         else:
             blocks.append(("p", s))
     if sorted(found) != [f"[[FIG{n}]]" for n in range(1, count + 1)]:

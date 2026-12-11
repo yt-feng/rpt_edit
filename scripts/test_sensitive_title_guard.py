@@ -26,6 +26,20 @@ from push_portal_translated_to_wechat_drafts import (
 
 
 class SensitiveTitleGuardTests(unittest.TestCase):
+    def test_word_check_retries_only_unconfirmed_chunks(self):
+        from unittest.mock import Mock, patch
+        import requests
+        import sensitive_content_guard as guard
+        clean = Mock(status_code=500)
+        clean.json.return_value = {"code": 200, "desc": "暂无敏感词"}
+        hit = Mock(status_code=200)
+        hit.json.return_value = {"code": 200, "num": "1", "ci": "sample"}
+        with patch.object(guard.requests, "get", side_effect=[clean, requests.Timeout(), hit]) as get, patch.object(guard.time, "sleep"):
+            result = guard.free_api_check("a" * 650 + "\n\n" + "sample", "https://example.com/check")
+        self.assertEqual(get.call_count, 3)
+        self.assertFalse(result["errors"])
+        self.assertEqual(result["hits"][0]["chunk_index"], 2)
+
     def test_nomura_institution_aliases_are_normalized(self) -> None:
         for value in (
             "NOM-Strategy Trade-Short USD CNH.pdf",

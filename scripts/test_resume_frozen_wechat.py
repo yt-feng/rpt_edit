@@ -32,7 +32,7 @@ class FrozenWechatTests(unittest.TestCase):
 
     def test_rechecks_only_a_bound_legacy_verdict(self):
         self.assertTrue(frozen.stale_guard({"state": "blocked", "reason": "sensitive_api_hit"}))
-        self.assertFalse(frozen.stale_guard({"state": "blocked", "reason": "sensitive_api_hit", "policy_version": 2}))
+        self.assertFalse(frozen.stale_guard({"state": "blocked", "reason": "sensitive_api_hit", "policy_version": frozen.FLASH_GUARD_VERSION}))
         self.assertFalse(frozen.stale_guard({"state": "blocked", "reason": "hard_title"}))
 
     def test_completed_exclusion_can_reopen_once_without_persisting_its_old_decision(self):
@@ -88,6 +88,32 @@ class FrozenWechatTests(unittest.TestCase):
         self.assertEqual(set(dirs), {"1", "2"})
         self.assertEqual(check.call_count, 2)
         self.assertNotEqual(dirs["2"], recovered["2"])
+
+    def test_completed_frozen_group_is_only_read_back_on_retry(self):
+        from contextlib import nullcontext
+        p = frozen.progressive
+        plan = self.plan | {"date_folder": "261210", "source_run_id": "123", "groups": []}
+        output = self.root / "out"
+        output.mkdir()
+        counts = {"primary_article_sources": 1}
+        identity = {"frozen": True}
+        def download(key, directory, **unused):
+            directory.mkdir(parents=True)
+            if key.endswith("/complete.tar.gz"):
+                p.write_json(directory / "frozen_source_inventory.json", identity)
+                p.write_json(directory / "frozen_review_counts.json", counts)
+        with patch.object(p, "publisher_lease", return_value=nullcontext()), \
+             patch.object(p, "read_object", return_value=({"plan_sha256": plan["plan_sha256"], "complete": True}, None)), \
+             patch.object(p, "download_directory", side_effect=download), \
+             patch.object(frozen, "source_inventory", return_value=({}, identity)), \
+             patch.object(p, "aggregate"), patch.object(p, "upload_ready_groups") as upload, \
+             patch.object(frozen, "prepare_sources") as recheck, \
+             patch.object(p, "validate_progressive_delivery", return_value={"ok": True}) as live:
+            result = frozen.resume(plan, self.root / "sealed", output, self.root, None, "bucket")
+        self.assertTrue(result["ok"])
+        self.assertTrue(live.call_args.kwargs["live"])
+        upload.assert_not_called()
+        recheck.assert_not_called()
 
     def test_verified_receipt_is_bound_to_original_source_date_and_count(self):
         config = dict(SOURCE_RUN_ID="48588432025", SOURCE_HANDOFF_RUN_ID="48588432025", SOURCE_KIND="mineru-recovery",

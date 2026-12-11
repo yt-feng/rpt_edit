@@ -106,63 +106,72 @@ class ReadyTests(unittest.TestCase):
         (self.item / figure['path']).write_bytes(b'invalid original')
         self.assertIsNone(binding.read_bound_article(self.item))
 
-    def test_flash_confirmed_hit_sticks_to_source_across_fallback_without_paid_rewrite(self):
-        receipt = self.flash_edition()
-        with patch.object(guard, 'free_api_check', return_value={'hit': True, 'hits': ['test'], 'errors': []}) as api, \
-                patch.object(guard, 'deepseek_rewrite') as rewrite, patch.object(handoff, 'upload_directory') as upload:
+    def test_flash_hard_exclusion_sticks_to_source_through_fallback(self):
+        from test_wechat_flash_reading import EXAMPLE
+        with patch('test_wechat_flash_reading.EXAMPLE', EXAMPLE.replace('库存见底', '北京库存见底')):
+            receipt = self.flash_edition()
+        with patch.object(guard, 'free_api_check') as api, patch.object(guard, 'deepseek_rewrite') as rewrite, \
+                patch.object(handoff, 'upload_directory') as upload:
             with self.assertRaisesRegex(ValueError, 'guard_failed'):
                 ready.publish_ready(self.pdf, self.item, self.args, env=self.env)
-            self.assertFalse(binding.read_bound_article(self.item))
+            self.assertIsNone(binding.read_bound_article(self.item))
             self.assertEqual((self.item / 'wechat_article.md').read_text(), receipt['markdown'])
-            guard.guard_file(self.item / 'wechat_article.md', self.args)
-            api.assert_called_once()
+            self.assertEqual(guard.guard_file(self.item / 'wechat_article.md', self.args)['error'],
+                             'forbidden_title_term_beijing')
+            api.assert_not_called()
             rewrite.assert_not_called()
             upload.assert_not_called()
         self.assertEqual(packaging.iter_files_for_shard(self.out, [self.item], True), [])
 
-    def test_flash_recovery_rechecks_old_generic_hit_on_the_original_bytes(self):
-        from test_wechat_flash_reading import EXAMPLE
-        with patch('test_wechat_flash_reading.EXAMPLE', EXAMPLE + '\n\n合成的待审核词。'):
-            receipt = self.flash_edition()
-        args = guard.build_arg_parser().parse_args(['--output-dir', str(self.out)])
+    def test_flash_external_review_does_not_interrupt_progressive_or_packaging(self):
+        receipt = self.flash_edition()
         path = self.item / 'wechat_article.md'
         status_file = self.item / 'status.json'
-        status = json.loads(status_file.read_bytes())
-        status['wechat_flash_guard'] = {'state': 'blocked', 'reason': 'sensitive_api_hit',
-                                        'markdown_sha256': receipt['markdown_sha256']}
-        status_file.write_text(json.dumps(status))
-        self.assertIsNone(binding.read_bound_article(self.item))
-        args.use_free_api = 'false'
-        with patch.object(guard, 'free_api_check', side_effect=AssertionError('disabled API')):
-            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'blocked')
-        self.assertNotIn('policy_version', json.loads(status_file.read_bytes())['wechat_flash_guard'])
-        args.use_free_api = 'true'
-        result = {'hit': True, 'hits': [{'chunk_index': 1, 'ci': '待审核词'}], 'errors': []}
-        # A new, unrecognized dictionary entry still merits review.
-        with patch.object(guard, 'free_api_check', return_value=result) as check:
-            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'blocked')
-            check.assert_called_once_with(receipt['markdown'], args.sensitive_api_url, args.max_check_chunks)
-        status_file.write_text(json.dumps(status))
-        with patch.object(guard, 'free_api_check', return_value={'hit': False, 'hits': [], 'errors': []}):
-            self.assertEqual(guard.guard_flash_article(path, args)['flash_guard'], 'passed')
-        self.assertIsNotNone(binding.read_bound_article(self.item))
-        self.assertEqual(path.read_bytes(), receipt['markdown'].encode())
+        original = status_file.read_bytes()
+        cases = [
+            ({'hit': True, 'hits': [{'ci': '党', 'chunk_index': 1}], 'errors': []}, 'sensitive_api_hit'),
+            ({'hit': False, 'hits': [], 'errors': ['Timeout']}, 'sensitive_api_unavailable'),
+            (None, 'article_exceeds_screened_chunks'),
+        ]
+        for result, expected in cases:
+            with self.subTest(reason=expected):
+                status_file.write_bytes(original)
+                (self.out / ready.CACHE).unlink(missing_ok=True)
+                with contextlib.ExitStack() as stack:
+                    if result is None:
+                        stack.enter_context(patch.object(guard, 'chunks', return_value=['x'] * 21))
+                    api = stack.enter_context(patch.object(guard, 'free_api_check', return_value=result))
+                    rewrite = stack.enter_context(patch.object(guard, 'deepseek_rewrite'))
+                    ready.prepare_article(self.out, self.item, self.args)
+                    ready.prepare_article(self.out, self.item, self.args)
+                self.assertEqual(api.call_count, int(result is not None))
+                rewrite.assert_not_called()
+                proof = json.loads(status_file.read_bytes())['wechat_flash_guard']
+                self.assertEqual((proof['state'], proof['review']['reason']), ('passed', expected))
+                self.assertEqual(binding.read_bound_article(self.item).article, receipt['markdown'])
+                self.assertIn(path, packaging.iter_files_for_shard(self.out, [self.item], True))
 
-    def test_flash_screens_literal_terms_in_the_reported_chunk(self):
-        for text, term, expected in (
-            ('高盛：强生把新药销售额上调三倍', '销售', 'report_term'),
-            ('航空企业这次靠的是发射运力。', '射', 'report_phrase'),
-            ('ASML 收到订单', 'SM', 'embedded_latin'),
-            ('阿拉斯加航空', '阿拉', 'report_phrase'),
-            ('一次性交付', '性交', 'report_phrase'),
-            ('一次性交付，另一处出现性交。', '性交', 'review'),
-            ('ASML 和独立词 SM', 'SM', 'review'),
-            ('北京公司', '审核词不在文中', 'review'),
-        ):
-            with self.subTest(term=term, text=text):
-                hit = dict(chunk_index=2, ci=term)
-                self.assertEqual(guard.flash_hit_class(hit, ['前文', text]), expected)
-        self.assertIsNotNone(guard.hard_blocked_wechat_title_reason('中国研究：人民币定价变化'))
+    def test_flash_legacy_external_holds_rechecked_locally_with_exact_markdown(self):
+        receipt = self.flash_edition()
+        file = self.item / 'status.json'
+        original_status = json.loads(file.read_bytes())
+        for state,reason in [('blocked', 'sensitive_api_hit'), ('unavailable', 'sensitive_api_unavailable')]:
+            status = {**original_status, 'wechat_flash_guard': {'state': state, 'reason': reason,
+                       'policy_version': 2, 'markdown_sha256': receipt['markdown_sha256']}}
+            file.write_text(json.dumps(status))
+            with patch.object(guard, 'free_api_check') as api:
+                self.assertIsNotNone(binding.read_bound_article(self.item))
+                result = guard.refresh_flash_advisory(self.item)
+                self.assertEqual(result['wechat_flash_guard']['state'], 'passed')
+                self.assertEqual(result['wechat_flash_guard']['review'], {'reason': reason})
+                self.assertEqual(json.loads(file.read_bytes()), result)
+                api.assert_not_called()
+        for source, expected in [('北京数据.pdf', 'forbidden_title_term_beijing'), ('Jefferies outlook.pdf', 'jefferies_report')]:
+            file.write_text(json.dumps({**status, 'source_pdf':source}))
+            self.assertEqual(guard.refresh_flash_advisory(self.item)['wechat_flash_guard']['reason'], expected)
+        file.write_text(json.dumps(status))
+        (self.item / 'wechat_article.md').write_text(receipt['markdown'] + 'changed')
+        self.assertEqual(guard.refresh_flash_advisory(self.item)['wechat_flash_guard']['reason'], 'flash_receipt_invalid')
 
     def test_policy_skip_notifies_without_creating_or_finalizing_an_article(self):
         (self.item / 'wechat_article.md').unlink()

@@ -3,14 +3,6 @@
 import re
 
 
-def _text(value, field):
-    if not isinstance(value, str):
-        raise ValueError(f"{field} must contain text")
-    if "[[" in value or "]]" in value:
-        raise ValueError(f"{field} must not contain figure markers")
-    return value.strip()
-
-
 # Comparable indicators in English exhibits and Chinese editorial paragraphs.
 _METRICS = (
     r"market share|市占率|市场占有率|份额",
@@ -151,7 +143,7 @@ def _render_sections(lines, sections, placements):
     return "\n\n".join(lines)
 
 
-def from_markdown(response, captions):
+def from_markdown(response, captions, *, fallback_title=""):
     """Keep the model's original title, headings and paragraphs; insert only selected figures."""
     if (
         not isinstance(response, str)
@@ -168,22 +160,37 @@ def from_markdown(response, captions):
         for line in (fence[1] if fence else raw).splitlines()
         if line.strip()
     ]
-    if not rows or not re.fullmatch(r"#\s+\S.*", rows[0]):
-        raise ValueError("Expected a Markdown title beginning with #")
+    if not rows:
+        raise ValueError("Empty Flash article")
+    first = rows[0]
+    if not re.fullmatch(r"#\s+\S.*", first):
+        title_line = re.fullmatch(r"#{1,6}\s*(.+)|\*\*(.+?)\*\*|标题[：:]\s*(.+)", first)
+        if title_line:
+            rows[0] = "# " + next(value for value in title_line.groups() if value)
+        elif len(first) <= 64 and len(rows) > 1 and not first.endswith(("。", "；", "！")):
+            rows[0] = "# " + first
+        elif fallback_title.strip():
+            rows.insert(0, "# " + fallback_title.strip())
+        else:
+            raise ValueError("Flash article needs a title")
     intro = []
     sections = []
     current = intro
     for row in rows[1:]:
-        if re.fullmatch(r"\[{1,2}FIG\s*\d+\]{1,2}|!\[[^\]]*\]\([^\n]*\)", row, re.I):
+        # The provider's Markdown is presentation. Actual exhibits are placed
+        # deterministically from the verified report images below.
+        row = re.sub(r"\[{1,2}FIG\s*\d+\]{1,2}|!\[[^\]]*\]\([^)]*\)", "", row, flags=re.I).strip()
+        if not row or row.startswith("```"):
             continue
-        if row.startswith("## "):
+        heading = re.fullmatch(r"#{1,6}\s+(.+)", row)
+        if heading:
             current = []
-            sections.append((row[3:], current))
+            sections.append((heading[1], current))
         else:
-            current.append(_text(row, "paragraph"))
-    if not (sections or intro) or any(not body for _, body in sections):
-        raise ValueError("Expected article paragraphs after the Markdown title")
-
+            current.append(row)
+    sections = [(heading, body) for heading, body in sections if body]
+    if not sections and not intro:
+        raise ValueError("Flash article has no body text")
     # The opening participates in strong matches; the fallback never drops a
     # figure into the opening purely because of its position.
     count = len(captions)

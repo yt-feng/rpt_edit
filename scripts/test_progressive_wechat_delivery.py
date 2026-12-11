@@ -449,6 +449,27 @@ class ProgressiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inventory_incomplete'):
             progressive.validate_progressive_delivery(self.output, self.plan, directories)
 
+    def test_one_group_error_leaves_other_accounts_delivered_and_only_failed_group_retries(self):
+        directories = self.materialize()
+        failed = self.plan["groups"][0]["group_id"]
+        tried = []
+        def upload(plan, group, *args):
+            tried.append(group["group_id"])
+            if group["group_id"] == failed:
+                raise RuntimeError("private provider detail")
+            self.fake_upload(plan, group, *args)
+        with patch.object(progressive, "upload_group", side_effect=upload):
+            result = progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, "private", [])
+        self.assertEqual(tried, [row["group_id"] for row in self.plan["groups"]])
+        self.assertEqual(result["status"], "in_progress")
+        self.assertGreater(result["draft_count"], 0)
+        self.assertEqual(result["group_failures"], [{"group_id": failed, "account": self.plan["groups"][0]["account"],
+                                                    "stage": "upload", "category": "RuntimeError"}])
+        with patch.object(progressive, "upload_group", side_effect=self.fake_upload) as sent:
+            ready = progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, "private", [])
+        self.assertEqual([call.args[1]["group_id"] for call in sent.call_args_list], [failed])
+        self.assertEqual(ready["status"], "verified")
+
     def test_actual_uploader_crash_after_verified_ack_preserves_payload_on_recovery(self):
         first = self.plan['groups'][0]
         sources = [row for row in self.plan['sources'] if row['source_id'] in first['source_ids']]
@@ -469,8 +490,10 @@ class ProgressiveTests(unittest.TestCase):
                 raise RuntimeError('runner crashed after verified ACK')
         args = ['--dropbox-output-root', str(self.source_root.parent), '--wechat-appid', 'fixture-app', '--wechat-secret', 'fixture-secret', '--site-url', 'https://portal.example.invalid', '--article-delay-seconds', '0', '--draft-delay-seconds', '0', '--draft-verify-delay-seconds', '0']
         with patch.object(uploader, 'prepare_draft_destinations', side_effect=lambda args, date, reports, *a, **kw: ({path: first['account'] for path in reports}, {first['account']: target}, None)), patch.object(uploader, 'build_article', side_effect=build) as built, patch.object(uploader, 'find_recent_draft_by_titles', return_value=''), patch.object(api, 'post_wechat_json', return_value=object()) as post, patch.object(api, 'parse_wechat_json', return_value={'media_id': 'accepted-first'}), patch.object(uploader, 'verify_draft_get', return_value=verification) as verify:
-            with patch.object(progressive, 'save_group', side_effect=crash_after_verified), self.assertRaisesRegex(RuntimeError, 'runner crashed'):
-                progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, 'private', args)
+            with patch.object(progressive, 'save_group', side_effect=crash_after_verified):
+                partial = progressive.upload_ready_groups(self.plan, directories, self.output, self.root, self.store, 'private', args)
+            self.assertEqual(partial["status"], "in_progress")
+            self.assertEqual(partial["group_failures"][0]["stage"], "upload")
             self.assertEqual(post.call_count, 1)
             prepared_count = built.call_count
             recovery = self.root / 'recovery' / '261116'
