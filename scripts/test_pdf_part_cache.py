@@ -121,6 +121,14 @@ class PartCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum"):
             self.cli("restore", 0)
 
+    def test_nonobject_receipts_are_invalid_instead_of_complete(self):
+        self.cli("finish", 0)
+        receipt = self.remote / cache.part_key(self.plan, 1, 2, 0) / "receipt.json"
+        for payload in ("[]", "null"):
+            receipt.write_text(payload)
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                self.cli("restore", 0)
+
     def test_optional_seed_is_read_only_and_supplements_part(self):
         self.cli("restore", 0, "--seed-scope", "original")
         self.write(self.memo, 1)

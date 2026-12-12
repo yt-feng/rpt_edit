@@ -1,0 +1,100 @@
+name: Prefill interrupted Institution report translations
+run-name: "Prefill Institution report for ${{ inputs.source_run_id || github.event.workflow_run.id }}"
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Original scheduled Institution run during its first retry"
+        type: string
+        required: true
+  workflow_run:
+    workflows: [Institution latest PDF to WeChat]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+concurrency:
+  group: institution-pdf-prefill-${{ inputs.source_run_id || github.event.workflow_run.id }}
+  cancel-in-progress: false
+  queue: max
+
+env:
+  SOURCE_RUN_ID: ${{ inputs.source_run_id || github.event.workflow_run.id }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  plan:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.event == 'schedule'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.plan.outputs.report }}
+      plan: ${{ steps.plan.outputs.plan }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            requirements.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt reportlab 'boto3>=1.37.32,<2'
+      - name: Verify the exact failed source and pinned translation policy
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python scripts/institution_translation_prefill.py plan
+
+  prefill:
+    needs: plan
+    if: needs.plan.outputs.parts != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github/actions
+            requirements.txt
+            requirements-translation.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install 'boto3>=1.37.32,<2'
+      - uses: ./.github/actions/setup-offline-translation
+        with:
+          targets: zh,en
+          persist-audit: 'false'
+      - name: Populate isolated offline translation checkpoints
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          REPORT_REUSE_RETAINED_LINES: "1"
+          PLAN: ${{ needs.plan.outputs.plan }}
+          REPORT: ${{ needs.plan.outputs.report }}
+          PART: ${{ matrix.part }}
+        run: python scripts/institution_translation_prefill.py part
