@@ -316,6 +316,7 @@ jobs:
           python scripts/test_check_portal_ops_alert_window.py
           python scripts/test_fetch_institution_latest_pdfs.py
           python scripts/test_restore_failed_institution_sources.py
+          python scripts/test_restore_failed_institution_sources_difference.py
           python scripts/test_institution_pending_intake.py
           python scripts/test_institution_ocr_fallback.py
           python scripts/test_original_pdf_figures.py
