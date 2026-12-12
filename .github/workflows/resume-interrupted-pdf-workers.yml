@@ -24,11 +24,23 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            scripts/resume_interrupted_pdf_workers.py
-            scripts/recover_neutral_runner_loss.py
-            scripts/github_latest_jobs.py
-          sparse-checkout-cone-mode: false
+            scripts
+      - uses: actions/setup-python@v5
+        if: github.event.workflow_run.path == '.github/workflows/institution-latest-pdf-to-wechat.yml' && github.event.workflow_run.run_attempt >= 2
+        continue-on-error: true
+        with:
+          python-version: "3.11"
+      - name: Enable verified offline parts on subsequent Institution attempts
+        id: prefill
+        if: github.event.workflow_run.path == '.github/workflows/institution-latest-pdf-to-wechat.yml' && github.event.workflow_run.run_attempt >= 2
+        continue-on-error: true
+        run: python3 -m pip install 'boto3>=1.37.32,<2'
       - name: Confirm interruption and resume the original PDF jobs
         env:
           GH_TOKEN: ${{ github.token }}
+          INSTITUTION_PREFILL: ${{ steps.prefill.outcome == 'success' && '1' || '0' }}
+          R2_ACCOUNT_ID: ${{ steps.prefill.outcome == 'success' && (secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID) || '' }}
+          R2_ACCESS_KEY_ID: ${{ steps.prefill.outcome == 'success' && secrets.R2_ACCESS_KEY_ID || '' }}
+          R2_SECRET_ACCESS_KEY: ${{ steps.prefill.outcome == 'success' && secrets.R2_SECRET_ACCESS_KEY || '' }}
+          R2_BUCKET: ${{ steps.prefill.outcome == 'success' && (secrets.R2_BUCKET || vars.R2_BUCKET) || '' }}
         run: python3 scripts/resume_interrupted_pdf_workers.py

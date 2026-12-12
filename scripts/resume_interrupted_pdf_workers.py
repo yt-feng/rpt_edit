@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import time
 from zoneinfo import ZoneInfo
 
@@ -214,11 +215,25 @@ def recover(github, event):
         endpoint = path + "/rerun-failed-jobs"
     else:
         endpoint = f"actions/jobs/{workers[0]['id']}/rerun"
-    if consulting or institution:
+    def latest_producer():
         workflow = event["path"].rsplit("/", 1)[-1]
         newest = github.api(f"actions/workflows/{workflow}/runs?branch=main&per_page=1")
-        if [run["id"] for run in newest["workflow_runs"]] != [event["id"]]:
-            return "Producer run is no longer the latest"
+        return [run["id"] for run in newest["workflow_runs"]] == [event["id"]]
+
+    if institution and event["run_attempt"] >= 2 and os.environ.get("INSTITUTION_PREFILL") == "1":
+        for job in workers:
+            if not current() or not latest_producer():
+                return "Institution producer changed before merging translation parts"
+            try:
+                import institution_translation_prefill as prefill
+                with TemporaryDirectory() as temp:
+                    prefill.merge(github, event, job, lambda: current() and latest_producer(), Path(temp))
+            except Exception as error:
+                # Optional acceleration can never override a newer checkpoint or
+                # suppress ordinary recovery of an interrupted report.
+                print(f"::warning::Could not confirm Institution prefill ({type(error).__name__})")
+    if (consulting or institution) and not latest_producer():
+        return "Producer run is no longer the latest"
     if not current():
         return "Attempt already changed"
     try:
