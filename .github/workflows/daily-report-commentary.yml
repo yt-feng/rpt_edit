@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
-          ref: 81e1360caa8a96706ae58d8880c0e3210537d330
+          ref: cf52e6ac7e6fe2684db8a5496e5ea9209137f439
           token: ${{ secrets.GH_DISPATCH_TOKEN }}
           path: renderer
           persist-credentials: false
@@ -110,6 +110,7 @@ jobs:
         if: steps.gate.outputs.produce == 'true'
         timeout-minutes: 20
         env:
+          COMMENTARY_TIEBREAKER: ${{ github.event_name == 'schedule' && github.run_id || '' }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
