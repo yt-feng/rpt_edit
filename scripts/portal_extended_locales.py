@@ -43,6 +43,9 @@ HTML_BLOCKS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li', 'blockqu
 DROP_TAGS = frozenset({'script', 'style', 'nav', 'footer', 'form', 'button', 'noscript', 'svg'})
 VOID = frozenset('area base br col embed hr img input link meta param source track wbr'.split())
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
+# The assembly receipt includes the source URLs and checkpoint identities for
+# up to 20,000 localized pages. Apply one byte budget at every release stage.
+MAX_EXTENDED_ASSEMBLY_BYTES = 32 * 1024 * 1024
 SCHEMA = 1
 INCREMENTAL_START = '2026-09-25'
 DAILY_SCOPE = 'daily-new-content-v1'

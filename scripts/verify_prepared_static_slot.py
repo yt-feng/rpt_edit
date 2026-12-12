@@ -18,7 +18,7 @@ import time
 from typing import Any, Callable, Iterable
 import xml.etree.ElementTree as ET
 
-from portal_extended_locales import select_locales, file_for_url
+from portal_extended_locales import MAX_EXTENDED_ASSEMBLY_BYTES, select_locales, file_for_url
 from audit_portal_extended_live import check_page
 from portal_extended_ui import UI_VERSION
 from r2_transport import R2BodyError, read_r2_bytes, read_r2_into
@@ -268,7 +268,7 @@ def verify_extended_static_tree(
             on_verified_body(relative, body)
         return body
     progress.report("extended-manifest")
-    assembly = json.loads(read_body("data/extended-locales/assembly.json", 1024 * 1024).decode("utf-8"))
+    assembly = json.loads(read_body("data/extended-locales/assembly.json", MAX_EXTENDED_ASSEMBLY_BYTES).decode("utf-8"))
     locales = assembly.get("locales")
     if (
         assembly.get("status") != "assembled"

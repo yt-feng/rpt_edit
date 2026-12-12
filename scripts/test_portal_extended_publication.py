@@ -11,7 +11,7 @@ from unittest import mock
 
 from build_portal_extended_locales import build
 from portal_approved_quantity_contract import CONTRACT_ID, PARSER_SHA256, quantity_issues as frozen_quantity_issues
-from portal_extended_locales import ORIGIN, ExpansionError, file_for_url, make_corpus, PublicParser, select_locales, digest
+from portal_extended_locales import ORIGIN, ExpansionError, file_for_url, make_corpus, PublicParser, select_locales, digest, stable_bytes
 from portal_extended_publication import compose, checked_batches, read_active_batches, restore_active_checkpoint
 from restore_assemble_portal_extended_r2 import restored_identity
 from check_portal_extended_publication import StagingReplayStore, completed_candidates, snapshot_public
@@ -633,6 +633,34 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((self.root/'robots.txt').read_bytes(), b'public snapshot')
         self.assertFalse((self.root/'ko/blog/20260925-new.html').exists())
         self.assertTrue((self.root/'ja/blog/20260925-new.html').exists())
+
+    def test_large_assembly_is_written_verified_and_available_for_next_release(self):
+        from portal_extended_publication import LEDGER, read_active_ledger
+        from publish_static_slot import build_inventory, slot_prefix, upload_extra_args
+        from test_publish_static_slot import FakeR2 as SlotClient
+        from verify_prepared_static_slot import verify_extended_static_tree
+
+        # Use valid JSON whitespace to exercise a large receipt through all byte
+        # checks without constructing thousands of pages in this focused test.
+        def encode(value):
+            raw = stable_bytes(value)
+            if value.get('status') == 'assembled' and 'replays' in value:
+                return raw + b' ' * (1024 * 1024)
+            return raw
+
+        with mock.patch('portal_extended_publication.stable_bytes', side_effect=encode):
+            self.publish([self.candidate()])
+        paths, files, tree, _ = build_inventory(self.root)
+        self.assertGreater(files[LEDGER]['size'], 1024 * 1024)
+        client = SlotClient()
+        prefix = slot_prefix('a')
+        for name, path in paths.items():
+            client.upload_file(str(path), 'bucket', prefix + name, ExtraArgs=upload_extra_args(files[name]))
+        verify_extended_static_tree(client, 'bucket', prefix, files, origin=ORIGIN)
+        identity = {'slot': 'a', 'release_id': 'release', 'tree_sha256': tree}
+        store = R2Store(client, 'bucket', '_extended-locales/staging/publication')
+        with mock.patch('resume_portal_locale_candidate.read_pinned_manifest', return_value={'files': files}):
+            self.assertEqual(read_active_ledger(store, identity), json.loads((self.root/LEDGER).read_bytes()))
 
     def test_active_ledger_is_loaded_only_from_pinned_verified_production(self):
         identity = {'slot': 'a', 'release_id': 'release', 'tree_sha256': 'a'*64}

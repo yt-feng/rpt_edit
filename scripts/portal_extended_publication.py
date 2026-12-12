@@ -25,7 +25,7 @@ from offline_translation import OfflineTranslationError
 from portal_extended_incremental import content_key
 from portal_locale_home_sitemap import plan_locale_home_sitemap
 from portal_extended_locales import (
-    ORIGIN, HREFLANG, ExpansionError, PublicParser, daily_corpus_day, digest,
+    ORIGIN, HREFLANG, MAX_EXTENDED_ASSEMBLY_BYTES, ExpansionError, PublicParser, daily_corpus_day, digest,
     document_from_html, file_for_url, locale_url, make_corpus, select_locales,
     stable_bytes, validate_corpus,
 )
@@ -111,7 +111,7 @@ def read_active_ledger(store, identity: dict | None) -> dict:
     if descriptor is None:
         return {'batches': []}
     raw = read_verified_candidate_body(store.client, store.bucket,
-        slot_prefix(identity['slot']) + LEDGER, descriptor, maximum=1024 * 1024)
+        slot_prefix(identity['slot']) + LEDGER, descriptor, maximum=MAX_EXTENDED_ASSEMBLY_BYTES)
     value = json.loads(raw)
     if value.get('schema_version') != 2 or value.get('status') != 'assembled' or not value.get('batches'):
         raise ExpansionError('Active extended release has no verified carry-forward ledger')
@@ -394,7 +394,7 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
         'detail_only': True, 'locale_homepages': True, 'ui_version': UI_VERSION}
     planned.update(ui_assets())
     planned[LEDGER] = stable_bytes(receipt)
-    if len(planned[LEDGER]) > 1024 * 1024:
+    if len(planned[LEDGER]) > MAX_EXTENDED_ASSEMBLY_BYTES:
         raise ExpansionError('Extended approval ledger exceeds its storage bound')
     # Reject all escaping/symlink writes before touching the inactive release.
     for relative in planned:
