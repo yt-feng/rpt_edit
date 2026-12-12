@@ -56,8 +56,9 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: institution-mineru-recovery
+  group: ${{ github.event_name == 'pull_request' && format('institution-mineru-recovery-pr-{0}', github.event.pull_request.number) || 'institution-mineru-recovery' }}
   cancel-in-progress: false
+  queue: max
 jobs:
   test:
     if: github.event_name == 'pull_request'
