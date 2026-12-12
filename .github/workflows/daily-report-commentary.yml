@@ -1,0 +1,200 @@
+name: Daily report commentary
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Beijing 09:23, with delivery checks at 14:23 and 19:23.
+    - cron: "23 1,6,11 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-report-commentary
+  cancel-in-progress: false
+
+jobs:
+  commentary:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Initialize DeepSeek usage ledger
+        shell: bash
+        run: |
+          usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
+          usage_dir="$(cd "$usage_dir" && pwd -P)"
+          echo "DEEPSEEK_USAGE_DIR=$usage_dir" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions
+            scripts
+            workers/portal-suite-worker/src/retired-report-ids.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Freeze Beijing production day
+        run: |
+          echo "DAY=$(TZ=Asia/Shanghai date +%F)" >> "$GITHUB_ENV"
+          python -m pip install -q "requests>=2.31,<3"
+
+      - name: Check today's delivery before any generation
+        id: check
+        env:
+          JIANGUOYUN_REMOTE_ROOT: ${{ secrets.DAILY_COMMENTARY_ROOT }}
+          JIANGUOYUN_WEBDAV_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}
+          JIANGUOYUN_WEBDAV_USERNAME: ${{ secrets.JIANGUOYUN_WEBDAV_USERNAME }}
+          JIANGUOYUN_WEBDAV_PASSWORD: ${{ secrets.JIANGUOYUN_WEBDAV_PASSWORD }}
+        run: python scripts/deliver_daily_commentary.py check --day "$DAY"
+
+      - name: Restore recent delivery fingerprints
+        if: steps.check.outputs.delivered == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: commentary-history.json
+          key: commentary-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: commentary-v1-
+
+      - name: Skip previously collected editions
+        id: gate
+        if: steps.check.outputs.delivered == 'false'
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("commentary-history.json")
+          history = json.loads(path.read_bytes()) if path.exists() else {}
+          if os.environ["DAY"] not in history:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+                  print("produce=true", file=stream)
+          PY
+
+      - name: Load pinned private renderer
+        if: steps.gate.outputs.produce == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
+          ref: 6bce51a76b5d9ca0d6ef8154d6ba971ad1eb16a7
+          token: ${{ secrets.GH_DISPATCH_TOKEN }}
+          path: renderer
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            config
+            references
+            scripts
+            src
+            tests
+
+      - name: Install and check production tools
+        if: steps.gate.outputs.produce == 'true'
+        timeout-minutes: 12
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends ffmpeg fonts-noto-cjk
+          python -m pip install -q -r renderer/requirements.txt
+          python scripts/test_select_daily_commentary.py
+          python scripts/test_deliver_daily_commentary.py
+          cd renderer
+          PYTHONPATH=src python -m unittest discover -s tests
+
+      - name: Select one substantial recent report
+        if: steps.gate.outputs.produce == 'true'
+        timeout-minutes: 20
+        env:
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+          DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
+        run: |
+          python scripts/select_daily_commentary.py --day "$DAY" \
+            --history commentary-history.json --output-dir renderer/tmp
+
+      - name: Write and independently audit the narration
+        if: steps.gate.outputs.produce == 'true'
+        working-directory: renderer
+        env:
+          PYTHONPATH: src:../scripts
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY || secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_KEY_BACKUP: ${{ secrets.DEEPSEEK_API_KEY_BACKUP }}
+          DEEPSEEK_USAGE_STAGE: report-commentary
+        run: python scripts/daily_commentary.py script
+
+      - name: Synthesize Mandarin at 1.3x
+        if: steps.gate.outputs.produce == 'true'
+        working-directory: renderer
+        run: |
+          PYTHONPATH=src python scripts/daily_commentary.py tts || {
+            sleep 15
+            PYTHONPATH=src python scripts/daily_commentary.py tts
+          }
+
+      - name: Render original pages, highlights and subtitles
+        if: steps.gate.outputs.produce == 'true'
+        working-directory: renderer
+        run: PYTHONPATH=src python scripts/daily_commentary.py video
+
+      - name: Verify narration, highlights, audio, subtitles and full decode
+        if: steps.gate.outputs.produce == 'true'
+        working-directory: renderer
+        run: PYTHONPATH=src python scripts/daily_commentary.py verify
+
+      - name: Upload only the MP4 and verify remote file count and size
+        if: steps.gate.outputs.produce == 'true'
+        id: upload
+        env:
+          JIANGUOYUN_REMOTE_ROOT: ${{ secrets.DAILY_COMMENTARY_ROOT }}
+          JIANGUOYUN_WEBDAV_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}
+          JIANGUOYUN_WEBDAV_USERNAME: ${{ secrets.JIANGUOYUN_WEBDAV_USERNAME }}
+          JIANGUOYUN_WEBDAV_PASSWORD: ${{ secrets.JIANGUOYUN_WEBDAV_PASSWORD }}
+        run: |
+          for delay in 0 20 60; do
+            sleep "$delay"
+            if python scripts/deliver_daily_commentary.py upload --day "$DAY" \
+                --video renderer/output/daily/final.mp4 --metadata renderer/tmp/selected.json; then
+              exit 0
+            fi
+          done
+          exit 1
+
+      - name: Record only the delivered content hash
+        if: steps.upload.outputs.delivered == 'true'
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("commentary-history.json")
+          history = json.loads(path.read_bytes()) if path.exists() else {}
+          history[os.environ["DAY"]] = json.loads(pathlib.Path("renderer/tmp/selected.json").read_bytes())["content_hash"]
+          path.write_text(json.dumps(dict(sorted(history.items())[-30:])))
+          PY
+
+      - name: Save delivery fingerprints
+        if: steps.upload.outputs.delivered == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: commentary-history.json
+          key: commentary-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Summarize DeepSeek usage
+        if: ${{ always() && steps.gate.outputs.produce == 'true' && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
+        run: |
+          python scripts/summarize_deepseek_usage.py \
+            --input-dir "$DEEPSEEK_USAGE_DIR" \
+            --output "$DEEPSEEK_USAGE_DIR/summary.json" \
+            --markdown "$DEEPSEEK_USAGE_DIR/summary.md" \
+            --github-summary
+      - name: Upload DeepSeek usage
+        if: ${{ always() && steps.gate.outputs.produce == 'true' && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
+        uses: ./.github/actions/resilient-diagnostic-artifact
+        with:
+          name: deepseek-usage-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.DEEPSEEK_USAGE_DIR }}
+          if-no-files-found: error
+          retention-days: 30
