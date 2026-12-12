@@ -130,6 +130,15 @@ test("legacy HTML paths and alias hosts redirect to one canonical URL", async ()
   assert.equal(slash.headers.get("location"), "https://static.example.invalid/reports/institutions/bernstein/");
 });
 
+test("cached blog scripts can still import the versioned Excel module", async () => {
+  for (const prefix of ["", "/ja"]) {
+    const response = await request(`${prefix}/blog/assets/xlsx-export.js?v=53709b00`);
+    assert.equal(response.status, 301);
+    assert.equal(response.headers.get("location"), `https://static.example.invalid${prefix}/assets/xlsx-export.js?v=53709b00`);
+  }
+  assert.equal((await request("/blog/assets/unknown.js")).status, 404);
+});
+
 test("localized legacy paths use the root canonical rules and preserve queries", async () => {
   const env = fixture();
   env.CANONICAL_HOST = "static.example.invalid";

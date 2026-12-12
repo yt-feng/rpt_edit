@@ -35,16 +35,8 @@
   const EXTERNAL_SOURCE = "external";
   const PDFJS_MODULE_URL = "/assets/vendor/pdfjs/pdf.mjs";
   const PDFJS_WORKER_URL = "/assets/vendor/pdfjs/pdf.worker.mjs";
-  const APP_ASSET_VERSION = (() => {
-    try {
-      const script = document.currentScript;
-      return script && script.src
-        ? new URL(script.src, document.baseURI).searchParams.get("v") || ""
-        : "";
-    } catch (_error) {
-      return "";
-    }
-  })();
+  // Capture app.js now. At export time currentScript is null and the page may be under /blog/.
+  const APP_SCRIPT_SRC = document.currentScript?.src;
   let accountAdminDailyPicks = new Map();
   let accountAdminMarketViews = new Map();
   let accountAdminHotReports = [];
@@ -57,9 +49,11 @@
   const activeAdminButtonActions = new WeakMap();
   const authSessionRefreshes = new Map();
 
-  function versionedSiteAssetUrl(path) {
-    const url = new URL(String(path || ""), document.baseURI);
-    if (APP_ASSET_VERSION) url.searchParams.set("v", APP_ASSET_VERSION);
+  function xlsxExportUrl() {
+    const script = new URL(APP_SCRIPT_SRC || "/assets/app.js", document.baseURI);
+    const url = new URL("xlsx-export.js", script);
+    const version = script.searchParams.get("v");
+    if (version) url.searchParams.set("v", version);
     return url.href;
   }
 
@@ -5226,7 +5220,7 @@
       const exportParams = analyticsHistoryExportParams();
       setStatus("正在准备导出全部历史（不受当前页面筛选影响）…");
       try {
-        const { buildXlsxWorkbook, downloadXlsx } = await import(versionedSiteAssetUrl("assets/xlsx-export.js"));
+        const { buildXlsxWorkbook, downloadXlsx } = await import(xlsxExportUrl());
         const collected = await collectAnalyticsHistoryPages(async (batchCursor) => {
           const params = new URLSearchParams(exportParams);
           if (batchCursor) params.set("cursor", batchCursor);
@@ -6233,7 +6227,7 @@
       const data = await loadFreshAdminUsers(workerUrl, targets);
       const users = data.users;
       const rows = users.sort(accountAdminUserTools.compareAdminUsers).map(adminUserViewModel);
-      const { buildXlsxWorkbook, downloadXlsx } = await import(versionedSiteAssetUrl("assets/xlsx-export.js"));
+      const { buildXlsxWorkbook, downloadXlsx } = await import(xlsxExportUrl());
       const blob = buildXlsxWorkbook({
         sheetName: "用户状态",
         columns: [

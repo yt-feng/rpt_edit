@@ -77,6 +77,8 @@ const CANONICAL_PATHS = Object.freeze({
   "/reports/index.html": "/reports/",
   "/blog": "/blog/",
   "/blog/index.html": "/blog/",
+  // Older cached app.js builds resolved the Excel import against the blog page.
+  "/blog/assets/xlsx-export.js": "/assets/xlsx-export.js",
   "/reports/institutions/bernstein": "/reports/institutions/bernstein/",
   "/reports/institutions/bernstein/index.html": "/reports/institutions/bernstein/",
   "/charts.html": "/charts",

@@ -70,9 +70,33 @@ test("admin export asset and activity export control are shipped", async () => {
   assert.match(activity, /id="analyticsHistoryExportAll"/u);
   assert.match(activity, /id="analyticsHistoryUser"/u);
   assert.match(activity, /id="analyticsHistoryUserOptions"/u);
-  assert.match(app, /import\(versionedSiteAssetUrl\("assets\/xlsx-export\.js"\)\)/u);
+  for (const name of ["exportAdminUsersToExcel", "exportAllHistory"]) {
+    assert.match(extractFunction(app, name), /import\(xlsxExportUrl\(\)\)/u);
+  }
   assert.match(app, /assets\/admin-users\.js/u);
   assert.match(app, /account-admin\/analytics-events-export/u);
+});
+
+test("Excel exports load beside app.js even after the current script has finished", () => {
+  const origin = "https://portal.example.invalid";
+  const boot = app.slice(0, app.indexOf("  const LOCALIZED_HOME_CATALOG_LOCALES"));
+  for (const [page, src, expected] of [
+    ["/blog/", "../assets/app.js?v=53709b00", "/assets/xlsx-export.js?v=53709b00"],
+    ["/blog/post.html", "../assets/app.js?v=abcd1234", "/assets/xlsx-export.js?v=abcd1234"],
+    ["/ja/blog/", "../assets/app.js?v=local&other=1", "/ja/assets/xlsx-export.js?v=local"],
+    ["/activity.html", "assets/app.js", "/assets/xlsx-export.js"],
+    ["/blog/", null, "/assets/xlsx-export.js"],
+  ]) {
+    const baseURI = origin + page;
+    const document = {
+      baseURI,
+      body: { dataset: {} },
+      currentScript: src && { src: new URL(src, baseURI).href },
+    };
+    const resolve = vm.runInNewContext(`${boot}return xlsxExportUrl; })();`, { document, window: {}, URL });
+    document.currentScript = null;
+    assert.equal(resolve(), origin + expected, page);
+  }
 });
 
 test("admin summary loader returns fresh data and propagates export failures", async () => {
