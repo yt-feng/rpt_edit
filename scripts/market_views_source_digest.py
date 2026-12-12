@@ -109,13 +109,19 @@ def daily_category_for(report: dict) -> str:
     if any(matches(word) for word in ("equity strategy", "quant strategy", "tech strategy", "equity weekly",
                                      "portfolio strategy", "股票策略", "量化策略")):
         return "股票策略、估值与资金流"
+    if matches("credit") and not (matches("china") or matches("中国")):
+        if any(matches(word) for word in ("global credit", "credit market", "credit strategy", "credit spreads")):
+            return "宏观、央行与利率"
     additions = {
-        "AI、半导体与硬件": ("iphone", "smartphone", "apple", "tsmc", "nvidia", "semis", "handset", "智能手机", "台积电", "苹果"),
-        "软件、互联网与数字平台": ("payment technology", "payment processing", "payments", "fintech", "amazon", "amzn", "aws",
+        "宏观、央行与利率": ("fomc",),
+        "外汇与跨境资金": ("usd", "cny", "cnh"),
+        "能源、大宗与公用事业": ("steel", "iron ore", "mining", "commodities", "钢铁", "铁矿"),
+        "AI、半导体与硬件": ("semiconductors", "chips", "broadcom", "hardware", "iphone", "smartphone", "apple", "tsmc", "nvidia", "semis", "handset", "智能手机", "台积电", "苹果"),
+        "软件、互联网与数字平台": ("ride hailing", "mobility", "didi", "payment technology", "payment processing", "payments", "fintech", "amazon", "amzn", "aws",
             "alphabet", "google", "meta", "oracle", "microsoft", "tencent", "alibaba", "jd.com", "pdd", "baidu", "支付", "金融科技"),
         "医疗健康与生命科学": ("health care", "pharmaceuticals", "eli lilly", "jnj"),
         "消费、零售与奢侈品": ("lululemon", "apparel"),
-        "汽车、新能源与工业": ("autos", "automotive", "electric vehicles", "nevs", "bevs", "phevs", "toyota", "tesla"),
+        "汽车、新能源与工业": ("auto parts", "driveline", "autos", "automotive", "electric vehicles", "nevs", "bevs", "phevs", "toyota", "tesla"),
     }
     generic = {"宏观、央行与利率", "外汇与跨境资金", "股票策略、估值与资金流",
                "日本、韩国与亚洲市场", "欧洲、美洲与新兴市场"}

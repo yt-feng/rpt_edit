@@ -780,9 +780,13 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
 
     def reading(value, role="Body"):
         text = reader_text(value)
-        english = not re.search(r"[\u3400-\u9fff]{4}", text) and re.search(r"[A-Za-z]{4}", text)
-        if english:
-            return Paragraph(clean_text(text), styles["English" + role])
+        if re.search(r"[A-Za-z]{4}", text) and not re.search(r"[\u3400-\u9fff]", text):
+            # Times is WinAnsi. Full-width punctuation in imported English
+            # research titles otherwise renders as solid squares.
+            import unicodedata
+            latin = "".join(unicodedata.normalize("NFKC", ch) if "\uff01" <= ch <= "\uff5e" else ch for ch in text)
+            if latin.encode("cp1252", "ignore").decode("cp1252") == latin:
+                return Paragraph(clean_text(latin), styles["English" + role])
         return ResearchText(clean_text(text), styles["Portal" + role])
 
     def append_figures(figure_ids: list[Any], max_count: int) -> None:

@@ -162,6 +162,9 @@ def source_label(value) -> str:
 def subject_label(title: str) -> str:
     """A short, literal subject from the report title, never a clipped filename."""
     head = re.split(r"[：:｜|]| [–—] |(?<=）)\s*", title, maxsplit=1)[0].strip()
+    company = re.match(r"^(.{2,40}?\b(?:Inc\.|Corp\.|Corporation|Co\.,? Ltd\.?|Limited|plc))(?=\s+|[（(]|$)", head, re.I)
+    if company:
+        return company.group(1)
     if 2 <= len(head) <= 35:
         return head
     head = re.split(r"[（(]", head, maxsplit=1)[0].strip()
@@ -174,7 +177,7 @@ def _cover_sentence(item: str) -> str:
         return ""
     # English takes more characters for the same reading width. Avoid cutting
     # a sentence between the number and the comparison that explains it.
-    limit = 115 if re.search(r"[\u3400-\u9fff]{4}", text) else 235
+    limit = 115 if re.search(r"[\u3400-\u9fff]{4}", text) else 270
     if len(text) <= limit and not text.endswith(("…", "...")):
         return text
     stops = [m.end() for m in re.finditer(r"[。！？]|(?<=[a-z0-9%])[.!?](?=\s|$)", text[:limit])]

@@ -84,6 +84,31 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         })
         return summary_dir, summary_dir / "market_views_260812.pdf"
 
+    def test_reader_excerpts_name_the_company_and_keep_complete_english_words(self):
+        from build_market_views_pdf import compose_market_summary
+        from market_views_publication_budget import bound_roundups, concise
+        statement = "The company raised its guidance for the year as cloud computing orders accelerated."
+        first = statement + " " + statement
+        short = "Orders rose."
+        bank = {"sections": [{"bank_views": [{"bank": "MS", "view": first, "report_ids": ["R001"]},
+                                             {"bank": "JPM", "view": short, "report_ids": ["R002"]}]}]}
+        bounded, _ = bound_roundups(bank, [], module_chars=200)
+        self.assertEqual(bounded["sections"][0]["bank_views"][0]["view"], first)
+        self.assertEqual(concise(first, 100), statement)
+        titles = [{"id": "R001", "institution_name": "MS", "title": "MS-Example Corp. New orders"}]
+        issue = compose_market_summary(bank, [], titles)
+        self.assertIn("Example Corp.", issue["executive_summary"][0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root, pdf = self.make_summary(Path(tmp))
+            path = root / "market_views_structured.json"
+            content = json.loads(path.read_text())
+            content["bank_roundup"]["sections"][0]["bank_views"][0]["view"] = "Example（XYZ） upstream sales： Q3"
+            write_json(path, content)
+            build_pdf(root, pdf)
+            with fitz.open(pdf) as doc:
+                self.assertIn("Example(XYZ) upstream sales: Q3", doc[1].get_text())
+                self.assertNotIn("ZapfDingbats", [font[3] for font in doc[1].get_fonts()])
+
     def test_archived_digest_reader_navigation_survives_public_export(self):
         from prepare_public_market_view_pdf import prepare_public_copy
         with tempfile.TemporaryDirectory() as tmp:

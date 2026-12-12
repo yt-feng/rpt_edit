@@ -323,6 +323,10 @@ class DailyCategoryTests(unittest.TestCase):
             ('Bernstein Asia Quant Strategy & Asia Semis & Internet: Asia Tech Strategy 4Q26', '股票策略、估值与资金流'),
             ('Cables Satellite Telecom Market Outlook', '电信、宽带与有线网络'),
             ('EV battery demand outlook', '汽车、新能源与工业'),
+            ('Europe technology: Semiconductors - China equipment restrictions', 'AI、半导体与硬件'),
+            ('Global credit trader: Assessing the scope for contagion', '宏观、央行与利率'),
+            ('China Steel Exports', '能源、大宗与公用事业'),
+            ('DiDi Global Inc China mobility forecast', '软件、互联网与数字平台'),
         ]
         for title, expected in cases:
             with self.subTest(title=title):

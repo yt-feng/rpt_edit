@@ -12,8 +12,13 @@ def concise(value, limit):
     text = re.sub(r"\s+", " ", str(value or "")).strip()
     if len(text) <= limit:
         return text
-    ends = [m.end() for m in re.finditer(r"[。！？;；](?:\s|$)?", text[:limit])]
-    return text[:ends[-1] if ends and ends[-1] >= limit // 2 else limit].rstrip() + "…"
+    ends = [m.end() for m in re.finditer(r"[。！？]|[.!?](?=\s+[A-Z0-9])", text) if 18 <= m.end() <= limit]
+    if ends:
+        return text[:ends[-1]]
+    head = text[:limit].rstrip()
+    if head[-1:].isascii() and " " in head and text[limit].isalnum():
+        head = head.rsplit(" ", 1)[0]
+    return head + "…"
 
 
 def bound_roundups(bank, supporting, *, module_chars=4200, figures_per_module=4):
@@ -44,9 +49,14 @@ def bound_roundups(bank, supporting, *, module_chars=4200, figures_per_module=4)
         # Institutions remain attributed; use less detail per institution on
         # busy days instead of silently dropping a report's source binding.
         view_budget = max(90, min(500, module_chars // max(len(views), 1)))
+        # Let longer sentences use space left by short entries in this section.
+        spare = max(0, module_chars - sum(min(view_budget, len(v.get("view") or "")) for v in views))
         for view in views:
+            size = len(view.get("view") or "")
+            allowance = min(500, view_budget + spare)
+            spare -= max(0, min(allowance, size) - view_budget)
             view["bank"] = concise(view.get("bank"), 55)
-            view["view"] = concise(view.get("view"), view_budget)
+            view["view"] = concise(view.get("view"), allowance)
             view["data_points"] = [concise(item, 120) for item in (view.get("data_points") or [])[:1]]
             view["marginal_change"] = concise(view.get("marginal_change"), 140)
         module["figure_ids"] = list(dict.fromkeys(module.get("figure_ids") or []))[:figures_per_module]

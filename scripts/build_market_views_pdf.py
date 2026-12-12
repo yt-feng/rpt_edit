@@ -1928,12 +1928,24 @@ def compose_market_summary(
     institution_count = sum(1 for report in reports if report.get("source_group") == "institution")
     executive_summary = clean_string_list(overview.get("executive_summary") or [], 8)
     if not executive_summary:
+        from market_views_edition import subject_label
+        titles = {row["id"]: research_title(row) for row in reports}
         for section in bank_roundup.get("sections") or []:
             lead = section.get("thesis") or next(iter(section.get("consensus") or []), "")
             if not lead and section.get("bank_views"):
                 first = next((view for view in section["bank_views"] if view.get("view")), None)
                 if first:
-                    lead = f'{first["bank"]} · {first["view"]}'
+                    # An isolated excerpt often says "the company" or "we".
+                    # Name the subject only when this is a single attributable view.
+                    ids = first.get("report_ids") or []
+                    subject = subject_label(titles.get(ids[0], "")) if len(ids) == 1 else ""
+                    bank, finding = first["bank"], first["view"]
+                    if subject and subject not in (bank, finding) and subject.casefold() not in finding.casefold():
+                        lead = f"{bank} · {subject} — {finding}"
+                    elif re.match(r"^(?:the company|it|its|the group)\b", finding, re.I) and not subject:
+                        continue
+                    else:
+                        lead = f"{bank} · {finding}"
             if lead:
                 executive_summary.append(normalize_space(str(lead)))
             if len(executive_summary) >= 4:
