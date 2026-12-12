@@ -623,7 +623,7 @@ class OCRSynthesisTests(unittest.TestCase):
         self.assertEqual(figures[0]["chart_spec"]["kind"], "qualitative")
         self.assertNotIn("series", figures[0]["chart_spec"])
 
-    def test_normal_renderer_embeds_font_and_shows_skipped_inventory(self):
+    def test_normal_renderer_keeps_skipped_inventory_private(self):
         from render_market_views_reportlab_pdf import build_pdf
         manifest = self.originals_fixture(count=2)
         def extractor(path, **kwargs):
@@ -636,8 +636,11 @@ class OCRSynthesisTests(unittest.TestCase):
         build_pdf(directory, output)
         with fitz.open(output) as document:
             text = "".join(page.get_text() for page in document)
-            self.assertIn("02_Research.pdf", text)
-            self.assertIn("正文重绘图表", text)
+            record = json.loads((directory / "market_views_structured.json").read_text())
+            self.assertEqual(record["skipped_reports"][0]["source_pdf"], "02_Research.pdf")
+            self.assertIn("本期研究来源", text)
+            for internal in ("02_Research.pdf", "正文重绘图表", "OCR", "跳过", "暂缺", "已整理", "1/2", "R001"):
+                self.assertNotIn(internal, text)
             self.assertIn("尾页事实保留", text)
             self.assertNotIn("正文原始图表", text)
             fonts = [font for page in document for font in page.get_fonts()]

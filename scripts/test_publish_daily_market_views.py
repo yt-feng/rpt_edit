@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,7 +46,28 @@ class DailyDeliveryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_missing_source_and_disabled_model_still_render_true_coverage(self):
+    def assert_reader_editions(self, workspace, result, *omission_markers):
+        public = Path(result['public_pdf'])
+        private = workspace / 'rendered' / self.context['date_folder'] / public.name
+        for path in (private, public):
+            with self.subTest(edition=path.parent.name), fitz.open(path) as pdf:
+                self.assertGreater(len(pdf), 1)
+                body = ''.join(page.get_text() for page in pdf)
+                labels = ''.join(item[1] for item in pdf.get_toc())
+                visible = ''.join((body + labels + (pdf.metadata.get('title') or '') +
+                                   (pdf.metadata.get('subject') or '')).split())
+                self.assertIn('本期研究来源', body)
+                self.assertIn('Marketdemand', visible)
+                sources = body.rsplit('本期研究来源', 1)[-1].split('Disclaimer', 1)[0]
+                citations = re.findall(r'\[(\d+)\]\s*([^\n]+)', sources)
+                self.assertEqual([int(number) for number, title in citations if title.strip()],
+                                 list(range(1, result['included_reports'] + 1)))
+                self.assertNotRegex(visible, r'R\d{3,}')
+                for marker in ('跳过文件', '暂未纳入', '未完成来源', '已整理', '已尝试', '暂缺',
+                               '覆盖概览', '交付时限', 'OCR', '.pdf', *omission_markers):
+                    self.assertNotIn(marker, visible)
+
+    def test_missing_source_and_disabled_model_preserve_counts_only_in_receipt(self):
         with patch('upload_market_view_to_r2.upload_market_view') as upload, \
              patch.dict('os.environ', {'DEEPSEEK_API_KEY': ''}):
             result = publisher.deliver(self.context, self.root / 'run',
@@ -63,9 +85,14 @@ class DailyDeliveryTests(unittest.TestCase):
         summary = json.loads((output / 'market_views_structured.json').read_text())
         self.assertEqual('daily-digest', summary['source_kind'])
         self.assertEqual(3, summary['delivery_coverage']['included_reports'])
-        with fitz.open(result['public_pdf']) as pdf:
-            self.assertGreater(len(pdf), 1)
-            self.assertTrue(any('3/4' in page.get_text().replace(' ', '') for page in pdf))
+        self.assertEqual('acceptance_injected_missing', summary['skipped_reports'][0]['reason'])
+        self.assert_reader_editions(self.root / 'run', result, '3/4', '00-Market-research',
+                                    'acceptance_injected_missing')
+        receipt = json.loads((self.root / 'run/sources/261014/daily_delivery_receipt.json').read_text())
+        summary['skipped_reports'][0]['reason'] = 'different_reason'
+        (output / 'market_views_structured.json').write_text(json.dumps(summary))
+        with self.assertRaisesRegex(ValueError, 'daily_delivery_pdf_omissions_missing'):
+            validate_daily_delivery_pdf(output / Path(result['public_pdf']).name, receipt)
 
     def test_manifest_mutation_refuses_source_rebinding(self):
         manifest = Path(self.context['manifest_path'])
@@ -92,11 +119,8 @@ class DailyDeliveryTests(unittest.TestCase):
         self.assertEqual(summary['unavailable_originals'], self.context['unavailable_originals'])
         self.assertEqual((3, 5, 1), tuple(result[key] for key in
                          ('included_reports', 'expected_source_reports', 'skipped_reports')))
-        with fitz.open(result['public_pdf']) as pdf:
-            visible = ''.join(page.get_text() for page in pdf)
-        self.assertIn('NOM-MS', visible)
-        self.assertNotIn('Nomura', visible)
-        self.assertNotIn('Goldman Sachs', visible)
+        self.assert_reader_editions(self.root / 'branded', result, '3/5', '3/4', 'NOM-MS',
+                                    'Nomura', 'GoldmanSachs', '未下载', 'original_download_failed')
 
     def test_valid_but_short_source_is_omitted_before_receipt_and_healthy_pdf_renders(self):
         originals = self.root / 'two-originals'
@@ -128,8 +152,8 @@ class DailyDeliveryTests(unittest.TestCase):
         self.assertEqual(('skipped', 'source_content_too_short'),
                          (receipt['reports'][0]['status'], receipt['reports'][0]['reason']))
         self.assertEqual('included', receipt['reports'][1]['status'])
-        with fitz.open(result['public_pdf']) as pdf:
-            self.assertTrue(any('1/2' in page.get_text().replace(' ', '') for page in pdf))
+        self.assert_reader_editions(self.root / 'two-run', result, '1/2', '00-short',
+                                    'source_content_too_short')
 
     def test_acceptance_fault_cannot_be_selected_for_production(self):
         with self.assertRaisesRegex(ValueError, 'acceptance_only'):

@@ -84,6 +84,40 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         })
         return summary_dir, summary_dir / "market_views_260812.pdf"
 
+    def test_archived_digest_reader_navigation_survives_public_export(self):
+        from prepare_public_market_view_pdf import prepare_public_copy
+        with tempfile.TemporaryDirectory() as tmp:
+            root, pdf = self.make_summary(Path(tmp))
+            inputs = root / "report_inputs.json"
+            reports = json.loads(inputs.read_text())
+            reports[0]["title"] = "01-JPM-Cloud demand-261211.pdf"
+            write_json(inputs, reports)
+            data = root / "market_views_structured.json"
+            edition = json.loads(data.read_text())
+            edition.update(source_kind="daily-digest", source_excerpt_edition=True,
+                           delivery_coverage={"included_reports": 1, "expected_reports": 2},
+                           skipped_reports=[{"source_pdf": "missing-title.pdf"}],
+                           closing="本期按交付时限整理，跳过文件 missing-title.pdf。",
+                           subtitle="来源摘要｜已整理 1/2")
+            write_json(data, edition)
+            build_pdf(root, pdf)
+            public = root / "public.pdf"
+            prepare_public_copy(pdf, public)
+            for path in [pdf, public]:
+                with self.subTest(path=path.name), fitz.open(path) as doc:
+                    text = "".join(p.get_text() for p in doc)
+                    for marker in ("R001", ".pdf", "MinerU", "跳过", "交付时限", "已整理", "missing-title"):
+                        self.assertNotIn(marker, text)
+                    self.assertIn("Cloud demand", text)
+                    self.assertEqual("扫码查看更多研报" in text, path == pdf)
+                    sources = next(p.number for p in doc if "本期研究来源" in p.get_text() and p.number)
+                    targets = [{link.get("page") for link in p.get_links()} for p in doc]
+                    self.assertIn(1, targets[0])
+                    self.assertIn(sources, targets[1])
+                    self.assertIn(1, targets[sources])
+                    self.assertIn(0, targets[sources])
+                    self.assertIn(0, targets[1])
+
     def test_unavailable_archived_synthesis_uses_attributed_excerpts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root, pdf = self.make_summary(Path(temp_dir))
@@ -113,7 +147,8 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
                 self.assertNotIn("JPM·JPM", text)
                 self.assertIn("收入同比增速", text)
                 self.assertIn("单位：%", text)
-                self.assertIn("R001第7–8页", text)
+                self.assertIn("[1]第7–8页", text)
+                self.assertNotIn("R001", text)
                 self.assertNotIn("综合模型暂不可用", text)
                 self.assertIn("本期导读", text)
                 self.assertTrue(document[0].get_links())
@@ -201,8 +236,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
                 self.assertIn("Disclaimer", document[0].get_text())
                 self.assertTrue(document[0].get_links())
                 text = "".join(page.get_text() for page in document)
-                self.assertIn("R001", text)
-                self.assertIn("催化剂", text)
+                self.assertIn("[1]", text)
+                self.assertNotIn("R001", text)
+                self.assertIn("接下来关注什么", text)
                 self.assertIn("40页", text)
             stats = json.loads((summary_dir / "market_views_render_stats.json").read_text())
             self.assertEqual(stats["module_count"], 10)
@@ -232,7 +268,7 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         self.assertEqual(len(refs), len(set(refs)))
         self.assertEqual(set(refs), {row["id"] for row in reports})
 
-    def test_rendered_pdf_retains_original_file_coverage_without_duplicate_summaries(self) -> None:
+    def test_source_aliases_stay_in_internal_stats_only(self) -> None:
         from pypdf import PdfReader
         with tempfile.TemporaryDirectory() as temp_dir:
             summary_dir, output = self.make_summary(Path(temp_dir))
@@ -244,9 +280,12 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             write_json(summary_dir / "report_inputs.json", inputs)
             build_pdf(summary_dir, output)
             text = "\n".join(page.extract_text() for page in PdfReader(output).pages)
-            self.assertIn("原文件共 3 份", text)
-            self.assertIn("覆盖 1 份独立研究内容", text)
-            self.assertIn("2 份同内容原文件保留来源绑定", text)
+            self.assertNotIn("原文件共", text)
+            self.assertNotIn("来源绑定", text)
+            self.assertNotIn("alias-a.pdf", text)
+            self.assertIn("本期研究来源", text)
+            stats = json.loads((summary_dir / "market_views_render_stats.json").read_text())
+            self.assertEqual((stats["source_count"], stats["source_alias_count"]), (1, 2))
             stats = json.loads((summary_dir / "market_views_render_stats.json").read_text())
             self.assertEqual(stats["rendered_figure_count"], 1)
 

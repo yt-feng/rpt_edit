@@ -204,6 +204,8 @@ class DeliveryPublicationTests(unittest.TestCase):
         path = self.source_root / included['report_id']
         write_json(path / 'source_excerpt_evidence.json', {'excerpts': [
             {'page': 1, 'text': 'Asia Tech Strategy 4Q26: Valuations Reset, Revisions Slow and Quality Value Tech Names'},
+            {'page': 1, 'text': 'Below are the key insights from our review of the Chinese auto market.'},
+            {'page': 1, 'text': 'We expect market growth to improve as demand for services rises over'},
             {'page': 2, 'text': 'We expect telecom demand to improve as household incomes recover over the coming year.'},
             {'page': 3, 'text': 'Broadband investment has increased while the market continues to expand in rural regions.'},
             {'page': 4, 'text': 'Subscriber earnings are expected to rise as demand strengthens over the coming quarter.'},
@@ -219,6 +221,13 @@ class DeliveryPublicationTests(unittest.TestCase):
         self.assertTrue(view['view'].startswith('We expect telecom'))
         self.assertEqual(view['sources'], [{'report_id': 'R001', 'pages': [2, 3]}])
         self.assertNotIn('Valuations Reset', json.dumps(summary))
+        self.assertTrue(summary['source_excerpt_edition'])
+        self.assertEqual(summary['delivery_coverage']['skipped_reports'], 1)
+        self.assertEqual(len(summary['skipped_reports']), 1)
+        self.assertEqual(summary['subtitle'], '')
+        self.assertEqual(summary['closing'], '')
+        self.assertEqual(section['thesis'], '')
+        self.assertEqual(summary['bank_roundup']['summary'], '')
 
     def test_generated_commentary_cannot_replace_the_bound_original_source(self):
         included = next(row for row in self.receipt['reports'] if row['status'] == 'included')
@@ -283,7 +292,7 @@ class DeliveryPublicationTests(unittest.TestCase):
                 self.upload()
         self.assertFalse(any(call[0] == "put" for call in self.client.calls))
 
-    def test_missing_downloads_are_counted_in_public_denominator(self):
+    def test_missing_downloads_are_counted_in_metadata_only(self):
         self.receipt.update(unavailable_originals=[{"source_pdf": "download-failed.pdf", "reason": "original_download_failed"}],
                             expected_source_reports=3, complete_source_inventory=False)
         write_json(self.receipt_path, self.receipt)
@@ -299,7 +308,7 @@ class DeliveryPublicationTests(unittest.TestCase):
         self.assertEqual(item["source_expected_reports"], 3)
         self.assertEqual(item["source_selected_reports"], 2)
         self.assertEqual(item["source_unavailable_reports"], 1)
-        self.assertIn("1/3", item["title"])
+        self.assertEqual(item["title"], "Market Views · 2026-10-14")
         self.assertTrue(uploader.private_publication_complete(DATE, client=self.client, bucket="test"))
 
 

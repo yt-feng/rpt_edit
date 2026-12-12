@@ -32,8 +32,12 @@ const cache = {
 };
 class CacheClock extends Date { static now() { return 1700000000000 + now; } }
 const sandbox = { Request, Response: ObservedResponse, Headers, URL, Date: CacheClock, caches: { default: cache }, api: null,
-  publicSourceText: String, cleanHotReportText: String, safePdfFilename: String, publicBrandText: String,
-  listR2JsonObjects: async () => { reads++; return [{ id: "market-view:261005", title: "Market Views", size_bytes: 7500000, private_key: "not-public" }]; },
+  publicSourceText: String, safePdfFilename: String, publicBrandText: String,
+  listR2JsonObjects: async () => {
+    reads++;
+    return [{ id: "market-view:261005", title: "Market Views · 2026-10-05（OCR整理，49/50篇）",
+      size_bytes: 7500000, private_key: "not-public", source_skipped_reports: 1 }];
+  },
 };
 vm.runInNewContext(`
   const MARKET_VIEW_ID_PATTERN = /^market-view:(\\d{6})$/;
@@ -42,14 +46,28 @@ vm.runInNewContext(`
   const MARKET_VIEW_REQUIRED_PLAN = "至少1个月会员";
   const MARKET_VIEW_MIN_MONTHS = 1;
   ${["allowedOrigin", "corsHeaders", "jsonResponse", "hotReportCacheStorage", "hotReportResponseIsCacheable",
-    "marketViewDateKeyFromId", "marketViewDateIso", "publicMarketViewItem", "listMarketViewItems",
+    "cleanHotReportText", "marketViewDateKeyFromId", "marketViewDateIso", "publicMarketViewItem", "listMarketViewItems",
     "marketViewsListCacheRequest", "marketViewsListCacheEntryIsValid", "marketViewsListCacheResponse", "handleMarketViewsList"].map(extract).join("\n")}
-  api = { handleMarketViewsList, marketViewsListCacheRequest, marketViewsListCacheEntryIsValid };
+  api = { handleMarketViewsList, marketViewsListCacheRequest, marketViewsListCacheEntryIsValid, publicMarketViewItem };
 `, sandbox);
 const env = { ALLOWED_ORIGIN: "https://site.example,https://reader.example" };
 const request = (headers = {}, suffix = "") => new Request(`https://site.example/api/market-views${suffix}`, { headers });
 const call = (headers, suffix) => sandbox.api.handleMarketViewsList(request(headers, suffix), env);
 (async () => {
+  const issue = "Market Views · 2026-10-05";
+  const selectedPages = "Market Views · 研究原页选读 · 2026-10-05";
+  for (const [title, expected] of [
+    [`${issue}(OCR整理,49/50篇)`, issue],
+    [`${issue}（来源摘要，8/8篇）`, issue],
+    ["Market Views 备用来源版（解析服务异常） · 2026-10-05", selectedPages],
+    [selectedPages, selectedPages],
+    [issue, issue],
+    ["Market Views · 亚洲市场 (3/4)", "Market Views · 亚洲市场 (3/4)"],
+    ["", issue],
+  ]) {
+    const archived = Object.freeze({ id: "market-view:261005", title });
+    assert.equal(sandbox.api.publicMarketViewItem(archived).title, expected);
+  }
   const first = await call();
   assert.equal(first.headers.get("X-Portal-Market-Views-Cache"), "MISS");
   assert.equal(first.headers.get("Cache-Control"), "public, max-age=30");
@@ -67,6 +85,8 @@ const call = (headers, suffix) => sandbox.api.handleMarketViewsList(request(head
   }
   const data = await first.json();
   assert.equal(data.items[0].id, "market-view:261005");
+  assert.equal(data.items[0].title, issue, "old processing counts must be removed before caching");
+  assert.equal(data.items[0].source_skipped_reports, undefined);
   assert.equal(data.items[0].private_key, undefined, "only the existing public item projection is cached");
   const second = await call();
   assert.equal(second.headers.get("X-Portal-Market-Views-Cache"), "HIT");

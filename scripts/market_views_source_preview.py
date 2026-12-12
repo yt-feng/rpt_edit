@@ -16,7 +16,8 @@ import fitz
 from extract_native_market_sources import read_manifest, _original_inventory
 
 
-TITLE = "Market Views 备用来源版（解析服务异常）"
+TITLE = "Market Views · 研究原页选读"
+LEGACY_TITLE = "Market Views 备用来源版（解析服务异常）"
 SCHEMA = "market-views-source-preview-v1"
 MAX_PAGES = 120
 MAX_BYTES = 64 * 1024 * 1024
@@ -137,7 +138,7 @@ def validate(root, expected_reports, *, date, run_id, sha):
     root = Path(root)
     value = json.loads((root / "source_preview_receipt.json").read_text())
     manifest, bindings = read_manifest(root / "selected_to_process_manifest.json", expected_reports)
-    if (value.get("schema") != SCHEMA or value.get("status") != "degraded" or value.get("title") != TITLE
+    if (value.get("schema") != SCHEMA or value.get("status") != "degraded" or value.get("title") not in (TITLE, LEGACY_TITLE)
             or value.get("source_context") != context(date, run_id, sha)
             or value.get("manifest_sha256") != hashlib.sha256(manifest).hexdigest()
             or value.get("report_count") != expected_reports or len(value.get("reports", [])) != expected_reports):
@@ -178,39 +179,69 @@ def render(root, output, expected_reports, *, date, run_id, sha):
     receipt = validate(root, expected_reports, date=date, run_id=run_id, sha=sha)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    # Number only the sources that readers can actually open. All original
+    # bindings (including unrendered files) stay in the validated receipt.
+    from institution_names import infer_institution_name
+    shown = [row for row in receipt["reports"] if row["pages"]]
+    entries = []
+    for index, row in enumerate(shown, 1):
+        # A fixed-list institution label is safe even for opaque filenames.
+        name = infer_institution_name(row["source_pdf"])
+        label = f"{index:02d}   {name or '研究原文'}"
+        for selected in row["pages"]:
+            entries.append((label, selected))
+    per_sheet = 9
+    directory_count = (len(entries) + per_sheet - 1) // per_sheet
+    issue = "20" + date if len(date) == 6 else date
+    display_date = f"{issue[:4]}.{issue[4:6]}.{issue[6:]}"
+    navy, copper, slate = (.075, .184, .29), (.6, .286, .118), (.302, .38, .439)
     with fitz.open() as document:
-        cover = document.new_page(width=595, height=842)
-        _text(cover, (42, 62, 553, 170), TITLE, 24)
-        _text(cover, (42, 190, 553, 450),
-            f"报告批次：{date}\n\n主解析或摘要流程未完成。本版仅保留来源目录和原报告页面图片，"
-            "没有生成或验证投资观点、OCR 数值或摘要。请直接阅读原页，并以原始报告为准。\n\n"
-            f"覆盖：{expected_reports} 份选定来源中，{sum(bool(r['pages']) for r in receipt['reports'])} 份提供了页图，"
-            f"共 {receipt['selected_page_count']} 页。每份最多 2 页；只从前 {MAX_SCAN_PAGES} 页中优先选择有市场相关文字的非空页。"
-            "扫描件按原页次序选取，未覆盖全文，不代表完整研判。", 12)
-        _text(cover, (42, 620, 553, 765), f"来源运行：{run_id}\n代码版本：{sha}\n原文件 SHA-256 和原页位置见下页目录。\n状态：degraded / source pages only", 10)
-        for start in range(0, len(receipt["reports"]), 7):
-            page = document.new_page(width=595, height=842)
-            _text(page, (35, 25, 560, 65), "备用来源版 - 来源与覆盖目录", 17)
-            for offset, row in enumerate(receipt["reports"][start:start + 7]):
-                top = 82 + offset * 101
-                name = row["source_pdf"]
-                # Full names remain in the private receipt; the printed identity is the complete hash.
-                label = name if len(name) <= 110 else name[:107] + "..."
-                selected = ", ".join(str(p["page"]) for p in row["pages"]) or "未选入"
-                _text(page, (35, top, 560, top + 96),
-                    f"{start + offset + 1}. {label}\nSHA-256: {row['content_sha256']}\n"
-                    f"原报告页数：{row['source_page_count'] or '未读取'}；选入页：{selected}；状态：{row['status']}", 9)
-        for index, row in enumerate(receipt["reports"], 1):
-            for selected in row["pages"]:
-                page = document.new_page(width=595, height=842)
-                _text(page, (26, 14, 569, 53), "备用来源版（解析服务异常）- 原页图片，非已验证摘要", 10)
-                page.insert_image(fitz.Rect(22, 61, 573, 770), filename=str(Path(root) / selected["image"]), keep_proportion=True)
-                _text(page, (26, 783, 569, 831),
-                    f"来源 {index} / 原报告第 {selected['page']} 页；仅部分覆盖\nSHA-256: {row['content_sha256']}", 8)
+        # Preallocate destinations so the index and reverse links are valid
+        # before the public export removes the last (private) page.
+        for _ in range(directory_count + len(entries)):
+            document.new_page(width=595, height=842)
+        for sheet in range(directory_count):
+            page = document[sheet]
+            _text(page, (43, 29, 446, 67), TITLE, 21, navy)
+            _text(page, (491, 40, 572, 65), display_date, 10, slate)
+            page.draw_line((43, 72), (552, 72), color=copper, width=1.1)
+            _text(page, (43, 87, 552, 121),
+                  "点击缩略图查看原报告节选。每页标注原文页码，便于核对图表、单位与注释。", 10.5, slate)
+            if directory_count > 1:
+                _text(page, (43, 796, 552, 824), f"原页目录    第 {sheet + 1} 页", 9, slate)
+        for offset, (label, selected) in enumerate(entries):
+            current = directory_count + offset
+            sheet, slot = divmod(offset, per_sheet)
+            original = f"原报告第 {selected['page']} 页"
+            page = document[current]
+            _text(page, (30, 20, 465, 51), f"{label}   ·   {original}", 12, navy)
+            _text(page, (492, 22, 576, 49), display_date, 10, slate)
+            page.draw_line((30, 47), (565, 47), color=navy, width=.65)
+            image = page.insert_image(fitz.Rect(22, 55, 573, 775),
+                                      filename=str(Path(root) / selected["image"]), keep_proportion=True)
+            page.draw_line((30, 787), (565, 787), color=slate, width=.45)
+            _text(page, (30, 798, 180, 826), "返回原页目录", 10, copper)
+            _text(page, (510, 798, 582, 826), f"第 {current + 1} 页", 9, slate)
+            page.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(27, 788, 140, 828), "page": sheet})
+            # Reference the same JPEG in the directory to avoid a second
+            # compressed copy and preserve the source edition's size bound.
+            directory = document[sheet]
+            count = min(per_sheet, len(entries) - sheet * per_sheet)
+            columns = 1 if count == 1 else 2 if count <= 4 else 3
+            pitch = 525 / columns
+            row_height = 666 / columns
+            x, y = 43 + (slot % columns) * pitch, 125 + (slot // columns) * row_height
+            box = fitz.Rect(x, y, x + pitch - 20, y + row_height - 59)
+            directory.insert_image(box, xref=image, keep_proportion=True)
+            directory.draw_rect(box, color=(.8, .84, .87), width=.45)
+            _text(directory, (x, box.y1 + 6, box.x1, box.y1 + 26), label, 10, navy)
+            _text(directory, (x, box.y1 + 24, box.x1, box.y1 + 44), original, 9, copper)
+            directory.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(x, y, box.x1, box.y1 + 44),
+                                   "page": current})
         end = document.new_page(width=595, height=842)
-        _text(end, (40, 80, 550, 140), "备用来源版", 16)
+        _text(end, (40, 80, 550, 140), TITLE, 16, navy)
         end.insert_text((40, 180), ENDING_PAGE_MARKER, fontname="helv", fontsize=16)
-        document.set_metadata({"title": f"{TITLE} {date}", "author": "", "subject": "degraded source-page edition"})
+        document.set_metadata({"title": f"{TITLE} · {display_date}", "author": "", "subject": "degraded source-page edition"})
         temporary = output.with_name(output.name + ".tmp")
         document.subset_fonts()
         document.save(temporary, garbage=4, deflate=True)
@@ -219,16 +250,19 @@ def render(root, output, expected_reports, *, date, run_id, sha):
     return {"status": "degraded", "source_pages": receipt["selected_page_count"], "pdf_bytes": output.stat().st_size, "pdf_sha256": digest(output)}
 
 
+def _source_page_label(document):
+    cover = document[0].get_text()
+    return "研究原页选读" in cover or "备用来源版" in cover
+
+
 def verify_pdf(path, minimum_source_pages=1):
     if not 1024 < Path(path).stat().st_size <= MAX_BYTES + 2 * 1024 * 1024:
         raise ValueError("Source edition PDF size outside bounds")
     with fitz.open(path) as document:
-        if document.is_repaired or document.is_encrypted or len(document) < minimum_source_pages + 2:
+        if document.is_repaired or document.is_encrypted or len(document) < minimum_source_pages + 1:
             raise ValueError("Source edition PDF cannot be opened completely")
-        if "备用来源版" not in document[0].get_text():
-            raise ValueError("Source edition label is missing")
-        if sum(bool(page.get_images()) for page in document) < minimum_source_pages:
-            raise ValueError("Source edition original images are missing")
+        originals = 0
+        legacy = "备用来源版" in document[0].get_text()
         embedded_fonts = set()
         for page in document:
             text_fonts = [font for font in page.get_fonts() if font[4] == TEXT_FONT_NAME]
@@ -239,9 +273,16 @@ def verify_pdf(path, minimum_source_pages=1):
                 if not document.extract_font(xref)[3]:
                     raise ValueError("Source edition label font is not embedded")
                 embedded_fonts.add(xref)
+            # Directory thumbnails do not count toward original-page coverage.
+            if (legacy or "返回原页目录" in page.get_text()) and page.get_image_info():
+                originals += 1
             pixmap = page.get_pixmap(matrix=fitz.Matrix(.2, .2), alpha=False)
             if not pixmap.samples:
                 raise ValueError("Source edition contains an unrenderable page")
+        if not _source_page_label(document):
+            raise ValueError("Source edition label is missing")
+        if originals < minimum_source_pages:
+            raise ValueError("Source edition original images are missing")
 
 
 def readable_pdf(path):
@@ -259,7 +300,7 @@ def readable_pdf(path):
 def degraded_pdf(path):
     try:
         with fitz.open(path) as document:
-            return "degraded source-page edition" in document.metadata.get("subject", "") or "备用来源版" in document[0].get_text()
+            return "degraded source-page edition" in document.metadata.get("subject", "") or _source_page_label(document)
     except (OSError, RuntimeError, ValueError):
         return False
 

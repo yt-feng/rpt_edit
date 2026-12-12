@@ -80,6 +80,14 @@ def substantive_sentences(text: str, *, limit: int = 12, max_chars: int = 600) -
     return results
 
 
+def complete_observation(sentence: str) -> bool:
+    """Prefer stand-alone findings when several verified excerpts are available."""
+    return bool(re.search(r"[。！？.!?][\"”')]*$", sentence) and not re.search(
+        r"\.\.\.|…|\||unless otherwise noted|modelware|analyst certification|"
+        r"^reported eps|disclosure|^date event location|^below are|"
+        r"^(?:figure|exhibit|table|chart|图表?)\s*\d+|\b(?:U\.S|e\.g|i\.e)\.$", sentence, re.I))
+
+
 def daily_category_for(report: dict) -> str:
     """Classify the report subject, never incidental words in its body.
 
@@ -104,7 +112,9 @@ def daily_category_for(report: dict) -> str:
     additions = {
         "AI、半导体与硬件": ("iphone", "smartphone", "apple", "tsmc", "nvidia", "semis", "handset", "智能手机", "台积电", "苹果"),
         "软件、互联网与数字平台": ("payment technology", "payment processing", "payments", "fintech", "amazon", "amzn", "aws",
-            "alphabet", "google", "meta", "microsoft", "tencent", "alibaba", "jd.com", "pdd", "baidu", "支付", "金融科技"),
+            "alphabet", "google", "meta", "oracle", "microsoft", "tencent", "alibaba", "jd.com", "pdd", "baidu", "支付", "金融科技"),
+        "医疗健康与生命科学": ("health care", "pharmaceuticals", "eli lilly", "jnj"),
+        "消费、零售与奢侈品": ("lululemon", "apparel"),
         "汽车、新能源与工业": ("autos", "automotive", "electric vehicles", "nevs", "bevs", "phevs", "toyota", "tesla"),
     }
     generic = {"宏观、央行与利率", "外汇与跨境资金", "股票策略、估值与资金流",
@@ -327,7 +337,8 @@ def make_summary(reports: list[dict], figures: list[dict], receipt: dict) -> dic
                             evidence_rows.append({"text": sentence, "page": row["page"]})
                 # The publication renderer retains one main view and one
                 # supporting excerpt; cite only the text it will display.
-                selected = evidence_rows[:2]
+                preferred = [row for row in evidence_rows if complete_observation(row["text"])]
+                selected = (preferred or evidence_rows)[:2]
                 sentences = [row["text"] for row in selected]
                 pages = sorted({row["page"] for row in selected})
             else:
@@ -335,31 +346,32 @@ def make_summary(reports: list[dict], figures: list[dict], receipt: dict) -> dic
                 # edition labels the text as source excerpts, so only the bound
                 # original transcript may supply quotations without page evidence.
                 raw_source = Path(report.get("path", "")) / "source_mineru.md"
-                sentences = substantive_sentences(raw_source.read_text(encoding="utf-8"), limit=2)
+                candidates = substantive_sentences(raw_source.read_text(encoding="utf-8"))
+                sentences = ([text for text in candidates if complete_observation(text)] or candidates)[:2]
             if not sentences:
                 raise ValueError("daily_digest_report_has_no_substantive_excerpt")
             views.append({"bank": bank_alias(report), "view": sentences[0], "data_points": sentences[1:3],
                           "marginal_change": "", "report_ids": [rid]})
             if pages:
                 views[-1]["sources"] = [{"report_id": rid, "pages": pages}]
-            if len(executive) < 8:
-                executive.append(bank_alias(report) + "：" + sentences[0])
-        sections.append({"heading": plan["heading"], "thesis": "本节按主题列出已取得来源的研究摘录，保留机构归属与原始图表。",
+            if len(views) == 1 and len(executive) < 4 and complete_observation(sentences[0]):
+                executive.append(bank_alias(report) + " · " + sentences[0])
+        sections.append({"heading": plan["heading"], "thesis": "",
             "consensus": [], "divergences": [], "data_points": [], "bank_views": views,
             "references": plan["report_ids"], "figure_ids": select_section_figures([], plan["report_ids"], figures, 4)})
     skipped = [row for row in receipt["reports"] if row["status"] == "skipped"]
     total_sources = receipt.get("expected_source_reports", receipt["expected_reports"])
     return {"schema_version": 2, "source_kind": "daily-digest", "synthesis_status": "source-excerpts",
-        "title": "Market Views｜每日来源摘要", "subtitle": f"{receipt['date_folder']}｜来源摘要｜已整理 {len(reports)}/{total_sources} 份研究",
-        "executive_summary": executive, "bank_roundup": {"title": "市场与产业主题｜来源摘要",
-            "summary": "以下内容摘自本期已取得研究；未推断额外共识或分歧。", "sections": sections},
+        "source_excerpt_edition": True, "title": "Market Views｜市场研究选读", "subtitle": "",
+        "executive_summary": executive, "bank_roundup": {"title": "市场与产业研究",
+            "summary": "", "sections": sections},
         "supporting_roundups": [], "coverage": {"bank_reports": len(reports), "bank_content_covered": len(reports)},
         "source_inventory": {"selected_originals": receipt["expected_reports"], "covered_originals": len(reports),
             "skipped_originals": len(skipped)}, "skipped_reports": skipped,
         "delivery_coverage": {key: receipt[key] for key in ("expected_reports", "included_reports", "skipped_reports")},
         "expected_source_reports": total_sources, "unavailable_originals": receipt.get("unavailable_originals", []),
         "delivery_receipt": {key: receipt[key] for key in ("date_folder", "source_run_id", "source_execution_sha", "source_inventory_sha256")},
-        "closing": "本期按交付时限整理已取得的研究材料；未完成来源列于覆盖说明，后续完整版本可补充。"}
+        "closing": ""}
 
 
 def main():

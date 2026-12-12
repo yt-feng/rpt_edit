@@ -36,6 +36,60 @@ class SourceDateDirsTest(unittest.TestCase):
                   "extract": "Analyst certification and disclosures are available on page 7. " + assertion}
         self.assertEqual(report_view_fallback(report)["view"], assertion)
 
+    def test_reader_excerpts_keep_whole_sentences_or_clean_research_titles(self):
+        from build_market_views_pdf import report_view_fallback, bank_category_for, research_title
+        report = {"id": "R001", "title": "03-Bernstein-Oracle Earnings Preview-261210.pdf",
+                  "institution_name": "Bernstein"}
+        self.assertEqual(bank_category_for(report), "软件、互联网与数字平台")
+        self.assertEqual(research_title(report), "Oracle Earnings Preview")
+        fragments = ("# EQUITY: SOFTWARE\n\n| Revenue growth | 2027E | 2028E |\n\n"
+                     "Exhibit 3: Revenue growth is projected to approach 12% over the coming year.\n\n"
+                     "We expect earnings to fall given the changing market…\n\n"
+                     "Revenue growth is expected to slow as the next quarter")
+        report["extract"] = fragments
+        self.assertEqual(report_view_fallback(report)["view"], "Oracle Earnings Preview")
+        finding = ("We expect revenue growth to accelerate through the second half of the year as customers "
+                   "migrate their applications to cloud services and demand for computing capacity increases "
+                   "across a wider range of regional markets.")
+        report["extract"] += "\n\n" + finding
+        self.assertEqual(report_view_fallback(report)["view"], finding)
+
+    def test_unattributed_merged_claims_do_not_turn_into_institutional_consensus(self):
+        from build_market_views_pdf import normalize_bank_section
+        reports = [{"id": "R001", "title": "GS", "institution_name": "GS",
+                    "extract": "We expect revenue growth to reach 13% as cloud demand improves."},
+                   {"id": "R002", "title": "MS", "institution_name": "MS",
+                    "extract": "We expect revenue growth to reach 10% on higher order volumes."}]
+        model = {"bullets": ["机构一致预计收入增长13%。"],
+                 "bank_views": [{"view": "收入增长13%。", "report_ids": ["R001", "R002"]}]}
+        section = normalize_bank_section(model, "收入增长", reports, [], 0)
+        self.assertEqual(section["consensus"], [])
+        self.assertEqual([item["view"] for item in section["bank_views"]],
+                         [report["extract"] for report in reports])
+
+    def test_reader_summary_has_findings_and_sources_without_delivery_notes(self):
+        from build_market_views_pdf import (normalize_bank_section, compose_market_summary,
+            build_source_roundup_for_group, render_latex)
+        finding = "We expect quarterly revenue growth to reach 13% as cloud demand improves."
+        bank = {"id": "R001", "title": "01-GS-Cloud outlook-261210.pdf",
+                "extract": finding, "source_group": "bank_research"}
+        paper = {"id": "R002", "title": "Cloud adoption", "institution_name": "Research Institute",
+                 "extract": finding, "source_group": "institution"}
+        model = {"thesis": "材料不足", "bank_views": [{"view": "跳过文件", "report_ids": ["R001"]}]}
+        section = normalize_bank_section(model, "云服务", [bank], [], 0)
+        aux = build_source_roundup_for_group([paper], [], "institution")
+        summary = compose_market_summary({"sections": [section]}, [aux], [bank, paper],
+            {"subtitle": "今日纳入 2 篇研究", "closing": "本期按交付时限整理资料。"})
+        self.assertEqual(summary["coverage"]["bank_content_covered"], 1)
+        self.assertEqual(aux["themes"][0]["bullets"], ["Research Institute · " + finding])
+        self.assertEqual(section["consensus"], [])
+        latex = render_latex(summary, {"R001": bank, "R002": paper}, {}, "2026-12-10")
+        self.assertIn("本期研究来源", latex)
+        self.assertIn("GS · Cloud outlook", latex)
+        self.assertIn("as cloud demand improves.", latex)
+        for phrase in ("跳过文件", "交付时限", "材料不足", "今日纳入", "覆盖概览", "R001", ".pdf"):
+            self.assertNotIn(phrase, latex)
+
     def test_latest_issue_date_follows_bank_batch_and_excludes_future_auxiliary(self) -> None:
         self.make_dates(self.bank, "260718", "260719")
         self.make_dates(self.institutions, "260718", "260720")
