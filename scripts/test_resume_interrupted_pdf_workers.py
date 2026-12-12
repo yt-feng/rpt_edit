@@ -235,13 +235,12 @@ class ResumeTests(unittest.TestCase):
         self.assertIn("attempt 2", resume.recover(self.github, self.event))
         self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
 
-    @patch.dict(resume.os.environ, INSTITUTION_PREFILL="1")
     @patch("institution_translation_prefill.merge")
     def test_merge_only_after_verified_stop_and_recheck_producer_before_retry(self, merge):
         self.institution_fixture()
         self.live["run_attempt"] = self.event["run_attempt"] = 2
         self.jobs[-1]["conclusion"] = "success"
-        resume.recover(self.github, self.event)
+        resume.recover(self.github, self.event, prefill_only=True)
         merge.assert_not_called()
         self.jobs[-1]["conclusion"] = "skipped"
         def change_producer(github, event, job, current, directory):
@@ -249,11 +248,15 @@ class ResumeTests(unittest.TestCase):
             self.consulting_latest = {"workflow_runs": [{"id": 43}]}
             self.assertFalse(current())
         merge.side_effect = change_producer
+        resume.recover(self.github, self.event, prefill_only=True)
         resume.recover(self.github, self.event)
         merge.assert_called_once()
         self.assertFalse(self.posts)
         self.consulting_latest = {"workflow_runs": [{"id": 42}]}
         merge.side_effect = RuntimeError("PreconditionFailed")
+        with self.assertRaisesRegex(RuntimeError, "PreconditionFailed"):
+            resume.recover(self.github, self.event, prefill_only=True)
+        self.assertFalse(self.posts)
         self.assertIn("attempt 3", resume.recover(self.github, self.event))
         resume.recover(self.github, self.event)
         self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])

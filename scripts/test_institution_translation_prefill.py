@@ -69,6 +69,7 @@ class PrefillTests(unittest.TestCase):
         log = (f"tZ   ref: {self.run['head_sha']}\n"
                f"tZ Downloaded private handoff: key={prefix}/translation-plan.tar.gz, files=2,\n"
                f"tZ Downloaded private handoff: key={prefix}/source_0.tar.gz, files=1,\n"
+               f"tZ ##[group]Run actions/checkout@v4\ntZ   ref: {'f'*40}\n"
                f"tZ ##[error]{prefill.recovery.BUDGET}\n"
                f"tZ Uploaded private handoff: key={self.key}, files=1, bytes=100")
         self.gh.api.return_value = log
@@ -88,6 +89,33 @@ class PrefillTests(unittest.TestCase):
         self.assertNotEqual(self.keys, prefill.part_keys(41, self.plan, self.record))
         with patch.object(prefill, "policy", return_value="changed"):
             self.assertNotEqual(self.keys, prefill.part_keys(42, self.plan, self.record))
+
+    def test_only_invalid_or_missing_parts_are_recomputed(self):
+        with patch.object(prefill.cache, "collect", side_effect=[
+            True, ValueError("Invalid private translation part receipt"), False,
+            RuntimeError("R2 checksum verification failed for part"), RuntimeError("network unavailable"),
+        ]):
+            memo = Path("hymt")
+            self.assertEqual([prefill.completed_part(memo, key) for key in self.keys[:4]],
+                             [True, False, False, False])
+            with self.assertRaisesRegex(RuntimeError, "network"):
+                prefill.completed_part(memo, self.keys[4])
+
+    def test_optional_merge_has_a_separate_timeout_and_no_submission(self):
+        import yaml
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        job = yaml.safe_load((workflows/"resume-interrupted-pdf-workers.yml").read_text())["jobs"]["resume"]
+        merge, resume = job["steps"][-2:]
+        self.assertTrue(merge["continue-on-error"])
+        self.assertIn("--prefill-only", merge["run"])
+        self.assertNotIn("--prefill-only", resume["run"])
+        self.assertEqual(set(resume["env"]), {"GH_TOKEN"})
+        self.assertGreaterEqual(job["timeout-minutes"] - sum(step["timeout-minutes"]
+                                for step in job["steps"] if step.get("continue-on-error")), 10)
+        setup = (workflows/"institution-translation-prefill.yml").read_text()
+        self.assertEqual(set(yaml.safe_load(setup)["permissions"].values()), {"read"})
+        for field in ("DEEPSEEK", "WECHAT", "rerun-failed-jobs"):
+            self.assertNotIn(field, setup)
 
     def test_worker_writes_only_its_isolated_part_and_skips_a_verified_part(self):
         bundle = self.temp / "bundle"

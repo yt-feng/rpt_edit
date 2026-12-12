@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 import time
 from zoneinfo import ZoneInfo
@@ -145,9 +146,11 @@ def interrupted_consulting(github, job):
                for action, target, files in CHECKPOINT.findall(log[timeout.end():]))
 
 
-def recover(github, event):
+def recover(github, event, *, prefill_only=False):
     consulting = event["path"] == CONSULTING
     institution = event["path"] == INSTITUTION
+    if prefill_only and (not institution or event.get("run_attempt", 0) < 2):
+        return "Not a resumed Institution report"
     event_kind = "schedule" if consulting or institution else "workflow_dispatch"
     attempt_limit = 2 if consulting else MAX_ATTEMPTS
     prefill_allowed = event["path"] in WORKERS and 1 <= event.get("run_attempt", 0) <= 2
@@ -220,18 +223,14 @@ def recover(github, event):
         newest = github.api(f"actions/workflows/{workflow}/runs?branch=main&per_page=1")
         return [run["id"] for run in newest["workflow_runs"]] == [event["id"]]
 
-    if institution and event["run_attempt"] >= 2 and os.environ.get("INSTITUTION_PREFILL") == "1":
+    if prefill_only:
+        import institution_translation_prefill as prefill
         for job in workers:
             if not current() or not latest_producer():
                 return "Institution producer changed before merging translation parts"
-            try:
-                import institution_translation_prefill as prefill
-                with TemporaryDirectory() as temp:
-                    prefill.merge(github, event, job, lambda: current() and latest_producer(), Path(temp))
-            except Exception as error:
-                # Optional acceleration can never override a newer checkpoint or
-                # suppress ordinary recovery of an interrupted report.
-                print(f"::warning::Could not confirm Institution prefill ({type(error).__name__})")
+            with TemporaryDirectory() as temp:
+                prefill.merge(github, event, job, lambda: current() and latest_producer(), Path(temp))
+        return "Checked Institution translation parts"
     if (consulting or institution) and not latest_producer():
         return "Producer run is no longer the latest"
     if not current():
@@ -252,5 +251,8 @@ def recover(github, event):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--prefill-only"]):
+        raise SystemExit("Invalid PDF recovery arguments")
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    print(recover(GitHub(os.environ["GITHUB_REPOSITORY"]), payload["workflow_run"]))
+    print(recover(GitHub(os.environ["GITHUB_REPOSITORY"]), payload["workflow_run"],
+                  prefill_only=bool(sys.argv[1:])))

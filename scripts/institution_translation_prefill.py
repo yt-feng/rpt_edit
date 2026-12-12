@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 
 from github_latest_jobs import latest_jobs
@@ -50,7 +51,10 @@ def policy(github=None, revision=None):
 def source(github, run, job, temp):
     index = int(re.fullmatch(r"translate-institution-report \((\d+)\)", job["name"])[1])
     log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
-    revision, = re.findall(r"^\S+Z\s+ref: ([a-f0-9]{40})\s*$", log, re.MULTILINE)
+    # On a runtime cache miss, the subsequent model setup checks out a
+    # different 40-character llama.cpp revision in the same job.
+    checkout = log.split("Downloaded private handoff:", 1)[0]
+    revision, = re.findall(r"^\S+Z\s+ref: ([a-f0-9]{40})\s*$", checkout, re.MULTILINE)
     require(revision == run["head_sha"] == job["head_sha"] and run["id"] == job["run_id"],
             "institution_prefill_revision_mismatch")
     _, key, count = recovery.CHECKPOINT.findall(log.partition(f"##[error]{recovery.BUDGET}")[2])[0]
@@ -72,6 +76,20 @@ def part_keys(run_id, plan, record):
     prefix = (f"_workflow-cache/report-translation-parts/institution-v1/{run_id}/"
               f"{plan['plan_sha256']}/{policy()}/zh/{record['global_index']}/{PARTS}")
     return [f"{prefix}/{part}.tar.gz" for part in range(PARTS)]
+
+
+def completed_part(memo, key):
+    """Verify a previously written part independently of the seed and other parts."""
+    try:
+        with TemporaryDirectory() as temp:
+            return cache.collect(Path(temp), memo, [key], require_complete=False)
+    except (ValueError, FileNotFoundError, tarfile.ReadError, EOFError):
+        pass
+    except RuntimeError as error:
+        if not str(error).startswith("R2 checksum verification failed for "):
+            raise
+    print("::warning::Invalid private part receipt. Recomputing this part from the verified source.")
+    return False
 
 
 def candidate(github, run_id):
@@ -114,8 +132,11 @@ def prepare(github, run_id, temp):
     policy(github, run["head_sha"])
     plan, record, prefix, _, _ = source(github, run, job, temp)
     keys = part_keys(run_id, plan, record)
-    if set(keys) <= set(handoff.list_keys(keys[0].rsplit("/", 1)[0])):
-        print("The offline worker set already exists for this source and model.")
+    available = set(handoff.list_keys(keys[0].rsplit("/", 1)[0]))
+    pending = [index for index, key in enumerate(keys)
+               if key not in available or not completed_part(cache.memo_root(record), key)]
+    if not pending:
+        print("Verified all existing offline parts for this source and model.")
         return
     number = record["global_index"]
     date_dir = temp / "xhs_notes/institutions" / plan["date_folder"]
@@ -128,7 +149,7 @@ def prepare(github, run_id, temp):
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"plan={plan['plan_sha256']}", file=output)
         print(f"report={number}", file=output)
-        print(f"parts={json.dumps(list(range(PARTS)))}", file=output)
+        print(f"parts={json.dumps(pending)}", file=output)
 
 
 def prefill(temp, run_id, digest, number, part):
@@ -149,9 +170,10 @@ def prefill(temp, run_id, digest, number, part):
             "institution_prefill_source_changed")
     directory, memo = temp / "cache", cache.memo_root(record)
     key = part_keys(run_id, plan, record)[part]
-    if cache.collect(directory, memo, [key], require_complete=False):
+    if completed_part(memo, key):
         print("Verified completed Institution part. Skipping translation.")
         return
+    directory.mkdir()
     seed = checkpoint_key("institution-" + record["source_sha256"][:32], plan["date_folder"])
     handoff.download_directory(seed, temp / "seed")
     cache.install(directory, cache.memos(temp / "seed", memo))

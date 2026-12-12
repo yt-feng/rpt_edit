@@ -90,6 +90,8 @@ def collect(directory, root, keys, *, require_complete):
                 print("No previous private part checkpoint")
                 return False
             receipt = json.loads((archive / "receipt.json").read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict):
+                raise ValueError("Invalid private translation part receipt")
             complete = receipt.get("complete")
             if (receipt.get("key") != key or type(complete) is not bool
                     or receipt.get("files") != inventory(archive, root)):
