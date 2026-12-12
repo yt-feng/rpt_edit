@@ -48,11 +48,11 @@ on:
         required: true
         default: "0"
       model:
-        description: "DeepSeek model for synthesis"
+        description: "Legacy input. Daily synthesis uses the budgeted deepseek-flash rate."
         required: true
         default: "deepseek-flash"
       deepseek_base_url:
-        description: "DeepSeek API base URL"
+        description: "Legacy input. Daily synthesis uses the official DeepSeek endpoint."
         required: true
         default: "https://api.deepseek.com"
       compile_latex:
@@ -101,7 +101,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ inputs.acceptance_only && github.sha || 'main' }}
           fetch-depth: 1
           sparse-checkout: |
             .github/workflows
@@ -179,7 +179,7 @@ jobs:
             --expected-reports "${{ github.event.inputs.expected_articles || '0' }}"
 
       - name: Install private handoff dependency
-        run: python -m pip install boto3 requests PyMuPDF Pillow pypdf reportlab
+        run: python -m pip install 'boto3>=1.37.32,<2' requests PyMuPDF Pillow pypdf reportlab
 
       - name: Download bank inputs from private R2
         if: ${{ github.event.inputs.source_handoff_run_id != '' }}
@@ -510,7 +510,7 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-arphic-uming tesseract-ocr tesseract-ocr-eng
           python scripts/test_market_views_figures.py MarketViewsFigureTests.test_installed_tesseract_screens_synthetic_roster_and_keeps_research
 
       - name: Optionally install minimal LaTeX
@@ -532,11 +532,14 @@ jobs:
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_MARKET_VIEWS_API_KEY }}
           DEEPSEEK_USAGE_STAGE: market-views
-          DEEPSEEK_BASE_URL: ${{ inputs.deepseek_base_url || 'https://api.deepseek.com' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'portal-suite-pdfs' }}
         run: |
           set -o pipefail
-          MODEL="${{ github.event.inputs.model || 'deepseek-flash' }}"
-          BASE_URL="${{ github.event.inputs.deepseek_base_url || 'https://api.deepseek.com' }}"
+          MODEL="deepseek-flash"
+          BASE_URL="https://api.deepseek.com"
           COMPILE_LATEX="${{ github.event.inputs.compile_latex || 'false' }}"
           echo "::notice::Building bank-led Market Views with dynamic topic planning and per-section DeepSeek coverage validation."
           python scripts/build_market_views_pdf.py \
@@ -548,13 +551,13 @@ jobs:
             --deepseek-base-url "$BASE_URL" \
             --max-reports 0 \
             --per-report-extract-chars 2200 \
-            --deepseek-max-tokens 8192 \
+            --deepseek-max-tokens 4800 \
             --max-figures 0 \
             --max-selected-figures 0 \
             --max-figures-per-report 5 \
             --max-reports-per-bank-section 12 \
             --max-section-figure-candidates 40 \
-            --figures-per-bank-section 4 \
+            --figures-per-bank-section 2 \
             --max-external-visuals-per-report 0 \
             --compile "$COMPILE_LATEX" 2>&1 | tee market_views_build_progress.log
           RESOLVED_DATE_FOLDER="$(grep -Eo 'MARKET_VIEWS_DATE_FOLDER=[0-9]+' market_views_build_progress.log | tail -1 | cut -d= -f2)"
@@ -757,7 +760,7 @@ jobs:
 
   notify-failure:
     needs: [build-market-views-pdf]
-    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    if: ${{ always() && inputs.acceptance_only != true && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/portal-ops-alert.yml
     with:
       source_workflow: Market views daily PDF

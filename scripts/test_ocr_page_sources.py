@@ -64,7 +64,7 @@ class OCRPagesTests(unittest.TestCase):
 
     def forbidden(self):
         stack=ExitStack()
-        for name in ('build','cached_model','extract_pages','call_model','request_with_retry'):
+        for name in ('build','cached_model','extract_pages','call_model','budgeted_completion'):
             stack.enter_context(patch.object(fallback,name,side_effect=AssertionError('synthesis/OCR/provider forbidden')))
         stack.enter_context(patch.object(fallback.subprocess,'run',side_effect=AssertionError('no OCR executables')))
         stack.enter_context(patch('requests.Session.request',side_effect=AssertionError('no network')))

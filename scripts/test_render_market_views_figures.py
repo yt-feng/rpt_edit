@@ -84,6 +84,28 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         })
         return summary_dir, summary_dir / "market_views_260812.pdf"
 
+    def test_unavailable_archived_synthesis_uses_attributed_excerpts(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, pdf = self.make_summary(Path(temp_dir))
+            path = root / "market_views_structured.json"
+            edition = json.loads(path.read_text())
+            edition.update(source_kind="ocr-synthesis", executive_summary=["综合模型暂不可用"])
+            edition["bank_roundup"]["sections"][0]["thesis"] = "综合模型暂不可用"
+            write_json(path, edition)
+            records = root / "ocr_sources/R001/summaries.json"
+            records.parent.mkdir(parents=True)
+            write_json(records, [{"summary": "预计下半年收入增长达到12%，主要来自新增订单。", "pages": [7, 8]}])
+            original = records.read_bytes()
+            build_pdf(root, pdf)
+            with fitz.open(pdf) as document:
+                text = re.sub(r"\s+", "", "".join(page.get_text() for page in document))
+                self.assertIn("新增订单", document[0].get_text())
+                self.assertIn("R001第7–8页", text)
+                self.assertNotIn("综合模型暂不可用", text)
+                self.assertIn("本期导读", text)
+                self.assertTrue(document[0].get_links())
+            self.assertEqual(records.read_bytes(), original)
+
     def test_private_ending_for_standard_and_ocr(self):
         repo = Path(__file__).resolve().parents[1]
         workflows = repo / ".github/workflows"

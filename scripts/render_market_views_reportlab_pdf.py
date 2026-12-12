@@ -14,6 +14,7 @@ from finalize_outputs import sanitize_text
 import re
 from pathlib import Path
 from typing import Any
+from market_views_edition import front_page_items, restore_archived_sections, view_lines
 from market_views_publication_budget import MAX_PAGES, bound_roundups, concise
 
 try:
@@ -27,7 +28,9 @@ try:
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import (
         BaseDocTemplate,
+        CondPageBreak,
         Frame,
+        HRFlowable,
         Image,
         KeepTogether,
         PageBreak,
@@ -615,14 +618,13 @@ class MarketDocTemplate(BaseDocTemplate):
         if not isinstance(flowable, Paragraph):
             return
         style_name = getattr(flowable.style, "name", "")
-        if style_name in ("PortalH1", "PortalH2"):
-            import hashlib
-            level = 0 if style_name == "PortalH1" else 1
+        if style_name == "PortalH1":
+            level = 0
             label = flowable.getPlainText()
             key = "section-" + hashlib.sha256((label + str(self.page)).encode()).hexdigest()[:16]
             self.canv.bookmarkPage(key)
             self.canv.addOutlineEntry(label, key, level=level, closed=False)
-            self.notify("TOCEntry", (level, label, self.page, key))
+            self.notify("TOCEntry", (level, clean_text(label), self.page, key))
 
 
 def page_ranges(pages: list) -> str:
@@ -659,7 +661,7 @@ def verify_ending_image(document, path: Path) -> None:
 
 def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200) -> None:
     summary = load_json(summary_dir / "market_views_structured.json")
-    font = register_cjk_font(embedded=summary.get("source_kind") == "ocr-synthesis")
+    font = register_cjk_font(embedded=True)
     reports = {item["id"]: item for item in load_json(summary_dir / "report_inputs.json")}
     figures = {
         item["figure_id"]: item
@@ -667,6 +669,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         if item.get("figure_type") != "external_card"
     }
     bank_roundup = normalized_bank_roundup(summary, reports, figures)
+    if summary.get("source_kind") == "ocr-synthesis":
+        restore_archived_sections(summary_dir, bank_roundup, reports, figures)
     supporting_roundups = normalized_supporting_roundups(summary, reports, figures)
     bank_roundup, supporting_roundups = bound_roundups(bank_roundup, supporting_roundups,
         module_chars=max(4200, _budget_chars) if summary.get("synthesis_mode") == "cross-report-v1" else _budget_chars,
@@ -680,73 +684,115 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     if private_ending:
         require_private_ending(cta_path)
 
+    # The publisher and the independent daily guard must work on clean Linux runners.
+    # ReportLab can embed the TrueType AR PL UMing face, with PyMuPDF as a fallback.
+    body = font
+    ming = Path("/usr/share/fonts/truetype/arphic/uming.ttc")
+    if ming.is_file():
+        try:
+            pdfmetrics.registerFont(TTFont("MarketMing", str(ming), subfontIndex=0))
+            body = "MarketMing"
+        except Exception:
+            log("Using bundled CJK type for the reading column.")
+
+    navy = colors.HexColor("#132F4A")
+    ink = colors.HexColor("#1E2C38")
+    muted = colors.HexColor("#4D6170")
+    copper = colors.HexColor("#99491E")
+    hairline = colors.HexColor("#BFCDD8")
     styles = getSampleStyleSheet()
-    styles.add(ParagraphStyle(name="PortalTitle", fontName=font, fontSize=22, leading=28, alignment=TA_CENTER, spaceAfter=10))
-    styles.add(ParagraphStyle(name="PortalSubtitle", fontName=font, fontSize=11, leading=15, textColor=colors.HexColor("#555555"), alignment=TA_CENTER, spaceAfter=18))
-    styles.add(ParagraphStyle(name="PortalTocTitle", fontName=font, fontSize=15, leading=20, spaceBefore=10, spaceAfter=8))
-    styles.add(ParagraphStyle(name="PortalH1", fontName=font, fontSize=15, leading=20, spaceBefore=14, spaceAfter=8))
-    styles.add(ParagraphStyle(name="PortalH2", fontName=font, fontSize=11.5, leading=15, spaceBefore=10, spaceAfter=5))
-    styles.add(ParagraphStyle(name="PortalH3", fontName=font, fontSize=10.2, leading=14, spaceBefore=8, spaceAfter=4, textColor=colors.HexColor("#344054")))
-    styles.add(ParagraphStyle(name="PortalBody", fontName=font, fontSize=10.5, leading=16, spaceAfter=7))
-    styles.add(ParagraphStyle(name="PortalBankView", fontName=font, fontSize=9.8, leading=15, leftIndent=8, firstLineIndent=-8, spaceAfter=7, textColor=colors.HexColor("#1F2937")))
-    styles.add(ParagraphStyle(name="PortalLabel", fontName=font, fontSize=9, leading=12, textColor=colors.HexColor("#475467"), spaceBefore=7, spaceAfter=4))
-    styles.add(ParagraphStyle(name="PortalRef", fontName=font, fontSize=8, leading=11, textColor=colors.HexColor("#777777"), spaceBefore=4, spaceAfter=10))
-    styles.add(ParagraphStyle(name="PortalSmall", fontName=font, fontSize=8.5, leading=12, textColor=colors.HexColor("#666666"), spaceAfter=5))
-    styles.add(ParagraphStyle(name="PortalCardTitle", fontName=font, fontSize=10, leading=13, textColor=colors.HexColor("#1F2937"), spaceBefore=5, spaceAfter=3))
-    styles.add(ParagraphStyle(name="PortalCardBody", fontName=font, fontSize=8.8, leading=12.2, textColor=colors.HexColor("#374151"), spaceAfter=3))
-    styles.add(ParagraphStyle(name="PortalTag", fontName=font, fontSize=7.8, leading=10.5, textColor=colors.HexColor("#667085"), spaceAfter=2))
-    styles.add(ParagraphStyle(name="PortalCaption", fontName=font, fontSize=8.2, leading=11, textColor=colors.HexColor("#555555"), alignment=TA_CENTER, spaceAfter=8))
-    styles.add(ParagraphStyle(name="PortalDisclaimer", fontName=font, fontSize=6.8, leading=9.2, textColor=colors.HexColor("#777777"), alignment=TA_LEFT, spaceAfter=5))
-    styles.add(ParagraphStyle(name="PortalCTA", fontName=font, fontSize=16, leading=22, alignment=TA_CENTER, textColor=colors.HexColor("#111827"), spaceAfter=12))
-    styles.add(ParagraphStyle(name="PortalTocLevel0", fontName=font, fontSize=10, leading=14, leftIndent=0, firstLineIndent=0, spaceBefore=4))
-    styles.add(ParagraphStyle(name="PortalTocLevel1", fontName=font, fontSize=8.5, leading=11.5, leftIndent=16, firstLineIndent=0, textColor=colors.HexColor("#666666")))
+
+    def style(name, size, leading, *, face=font, color=ink, **options):
+        styles.add(ParagraphStyle(name=name, fontName=face, fontSize=size, leading=leading,
+                                  textColor=color, allowWidows=0, allowOrphans=0, **options))
+
+    style("PortalTitle", 40, 46, face="Times-Bold", color=navy, spaceAfter=6)
+    style("PortalSubtitle", 16, 24, color=navy, spaceAfter=10)
+    style("PortalTocTitle", 13, 18, color=copper, spaceBefore=12, spaceAfter=7, keepWithNext=True)
+    style("PortalH1", 17, 24, color=navy, spaceBefore=14, spaceAfter=10, keepWithNext=True)
+    style("PortalH2", 14, 20, color=navy, spaceBefore=10, spaceAfter=6, keepWithNext=True)
+    style("PortalLead", 12.3, 19.5, face=body, color=navy, spaceAfter=8)
+    style("PortalBody", 11.3, 18.2, face=body, spaceAfter=8)
+    style("PortalLabel", 10.5, 15.5, color=copper, spaceBefore=7, spaceAfter=3, keepWithNext=True)
+    style("PortalRef", 9, 13.5, color=muted, spaceAfter=9)
+    style("PortalSmall", 9.5, 14.5, color=muted, spaceAfter=5)
+    style("PortalCaption", 9, 15, color=muted, spaceAfter=9)
+    style("PortalDisclaimer", 9, 13.5, face="Helvetica", color=muted, spaceAfter=8, alignment=TA_LEFT)
+    style("PortalCTA", 16, 22, color=navy, alignment=TA_CENTER, spaceAfter=12)
+    style("PortalTocLevel0", 10.5, 16.5, color=navy, rightIndent=25, spaceBefore=3)
+
+    issue = summary_dir.name
+    if re.fullmatch(r"\d{6}|\d{8}", issue):
+        issue = ("20" + issue) if len(issue) == 6 else issue
+        issue = f"{issue[:4]}.{issue[4:6]}.{issue[6:]}"
 
     def draw_page(canvas: Any, doc: Any) -> None:
         canvas.saveState()
-        canvas.setFont(font, 7.5)
-        canvas.setFillColor(colors.HexColor("#888888"))
-        canvas.drawString(doc.leftMargin, 0.75 * cm, "KC桌面 - Market Views")
-        canvas.drawRightString(A4[0] - doc.rightMargin, 0.75 * cm, str(doc.page))
+        left, right = doc.leftMargin, A4[0] - doc.rightMargin
+        top = A4[1] - 39
+        canvas.setFillColor(navy)
+        canvas.setFont("Helvetica-Bold", 9)
+        canvas.drawString(left, top, "MARKET VIEWS")
+        canvas.setFont(font, 9)
+        canvas.setFont("Helvetica", 9)
+        canvas.drawRightString(right, top, issue)
+        canvas.setStrokeColor(navy)
+        canvas.setLineWidth(.75)
+        canvas.line(left, top - 10, right, top - 10)
+        canvas.setStrokeColor(copper)
+        canvas.setLineWidth(2)
+        canvas.line(left, top - 10, left + 45, top - 10)
+        canvas.setStrokeColor(hairline)
+        canvas.setLineWidth(.5)
+        canvas.line(left, 49, right, 49)
+        canvas.setFillColor(muted)
+        canvas.setFont(font, 8.5)
+        canvas.drawString(left, 33, "研究选读    /    Market Views")
+        canvas.setFillColor(navy)
+        canvas.setFont("Helvetica-Bold", 9)
+        canvas.drawRightString(right, 33, str(doc.page))
         canvas.restoreState()
 
     doc = MarketDocTemplate(
-        str(output_pdf),
-        pagesize=A4,
-        rightMargin=1.7 * cm,
-        leftMargin=1.7 * cm,
-        topMargin=1.5 * cm,
-        bottomMargin=1.5 * cm,
-        title=clean_text(summary.get("title") or "市场最新观点汇总"),
+        str(output_pdf), pagesize=A4, leftMargin=2.4 * cm, rightMargin=2.4 * cm,
+        topMargin=64, bottomMargin=61,
+        title=clean_text(summary.get("title") or "Market Views"),
     )
-    frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="normal")
+    frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="normal",
+                  leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
     doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=draw_page)])
 
     story: list[Any] = []
     rendered_figure_ids: list[str] = []
 
     def append_figures(figure_ids: list[Any], max_count: int) -> None:
-        rendered = 0
-        for raw_figure_id in figure_ids:
-            if rendered >= max_count:
-                break
-            figure = figures.get(str(raw_figure_id))
-            if not figure:
+        for fid in figure_ids[:max_count]:
+            figure = figures.get(str(fid))
+            if not figure or str(fid) in rendered_figure_ids:
                 continue
             image_path = summary_dir / figure.get("latex_path", "")
-            image = image_flowable(image_path, max_width=15.2 * cm, max_height=8.2 * cm)
+            image = image_flowable(image_path, max_width=doc.width, max_height=9.2 * cm)
             if not image:
                 continue
-            caption = f"{figure.get('label', 'Figure')} - {str(figure.get('context', ''))}"
-            # A full original page can fit at the bottom while its wrapped
-            # caption cannot. Move the whole exhibit to the next page instead.
+            label = clean_plain(figure.get("label") or "")
+            context = clean_plain(figure.get("context") or "")
+            source = reports.get(figure.get("report_id"), {})
+            if re.fullmatch(r"原报告第\s*\d+\s*页", label):
+                context = report_bank_name(source)
+            elif figure.get("chart_spec"):
+                pages = page_ranges(figure.get("source_pages", []))
+                label = report_source_name(source)
+                context = f"原报告第 {pages} 页" if pages else ""
+                if figure["chart_spec"].get("kind") != "qualitative":
+                    context += "  ·  OCR 重绘，数值为近似值"
+            number = len(rendered_figure_ids) + 1
+            caption = "    ".join(filter(None, [f"图 {number}", label, context]))
             story.append(KeepTogether([
-                Spacer(1, 0.12 * cm),
-                image,
-                Paragraph(clean_text(caption), styles["PortalCaption"]),
+                Spacer(1, 5), HRFlowable(width="100%", thickness=.6, color=hairline),
+                Spacer(1, 6), image, Paragraph(clean_text(caption), styles["PortalCaption"]),
             ]))
-            if str(raw_figure_id) not in rendered_figure_ids:
-                rendered_figure_ids.append(str(raw_figure_id))
-            rendered += 1
+            rendered_figure_ids.append(str(fid))
+
 
     source_counts = {
         group: sum(1 for report in reports.values() if report_source_group(report) == group)
@@ -767,93 +813,82 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         raise RuntimeError(
             "Market Views has MinerU figure candidates, but no figure was selected for the PDF body."
         )
-    story.append(Paragraph(clean_text(summary.get("title") or "Market Views｜全球投行叙事汇编"), styles["PortalTitle"]))
-    story.append(Paragraph(clean_text(summary.get("subtitle") or "Daily market views roundup"), styles["PortalSubtitle"]))
     delivery = summary.get("delivery_coverage") or {}
-    daily_total = summary.get("expected_source_reports", delivery.get("expected_reports", len(reports)))
-    daily_missing = daily_total - delivery.get("included_reports", len(reports))
-    if summary.get("source_kind") == "daily-digest":
-        story.append(Paragraph(clean_text(
-            f"当日来源摘要版：已整理 {delivery.get('included_reports', len(reports))} / "
-            f"已选 {daily_total} 份研究；"
-            f"暂缺 {daily_missing} 份。"
-            "本期按可核验来源出刊，未完成报告不阻塞当日交付。"
-        ), styles["PortalSmall"]))
+    inventory = summary.get("source_inventory") or {}
+    daily_total = summary.get("expected_source_reports", delivery.get("expected_reports",
+                              inventory.get("selected_originals", len(reports))))
+    included = delivery.get("included_reports", len(reports))
+    daily_missing = daily_total - included
+    edition = summary.get("source_kind")
+    method = "正文重绘图表" if edition == "ocr-synthesis" else "正文原始图表"
+    series = "来源摘要" if edition == "daily-digest" else "全球投行研究选读"
+    story.append(Paragraph("Market Views", styles["PortalTitle"]))
+    story.append(HRFlowable(width="100%", thickness=1.3, color=copper, spaceAfter=8))
     story.append(Paragraph(
-        clean_text(
-            f"投行/券商 {source_counts['bank_research']} 篇 | 战略咨询 {source_counts['consulting']} 篇 | "
-            f"智库/国际机构 {source_counts['institution']} 篇 | "
-            f"{'正文重绘图表' if summary.get('source_kind') == 'ocr-synthesis' else '正文原始图表'} {len(selected_figure_ids)} 张 | 日期 {summary_dir.name}"
-        ),
+        f"{series}    /    已整理 {included}/{daily_total} 份研究    /    {method} {len(selected_figure_ids)} 张",
         styles["PortalRef"],
     ))
-    story.append(Spacer(1, 0.2 * cm))
-    story.append(Paragraph("目录", styles["PortalTocTitle"]))
-    toc = TableOfContents()
-    toc.levelStyles = [styles["PortalTocLevel0"], styles["PortalTocLevel1"]]
+    subtitle = summary.get("subtitle", "")
+    if subtitle and edition not in {"daily-digest", "ocr-synthesis"} and not subtitle.startswith("今日以 "):
+        story.append(Paragraph(clean_text(subtitle), styles["PortalSubtitle"]))
+    items = front_page_items(summary, bank_roundup["sections"])
+    for index, item in enumerate(items):
+        story.append(Paragraph(clean_text(item), styles["PortalLead" if index == 0 else "PortalBody"]))
+    story.append(HRFlowable(width="100%", thickness=.7, color=hairline, spaceBefore=6))
+    story.append(Paragraph("本期导读", styles["PortalTocTitle"]))
+    toc = TableOfContents(dotsMinLevel=-1)
+    toc.levelStyles = [styles["PortalTocLevel0"]]
     story.append(toc)
     story.append(PageBreak())
 
-    story.append(Paragraph("一页摘要", styles["PortalH1"]))
-    for item in summary.get("executive_summary", [])[:10]:
-        story.append(Paragraph("- " + clean_text(concise(item, 300)), styles["PortalBody"]))
+    for section in bank_roundup["sections"]:
+        story.append(CondPageBreak(145))
+        story.append(HRFlowable(width="100%", thickness=1, color=navy, spaceBefore=8))
+        story.append(Paragraph(clean_text(section.get("heading") or "市场观察"), styles["PortalH1"]))
+        thesis = section.get("thesis", "")
+        if thesis and not thesis.startswith("本节按主题列出"):
+            story.append(Paragraph(clean_text(thesis), styles["PortalLead"]))
 
-    story.append(PageBreak())
-    story.append(Paragraph(clean_text(bank_roundup.get("title") or "全球投行叙事汇编"), styles["PortalH1"]))
-    if bank_roundup.get("summary"):
-        story.append(Paragraph(clean_text(bank_roundup.get("summary")), styles["PortalSmall"]))
+        seen = {thesis}
+        for key, label in [("consensus", "共同判断"), ("divergences", "分歧与条件差异")]:
+            points = [point for point in section.get(key, []) if point not in seen]
+            if not points:
+                continue
+            story.append(Paragraph(label, styles["PortalLabel"]))
+            for point in points:
+                story.append(Paragraph(clean_text(point), styles["PortalBody"]))
+                seen.add(point)
 
-    for section_index, section in enumerate(bank_roundup.get("sections") or []):
-        if section_index > 0:
-            story.append(PageBreak())
-        heading_block = [Paragraph(clean_text(section.get("heading") or "投行市场主线"), styles["PortalH2"])]
-        if section.get("thesis"):
-            heading_block.append(Paragraph("<b>" + clean_text(section.get("thesis")) + "</b>", styles["PortalBody"]))
-        story.append(KeepTogether(heading_block))
-
-        if section.get("consensus"):
-            story.append(Paragraph("<b>主流共识</b>", styles["PortalLabel"]))
-            for point in section.get("consensus") or []:
-                story.append(Paragraph("- " + clean_text(point), styles["PortalBody"]))
-        if section.get("divergences"):
-            story.append(Paragraph("<b>分歧与条件差异</b>", styles["PortalLabel"]))
-            for point in section.get("divergences") or []:
-                story.append(Paragraph("- " + clean_text(point), styles["PortalBody"]))
-
-        if section.get("catalysts"):
-            story.append(Paragraph("<b>催化剂与后续观察</b>", styles["PortalLabel"]))
-            for point in section["catalysts"]:
-                story.append(Paragraph("- " + clean_text(point), styles["PortalBody"]))
-        view_label = "机构观点摘录" if summary.get("source_kind") == "daily-digest" else "机构观点对照"
-        story.append(Paragraph(f"<b>{view_label}</b>", styles["PortalLabel"]))
-        for view in section.get("bank_views") or []:
-            bank = clean_text(view.get("bank") or "投行")
-            body = clean_text(view.get("view") or "")
-            story.append(Paragraph(f"<b>{bank}</b>｜{body}", styles["PortalBankView"]))
-            for data_point in view.get("data_points") or []:
-                prefix = "原文补充：" if summary.get("source_kind") == "daily-digest" else "数据："
-                story.append(Paragraph(prefix + clean_text(data_point), styles["PortalSmall"]))
-            if view.get("marginal_change"):
-                story.append(Paragraph("边际变化：" + clean_text(view.get("marginal_change")), styles["PortalSmall"]))
-            source_labels = []
-            for source in view.get("sources") or []:
-                if not isinstance(source, dict) or source.get("report_id") not in reports:
+        # Attach exhibits to their first supporting passage, including on cached editions.
+        remaining = list(section.get("figure_ids", []))
+        for view in section["bank_views"]:
+            refs = []
+            for source in view.get("sources", []):
+                rid = source.get("report_id")
+                if rid in reports:
+                    pages = page_ranges(source.get("pages") or [])
+                    refs.append(f"{rid} 第{pages}页" if pages else rid)
+            byline = clean_text(view["bank"] or "研究摘录")
+            if refs:
+                byline += '   <font color="#4D6170" size="8.5">' + clean_text(" · ".join(refs)) + '</font>'
+            story.append(Paragraph(byline, styles["PortalLabel"]))
+            for index, point in enumerate(view_lines(view)):
+                if index and point in seen:
                     continue
-                pages = page_ranges(source.get("pages") or [])
-                source_labels.append(str(source["report_id"]) + (" 第" + pages + "页" if pages else ""))
-            if source_labels:
-                story.append(Paragraph(clean_text("来源：" + "；".join(source_labels)), styles["PortalRef"]))
+                story.append(Paragraph(clean_text(point), styles["PortalSmall" if index else "PortalBody"]))
+                seen.add(point)
+            matching = [fid for fid in remaining if figures.get(fid, {}).get("report_id") in view["report_ids"]]
+            append_figures(matching, 4)
+            remaining = [fid for fid in remaining if fid not in matching]
+        append_figures(remaining, 4)
+        for key, label in [("data_points", "补充数据"), ("catalysts", "催化剂与后续观察")]:
+            points = [point for point in section.get(key, []) if point not in seen]
+            if points:
+                story.append(Paragraph(label, styles["PortalLabel"]))
+                for point in points:
+                    story.append(Paragraph(clean_text(point), styles["PortalBody"]))
+                    seen.add(point)
 
-        if section.get("data_points"):
-            story.append(Paragraph("<b>关键数据</b>", styles["PortalLabel"]))
-            for data_point in section.get("data_points") or []:
-                story.append(Paragraph("- " + clean_text(data_point), styles["PortalBody"]))
-
-        append_figures(section.get("figure_ids") or [], 4)
-        story.append(Paragraph(
-            clean_text(coverage_sentence(section.get("references") or [], reports, bank_only=True)),
-            styles["PortalRef"],
-        ))
 
     for roundup in supporting_roundups:
         story.append(PageBreak())
@@ -876,8 +911,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
                 styles["PortalRef"],
             ))
 
-    if summary.get("closing"):
-        story.append(Paragraph("结语", styles["PortalH1"]))
+    if summary.get("closing") and not summary["closing"].startswith("按上述主题对照"):
+        story.append(Paragraph("后续观察", styles["PortalH1"]))
         story.append(Paragraph(clean_text(concise(summary.get("closing"), 600)), styles["PortalBody"]))
 
     story.append(PageBreak())
@@ -932,11 +967,11 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
             "- " + clean_text(f"{section.get('heading') or '投行主题'}：{len(section.get('references') or [])} 篇"),
             styles["PortalBody"],
         ))
-    if summary.get("synthesis_mode") == "cross-report-v1":
+    if reports:
         story.append(Paragraph("报告来源索引", styles["PortalH2"]))
         for rid, report in reports.items():
             story.append(Paragraph(clean_text(f"{rid} · {report_source_name(report)} · "
-                                              + concise(report.get("title"), 100)), styles["PortalSmall"]))
+                                              + concise(sanitize_text(report.get("title") or ""), 100)), styles["PortalSmall"]))
 
     story.append(PageBreak())
     story.append(Paragraph("Disclaimer", styles["PortalH1"]))

@@ -209,7 +209,7 @@ class SourceDateDirsTest(unittest.TestCase):
         response.json.return_value = {"choices": [{"message": {"content": "{}"}}]}
         args = argparse.Namespace(deepseek_base_url="https://api.deepseek.com", model="deepseek-flash")
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-key"}), \
-                patch.object(market, "request_with_retry", return_value=response) as request:
+                patch.object(market, "budgeted_completion", return_value=response) as request:
             self.assertEqual(market.call_deepseek("Source contains [数值待核对:n0001].", args, "offline"), "{}")
         messages = request.call_args.kwargs["payload"]["messages"]
         self.assertIn(market.OCR_NUMBER_POLICY, messages[0]["content"])

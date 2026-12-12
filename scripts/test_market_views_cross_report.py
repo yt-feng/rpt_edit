@@ -281,6 +281,33 @@ class CrossReportTests(unittest.TestCase):
         rows = cross.evidence_inventory(data[0], lambda value: cross.clean_research(value, boilerplate_only))
         self.assertFalse(rows[0]["text"].strip())
 
+    def test_price_is_not_rice_and_unknowns_are_not_healthcare(self):
+        reports = [{"id": str(i), "title": title, "source_pdf": title + ".pdf"}
+                   for i, title in enumerate(["Micron spot prices", "Other prices", "大米", "直觉外科", "11月通胀", "Corporates and online shopping", "货币政策", "韩国策略", "西部数据"])]
+        plan = cross.deterministic_plan(reports)
+        by_id = {rid: row["heading"] for row in plan for rid in row["report_ids"]}
+        self.assertIn("半导体", by_id["0"])
+        self.assertEqual(by_id["1"], "企业与行业简讯")
+        self.assertIn("商品", by_id["2"])
+        self.assertIn("医疗", by_id["3"])
+        self.assertIn("宏观", by_id["4"])
+        self.assertEqual(by_id["5"], "企业与行业简讯")
+        self.assertIn("利率", by_id["6"])
+        self.assertIn("股票", by_id["7"])
+        self.assertIn("硬件", by_id["8"])
+
+    def test_only_merge_small_related_topics_to_fit(self):
+        source = [{"heading": title, "report_ids": [str(i)]} for i, (title, _) in enumerate(cross.TOPICS)]
+        result = cross.balance_plan(source)
+        self.assertEqual(len(result), 10)
+        self.assertEqual(sorted(int(r) for t in result for r in t["report_ids"]), list(range(11)))
+        self.assertTrue(all(any(t["heading"] in row["heading"] for row in result) for t in source))
+        self.assertTrue(any("宏观" in row["heading"] and "利率" in row["heading"] for row in result))
+
+    def test_legacy_disclosure_fragments_are_not_claims(self):
+        text = "美联储一致决定加息25个基点。；韩国由 Morgan Stanley 首尔分行分发；第10页延续印度合规联系人信息。"
+        self.assertEqual(cross.clean_legacy_excerpt(text), "美联储一致决定加息25个基点。")
+
     def test_two_hundred_same_topic_reports_fit_ten_bounded_fallback_modules(self):
         results, reports, figures = fixture(200)
         plan = cross.balance_plan([{"heading": "宏观", "report_ids": [row["id"] for row in reports]}])
