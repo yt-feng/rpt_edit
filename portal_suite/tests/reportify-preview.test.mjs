@@ -30,7 +30,7 @@ function harness({ signedIn = true, admin = false, previewImage = assetUrl, asse
     URL, Request, Response, Uint8Array, TextDecoder, Date, setTimeout, clearTimeout,
     createExternalPreviewPdf, publicSourceText: (text) => String(text || ""),
     EXTERNAL_API: "https://api.reportify.cn", EXTERNAL_SITE: "https://reportify.cn", EXTERNAL_UA: "test",
-    EXTERNAL_SESSION_KEY: "auth/session.json", HOT_REPORT_REQUIRED_PLAN: "pro", HOT_REPORT_MIN_MONTHS: 3, THINKTANK_SOURCE: "thinktank",
+    EXTERNAL_SESSION_KEY: "auth/session.json", HOT_REPORT_REQUIRED_PLAN: "pro", HOT_REPORT_MIN_MONTHS: 0, THINKTANK_SOURCE: "thinktank",
     currentUserFromRequest: async () => { if (!signedIn) throw new Error("Login required"); return { admin }; },
     isSuperAccount: (user) => Boolean(user.admin), publicUser: (user) => ({ admin: user.admin }),
     accessErrorStatus: () => 401,
@@ -271,7 +271,7 @@ test("super account and explicit report-bound delivery retain full access", asyn
   }
 });
 
-test("hot archives enforce external preview policy from either row or legacy object metadata before reading PDF body", async () => {
+test("without membership, external Hot archives retain previews for row and legacy metadata", async () => {
   for (const [rowOrigin, objectOrigin] of [["external", ""], ["", "external"], ["catalog", "external"], [" External ", ""]]) {
     for (const password of ["", "shared"]) {
       const h = harness({ rowOrigin, objectOrigin, membership: false });
@@ -301,18 +301,22 @@ test("hot archives preserve super access and exact hot-report deliveries without
   }
 });
 
-test("per-report hot access exposes external previews before the three-month membership gate", async () => {
+test("external Hot archive checks membership before offering a preview", async () => {
   for (const [rowOrigin, objectOrigin] of [["external", ""], ["", "external"], ["catalog", "external"]]) {
     for (const membership of [false, true]) {
       const h = harness({ rowOrigin, objectOrigin, membership });
       const response = await h.context.handleHotReportAccess(new Request(`https://worker.test/hot-reports/access?report_id=${hotId}`), h.env);
       assert.equal(response.status, 200);
       const data = await response.json();
-      assert.equal(data.can_download, false);
-      assert.equal(data.preview_only, true);
-      assert.equal(data.preview_report_id, reportId);
-      assert.equal(h.calls.includes("hot-membership"), false);
+      assert.equal(data.can_download, membership);
+      assert.equal(data.preview_only, membership ? undefined : true);
+      assert.equal(data.preview_report_id, membership ? undefined : reportId);
+      assert.equal(h.calls.includes("hot-membership"), true);
       assert.equal(h.bodyReads.length, 0);
+      const pdf = await h.context.handleHotReportPdf(fullRequest(hotId), h.env);
+      assert.equal(pdf.status, membership ? 200 : 403);
+      assert.equal(h.bodyReads.length, membership ? 1 : 0);
+      assert.equal(h.calls.includes("upstream-full"), false);
     }
   }
 });
@@ -336,7 +340,7 @@ test("per-report hot access authenticates before metadata and takes preview ID o
   const request = new Request(`https://worker.test/hot-reports/access?report_id=${hotId}`);
   assert.equal((await anonymous.context.handleHotReportAccess(request, anonymous.env)).status, 401);
   assert.equal(anonymous.calls.length, 0);
-  const h = harness({ objectOrigin: "external" });
+  const h = harness({ objectOrigin: "external", membership: false });
   h.context.findHotReportRow = async () => ({ row: { origin_source: "catalog", origin_report_id: "999999999" } });
   const data = await (await h.context.handleHotReportAccess(request, h.env)).json();
   assert.equal(data.preview_report_id, reportId);

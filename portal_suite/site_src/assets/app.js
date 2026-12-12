@@ -489,6 +489,12 @@
   function publicDocItem(value) {
     if (!value || typeof value !== "object") return value;
     const item = { ...value };
+    // Old bookmarks, cached detail records and index snapshots may still carry a month minimum.
+    // Download authorization comes from the access endpoint, never this display metadata.
+    if (item.source === HOT_REPORT_SOURCE) {
+      item.required_plan = "有效全站会员";
+      item.required_months = 0;
+    }
     for (const key of [
       "title", "title_cn", "title_zh", "institution", "institution_name", "bank_name",
       "bank_code", "description", "summary", "author", "category", "kind_label", "language",
@@ -3261,7 +3267,7 @@
                 </label>
                 ${uploadProgressMarkup("accountAdminHotReportUpload")}
                 <div class="account-admin-hot-actions">
-                  <span>1个月及以上全站会员可下载全文。</span>
+                  <span>有效全站会员可下载全文。</span>
                   <button class="primary" type="submit">上传到近期热门报告</button>
                 </div>
               </form>
@@ -8093,7 +8099,7 @@
 
   function updateHotReportMembershipHint(section) {
     const hint = section && section.querySelector(".external-hint");
-    if (hint) hint.textContent = "精选近期热门 PDF；1个月及以上全站会员可下载全文。";
+    if (hint) hint.textContent = "精选近期热门 PDF。有效全站会员可下载全文。";
   }
 
   function hotReportRow(item) {
@@ -8105,7 +8111,7 @@
       item.institution,
       item.date,
       formatSize(item.size_bytes),
-      "1个月及以上全站会员",
+      "有效全站会员",
     ].map((value) => String(value || "").trim()).filter(Boolean).join(" · ");
     const zh = item.title_cn && item.title_cn !== item.title ? item.title_cn : "";
     return `
@@ -11259,6 +11265,7 @@
     const passwordForm = document.getElementById("unlockForm") || document.getElementById("externalDetailForm");
     const isHotReport = source === HOT_REPORT_SOURCE;
     const isMemberReport = isHotReport || isContactOnlyItem(item);
+    const membershipRequirement = isHotReport ? "有效全站会员" : "有效的 1 个月及以上全站会员";
     const context = { item, source };
     let accessRequestId = 0;
 
@@ -11303,7 +11310,7 @@
       }
       if (!session) {
         hint.innerHTML = isMemberReport
-          ? "登录后可查看下载权限；需有效的 1 个月及以上全站会员。"
+          ? `登录后可查看下载权限。下载全文需${membershipRequirement}。`
           : "登录后可查看账号下载权限。";
         statusTargetHtml(`请先注册或登录。${accessContactGuidanceHtml()}`);
         return;
@@ -11326,7 +11333,7 @@
         } else {
           if (passwordForm) passwordForm.hidden = false;
           if (isMemberReport) {
-            statusTargetHtml(`当前账号尚未开通此报告下载权限；需有效的 1 个月及以上全站会员。${accessContactGuidanceHtml()}`);
+            statusTargetHtml(`当前账号尚未开通此报告下载权限。下载全文需${membershipRequirement}。${accessContactGuidanceHtml()}`);
           } else {
             statusTargetHtml(summary
               ? `当前账号有${summary}，但不包含此报告。${accessContactGuidanceHtml()}`
@@ -11512,7 +11519,7 @@
         "hot_report_generation",
       ];
     for (const key of previewKeys) {
-      const value = key === "required_plan" && ["hot", "authority", "report-a"].includes(item.source)
+      const value = key === "required_plan" && ["authority", "report-a"].includes(item.source)
         ? "1个月及以上全站会员"
         : item && item[key];
       if (value === undefined || value === null || value === "") continue;
@@ -12029,7 +12036,7 @@
       rating: params.get("rating") || "",
       description: params.get("description") || "",
       filename: params.get("filename") || "",
-      required_plan: ["hot", "authority", "report-a"].includes(source)
+      required_plan: ["authority", "report-a"].includes(source)
         ? "1个月及以上全站会员"
         : params.get("required_plan") || "",
       hot_report_generation: params.get("hot_report_generation") || "",
@@ -12692,7 +12699,8 @@
     if (contactAvailable || isHotReportItem(item) || isThinkTankItem(item)) {
       detailFields.push(field("PDF", formatSize(item.size_bytes) || "Available"));
     }
-    if (contactAvailable || isHotReportItem(item)) detailFields.push(field("全文权限", "1个月及以上全站会员"));
+    if (contactAvailable) detailFields.push(field("全文权限", "1个月及以上全站会员"));
+    if (isHotReportItem(item)) detailFields.push(field("全文权限", "有效全站会员"));
     if (item.source === EXTERNAL_SOURCE) detailFields.push(field("Type", item.file_type));
     const detailHeader = `
       <div>
@@ -12700,7 +12708,7 @@
         ${zh ? `<p class="detail-title-zh">${escapeHtml(zh)}</p>` : ""}
         <p class="subtle">${isContactOnlyItem(item)
           ? (contactAvailable ? "1个月及以上全站会员可下载全文。" : `${docSourceLabel(item)}检索线索。`)
-          : (isHotReportItem(item) ? "1个月及以上全站会员可下载全文。" : "Password-protected report delivery.")}</p>
+          : (isHotReportItem(item) ? "有效全站会员可下载全文。" : "Password-protected report delivery.")}</p>
       </div>
       <div class="detail-grid">
         ${detailFields.join("")}
@@ -14376,7 +14384,6 @@
       seen.add(id);
       const size = Number(rawItem.size_bytes || 0);
       const sortOrder = Number(rawItem.sort_order || 0);
-      const requiredMonths = Number(rawItem.required_months || 0);
       items.push({
         id,
         source: HOT_REPORT_SOURCE,
@@ -14391,8 +14398,8 @@
         created_at: String(rawItem.created_at || "").trim().slice(0, 64),
         updated_at: String(rawItem.updated_at || "").trim().slice(0, 64),
         hot_report_generation: String(rawItem.hot_report_generation || "").trim().slice(0, 32),
-        required_plan: publicBrandText(String(rawItem.required_plan || "").trim().slice(0, 64)),
-        required_months: Number.isFinite(requiredMonths) && requiredMonths > 0 ? Math.floor(requiredMonths) : 0,
+        required_plan: "有效全站会员",
+        required_months: 0,
       });
     }
     const rawTotal = rawPage.total;

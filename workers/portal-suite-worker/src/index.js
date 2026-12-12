@@ -277,8 +277,10 @@ const HOT_REPORT_MAX_PDF_BYTES = 95 * 1024 * 1024;
 const HOT_REPORT_STORAGE_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 const HOT_REPORT_ORPHAN_GRACE_MS = 60 * 60 * 1000;
 const HOT_REPORT_DELETING_STALE_MS = 15 * 60 * 1000;
-const HOT_REPORT_MIN_MONTHS = 1;
-const HOT_REPORT_REQUIRED_PLAN = "1个月及以上全站会员";
+const HOT_REPORT_MIN_MONTHS = 0;
+const HOT_REPORT_REQUIRED_PLAN = "有效全站会员";
+const CONTACT_REPORT_MIN_MONTHS = 1;
+const CONTACT_REPORT_REQUIRED_PLAN = "1个月及以上全站会员";
 const ADMIN_UPLOAD_PREFIX = "_admin-uploads/v1";
 const ADMIN_UPLOAD_ID_PATTERN = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|upload-[a-f0-9]{32,64})$/i;
 const ADMIN_UPLOAD_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/i;
@@ -4490,8 +4492,17 @@ function hotReportAccessMonths(accessResult) {
 }
 
 function hotReportAccessQualifies(user, accessResult) {
+  if (!user || accountDisabled(user)) return false;
   if (isPrivilegedAccount(user)) return true;
-  return hotReportAccessMonths(accessResult) >= HOT_REPORT_MIN_MONTHS;
+  // Evaluate each active grant separately. A concurrent trial or narrower grant
+  // must neither unlock the archive on its own nor mask full-site membership.
+  return accessResult?.can_download === true
+    && (accessResult.effective_access_components || []).some(({ kind, access }) =>
+      (kind === "admin" || kind === "entitlement")
+      && access.active && access.access_mode === "all"
+      && access.duration_value !== TRIAL_3D_DURATION_VALUE
+      && String(access.source_plan_code || "").toUpperCase() !== "NOVA-3D"
+    );
 }
 
 function reportTextAccessQualifies(user, accessResult) {
@@ -4527,6 +4538,18 @@ async function hotReportAccessForUser(env, user) {
     qualifying_months: hotReportAccessMonths(access),
     required_plan: HOT_REPORT_REQUIRED_PLAN,
     required_months: HOT_REPORT_MIN_MONTHS,
+  };
+}
+
+async function contactReportAccessForUser(env, user) {
+  const access = await reportAccessForUser(env, user, "", HOT_REPORT_SOURCE);
+  const months = hotReportAccessMonths(access);
+  return {
+    ...access,
+    can_download: isPrivilegedAccount(user) || months >= CONTACT_REPORT_MIN_MONTHS,
+    qualifying_months: months,
+    required_plan: CONTACT_REPORT_REQUIRED_PLAN,
+    required_months: CONTACT_REPORT_MIN_MONTHS,
   };
 }
 
@@ -4925,7 +4948,7 @@ async function handleEntitlement(request, env) {
     // response prevents the detail page from advertising a download that the
     // Worker will reject one click later.
     const access = cleanContactReportSource(source)
-      ? await hotReportAccessForUser(env, user)
+      ? await contactReportAccessForUser(env, user)
       : await reportAccessForUser(env, user, reportId, source);
     return jsonResponse(request, env, 200, {
       user: publicUser(user),
@@ -11509,8 +11532,8 @@ async function handleAccountAdminHotReportUpload(request, env, ctx = null) {
 }
 
 async function hotReportExternalOrigin(env, id, found) {
-  // Archived copies keep the source's access policy. Older catalog rows
-  // may lack origin fields, so inspect object metadata before reading bytes.
+  // For readers without archive access, keep the source preview fallback
+  // even when only the legacy PDF metadata identifies the source.
   const head = await env.REPORT_BUCKET.head(hotReportPdfKey(id));
   const origins = [found.row || {}, head && head.customMetadata || {}]
     .filter((origin) => cleanHotReportOriginSource(origin.origin_source) === "external");
@@ -11533,8 +11556,9 @@ async function handleHotReportAccess(request, env) {
       if (denied) return denied;
     }
     const user = await currentUserFromRequest(env, request);
-    if (requestedId && !isSuperAccount(user)) {
-      if (!found) return privateJsonResponse(request, env, 404, { error: "Hot report not found." });
+    if (requestedId && !found) return privateJsonResponse(request, env, 404, { error: "Hot report not found." });
+    const access = await hotReportAccessForUser(env, user);
+    if (requestedId && !access.can_download) {
       const origin = await hotReportExternalOrigin(env, cleanHotReportId(requestedId), found);
       if (origin) {
         return privateJsonResponse(request, env, 200, {
@@ -11545,8 +11569,7 @@ async function handleHotReportAccess(request, env) {
         });
       }
     }
-    const access = await hotReportAccessForUser(env, user);
-    return jsonResponse(request, env, 200, { user: publicUser(user), ...access });
+    return privateJsonResponse(request, env, 200, { user: publicUser(user), ...access });
   } catch (error) {
     const status = accessErrorStatus(error);
     return jsonResponse(request, env, status, {
@@ -11601,7 +11624,10 @@ async function handleHotReportPdf(request, env) {
       }
     }
     if (!found) return jsonResponse(request, env, 404, { error: "Hot report not found." });
-    const externalOrigin = await hotReportExternalOrigin(env, id, found);
+    // A catalogued Hot PDF is served exclusively from our archive. Direct
+    // external lookup and retrieval retain their separate preview-only policy.
+    const access = user ? await hotReportAccessForUser(env, user) : null;
+    const externalOrigin = access?.can_download ? null : await hotReportExternalOrigin(env, id, found);
     if (externalOrigin) {
       let signedDelivery = false;
       if (password) {
@@ -11611,30 +11637,33 @@ async function handleHotReportPdf(request, env) {
           signedDelivery = false;
         }
       }
-      const isAdmin = user ? isSuperAccount(user) : await externalAdminRequest(request, env);
-      if (!isAdmin && !signedDelivery) {
+      // A generic shared password alone never unlocks an external archive.
+      // A signed-in member may also have submitted it on an old detail page.
+      let member = false;
+      if (passwordAllowed && !signedDelivery && request.headers.has("authorization")) {
+        const account = await currentUserFromRequest(env, request).catch(() => null);
+        if (account) member = (await hotReportAccessForUser(env, account)).can_download;
+      }
+      if (!member && !signedDelivery) {
         const previewId = externalOrigin.preview_report_id;
         return privateJsonResponse(request, env, 403, {
-          error: "普通会员可查看这份报告的单页预览，完整报告由管理员连接账号后获取。",
+          error: "可查看这份报告的单页预览。有效全站会员可下载已收录的热门报告。",
           error_code: "preview_only", preview_only: true, preview_pages: 1,
           preview_report_id: previewId,
           preview_url: previewId ? `/api/external/preview?id=${encodeURIComponent(previewId)}` : "",
         });
       }
     }
-    if (!passwordAllowed) {
-      const access = await hotReportAccessForUser(env, user);
-      if (!access.can_download) {
-        return jsonResponse(request, env, 402, {
-          error: accessContactMessage(
-            request,
-            "近期热门报告需有效的 1 个月及以上全站会员。",
-            "Recent featured reports require an active site-wide membership of at least one month. ",
-          ),
-          required_plan: HOT_REPORT_REQUIRED_PLAN,
-          required_months: HOT_REPORT_MIN_MONTHS,
-        });
-      }
+    if (!passwordAllowed && !access?.can_download) {
+      return jsonResponse(request, env, 402, {
+        error: accessContactMessage(
+          request,
+          "近期热门报告需有效全站会员。",
+          "Recent featured reports require an active site-wide membership. ",
+        ),
+        required_plan: HOT_REPORT_REQUIRED_PLAN,
+        required_months: HOT_REPORT_MIN_MONTHS,
+      });
     }
     const object = await env.REPORT_BUCKET.get(hotReportPdfKey(id));
     if (!object) return jsonResponse(request, env, 404, { error: "PDF is not currently available.", archived: true });
@@ -20987,13 +21016,13 @@ async function handleContactReportPdf(request, env, forcedSource = "") {
   let access;
   try {
     user = await currentUserFromRequest(env, request);
-    access = await hotReportAccessForUser(env, user);
+    access = await contactReportAccessForUser(env, user);
   } catch (error) {
     const status = accessErrorStatus(error);
     return jsonResponse(request, env, status, {
       error: status === 503 ? "下载权限暂时无法核验，请稍后重试。" : (error.message || "请先登录。"),
-      required_plan: HOT_REPORT_REQUIRED_PLAN,
-      required_months: HOT_REPORT_MIN_MONTHS,
+      required_plan: CONTACT_REPORT_REQUIRED_PLAN,
+      required_months: CONTACT_REPORT_MIN_MONTHS,
     });
   }
   if (!access.can_download) {
@@ -21003,8 +21032,8 @@ async function handleContactReportPdf(request, env, forcedSource = "") {
         "该报告需有效的 1 个月及以上全站会员。",
         "This report requires an active site-wide membership of at least one month. ",
       ),
-      required_plan: HOT_REPORT_REQUIRED_PLAN,
-      required_months: HOT_REPORT_MIN_MONTHS,
+      required_plan: CONTACT_REPORT_REQUIRED_PLAN,
+      required_months: CONTACT_REPORT_MIN_MONTHS,
     });
   }
   const object = await accountBucket(env).get(binding.row.object_key);

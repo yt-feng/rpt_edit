@@ -190,6 +190,10 @@ function seedMemberAccess(bucket, user, kind, overrides = {}) {
 
 for (const scenario of [
   { name: "administrator one-month all-site membership", kind: "access", allowed: true, months: 1 },
+  { name: "short full-site membership", kind: "access", overrides: { duration_value: "0.5" }, allowed: true, months: 0.5 },
+  { name: "dated full-site membership with no term metadata", kind: "access", overrides: { duration_value: "" }, allowed: true, months: 0 },
+  { name: "trial administrator grant", kind: "access", overrides: { duration_value: "trial_3d", download_limit: 10 }, allowed: false },
+  { name: "revoked grant", kind: "access", overrides: { status: "inactive", access_mode: "none" }, allowed: false },
   { name: "NOVA-M membership", kind: "entitlements", allowed: true, months: 1 },
   { name: "NOVA-Q membership", kind: "entitlements", overrides: { source_plan_code: "NOVA-Q" }, allowed: true, months: 3 },
   { name: "expired monthly membership", kind: "entitlements", overrides: { current_period_end: "2020-01-01T00:00:00.000Z" }, allowed: false },
@@ -210,8 +214,8 @@ for (const scenario of [
     assert.equal(access.status, 200);
     const payload = await access.json();
     assert.equal(payload.can_download, scenario.allowed);
-    assert.equal(payload.required_months, 1);
-    assert.equal(payload.required_plan, "1个月及以上全站会员");
+    assert.equal(payload.required_months, 0);
+    assert.equal(payload.required_plan, "有效全站会员");
     if (scenario.allowed) assert.equal(payload.qualifying_months, scenario.months);
 
     const download = await worker.fetch(new Request("https://worker.test/hot-reports/pdf", {
@@ -226,8 +230,8 @@ for (const scenario of [
     } else {
       assert.equal(download.status, 402);
       const denial = await download.json();
-      assert.equal(denial.required_months, 1);
-      assert.equal(denial.required_plan, "1个月及以上全站会员");
+      assert.equal(denial.required_months, 0);
+      assert.equal(denial.required_plan, "有效全站会员");
     }
   });
 }
@@ -252,8 +256,8 @@ test("hot report metadata replaces a persisted three-month requirement with the 
   ), env, { waitUntil() {} });
   assert.equal(itemResponse.status, 200);
   const { item } = await itemResponse.json();
-  assert.equal(item.required_months, 1);
-  assert.equal(item.required_plan, "1个月及以上全站会员");
+  assert.equal(item.required_months, 0);
+  assert.equal(item.required_plan, "有效全站会员");
 
   const listResponse = await worker.fetch(new Request(
     "https://worker.test/hot-reports?limit=24",
@@ -261,8 +265,43 @@ test("hot report metadata replaces a persisted three-month requirement with the 
   ), env, { waitUntil() {} });
   assert.equal(listResponse.status, 200);
   const list = await listResponse.json();
-  assert.equal(list.required_months, 1);
-  assert.equal(list.required_plan, "1个月及以上全站会员");
-  assert.equal(list.items[0].required_months, 1);
-  assert.equal(list.items[0].required_plan, "1个月及以上全站会员");
+  assert.equal(list.required_months, 0);
+  assert.equal(list.required_plan, "有效全站会员");
+  assert.equal(list.items[0].required_months, 0);
+  assert.equal(list.items[0].required_plan, "有效全站会员");
 });
+
+for (const term of ["1", "3", "0.5", ""]) {
+  test(`external-origin Hot archive allows an active site-wide member (term ${term || "unspecified"})`, async () => {
+    const bucket = new MemoryR2();
+    seedHotReport(bucket);
+    bucket.seed(HOT_REPORT_ITEM_KEY, {
+      ...JSON.parse(bucket.data.get(HOT_REPORT_ITEM_KEY)),
+      origin_source: "external", origin_report_id: "1256239582803005440",
+      required_months: 1,
+    });
+    const user = seedMember(bucket, "archive-member");
+    seedMemberAccess(bucket, user, "access", { duration_value: term });
+    const env = envFor(bucket);
+    const headers = memberHeaders(user);
+    const check = () => worker.fetch(new Request(
+      `https://worker.test/hot-reports/access?report_id=${encodeURIComponent(HOT_REPORT_ID)}`, { headers }
+    ), env, { waitUntil() {} });
+    const pdf = () => worker.fetch(new Request("https://worker.test/hot-reports/pdf?qr_format=inline-v1", {
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ id: HOT_REPORT_ID }),
+    }), env, { waitUntil() {} });
+    const result = await check();
+    assert.match(result.headers.get("cache-control"), /no-store/);
+    const access = await result.json();
+    assert.equal(access.can_download, true);
+    assert.equal(access.required_months, 0);
+    assert.equal(access.preview_only, undefined);
+    const file = await pdf();
+    assert.equal(file.status, 200);
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), HOT_REPORT_PDF);
+    seedMemberAccess(bucket, user, "access", { status: "inactive", access_mode: "none" });
+    assert.equal((await (await check()).json()).preview_only, true);
+    assert.equal((await pdf()).status, 403);
+  });
+}
