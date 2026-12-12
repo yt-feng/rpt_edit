@@ -10,6 +10,11 @@ name: Consulting latest PDF to WeChat
 on:
   workflow_dispatch:
     inputs:
+      failed_source_replay:
+        description: "Resume a failed, undelivered consulting batch using run_id:YYMMDD:manifest_sha256"
+        required: false
+        type: string
+        default: ""
       legacy_recovery_request:
         description: "Optional exact authenticated private legacy-output request; restores original date/source, never fetches or submits MinerU"
         required: false
@@ -116,6 +121,9 @@ jobs:
       - name: Fetch latest consulting PDFs
         id: fetch
         env:
+          MAX_TRANSLATED: ${{ inputs.max_translated }}
+          FORCE_REPROCESS: ${{ inputs.force_reprocess }}
+          FAILED_SOURCE_REPLAY: ${{ inputs.failed_source_replay }}
           LEGACY_RECOVERY_REQUEST: ${{ inputs.legacy_recovery_request }}
           GITHUB_TOKEN: ${{ github.token }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -124,6 +132,13 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
           set -o pipefail
+          if [ -n "$FAILED_SOURCE_REPLAY" ]; then
+            test -z "$LEGACY_RECOVERY_REQUEST"
+            test "$FORCE_REPROCESS" != "true"
+            test "$MAX_TRANSLATED" = "all"
+            python scripts/consulting_pdf_backlog.py replay --request "$FAILED_SOURCE_REPLAY"
+            exit 0
+          fi
           if [ -n "$LEGACY_RECOVERY_REQUEST" ]; then
             python scripts/recover_legacy_mineru_cloud.py restore-output \
               --request "$LEGACY_RECOVERY_REQUEST" --output "$RUNNER_TEMP/legacy_original_source" \

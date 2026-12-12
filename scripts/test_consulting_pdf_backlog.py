@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 import consulting_pdf_backlog as backlog
 
@@ -116,6 +117,42 @@ class PendingOriginals(unittest.TestCase):
         self.assertEqual(len(self.archive.read_text().splitlines()), 2)
         self.handoff([self.item])
         self.assertEqual(backlog.read_json(self.queue), [])
+
+    def test_replay_restores_only_exact_pending_batch_before_cross_day_recovery(self):
+        backlog.stage(self.root, self.queue)
+        raw = self.manifest.read_bytes()
+        checksum = hashlib.sha256(raw).hexdigest()
+        extra = dict(self.item, title="Other", source_page_url="https://pages.mckinsey.com/other.pdf")
+        extra["local_filename"] = f"McKinsey_Other_{backlog.short_hash(backlog.source_key(extra))}.pdf"
+        backlog.save(self.queue, [extra, self.item])
+        dst = self.root / "replay"
+        backlog.replay_manifest(dst, raw, "261130", checksum, self.queue, self.archive, self.seen, self.fetch)
+        self.assertEqual(backlog.read_json(dst / backlog.MANIFEST)["downloaded"], [self.item])
+        self.assertFalse((dst / extra["local_filename"]).exists())
+        backlog.save(self.queue, [extra])
+        with self.assertRaisesRegex(ValueError, "no longer pending"):
+            backlog.replay_manifest(self.root / "again", raw, "261130", checksum,
+                                    self.queue, self.archive, self.seen, self.fetch)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            backlog.replay_manifest(dst, raw, "261130", "a" * 64, self.queue, self.archive, self.seen, self.fetch)
+
+    def test_replay_rejects_delivery_or_missing_checkpoint_in_an_earlier_attempt(self):
+        gh = Mock(repository="example/reports")
+        steps = [{"name": "Build Portal translated report PDFs", "conclusion": "failure"},
+                 {"name": "Save completed private report translations even on failure", "conclusion": "success"},
+                 {"name": "Upload translated reports to private R2 handoff", "conclusion": "skipped"}]
+        jobs = {"jobs": [{"name": "fetch-and-build", "steps": steps},
+                         {"name": "upload-wechat-drafts", "conclusion": "skipped"}], "total_count": 2}
+        prior = {"jobs": [dict(jobs["jobs"][0]), dict(jobs["jobs"][1])], "total_count": 2}
+        run = dict(id=42, path=".github/workflows/consulting-latest-pdf-to-wechat.yml",
+                   head_branch="main", status="completed", conclusion="failure", run_attempt=2,
+                   head_repository={"full_name": gh.repository})
+        gh.api.side_effect = [run, prior, jobs]
+        self.assertEqual(backlog.failed_artifact(gh, "42", "261211"), "consulting-pdf-run-261211-42-attempt-2")
+        prior["jobs"][1]["conclusion"] = "success"
+        gh.api.side_effect = [run, prior]
+        with self.assertRaisesRegex(ValueError, "delivery"):
+            backlog.failed_artifact(gh, "42", "261211")
 
     def test_clean_zero_remains_distinct_from_failed_discovery(self):
         self.discovery([])
