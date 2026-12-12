@@ -156,9 +156,14 @@ def main(argv: list[str] | None = None) -> int:
         target = build_webdav_target(argparse.Namespace(remote_root=root))
         folder = [args.day, CATEGORY]
         result = current(target, folder)
-        if args.command == "upload" and result is None:
+        if args.command == "upload":
             metadata = json.loads(args.metadata.read_text(encoding="utf-8"))
-            result = publish(target, folder, args.video, file_name(args.day, metadata))
+            name = file_name(args.day, metadata)
+            if result is not None:
+                if result != (name, args.video.stat().st_size):
+                    raise DeliveryError("conflicting-delivery")
+            else:
+                result = publish(target, folder, args.video, name)
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                 print(f"delivered={'true' if result else 'false'}", file=stream)

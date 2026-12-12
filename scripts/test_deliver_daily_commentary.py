@@ -120,8 +120,13 @@ class DeliveryTests(unittest.TestCase):
         self.request.side_effect = [listing(), listing((NAME, 123)), listing((NAME, 123))]
         self.assertEqual(self.run_cli("check"), (0, "delivered=false\n", "files=0 bytes=0\n"))
         self.assertEqual(self.run_cli("check"), (0, "delivered=true\n", "files=1 bytes=123\n"))
-        self.assertEqual(self.run_cli("upload", "--video", "absent", "--metadata", "absent"),
-                         (0, "delivered=true\n", "files=1 bytes=123\n"))
+        self.request.side_effect = [listing((NAME, 123)), listing((NAME, 124)), listing(("other.mp4", 123))]
+        with patch.object(Path, "read_text", return_value='{"title":"主题","institution":"机构"}'), \
+                patch.object(Path, "stat", return_value=Mock(st_size=123)):
+            args = ["upload", "--video", "video", "--metadata", "metadata"]
+            self.assertEqual(self.run_cli(*args), (0, "delivered=true\n", "files=1 bytes=123\n"))
+            for _ in range(2):
+                self.assertEqual(self.run_cli(*args)[0], 1)
         self.target.upload.assert_not_called()
 
     def test_no_fallback_or_raw_errors(self):
