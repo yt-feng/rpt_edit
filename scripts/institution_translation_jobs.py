@@ -39,6 +39,9 @@ def prepare(args, prefix, state, date_dir):
     state.mkdir(parents=True)
     shutil.copyfile(MANIFEST, state / MANIFEST.name)
     indices = stage(date_dir, prefix, state, args.count, args.limit, args.institutions)
+    if ":after:" in os.environ.get("FAILED_INSTITUTION_REPLAY", ""):
+        from restore_failed_institution_sources_difference import reuse
+        indices = reuse(state, prefix)
     upload_directory(state, f'{prefix}/translation-plan.tar.gz')
     # The finalizer checks out the intake's exact base revision. Its ordinary
     # commit helper still merges generated changes against the live branch.

@@ -17,7 +17,7 @@ on:
         default: none
         options: [none, adb-261013]
       failed_source_replay:
-        description: "Restore a failed pre-handoff intake using run_id:YYMMDD:manifest_sha256"
+        description: "Restore run_id:YYMMDD:manifest_sha256. Append :after: and a second verified run identity to recover only the difference."
         type: string
         required: false
         default: ""
@@ -299,6 +299,10 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
           set -o pipefail
+          if [[ "$FAILED_INSTITUTION_REPLAY" == *:after:* ]]; then
+            python scripts/restore_failed_institution_sources_difference.py restore
+            exit $?
+          fi
           if [ -n "$FAILED_INSTITUTION_REPLAY" ]; then
             python scripts/restore_failed_institution_sources.py restore
             exit $?
@@ -385,6 +389,11 @@ jobs:
         run: |
           set -o pipefail
           DATE="${{ steps.fetch.outputs.date_folder }}"
+          if [[ "$FAILED_INSTITUTION_REPLAY" == *:after:* ]]; then
+            echo "generated_report_count=${{ steps.fetch.outputs.pdf_count }}" >> "$GITHUB_OUTPUT"
+            echo "deferred_source_count=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           SKIP_EXISTING="false"
           OCR_ARGS=(--institution-ocr-fallback)
           REPLAY_ARGS=()
@@ -449,6 +458,7 @@ jobs:
         id: plan
         if: ${{ steps.extract.outputs.generated_report_count != '0' }}
         env:
+          FAILED_INSTITUTION_REPLAY: ${{ inputs.failed_source_replay }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -699,8 +709,11 @@ jobs:
         if: ${{ needs.prepare-institution.outputs.pdf_count != '0' && (inputs.completed_source_recovery == '' || inputs.completed_source_recovery == 'none') }}
         env:
           FAILED_INSTITUTION_REPLAY: ${{ inputs.failed_source_replay }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$FAILED_INSTITUTION_REPLAY" ]; then
+          if [[ "$FAILED_INSTITUTION_REPLAY" == *:after:* ]]; then
+            python scripts/restore_failed_institution_sources_difference.py record
+          elif [ -n "$FAILED_INSTITUTION_REPLAY" ]; then
             python scripts/restore_failed_institution_sources.py record
           fi
           bash scripts/commit_output_dir.sh "institution_feeds" "Update institution PDF link archive" 8 true
@@ -792,6 +805,13 @@ jobs:
           name: institution-wechat-drafts-${{ needs.fetch-and-build.outputs.date_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/institutions/${{ needs.fetch-and-build.outputs.date_folder }}
+
+      - name: Revalidate the difference against current delivery receipts
+        if: contains(inputs.failed_source_replay, ':after:')
+        env:
+          FAILED_INSTITUTION_REPLAY: ${{ inputs.failed_source_replay }}
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/restore_failed_institution_sources_difference.py verify
 
       - name: Build and upload WeChat drafts
         id: upload
