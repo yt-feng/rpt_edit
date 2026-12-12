@@ -215,6 +215,9 @@ def budgeted_completion(*, payload: dict, timeout: int, label: str, usage_operat
     except MarketBudgetUnavailable:
         raise
     except Exception:
+        # The S3 client has already performed its transport retries. Subsequent
+        # sections should not each wait on the same unreachable ledger.
+        _account_paused.set()
         _summary(day, "reservation unavailable")
         raise MarketBudgetUnavailable("Market Views reservation unavailable") from None
     if _beijing_day() != day or _account_paused.is_set():

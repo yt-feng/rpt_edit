@@ -168,6 +168,7 @@ class DailyBudgetTests(unittest.TestCase):
         with self.assertRaises(budget.MarketBudgetUnavailable):
             self.send()
         self.assertEqual(sum(self.store.ledger()["pending"].values()), self.quote)
+        budget._account_paused.clear()
         key, = self.store.objects
         self.store.objects[key] = (json.dumps({"day": DAY, "settled": -1, "pending": {}}).encode(), "2")
         with self.assertRaises(budget.MarketBudgetUnavailable):
@@ -175,6 +176,14 @@ class DailyBudgetTests(unittest.TestCase):
         with patch.object(self.store, "get_object", side_effect=StoreError("AccessDenied")):
             with self.assertRaises(budget.MarketBudgetUnavailable):
                 self.send()
+        self.post.assert_not_called()
+
+    def test_store_timeout_pauses_sections_in_same_process(self):
+        with patch.object(self.store, "get_object", side_effect=TimeoutError()) as read:
+            for _ in range(4):
+                with self.assertRaises(budget.MarketBudgetUnavailable):
+                    self.send()
+            read.assert_called_once()
         self.post.assert_not_called()
 
     def test_lost_settlement_ack_does_not_discard_paid_response(self):

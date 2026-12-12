@@ -1249,11 +1249,11 @@ def signal_sentences(text: str, limit: int = 3, max_chars: int = 180) -> list[st
 
 
 def report_signal_fallback(report: dict[str, Any], max_chars: int = 180) -> list[str]:
-    signals = signal_sentences(
-        report.get("extract") or report.get("digest") or "",
-        limit=4,
-        max_chars=max_chars,
-    )
+    from market_views_source_digest import substantive_sentences
+    text = report.get("extract") or report.get("digest") or ""
+    signals = substantive_sentences(text, limit=4, max_chars=max(280, max_chars))
+    if not signals:
+        signals = signal_sentences(text, limit=4, max_chars=max_chars)
     title = normalize_space(str(report.get("title") or ""))
     return [signal for signal in signals if signal != title and not title.startswith(signal)]
 
@@ -1262,7 +1262,7 @@ def report_view_fallback(report: dict[str, Any]) -> dict[str, Any]:
     signals = report_signal_fallback(report)
     return {
         "bank": bank_alias(report),
-        "view": signals[0] if signals else "该报告提供了一条需要纳入本节判断的新增市场信号。",
+        "view": signals[0] if signals else report.get("title") or "见报告来源索引。",
         "data_points": signals[1:3],
         "marginal_change": "",
         "report_ids": [report["id"]],
@@ -2010,7 +2010,10 @@ def build_market_summary(
         except Exception as exc:
             log(f"DeepSeek market overview failed; using section-derived summary: {exc}")
             (out_dir / "deepseek_market_overview_error.txt").write_text(str(exc), encoding="utf-8")
-    return compose_market_summary(bank_roundup, supporting_roundups, reports, overview)
+    summary = compose_market_summary(bank_roundup, supporting_roundups, reports, overview)
+    if not any(section.get("thesis") for section in bank_roundup.get("sections", [])):
+        summary["source_excerpt_edition"] = True
+    return summary
 
 
 def build_external_roundup(

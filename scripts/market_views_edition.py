@@ -28,6 +28,8 @@ def _excerpt(text: str, limit: int) -> str:
 _METADATA = re.compile(
     r"目标价|(?:买入|卖出|增持|减持|中性|持有|跑赢|跑输)[”’」】]?\s*评级|"
     r"与会者包括|财务官|投资者关系|高管名单|(?:联席|首席)执行官|"
+    r"薪酬与|分析师.{0,35}(?:认证|隶属)|报告所载观点|个人看法|贡献作者|Reg AC|研究部分析师|"
+    r"首选股包括|评级|买入点|^第[0-9]+页|^本报告由|^基准价|"
     r"本报告为|主要介绍|报告封面|分发限制|版权声明|评级分布|评级体系|"
     r"^(?:本页|该页|本表|本图|本段|上页|本节|图表显示|上图|下图|注：)"
 )
@@ -36,6 +38,7 @@ _VALUE = re.compile(r"\d(?:\.\d+)?(?:[%％]|亿|万|个基点|美元|元|倍|个
 
 
 def _sentences(text: str) -> list[str]:
+    text = re.sub(r"(?<=[。；！？]) +", "", text)
     return [s.strip() for s in re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+(?=[A-Z])", text)
             if s.strip() and not _METADATA.search(s)]
 
@@ -48,11 +51,14 @@ def _lead(view: dict) -> str:
     bank = view["bank"]
     choices = _sentences(clean_legacy_excerpt(view["view"]))
     for sentence in choices:
-        if re.match(r"^(?:该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它)", sentence):
+        if re.match(r"^(?:该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它|此前|过去|报告认为|管理层|公司|同时|另外|具体来看)", sentence):
             continue
         if len(sentence) > 105:
-            sentence = re.split(r"[；;]", sentence)[0].rstrip() + "。"
-        if _salience(sentence) >= 3 and len(sentence) <= 105:
+            clause, *rest = re.split(r"[；;]", sentence)
+            if not rest:
+                continue
+            sentence = clause.rstrip() + "。"
+        if _salience(sentence) >= 3 and len(sentence) <= 105 and not sentence.endswith("…"):
             return sentence if bank in sentence else f"{bank} · {sentence}"
     return ""
 
@@ -66,8 +72,11 @@ def _archived_view(directory: Path, report: dict) -> dict:
         candidates = []
         for record in json.loads(path.read_text(encoding="utf-8")):
             lines = _sentences(clean_legacy_excerpt(record["summary"]))
+            if not lines:
+                for item in record.get("key_points", []):
+                    lines.extend(_sentences(clean_legacy_excerpt(item)))
             if lines:
-                candidates.append((max(map(_salience, lines)), " ".join(lines), record["pages"]))
+                candidates.append((max(map(_salience, lines)), "".join(lines), record["pages"]))
         if candidates:
             _, passage, pages = max(candidates, key=lambda item: item[0])
             text = _excerpt(passage, 250)
@@ -87,12 +96,14 @@ def restore_archived_sections(directory: Path, roundup: dict, reports: dict, fig
     inventory = [{"source_pdf": "", **report} for report in reports.values()]
     plan = balance_plan(deterministic_plan(inventory))
     topics = []
+    eligible = [fig for fig in figures.values()
+                if not _METADATA.search(str(fig.get("label") or ""))] or list(figures.values())
     for topic in plan:
         ids = topic["report_ids"]
         topics.append({
             "heading": topic["heading"], "references": ids,
             "bank_views": [_archived_view(directory, reports[rid]) for rid in ids],
-            "figure_ids": selected_figures(list(figures.values()), ids)[:2],
+            "figure_ids": selected_figures(eligible, ids)[:2],
         })
     roundup["sections"] = topics
 
@@ -126,4 +137,3 @@ def view_lines(view: dict) -> list[str]:
         if item and all(item.strip("。 ") not in line for line in lines):
             lines.append(item)
     return lines
-

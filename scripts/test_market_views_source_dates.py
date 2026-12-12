@@ -29,6 +29,13 @@ class SourceDateDirsTest(unittest.TestCase):
         (report / "source_mineru.md").write_text("# Parsed report")
         return report
 
+    def test_unpaid_excerpt_prefers_an_assertion_over_front_matter(self):
+        from build_market_views_pdf import report_view_fallback
+        assertion = "We expect quarterly revenue growth to reach 13% as cloud demand improves."
+        report = {"id": "R001", "title": "Cloud", "institution_name": "GS",
+                  "extract": "Analyst certification and disclosures are available on page 7. " + assertion}
+        self.assertEqual(report_view_fallback(report)["view"], assertion)
+
     def test_latest_issue_date_follows_bank_batch_and_excludes_future_auxiliary(self) -> None:
         self.make_dates(self.bank, "260718", "260719")
         self.make_dates(self.institutions, "260718", "260720")

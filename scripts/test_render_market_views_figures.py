@@ -95,6 +95,7 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             records = root / "ocr_sources/R001/summaries.json"
             records.parent.mkdir(parents=True)
             write_json(records, [{"summary": "JPM维持买入评级。", "pages": [1]},
+                                 {"summary": "分析师确认观点真实，且薪酬与具体推荐无关联，上升15%。", "pages": [2]},
                                  {"summary": "JPM预计下半年收入增长达到12%，主要来自新增订单。", "pages": [7, 8]}])
             charts = root / "figure_candidates.json"
             rows = json.loads(charts.read_text())
@@ -108,6 +109,7 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
                 text = re.sub(r"\s+", "", "".join(page.get_text() for page in document))
                 self.assertIn("新增订单", document[0].get_text())
                 self.assertNotIn("买入评级", text)
+                self.assertNotIn("薪酬与具体推荐", text)
                 self.assertNotIn("JPM·JPM", text)
                 self.assertIn("收入同比增速", text)
                 self.assertIn("单位：%", text)
