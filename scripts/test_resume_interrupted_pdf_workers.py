@@ -33,7 +33,8 @@ class ResumeTests(unittest.TestCase):
             raise resume.RecoveryError("rerun_response_unknown")
         if path.endswith("/42"):
             return dict(self.live)
-        if path.startswith("actions/workflows/consulting-latest-pdf-to-wechat.yml/runs?"):
+        if path.startswith(("actions/workflows/consulting-latest-pdf-to-wechat.yml/runs?",
+                            "actions/workflows/institution-latest-pdf-to-wechat.yml/runs?")):
             return self.consulting_latest
         if path.endswith("/logs"):
             self.assertTrue(raw)
@@ -199,6 +200,34 @@ class ResumeTests(unittest.TestCase):
         self.assertFalse(self.posts)
         job["conclusion"] = "failure"
         resume.recover(self.github, self.event)
+        self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
+    def test_institution_replays_only_before_delivery_with_checkpoint_progress(self):
+        self.event.update(path=resume.INSTITUTION, event="schedule")
+        self.live.update(self.event)
+        job = self.jobs[0]
+        job.update(name="translate-institution-report (0)", steps=[
+            dict(name=name, conclusion=result) for name, result in [
+                ("Restore this report and its frozen source identity", "success"),
+                ("Restore exact translation progress", "success"),
+                ("Translate and render the selected report", "failure"),
+                ("Save per-report translation checkpoint", "success"),
+                ("Preserve the completed report and PDF privately", "skipped")]])
+        for i, (name, result) in enumerate([("fetch-and-build", "skipped"), ("prepare-institution", "success"),
+                                            ("source-health", "failure"), ("upload-wechat-drafts", "skipped")], 9):
+            self.jobs.append(dict(job, id=i, name=name, conclusion=result, steps=[]))
+        key = "_workflow-cache/report-translation/v1/institution-" + ("a" * 32) + "/261211.tar.gz"
+        saved = f"2026-12-11T16:46:19Z Uploaded private handoff: key={key}, files=1115, bytes=3000"
+        stopped = f"2026-12-11T16:46:08Z ##[error]{resume.BUDGET}\n"
+        initial = saved.replace("Uploaded", "Downloaded") + "\n"
+        for self.log in (saved, stopped, stopped + saved.replace("1115", "0"), initial + stopped + saved):
+            resume.recover(self.github, self.event)
+        self.log = stopped + saved
+        self.jobs[-1]["conclusion"] = "success"
+        resume.recover(self.github, self.event)
+        self.jobs[-1]["conclusion"] = "skipped"
+        self.assertFalse(self.posts)
+        self.assertIn("attempt 2", resume.recover(self.github, self.event))
         self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
 
     def consulting_fixture(self):

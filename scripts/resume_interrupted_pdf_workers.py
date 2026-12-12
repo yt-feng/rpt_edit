@@ -14,6 +14,8 @@ from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, requ
 DAILY = ".github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml"
 REPLAY = ".github/workflows/replay-report-translation-shards.yml"
 CONSULTING = ".github/workflows/consulting-latest-pdf-to-wechat.yml"
+INSTITUTION = ".github/workflows/institution-latest-pdf-to-wechat.yml"
+INSTITUTION_JOB = "translate-institution-report"
 CONSULTING_JOB = "fetch-and-build"
 CONSULTING_RENDER = "Build Portal translated report PDFs"
 SAVE_TRANSLATIONS = "Save completed private report translations even on failure"
@@ -97,6 +99,36 @@ def interrupted(github, run, job):
     return advanced
 
 
+def interrupted_institution(github, job):
+    if not re.fullmatch(r"translate-institution-report \(\d+\)", job["name"]):
+        return False
+    steps = {step["name"]: step.get("conclusion") for step in job["steps"]}
+    if (steps.get("Restore this report and its frozen source identity") != "success"
+            or steps.get("Restore exact translation progress") != "success"
+            or steps.get("Translate and render the selected report") != "failure"
+            or steps.get("Save per-report translation checkpoint") != "success"
+            or steps.get("Preserve the completed report and PDF privately") != "skipped"
+            or BUDGET not in failure_annotations(github, job)):
+        return False
+    log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
+    before, marker, after = log.partition(f"##[error]{BUDGET}")
+    saved = CHECKPOINT.findall(after)
+    if not marker or len(saved) != 1:
+        return False
+    action, key, count = saved[0]
+    if action != "Uploaded" or not re.fullmatch(
+            r"_workflow-cache/report-translation/v1/institution-[a-f0-9]{32}/\d{6}\.tar\.gz", key):
+        return False
+    restored = [int(files) for op, target, files in CHECKPOINT.findall(before)
+                if op == "Downloaded" and target == key]
+    # The worker restores the legacy shared memo first, then its own. Only
+    # fresh content beyond either seed counts as progress on this report.
+    initial = max((int(files) for op, _, files in CHECKPOINT.findall(before) if op == "Downloaded"), default=0)
+    if len(restored) > 1:
+        return False
+    return int(count) > initial
+
+
 def interrupted_consulting(github, job):
     steps = {step["name"]: step.get("conclusion") for step in job["steps"]}
     if (steps.get(CONSULTING_RENDER) != "failure" or steps.get(SAVE_TRANSLATIONS) != "success"
@@ -114,11 +146,12 @@ def interrupted_consulting(github, job):
 
 def recover(github, event):
     consulting = event["path"] == CONSULTING
-    event_kind = "schedule" if consulting else "workflow_dispatch"
+    institution = event["path"] == INSTITUTION
+    event_kind = "schedule" if consulting or institution else "workflow_dispatch"
     attempt_limit = 2 if consulting else MAX_ATTEMPTS
     prefill_allowed = event["path"] in WORKERS and 1 <= event.get("run_attempt", 0) <= 2
     conclusions = {"failure", "timed_out"} if prefill_allowed else {"failure"}
-    if (event["path"] not in {*WORKERS, CONSULTING} or event["head_branch"] != "main"
+    if (event["path"] not in {*WORKERS, CONSULTING, INSTITUTION} or event["head_branch"] != "main"
             or event["event"] != event_kind or event["conclusion"] not in conclusions
             or not 1 <= event["run_attempt"] < attempt_limit
             or any((event.get(key) or {}).get("full_name") != github.repository
@@ -137,7 +170,8 @@ def recover(github, event):
         jobs = latest_jobs(github.api, path)["jobs"]
     except (RecoveryError, IncompleteJobs):
         print("Reading the original check suite and individual failed jobs")
-        prefix = CONSULTING_JOB if consulting else WORKERS[event["path"]][0] + " ("
+        prefix = (CONSULTING_JOB if consulting else
+                  INSTITUTION_JOB + " (" if institution else WORKERS[event["path"]][0] + " (")
         jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
                                 (job["conclusion"] == "failure" and job["name"].startswith(prefix))
                                 or (prefill_allowed and prefill_candidate(job)))
@@ -154,6 +188,13 @@ def recover(github, event):
             return "Consulting upload was not skipped"
         workers = [job for job in failed if job["name"] == CONSULTING_JOB and job["conclusion"] == "failure"
                    and interrupted_consulting(github, job)]
+    elif institution:
+        completed = {job["name"]: job["conclusion"] for job in jobs}
+        if (completed.get("prepare-institution") != "success"
+                or completed.get("fetch-and-build") != "skipped"
+                or completed.get("upload-wechat-drafts") != "skipped"):
+            return "Institution source or delivery state changed"
+        workers = [job for job in failed if job["conclusion"] == "failure" and interrupted_institution(github, job)]
     else:
         render_name = WORKERS[event["path"]][0]
         render_started = any(job["name"].split(" (", 1)[0] == render_name
@@ -168,14 +209,16 @@ def recover(github, event):
         return "No interrupted PDF workers"
     # Never replay unrelated extraction, publishing or delivery failures.
     allowed = {job["id"] for job in workers}
-    if all(job["id"] in allowed or job["name"] == "validate-report-delivery" for job in failed):
+    downstream = {"source-health"} if institution else {"validate-report-delivery"}
+    if all(job["id"] in allowed or job["name"] in downstream for job in failed):
         endpoint = path + "/rerun-failed-jobs"
     else:
         endpoint = f"actions/jobs/{workers[0]['id']}/rerun"
-    if consulting:
-        newest = github.api("actions/workflows/consulting-latest-pdf-to-wechat.yml/runs?branch=main&per_page=1")
+    if consulting or institution:
+        workflow = event["path"].rsplit("/", 1)[-1]
+        newest = github.api(f"actions/workflows/{workflow}/runs?branch=main&per_page=1")
         if [run["id"] for run in newest["workflow_runs"]] != [event["id"]]:
-            return "Consulting run is no longer the latest"
+            return "Producer run is no longer the latest"
     if not current():
         return "Attempt already changed"
     try:

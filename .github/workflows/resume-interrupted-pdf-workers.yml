@@ -1,7 +1,7 @@
 name: Resume interrupted PDF workers
 on:
   workflow_run:
-    workflows: [Daily report articles and translations, Replay failed report PDF translations, Consulting latest PDF to WeChat]
+    workflows: [Daily report articles and translations, Replay failed report PDF translations, Consulting latest PDF to WeChat, Institution latest PDF to WeChat]
     branches: [main]
     types: [completed]
 
