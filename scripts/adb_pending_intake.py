@@ -34,6 +34,18 @@ def validate(guid, row):
         raise ValueError("ADB item was outside its original discovery window")
 
 
+def delivered(guid, row, seen):
+    if not seen:
+        return False
+    # Replays of older manifests can record only the publication alias.
+    # Resolve it before taking the retry slice, using the fetcher's exact key.
+    from fetch_institution_latest_pdfs import recovered_publication_key, short_hash
+    key = "adb:" + guid
+    alias = recovered_publication_key("adb", row["source_url"], row["published"], short_hash(key))
+    return any(seen.get(identity, {}).get("status") in {"downloaded", "duplicate_pdf"}
+               for identity in (key, alias))
+
+
 class AdbIntake:
     def __init__(self, path: Path, seen: dict, now: datetime, run_id=""):
         self.path, self.now, self.run_id = path, now, run_id
@@ -54,7 +66,7 @@ class AdbIntake:
             validate(guid, row)
             # Only the seen state loaded from the last successful handoff
             # retires an item. A provisional download in this run never does.
-            if seen.get("adb:" + guid, {}).get("status") not in {"downloaded", "duplicate_pdf"}:
+            if not delivered(guid, row, seen):
                 self.items[guid] = row
 
     def rate_limit(self, response, *args, **kwargs):
