@@ -62,6 +62,15 @@ _DISCLOSURE = re.compile(
     r"证券持仓互不披露|策略师、销售|数据feed|发布时通知|销售与交易|一般性建议|"
     r"分析师(?:及其|薪酬|不得|可能|报酬|持有|判断不定期)|投行客户|覆盖(?:范围名单|中增持)|"
     r"研究覆盖|国别披露|公司特定披露|特定披露|独立分析师|免责声明|监管合规|合规页|"
+    r"研究建议|(?:投资|股票|研究|全球)覆盖中|投行关系|投资公司服务|获集团重大服务|"
+    r"建议(?:分为|分布|占比|分战术)|固定收益(?:研究|建议)|交易建议|自动平仓|止损水平|"
+    r"提交发布|建议可.{0,5}执行|发行人注册|FDIC|受保存款|政府担保仅|策略交易成本|"
+    r"授权参与|分销赚取|证券借贷|交易型报酬|适合所有投资者|合格机构投资者|"
+    r"销售佣金|投资决策|相反的市场评论|研究观点相反|本报告(?:建议|观点|所述)|"
+    r"专有数据库|四舍五入.{0,20}100%|被覆盖公司|与其关联方|及其关联方|全球综合投行|"
+    r"信息的完整|不保证完整|书面同意|版权为|禁止将|提示或输入|批量下载|爬虫|抓取器|"
+    r"不得(?:使用|将|用于|复制)|未经授权|交易商可能|取得本报告|分配比例|"
+    r"(?:买入|增持|中性|持有|卖出|减持)(?:占比|约)?\s*\d+(?:\.\d+)?[%％].{0,64}(?:买入|中性|持有|卖出|减持)|"
     r"证券的进一步信息|术语表|报告日期|不另行通知|不定期发布|客户群体|暂停覆盖|未覆盖（|"
     r"投资者应|自行寻求|独立评估|投资建议|投资顾问|适合接收|财务状况或|直系亲属|"
     r"经纪交易商|金融产品建议|交易员及其他|人工智能工具|提示词|研究产品|法律意见|"
@@ -84,7 +93,11 @@ _EVIDENCE = re.compile(
 
 def _source_finding(text: str) -> bool:
     return (not _DISCLOSURE.search(text)
-            and bool(_EVIDENCE.search(text) or _VALUE.search(text)))
+            and bool(_EVIDENCE.search(text))
+            and bool(_VALUE.search(text) or _SIGNAL.search(text) or re.search(
+                r"预测|预计|计划|推迟|环比|推动|支撑|驱动|受益|影响|改善|放缓|提速|上调|回落|压缩|扩张|"
+                r"上行|下行|带动|增加|减少|导致|依赖|取决于|主要来自|加息|降息|"
+                r"rise|fall|expect|increase|decrease|growth|decline|forecast|driven|drives", text, re.I)))
 
 
 def _source_passages(records: list[dict], excluded: list[str], limit: int, max_paragraphs: int) -> tuple[list[str], list[int]]:
@@ -112,6 +125,8 @@ def _source_passages(records: list[dict], excluded: list[str], limit: int, max_p
                 if not _source_finding(sentence) or boilerplate_only(sentence) or re.search(r"^[-•*]?\s*(?:本块|该块|本分块|上述|如下|接上页)|https?://", sentence):
                     continue
                 key = editorial_norm(sentence)
+                if re.match(r"^(?:约|近)?[+-]?\d+(?:\.\d+)?[%％].{0,12}[：:]图表", sentence):
+                    continue
                 if any(key in item or (len(item) >= 22 and item in key) for item in seen):
                     continue
                 seen.append(key)

@@ -340,6 +340,11 @@ class CrossReportTests(unittest.TestCase):
             {"pages": [6], "summary": "分析师联系方式为公司邮箱，去年投行收入增长12%。"},
             {"pages": [7], "summary": "关联方可能实益持有标的发行人1%以上的债务证券。"},
             {"pages": [8], "summary": "本块为尾部合规页，没有业务分析和研究结论。"},
+            {"pages": [9], "summary": "研究建议分布按季度变化，买入占比由33%降至32%。"},
+            {"pages": [10], "summary": "关于ETF，授权参与方可能就份额分销赚取佣金。"},
+            {"pages": [11], "summary": "固定收益研究建议分为战术与战略，价格可能高于实际水平。"},
+            {"pages": [12], "summary": "未经书面同意，不得将报价用于自动化工具，含定价信息。"},
+            {"pages": [13], "summary": "股价与收益率取自提交发布时的数据，可能低于实际水平。"},
         ]
         lines, pages = _source_passages(records, [], 540, 4)
         self.assertEqual(lines, [trade])
