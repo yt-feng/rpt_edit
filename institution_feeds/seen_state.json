@@ -1,38 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bis:https://www.bis.org/publ/bisbull132.htm": {
-      "first_seen": "2026-08-11",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/strengthening-health-checks-for-the-prevention-and-management-of-cardiovascular-disease_95c9ccdb-en.html": {
-      "first_seen": "2026-08-11",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/shedding-light-on-underexplored-ways-services-trade-impacts-workers_8bfc6734-en.html": {
-      "first_seen": "2026-08-11",
-      "status": "downloaded"
-    },
-    "adb:1166491": {
-      "first_seen": "2026-08-11",
-      "status": "downloaded"
-    },
-    "adb:1167446": {
-      "first_seen": "2026-08-12",
-      "status": "downloaded"
-    },
-    "imf:d3c0b785528db01a1f63d9281f5b8b07b17626d05c2349dc5dccd55c254b": {
-      "first_seen": "2026-08-13",
-      "status": "downloaded"
-    },
-    "imf:0c30f38dc3352e2067438ecd45f3e860b87613af032534e3fcea8cd25efb": {
-      "first_seen": "2026-08-13",
-      "status": "downloaded"
-    },
-    "bis:https://www.bis.org/fsi/publ/insights77.htm": {
-      "first_seen": "2026-08-13",
-      "status": "downloaded"
-    },
     "imf:a947b95dafca1eaed75082a67569c21efa94be77c26d4dfeadb059f2bd93": {
       "first_seen": "2026-08-14",
       "status": "downloaded"
@@ -3424,6 +3392,98 @@
     "wto:https://www.wto.org/english/news_e/news26_e/serv_30nov26_578_e.htm": {
       "first_seen": "2026-12-09",
       "status": "too_old"
+    },
+    "worldbank:099011212112639179": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "worldbank:099952412112629528": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "worldbank:099031212102674427": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "worldbank:099140412092616383": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/work1405.htm": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-primer-on-competition-and-ai-inputs-for-g7-jurisdictions_30a34951-en.html": {
+      "first_seen": "2026-12-12",
+      "status": "too_old"
+    },
+    "adb:1198056": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "adb:1197726": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "adb:1197881": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "adb:27788": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/global-saving-and-investing-report": {
+      "first_seen": "2026-12-12",
+      "status": "no_pdf"
+    },
+    "wef:https://www.weforum.org/publications/the-future-of-good-governance-building-trust-and-competitive-integrity-in-a-changing-world": {
+      "first_seen": "2026-12-12",
+      "status": "no_pdf"
+    },
+    "unctad:https://unctad.org/publication/global-trade-update": {
+      "first_seen": "2026-12-12",
+      "status": "no_pdf"
+    },
+    "unctad:https://unctad.org/publication/strait-hormuz-disruptions-what-it-means-food-security": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/international-investment-agreements-and-investor-state-disputes-latest-developments": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/unctad-port-management-series-volume-15": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "unctad:https://unctad.org/publication/asycuda-report-2026": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/wtoi_11dec26_584_e.htm": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/publ_10dec26_582_e.htm": {
+      "first_seen": "2026-12-12",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/women_07dec26_580_e.htm": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/tech_07dec26_581_e.htm": {
+      "first_seen": "2026-12-12",
+      "status": "no_pdf"
+    },
+    "bruegel:12781": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
+    },
+    "wipo:4893": {
+      "first_seen": "2026-12-12",
+      "status": "downloaded"
     }
   }
 }
