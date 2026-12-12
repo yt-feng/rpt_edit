@@ -90,7 +90,7 @@ class CachedSourceRecoveryTests(unittest.TestCase):
 
     def recover(self):
         with redirect_stdout(io.StringIO()), \
-             patch.object(fallback, 'request_with_retry', side_effect=AssertionError('provider must never run')) as provider, \
+             patch.object(fallback, 'budgeted_completion', side_effect=AssertionError('provider must never run')) as provider, \
              patch.object(fallback.subprocess, 'run', side_effect=AssertionError('OCR must never run')) as ocr:
             try:
                 return recovery.recover(self.input, self.producer, self.request, self.workspace,

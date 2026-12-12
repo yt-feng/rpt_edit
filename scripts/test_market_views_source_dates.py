@@ -29,6 +29,13 @@ class SourceDateDirsTest(unittest.TestCase):
         (report / "source_mineru.md").write_text("# Parsed report")
         return report
 
+    def test_unpaid_excerpt_prefers_an_assertion_over_front_matter(self):
+        from build_market_views_pdf import report_view_fallback
+        assertion = "We expect quarterly revenue growth to reach 13% as cloud demand improves."
+        report = {"id": "R001", "title": "Cloud", "institution_name": "GS",
+                  "extract": "Analyst certification and disclosures are available on page 7. " + assertion}
+        self.assertEqual(report_view_fallback(report)["view"], assertion)
+
     def test_latest_issue_date_follows_bank_batch_and_excludes_future_auxiliary(self) -> None:
         self.make_dates(self.bank, "260718", "260719")
         self.make_dates(self.institutions, "260718", "260720")
@@ -209,7 +216,7 @@ class SourceDateDirsTest(unittest.TestCase):
         response.json.return_value = {"choices": [{"message": {"content": "{}"}}]}
         args = argparse.Namespace(deepseek_base_url="https://api.deepseek.com", model="deepseek-flash")
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-key"}), \
-                patch.object(market, "request_with_retry", return_value=response) as request:
+                patch.object(market, "budgeted_completion", return_value=response) as request:
             self.assertEqual(market.call_deepseek("Source contains [数值待核对:n0001].", args, "offline"), "{}")
         messages = request.call_args.kwargs["payload"]["messages"]
         self.assertIn(market.OCR_NUMBER_POLICY, messages[0]["content"])

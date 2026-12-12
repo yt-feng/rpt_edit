@@ -84,6 +84,41 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         })
         return summary_dir, summary_dir / "market_views_260812.pdf"
 
+    def test_unavailable_archived_synthesis_uses_attributed_excerpts(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root, pdf = self.make_summary(Path(temp_dir))
+            path = root / "market_views_structured.json"
+            edition = json.loads(path.read_text())
+            edition.update(source_kind="ocr-synthesis", executive_summary=["综合模型暂不可用"])
+            edition["bank_roundup"]["sections"][0]["thesis"] = "综合模型暂不可用"
+            write_json(path, edition)
+            records = root / "ocr_sources/R001/summaries.json"
+            records.parent.mkdir(parents=True)
+            write_json(records, [{"summary": "JPM维持买入评级。", "pages": [1]},
+                                 {"summary": "分析师确认观点真实，且薪酬与具体推荐无关联，上升15%。", "pages": [2]},
+                                 {"summary": "JPM预计下半年收入增长达到12%，主要来自新增订单。", "pages": [7, 8]}])
+            charts = root / "figure_candidates.json"
+            rows = json.loads(charts.read_text())
+            rows[0].update(source_pages=[7], chart_spec={
+                "kind": "bar", "title": "收入同比增速", "unit": "%", "labels": ["H1", "H2"],
+                "series": [{"name": "增速", "values": [9, 12]}], "source_pages": [7]})
+            write_json(charts, rows)
+            original = records.read_bytes()
+            build_pdf(root, pdf)
+            with fitz.open(pdf) as document:
+                text = re.sub(r"\s+", "", "".join(page.get_text() for page in document))
+                self.assertIn("新增订单", document[0].get_text())
+                self.assertNotIn("买入评级", text)
+                self.assertNotIn("薪酬与具体推荐", text)
+                self.assertNotIn("JPM·JPM", text)
+                self.assertIn("收入同比增速", text)
+                self.assertIn("单位：%", text)
+                self.assertIn("R001第7–8页", text)
+                self.assertNotIn("综合模型暂不可用", text)
+                self.assertIn("本期导读", text)
+                self.assertTrue(document[0].get_links())
+            self.assertEqual(records.read_bytes(), original)
+
     def test_private_ending_for_standard_and_ocr(self):
         repo = Path(__file__).resolve().parents[1]
         workflows = repo / ".github/workflows"
@@ -144,6 +179,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             summary = json.loads(path.read_text())
             summary.update(source_kind="ocr-synthesis", synthesis_mode="cross-report-v1")
             section = summary["bank_roundup"]["sections"][0]
+            summary["executive_summary"] = [f"第{i}组数据。" + "需求和估值的跨报告比较。" * 8 for i in range(4)]
+            summary["subtitle"] = "观察资本开支与订单的关系"
+            summary["closing"] = "核对下月营收。"
             section["thesis"] = "需求和估值的跨报告比较。" * 400
             section["bank_views"][0].update(view="经营增长并未同步转化为现金流，机构结论取决于投资周期。" * 1500,
                                            sources=[{"report_id": "R001", "pages": list(range(1, 11)) + [40]}])
@@ -159,7 +197,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             with fitz.open(output) as document:
                 self.assertLessEqual(len(document), 70)
                 self.assertGreaterEqual(len(document.get_toc()), 10)
-                self.assertTrue(any(page.get_links() for page in document))
+                self.assertIn("本期导读", document[0].get_text())
+                self.assertIn("Disclaimer", document[0].get_text())
+                self.assertTrue(document[0].get_links())
                 text = "".join(page.get_text() for page in document)
                 self.assertIn("R001", text)
                 self.assertIn("催化剂", text)

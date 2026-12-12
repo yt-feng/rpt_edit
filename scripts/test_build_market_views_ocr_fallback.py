@@ -77,7 +77,7 @@ class OCRSynthesisTests(unittest.TestCase):
         for changed in [{'dpi': 221, 'ocr_all_pages': True}, {'languages': 'eng', 'ocr_all_pages': True},
                         {'ocr_all_pages': False}, {'ocr_all_pages': True, 'chunk_chars': 256}]:
             with self.subTest(changed=changed), patch.object(fallback.subprocess, 'run') as ocr, \
-                 patch.object(fallback, 'request_with_retry') as provider:
+                 patch.object(fallback, 'budgeted_completion') as provider:
                 with self.assertRaisesRegex(ValueError, 'cache_only_(pages|summary)_missing'):
                     self.build(manifest, count=2, invoke=fallback.call_model, extractor=fallback.extract_pages,
                                cache_only=True, **changed)
@@ -106,7 +106,7 @@ class OCRSynthesisTests(unittest.TestCase):
         manifest = self.originals_fixture(count=1)
         self.build(manifest, count=1)
         for changed in [{'model': 'different-model'}, {'base_url': 'https://other.invalid'}]:
-            with self.subTest(changed=changed), patch.object(fallback, 'request_with_retry') as provider:
+            with self.subTest(changed=changed), patch.object(fallback, 'budgeted_completion') as provider:
                 with self.assertRaisesRegex(ValueError, 'cache_only_summary_missing'):
                     self.build(manifest, count=1, cache_only=True, invoke=fallback.call_model, **changed)
                 provider.assert_not_called()
@@ -499,18 +499,90 @@ class OCRSynthesisTests(unittest.TestCase):
         response.json.return_value = {"choices": [{"message": {"content": '{"ok":true}'}}],
                                       "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}}
         response.iter_content.return_value = [json.dumps(response.json.return_value).encode()]
+        from test_market_views_api_budget import Store
+        self.enterContext(patch("market_views_api_budget._beijing_day", return_value="2026-12-13"))
+        self.enterContext(patch("market_views_api_budget.build_r2_client", return_value=Store()))
+        self.enterContext(patch("market_views_api_budget.r2_bucket", return_value="test"))
         usage = self.root / "usage"
         with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "fixture-only", "DEEPSEEK_USAGE_DIR": str(usage)}):
-            with patch("deepseek_http.requests.post", return_value=response) as post:
+            with patch("market_views_api_budget.requests.post", return_value=response) as post:
                 self.assertEqual(fallback.call_model("private fixture text", "deepseek-flash", "https://api.deepseek.com"), {"ok": True})
                 self.assertEqual(post.call_count, 1)
             events = [json.loads(path.read_text()) for path in usage.rglob("*.json")]
             self.assertEqual(events[0]["usage"]["total_tokens"], 15)
             self.assertNotIn("private fixture text", json.dumps(events))
-            with patch("deepseek_http.requests.post", side_effect=requests.exceptions.Timeout("unknown")) as post:
+            with patch("market_views_api_budget.requests.post", side_effect=requests.exceptions.Timeout("unknown")) as post:
                 with self.assertRaises(requests.exceptions.Timeout):
                     fallback.call_model("fixture", "deepseek-flash", "https://api.deepseek.com")
                 self.assertEqual(post.call_count, 1)
+
+    def test_budgeted_one_brief_per_report_and_cache_only_recovery(self):
+        from market_views_publication import validate_ocr_synthesis_receipt
+        manifest = self.originals_fixture(count=3, pages=4)
+        calls = []
+
+        def research(path, **kwargs):
+            return [page_record(page, f"公司订单第{page}季度同比增长13%，欧洲需求带动了营业收入增长。" * 100)
+                    for page in range(1, 5)]
+
+        def invoke(prompt, *args):
+            calls.append(prompt)
+            if prompt.startswith(fallback.BRIEF):
+                rows = json.loads(prompt.splitlines()[-1])
+                self.assertLessEqual(len(prompt.splitlines()[-1].encode()), fallback.BRIEF_SOURCE_BYTES)
+                pages = sorted({row["page"] for row in rows})
+                self.assertIn(4, pages)
+                return {"title": "订单同比增长", "summary": "欧洲需求推动公司订单同比增长13%。",
+                        "pages": pages, "institution": "GS",
+                        "charts": [{"kind": "bar", "title": "未获支持的两项数字", "unit": "%",
+                                    "labels": ["甲", "乙"], "series": [{"name": "订单", "values": [13, 98]}],
+                                    "source_pages": [1]}]}
+            return model_fixture(prompt, *args)
+
+        receipt = self.build(manifest, invoke=invoke, extractor=research, budgeted_edition=True)
+        self.assertEqual(sum(prompt.startswith(fallback.BRIEF) for prompt in calls), 3)
+        self.assertFalse(any(" EVIDENCE" in prompt.splitlines()[0] for prompt in calls))
+        self.assertEqual(receipt["final_synthesis_metrics"]["source_excerpts"], 0)
+        self.assertEqual(receipt["total_pages"], 12)
+        root = self.root / "summaries/261005"
+        self.assertTrue(all(fig["chart_spec"]["kind"] == "qualitative" for fig in
+                            json.loads((root / "figure_candidates.json").read_bytes())))
+        validate_ocr_synthesis_receipt(root, date_folder="261005", expected_reports=3,
+            source_run_id="37388263555", execution_sha="a" * 40)
+        with patch.object(fallback, "budgeted_completion") as api:
+            self.build(manifest, cache_only=True, invoke=fallback.call_model)
+            api.assert_not_called()
+
+    def test_budget_denial_keeps_research_and_clears_unsent_pending_entries(self):
+        from market_views_publication import validate_ocr_synthesis_receipt
+        manifest = self.originals_fixture(count=3)
+
+        def extract(path, **kwargs):
+            return [page_record(1, f"第{path.stem[:2]}家公司的订单同比增长13%，主要受益于数据中心需求。"),
+                    page_record(2, "Disclaimer: for institutional clients only. 免责声明。")]
+
+        with patch.object(fallback, "budgeted_completion", side_effect=fallback.MarketBudgetUnavailable("denied")):
+            result = self.build(manifest, budgeted_edition=True, extractor=extract, invoke=fallback.call_model)
+        self.assertEqual(result["summarized_reports"], 3)
+        self.assertEqual(result["final_synthesis_metrics"]["source_excerpts"], 3)
+        self.assertEqual(result["final_synthesis_metrics"]["model_submissions"], 0)
+        self.assertEqual(result["skipped_reports"], 0)
+        self.assertFalse(list((self.root / "cache").rglob("*.pending.json")))
+        root = self.root / "summaries/261005"
+        validate_ocr_synthesis_receipt(root, date_folder="261005", expected_reports=3,
+            source_run_id="37388263555", execution_sha="a" * 40)
+        summary = json.loads((root / "market_views_structured.json").read_text())
+        self.assertIn("13%", summary["executive_summary"][0])
+        text = json.dumps(summary, ensure_ascii=False)
+        for bad in ("模型暂不可用", "Disclaimer", "免责声明"):
+            self.assertNotIn(bad, text)
+        with patch.object(fallback, "budgeted_completion") as api:
+            replay = self.build(manifest, cache_only=True, invoke=fallback.call_model)
+            self.assertEqual(replay["summarized_reports"], 3)
+            self.assertEqual(summary, json.loads((root / "market_views_structured.json").read_text()))
+            with self.assertRaisesRegex(ValueError, "cache_only_summary_missing"):
+                self.build(manifest, cache_only=True, invoke=fallback.call_model, model="another-model")
+            api.assert_not_called()
 
     def test_incomplete_model_chunk_skips_only_that_report(self):
         manifest = self.originals_fixture(count=3)

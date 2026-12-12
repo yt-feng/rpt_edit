@@ -82,7 +82,7 @@ def job(path, name):
 
 def gate(block, results, *, selected="64", cancelled=False, plan=None, primary_ready=None, provider_only="false",
          steps=None, prior_steps_success=True, chart_enabled="true", recovery_kind="mineru-recovery",
-         recovery_outputs=None, primary_reused="false", handoff=None):
+         recovery_outputs=None, primary_reused="false", handoff=None, acceptance=False):
     expression = re.search(r"(?s)\bif:.*?\$\{\{(.*?)\}\}", block).group(1)
     # GitHub adds success() when an expression has no explicit status function.
     # A continue-on-error step has failure outcome but successful conclusion;
@@ -90,6 +90,7 @@ def gate(block, results, *, selected="64", cancelled=False, plan=None, primary_r
     if not re.search(r'\b(?:always|cancelled|failure|success)\s*\(', expression):
         if cancelled or not prior_steps_success:
             return False
+    expression = expression.replace("inputs.acceptance_only != true", repr(not acceptance))
     expression = expression.replace("needs.*.result", repr(list(results.values())))
     expression = re.sub(
         r"needs\.([\w-]+)\.result", lambda m: repr(results.get(m[1], "skipped")), expression
@@ -755,7 +756,7 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         dependency = market.index('- name: Install private handoff dependency')
         receipt = market.index('- name: Verify complete native PDF source receipt')
         self.assertLess(dependency, receipt)
-        self.assertIn('boto3 requests PyMuPDF Pillow', market[dependency:receipt])
+        self.assertIn("'boto3>=1.37.32,<2' requests PyMuPDF Pillow", market[dependency:receipt])
         audit = recovery.index('- name: Audit complete cloud OCR numeric evidence')
         archive = recovery.index('- name: Archive verified native sources in private R2')
         consumer = recovery.index('- name: Generate and wait for the exact Market Views PDF')
@@ -1173,6 +1174,8 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
             notify = job(workflow, "notify-failure")
             for status in ("failure", "cancelled"):
                 self.assertTrue(gate(notify, {"job": status}, cancelled=status == "cancelled"))
+                if workflow == MARKET:
+                    self.assertFalse(gate(notify, {"job": status}, cancelled=status == "cancelled", acceptance=True))
             for status in ("success", "skipped"):
                 self.assertFalse(gate(notify, {"job": status}))
 

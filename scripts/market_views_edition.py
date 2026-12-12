@@ -1,0 +1,144 @@
+"""Build the reading order from validated daily summaries without provider calls."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from market_views_cross_report import (
+    balance_plan,
+    clean_legacy_excerpt,
+    deterministic_plan,
+    selected_figures,
+)
+from market_views_publication_budget import concise
+
+
+def _excerpt(text: str, limit: int) -> str:
+    text = clean_legacy_excerpt(text).strip()
+    if len(text) <= limit:
+        return text
+    stops = [m.end() for m in re.finditer(r"[。！？]|[.!?](?=\s)", text[:limit])]
+    return text[:stops[-1]] if stops else concise(text, limit)
+
+
+
+# Limit the archival selection to the original report and one page group.
+# Keep whole sentences so comparisons, signs and conditions stay together.
+_METADATA = re.compile(
+    r"投行服务|注册做市商|服务客户关系|投行补偿|GS因子|证券相关服务|投资银行服务|"
+    r"(?i:unless otherwise noted|modelware|analyst certification|disclosures?|^reported eps|important information)|"
+    r"目标价|(?:买入|卖出|增持|减持|中性|持有|跑赢|跑输)[”’」】]?\s*评级|"
+    r"与会者包括|财务官|投资者关系|高管名单|(?:联席|首席)执行官|"
+    r"薪酬与|分析师.{0,35}(?:认证|隶属)|报告所载观点|个人看法|贡献作者|Reg AC|研究部分析师|"
+    r"首选股包括|评级|买入点|^第[0-9]+页|^本报告由|^基准价|"
+    r"本报告为|主要介绍|报告封面|分发限制|版权声明|评级分布|评级体系|"
+    r"^(?:本页|该页|本表|本图|本段|上页|本节|图表显示|上图|下图|注：)"
+)
+_SIGNAL = re.compile(r"同比|环比|上升|下降|增长|高于|低于|下调|上调|变化|维持|预期|由于|因为|降至|升至|基点|较上")
+_VALUE = re.compile(r"\d(?:\.\d+)?(?:[%％]|亿|万|个基点|美元|元|倍|个百分点|bp\b)")
+
+
+def _sentences(text: str) -> list[str]:
+    text = re.sub(r"(?<=[。；！？]) +", "", text)
+    return [s.strip() for s in re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+(?=[A-Z])", text)
+            if s.strip() and not _METADATA.search(s)]
+
+
+def _salience(sentence: str) -> int:
+    return 2 * bool(_VALUE.search(sentence)) + 2 * bool(_SIGNAL.search(sentence)) + int(18 <= len(sentence) <= 110)
+
+
+def _lead(view: dict) -> str:
+    bank = view["bank"]
+    choices = _sentences(clean_legacy_excerpt(view["view"]))
+    for sentence in choices:
+        if re.match(r"^(?:在报告|行业平均|在上述|该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它|此前|过去|报告认为|管理层|公司|同时|另外|具体来看)", sentence):
+            continue
+        if len(sentence) > 105:
+            clause, *rest = re.split(r"[；;]", sentence)
+            if not rest:
+                continue
+            sentence = clause.rstrip() + "。"
+        if _salience(sentence) >= 3 and len(sentence) <= 105 and not sentence.endswith("…"):
+            return sentence if bank in sentence else f"{bank} · {sentence}"
+    return ""
+
+
+def _archived_view(directory: Path, report: dict) -> dict:
+    """Use one report and its own page references instead of splicing unrelated sources."""
+    rid = report["id"]
+    text, evidence = "", []
+    path = directory / "ocr_sources" / rid / "summaries.json"
+    if re.fullmatch(r"R\d+", rid) and path.is_file():
+        candidates = []
+        for record in json.loads(path.read_text(encoding="utf-8")):
+            lines = _sentences(clean_legacy_excerpt(record["summary"]))
+            if not lines:
+                for item in record.get("key_points", []):
+                    lines.extend(_sentences(clean_legacy_excerpt(item)))
+            if lines:
+                candidates.append((max(map(_salience, lines)), "".join(lines), record["pages"]))
+        if candidates:
+            _, passage, pages = max(candidates, key=lambda item: item[0])
+            text = _excerpt(passage, 250)
+            evidence = [{"report_id": rid, "pages": pages}]
+    return {
+        "bank": report.get("institution_name") or "研究摘录",
+        "view": text or report["title"],
+        "report_ids": [rid], "sources": evidence, "data_points": [], "marginal_change": "",
+    }
+
+
+def restore_archived_sections(directory: Path, roundup: dict, reports: dict, figures: dict) -> None:
+    """Re-index a wholly unavailable legacy OCR edition from its bound research records."""
+    sections = roundup.get("sections") or []
+    if not sections or not all("综合模型暂不可用" in row.get("thesis", "") for row in sections):
+        return
+    inventory = [{"source_pdf": "", **report} for report in reports.values()]
+    plan = balance_plan(deterministic_plan(inventory))
+    topics = []
+    eligible = [fig for fig in figures.values()
+                if not _METADATA.search(str(fig.get("label") or ""))] or list(figures.values())
+    for topic in plan:
+        ids = topic["report_ids"]
+        topics.append({
+            "heading": topic["heading"], "references": ids,
+            "bank_views": [_archived_view(directory, reports[rid]) for rid in ids],
+            "figure_ids": selected_figures(eligible, ids)[:2],
+        })
+    roundup["sections"] = topics
+
+
+def front_page_items(summary: dict, sections: list[dict]) -> list[str]:
+    """Lead with attributed research even on a cached or source-only day."""
+    highlights = []
+    for item in summary.get("executive_summary", []):
+        if ("综合模型暂不可用" in item or "逐篇落实到机构观点" in item
+                or _METADATA.search(item) or re.search(r"^.{1,18} · .{0,20}\.pdf\b", item)):
+            continue
+        if summary.get("source_excerpt_edition") and not re.search(r"[。！？.!?]$", item.strip()):
+            continue
+        text = _excerpt(item, 110)
+        if text and text not in highlights:
+            highlights.append(text)
+    if not highlights:
+        for section in sections:
+            leads = [text for view in section["bank_views"] if (text := _lead(view))]
+            if leads:
+                highlights.append(max(leads, key=_salience))
+    if not highlights:
+        for section in sections:
+            view = next((row for row in section["bank_views"] if not _METADATA.search(row["view"])), None)
+            if view:
+                text = _excerpt(view["view"], 96)
+                highlights.append(text if view["bank"] in text else f'{view["bank"]} · {text}')
+    return highlights[:4]
+
+
+def view_lines(view: dict) -> list[str]:
+    lines = [view["view"]]
+    for item in [*view["data_points"], view["marginal_change"]]:
+        if item and all(item.strip("。 ") not in line for line in lines):
+            lines.append(item)
+    return lines

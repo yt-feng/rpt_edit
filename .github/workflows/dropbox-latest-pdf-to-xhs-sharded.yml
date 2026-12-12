@@ -973,6 +973,10 @@ jobs:
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_MARKET_VIEWS_API_KEY }}
           DEEPSEEK_USAGE_STAGE: market-views-ocr-synthesis
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'portal-suite-pdfs' }}
           MODEL: ${{ needs.resolve-inputs.outputs.model }}
           BASE_URL: ${{ needs.resolve-inputs.outputs.deepseek_base_url }}
           DATE_FOLDER: ${{ needs.select-macro-reports.outputs.latest_folder }}
@@ -984,7 +988,7 @@ jobs:
             --expected-reports "$EXPECTED_ARTICLES" --date-folder "$DATE_FOLDER" \
             --output-root _market_ocr_synthesis --cache-dir _market_ocr_cache \
             --source-run-id "$GITHUB_RUN_ID" --execution-sha "$GITHUB_SHA" \
-            --workers 4 --ocr-all-pages --model "$MODEL" --base-url "$BASE_URL"
+            --workers 4 --ocr-all-pages --budgeted-edition --model "$MODEL" --base-url "$BASE_URL"
       - name: Save private OCR synthesis cache even after interruption
         timeout-minutes: 3
         continue-on-error: true
