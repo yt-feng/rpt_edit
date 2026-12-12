@@ -414,7 +414,7 @@ def upload_market_view(
         if degraded_pdf(path):
             raise ValueError("Source-page PDF cannot be relabelled as OCR synthesis")
     if edition == "source-pages":
-        from market_views_source_preview import verify_pdf
+        from market_views_source_preview import TITLE, verify_pdf
         verify_pdf(path)
     resolved_bucket = (bucket or os.getenv("R2_BUCKET", "").strip() or DEFAULT_BUCKET).strip()
     if not resolved_bucket:
@@ -546,12 +546,11 @@ def upload_market_view(
     }
     if edition == "source-pages":
         item.update(edition="source-pages", quality_status="degraded",
-                    title=f"Market Views 备用来源版（解析服务异常） · {issue_date.isoformat()}")
+                    title=f"{TITLE} · {issue_date.isoformat()}")
     elif synthesis is not None:
         item.update(
             edition="ocr-synthesis",
             quality_status="partial" if synthesis["skipped_reports"] else "generated",
-            title=f"Market Views · {issue_date.isoformat()}（OCR整理，{synthesis['summarized_reports']}/{synthesis['expected_reports']}篇）",
             source_inventory_sha256=synthesis["source_inventory_sha256"],
             source_receipt_sha256=synthesis["source_receipt_sha256"],
             source_expected_reports=synthesis["expected_reports"],
@@ -561,7 +560,6 @@ def upload_market_view(
     elif delivery is not None:
         item.update(edition="daily-digest",
             quality_status="partial" if delivery["skipped_reports"] or delivery.get("unavailable_originals") else "source-digest",
-            title=f"Market Views · {issue_date.isoformat()}（来源摘要，{delivery['included_reports']}/{delivery.get('expected_source_reports', delivery['expected_reports'])}篇）",
             source_inventory_sha256=delivery["source_inventory_sha256"],
             source_manifest_sha256=delivery["manifest_sha256"],
             source_receipt_sha256=delivery["source_receipt_sha256"], source_receipt_key=delivery_receipt_key,

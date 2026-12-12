@@ -92,7 +92,7 @@ class PublicationTests(unittest.TestCase):
                 row.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
         self.save(self.receipt)
 
-    def test_partial_report_is_valid_only_when_all_originals_are_attempted_and_disclosed(self):
+    def test_partial_report_is_valid_only_when_all_originals_are_attempted_and_recorded(self):
         result = self.validate()
         self.assertEqual(result["summarized_reports"], 1)
         self.assertEqual(result["skipped_reports"], 1)
@@ -178,11 +178,17 @@ class PublicationTests(unittest.TestCase):
         self.save(changed)
         with self.assertRaisesRegex(ValueError, "missing_synthesis_document"): self.validate()
 
-    def test_skipped_disclosure_cannot_be_removed_even_with_recomputed_file_hash(self):
+    def test_reader_text_cannot_replace_the_private_omission_record(self):
         path = self.root / "market_views_structured.json"
-        write_json(path, {"bank_roundup": {"sections": [{"heading": "Actual synthesis"}]}})
-        self.rehash(path.name)
-        with self.assertRaisesRegex(ValueError, "missing_skipped_report_disclosure"): self.validate()
+        summary = json.loads(path.read_text())
+        summary["closing"] = "skipped.pdf"
+        for records in ([], [{"source_pdf": "skipped.pdf", "reason": "other_reason"}],
+                        summary["skipped_reports"] * 2):
+            with self.subTest(records=records):
+                write_json(path, {**summary, "skipped_reports": records})
+                self.rehash(path.name)
+                with self.assertRaisesRegex(ValueError, "missing_skipped_report_disclosure"):
+                    self.validate()
 
     def test_old_successful_report_cannot_replace_this_runs_successful_set(self):
         write_json(self.root / "report_inputs.json", [{"id": "R999", "digest": "Old report"}])
@@ -229,7 +235,7 @@ class PublicationTests(unittest.TestCase):
                                            edition="ocr-synthesis", source_receipt=self.root / publication.RECEIPT_NAME)
         self.assertEqual(item["edition"], "ocr-synthesis")
         self.assertEqual(item["quality_status"], "partial")
-        self.assertIn("1/2", item["title"])
+        self.assertEqual(item["title"], "Market Views · 2026-08-02")
         self.assertEqual(item["source_expected_reports"], 2)
         self.assertEqual(item["source_summarized_reports"], 1)
         self.assertEqual(item["source_skipped_reports"], 1)

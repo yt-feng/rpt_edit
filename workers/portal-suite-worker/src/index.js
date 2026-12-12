@@ -11083,10 +11083,15 @@ function publicMarketViewItem(row) {
   const dateKey = marketViewDateKeyFromId(id);
   const date = marketViewDateIso(dateKey);
   if (!dateKey || !date) return null;
+  // Older R2 items included processing details in their titles. Keep the
+  // original receipts intact and clean only the old generated labels here.
+  const title = cleanHotReportText(row.title, 160)
+    .replace(/\(\s*(?:OCR\s*整理|来源摘要)\s*,\s*\d+\s*\/\s*\d+\s*篇\s*\)$/iu, "")
+    .replace(/^Market Views 备用来源版\s*\(解析服务异常\)/u, "Market Views · 研究原页选读");
   return {
     id,
     date,
-    title: publicSourceText(cleanHotReportText(row.title, 160)) || `Market Views · ${date}`,
+    title: publicSourceText(title) || `Market Views · ${date}`,
     filename: safePdfFilename(publicBrandText(row.filename || `market_views_${dateKey}.pdf`)),
     size_bytes: Math.max(0, Number(row.size_bytes || 0) || 0),
     updated_at: String(row.updated_at || row.uploaded_at || ""),

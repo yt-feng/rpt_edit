@@ -12,7 +12,10 @@ from finalize_outputs import sanitize_text
 import re
 from pathlib import Path
 from typing import Any
-from market_views_edition import front_page_items, restore_archived_sections, view_lines
+from market_views_edition import (
+    front_page_items, reader_text, restore_archived_sections, source_label,
+    source_title, subject_label, view_lines,
+)
 from market_views_publication_budget import MAX_PAGES, bound_roundups, concise
 
 try:
@@ -56,15 +59,6 @@ ROUNDUP_SOURCE_ORDER = ["bank_research", "consulting", "institution"]
 EXTERNAL_SOURCE_GROUPS = {"institution", "consulting"}
 
 
-def original_source_coverage_sentence(reports: dict[str, dict[str, Any]]) -> str:
-    """Describe retained original bindings without double counting summaries."""
-    aliases = sum(len(report.get("source_aliases") or []) for report in reports.values())
-    if not aliases:
-        return ""
-    return (
-        f"原文件共 {len(reports) + aliases} 份，覆盖 {len(reports)} 份独立研究内容；"
-        f"{aliases} 份同内容原文件保留来源绑定，正文只计一次。"
-    )
 SOURCE_GROUP_LABELS = {
     "bank_research": "投行/券商",
     "consulting": "战略咨询",
@@ -488,7 +482,7 @@ def normalized_bank_roundup(
             sections.append({
                 "heading": clean_plain(theme.get("heading") or "投行市场主线"),
                 "thesis": clean_plain(theme.get("thesis") or ""),
-                "consensus": clean_list(theme.get("bullets") or []),
+                "consensus": [],
                 "divergences": [],
                 "bank_views": [fallback_bank_view(report_id, reports[report_id]) for report_id in refs],
                 "data_points": [],
@@ -534,7 +528,7 @@ def normalized_bank_roundup(
         sections.append({
             "heading": clean_plain(raw_section.get("heading") or "投行市场主线"),
             "thesis": clean_plain(raw_section.get("thesis") or ""),
-            "consensus": clean_list(raw_section.get("consensus") or raw_section.get("bullets") or [], 6),
+            "consensus": clean_list(raw_section.get("consensus") or [], 6),
             "divergences": clean_list(raw_section.get("divergences") or [], 5),
             "catalysts": clean_list(raw_section.get("catalysts") or [], 4),
             "bank_views": views,
@@ -560,25 +554,6 @@ def normalized_supporting_roundups(
     else:
         grouped = source_roundups(summary, reports, figures)
     return [roundup for roundup in grouped if roundup.get("source_group") in ("consulting", "institution")]
-
-
-def coverage_sentence(report_ids: list[Any], reports: dict[str, dict[str, Any]], bank_only: bool = False) -> str:
-    valid_reports = []
-    for report_id in report_ids:
-        report = reports.get(str(report_id))
-        if not report or (bank_only and report_source_group(report) != "bank_research"):
-            continue
-        valid_reports.append(report)
-    names: list[str] = []
-    for report in valid_reports:
-        name = report_bank_name(report) if report_source_group(report) == "bank_research" else report_source_name(report)
-        if name and name not in names:
-            names.append(name)
-    institution_text = "、".join(names[:10])
-    if len(names) > 10:
-        institution_text += "等"
-    suffix = f"；涉及 {institution_text}" if institution_text else ""
-    return f"本节综合 {len(valid_reports)} 篇研究{suffix}。"
 
 
 def extract_paragraphs(text: str, max_paragraphs: int = 5) -> list[str]:
@@ -710,7 +685,11 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     style("PortalLead", 12.3, 19.5, face=body, color=navy, spaceAfter=8, wordWrap="CJK")
     style("PortalBody", 11.3, 18.2, face=body, spaceAfter=8, wordWrap="CJK")
     style("PortalLabel", 10.5, 15.5, color=copper, spaceBefore=7, spaceAfter=3, keepWithNext=True)
-    style("PortalRef", 9, 13.5, color=muted, spaceAfter=9)
+    style("SourceHeading", 11.5, 17, color=navy, spaceAfter=5, spaceBefore=9, keepWithNext=True)
+    style("SourceEntry", 9.4, 14.5, leftIndent=24, firstLineIndent=-24, spaceAfter=5, color=muted)
+    style("EnglishLead", 13, 18, face="Times-Roman", spaceAfter=9, color=navy)
+    style("EnglishBody", 11.7, 16.6, face="Times-Roman", spaceAfter=8)
+    style("EnglishSmall", 10.6, 14.5, face="Times-Roman", spaceAfter=6, color=muted)
     style("PortalSmall", 9.5, 14.5, color=muted, spaceAfter=5)
     style("PortalCaption", 9, 15, color=muted, spaceAfter=9)
     style("PortalDisclaimer", 9, 13.5, face="Helvetica", color=muted, spaceAfter=8, alignment=TA_LEFT)
@@ -745,6 +724,12 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         canvas.setFillColor(muted)
         canvas.setFont("Times-Italic", 10)
         canvas.drawString(left, 33, "Market Views")
+        if doc.page == 1:
+            canvas.bookmarkPage("contents")
+        else:
+            canvas.setFont(font, 8.5)
+            canvas.drawRightString(right - 32, 33, "返回目录")
+            canvas.linkRect("", "contents", (right - 77, 25, right - 25, 45), relative=0, thickness=0)
         canvas.setFillColor(navy)
         canvas.setFont("Helvetica-Bold", 9)
         canvas.drawRightString(right, 33, str(doc.page))
@@ -753,7 +738,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     doc = MarketDocTemplate(
         str(output_pdf), pagesize=A4, leftMargin=2.4 * cm, rightMargin=2.4 * cm,
         topMargin=64, bottomMargin=61,
-        title=clean_text(summary.get("title") or "Market Views"),
+        title=f"Market Views · {issue}",
     )
     frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="normal",
                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
@@ -761,6 +746,48 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
 
     story: list[Any] = []
     rendered_figure_ids: list[str] = []
+
+    # Number the research in reading order. The manifest may have gaps,
+    # retries or duplicates. Those identities never determine printed numbers.
+    references: dict[str, int] = {}
+    groups: list[tuple[str, list[str]]] = []
+
+    def group_sources(heading, ids):
+        rows = []
+        for rid in ids:
+            if rid in reports and rid not in references:
+                references[rid] = len(references) + 1
+                rows.append(rid)
+        if rows:
+            groups.append((heading, rows))
+
+    for section in bank_roundup["sections"]:
+        refs = [rid for view in section["bank_views"] for rid in view["report_ids"]]
+        group_sources(section["heading"], [*refs, *section.get("references", [])])
+    for roundup in supporting_roundups:
+        for theme in roundup.get("themes", []):
+            group_sources(theme.get("heading") or roundup["title"], theme.get("references", []))
+    group_sources("相关研究", list(reports))
+    titles = {rid: source_title(sanitize_text(report.get("title") or "")) for rid, report in reports.items()}
+    anchors: set[str] = set()
+
+    def citation(rid, pages=""):
+        number = references[rid]
+        where = f" 第{pages}页" if pages else ""
+        anchor = "" if rid in anchors else f'<a name="passage-{number}"/>'
+        anchors.add(rid)
+        return f'{anchor}<link href="#source-{number}" color="#4D6170">[{number}]{where}</link>'
+
+    def reading(value, role="Body"):
+        text = reader_text(value)
+        if re.search(r"[A-Za-z]{4}", text) and not re.search(r"[\u3400-\u9fff]", text):
+            # Times is WinAnsi. Full-width punctuation in imported English
+            # research titles otherwise renders as solid squares.
+            import unicodedata
+            latin = "".join(unicodedata.normalize("NFKC", ch) if "\uff01" <= ch <= "\uff5e" else ch for ch in text)
+            if latin.encode("cp1252", "ignore").decode("cp1252") == latin:
+                return Paragraph(clean_text(latin), styles["English" + role])
+        return ResearchText(clean_text(text), styles["Portal" + role])
 
     def append_figures(figure_ids: list[Any], max_count: int) -> None:
         for fid in figure_ids[:max_count]:
@@ -774,8 +801,11 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
             label = clean_plain(figure.get("label") or "")
             context = clean_plain(figure.get("context") or "")
             source = reports.get(figure.get("report_id"), {})
-            if re.fullmatch(r"原报告第\s*\d+\s*页", label):
-                context = report_bank_name(source)
+            if not figure.get("chart_spec") and re.fullmatch(r"(?:MinerU|OCR)\s*图表\s*\d*", label, re.I):
+                label = source_label(report_source_name(source))
+                context = titles.get(figure.get("report_id"), "")
+            elif re.fullmatch(r"原报告第\s*\d+\s*页", label):
+                context = source_label(report_source_name(source))
             elif figure.get("chart_spec"):
                 # Reflow verified OCR data as vectors using the current palette.
                 # Keep the original PNG and receipt bytes intact for replay.
@@ -787,12 +817,12 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
                     image.scale(ratio, ratio)
                     image.width, image.height = doc.width, image.height * ratio
                 pages = page_ranges(figure.get("source_pages", []))
-                label = report_source_name(source)
+                label = source_label(report_source_name(source))
                 context = f"原报告第 {pages} 页" if pages else ""
                 if figure["chart_spec"].get("kind") != "qualitative":
-                    context += "  ·  OCR 重绘，数值为近似值"
+                    context += "  ·  据原图重绘，数值为近似值"
             number = len(rendered_figure_ids) + 1
-            caption = "    ".join(filter(None, [f"图 {number}", label, context]))
+            caption = "    ".join(filter(None, [f"图 {number}", reader_text(label), reader_text(context)]))
             story.append(KeepTogether([
                 Spacer(1, 5), HRFlowable(width="100%", thickness=.6, color=hairline),
                 Spacer(1, 6), image, Paragraph(clean_text(caption), styles["PortalCaption"]),
@@ -800,10 +830,6 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
             rendered_figure_ids.append(str(fid))
 
 
-    source_counts = {
-        group: sum(1 for report in reports.values() if report_source_group(report) == group)
-        for group in ROUNDUP_SOURCE_ORDER
-    }
     selected_figure_ids = {
         str(figure_id)
         for section in bank_roundup.get("sections") or []
@@ -819,43 +845,35 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         raise RuntimeError(
             "Market Views has MinerU figure candidates, but no figure was selected for the PDF body."
         )
-    delivery = summary.get("delivery_coverage") or {}
-    inventory = summary.get("source_inventory") or {}
-    daily_total = summary.get("expected_source_reports", delivery.get("expected_reports",
-                              inventory.get("selected_originals", len(reports))))
-    included = delivery.get("included_reports", len(reports))
-    daily_missing = daily_total - included
     edition = summary.get("source_kind")
-    method = "正文重绘图表" if edition == "ocr-synthesis" else "正文原始图表"
-    source_only = (edition == "daily-digest" or summary.get("source_excerpt_edition")
-                   or summary.get("synthesis_status") == "mixed_or_deterministic_fallback")
-    series = "全球投行研究选读" if not source_only else "研究选读与来源摘录"
     story.append(Paragraph("Market Views", styles["PortalTitle"]))
-    story.append(HRFlowable(width="100%", thickness=1.3, color=copper, spaceAfter=8))
-    story.append(Paragraph(
-        f"{series}    /    已整理 {included}/{daily_total} 份研究    /    {method} {len(selected_figure_ids)} 张",
-        styles["PortalRef"],
-    ))
-    subtitle = summary.get("subtitle", "")
-    if subtitle and edition not in {"daily-digest", "ocr-synthesis"} and not subtitle.startswith("今日以 "):
+    story.append(HRFlowable(width="100%", thickness=1.3, color=copper, spaceAfter=9))
+    subtitle = reader_text(summary.get("subtitle"))
+    if (subtitle and len(subtitle) <= 38 and edition not in {"daily-digest", "ocr-synthesis"}
+            and subtitle not in {"Daily roundup", "今日主线"}):
         story.append(Paragraph(clean_text(subtitle), styles["PortalSubtitle"]))
     items = front_page_items(summary, bank_roundup["sections"])
-    # Budget the first page using the measured title/abstract, TOC row
-    # heights and six points of vertical table padding per entry.
+    if items:
+        story.append(Paragraph("本期要点", styles["PortalTocTitle"]))
+    closing = reader_text(summary.get("closing"))
+    # Measure the actual abstract and reserve the index row heights on page one.
     entries = [section["heading"] for section in bank_roundup["sections"]]
-    entries.extend("辅助信号｜" + str(row.get("title") or "") for row in supporting_roundups)
-    entries.extend(["覆盖概览", "Disclaimer", "后续观察"])
+    entries.extend(str(row.get("title") or "") for row in supporting_roundups)
+    entries.extend(["本期研究来源", "Disclaimer"])
+    if closing:
+        entries.append("后续观察")
     toc_style = styles["PortalTocLevel0"]
-    room = doc.height - 54 - sum(6 + Paragraph(clean_text(label), toc_style).wrap(doc.width, doc.height)[1]
+    room = doc.height - 55 - sum(6 + Paragraph(clean_text(label), toc_style).wrap(doc.width, doc.height)[1]
                                      for label in entries)
-    room -= sum(flow.wrap(doc.width, doc.height)[1] + flow.getSpaceAfter() for flow in story)
+    room -= sum(flow.wrap(doc.width, doc.height)[1] + flow.getSpaceAfter() + flow.getSpaceBefore() for flow in story)
     for index, item in enumerate(items):
-        lead = ResearchText(clean_text(item), styles["PortalLead" if index == 0 else "PortalBody"])
+        lead = reading(item, "Lead" if index == 0 else "Body")
         room -= lead.wrap(doc.width, doc.height)[1] + lead.getSpaceAfter()
         if room < 0 and index:
             break
         story.append(lead)
-    story.append(HRFlowable(width="100%", thickness=.7, color=hairline, spaceBefore=6))
+    if items:
+        story.append(HRFlowable(width="100%", thickness=.7, color=hairline, spaceBefore=6))
     story.append(Paragraph("本期导读", styles["PortalTocTitle"]))
     toc = TableOfContents(dotsMinLevel=-1)
     toc.levelStyles = [styles["PortalTocLevel0"]]
@@ -866,144 +884,102 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         story.append(CondPageBreak(145))
         if section_index:
             story.append(HRFlowable(width="100%", thickness=1, color=navy, spaceBefore=8))
-        story.append(Paragraph(clean_text(section.get("heading") or "市场观察"), styles["PortalH1"]))
-        thesis = section.get("thesis", "")
-        if thesis and not thesis.startswith("本节按主题列出"):
-            story.append(ResearchText(clean_text(thesis), styles["PortalLead"]))
+        story.append(Paragraph(clean_text(reader_text(section.get("heading")) or "市场观察"), styles["PortalH1"]))
+        thesis = reader_text(section.get("thesis"))
+        if thesis:
+            story.append(reading(thesis, "Lead"))
 
         seen = {thesis}
-        for key, label in [("consensus", "共同判断"), ("divergences", "分歧与条件差异")]:
-            points = [point for point in section.get(key, []) if point not in seen]
+        for key, label in [("consensus", "共同判断"), ("divergences", "判断差异")]:
+            points = [text for point in section.get(key, []) if (text := reader_text(point)) and text not in seen]
             if not points:
                 continue
             story.append(Paragraph(label, styles["PortalLabel"]))
             for point in points:
-                story.append(ResearchText(clean_text(point), styles["PortalBody"]))
+                story.append(reading(point))
                 seen.add(point)
 
         # Attach exhibits to their first supporting passage, including on cached editions.
         remaining = list(section.get("figure_ids", []))
         for view in section["bank_views"]:
-            refs = []
-            for source in view.get("sources", []):
-                rid = source.get("report_id")
-                if rid in reports:
-                    pages = page_ranges(source.get("pages") or [])
-                    refs.append(f"{rid} 第{pages}页" if pages else rid)
-            if not refs:
-                refs = [rid for rid in view["report_ids"] if rid in reports]
-            byline = clean_text(view["bank"] or "研究摘录")
-            if len(view["report_ids"]) == 1:
-                report = reports[view["report_ids"][0]]
-                subject = re.split(r"[：:｜|]", sanitize_text(report.get("title") or ""))[0].strip()
-                if (2 <= len(subject) <= 21 and subject not in (view["bank"], view["view"])
-                        and not view["view"].startswith(subject) and not re.match(r"^\d+[-_]", subject)
-                        and not subject.lower().endswith(".pdf")):
-                    byline += '   <font color="#132F4A">' + clean_text(subject) + '</font>'
-            if refs:
-                byline += '   <font color="#4D6170" size="8.5">' + clean_text(" · ".join(refs)) + '</font>'
+            page_map = {s.get("report_id"): page_ranges(s.get("pages") or []) for s in view.get("sources", [])}
+            ids = list(dict.fromkeys(rid for rid in view["report_ids"] if rid in references))
+            if not ids:
+                continue
+            label = source_label(view["bank"])
+            subject = subject_label(titles[ids[0]]) if len(ids) == 1 else ""
+            if not label:
+                label = source_label(report_source_name(reports[ids[0]])) if len(ids) == 1 else ""
+            byline = clean_text(label)
+            if subject and subject != label and not view["view"].startswith(subject):
+                byline += '   <font color="#132F4A">' + clean_text(subject) + '</font>'
+            if not byline.strip():
+                byline = "研究选读"
+            refs = [citation(rid, page_map.get(rid, "")) for rid in ids]
+            byline += '   <font size="8.5">' + " · ".join(refs) + '</font>'
+            lines = view_lines(view) or [titles[ids[0]]]
             story.append(Paragraph(byline, styles["PortalLabel"]))
-            for index, point in enumerate(view_lines(view)):
+            for index, point in enumerate(lines):
                 if index and point in seen:
                     continue
-                story.append(ResearchText(clean_text(point), styles["PortalSmall" if index else "PortalBody"]))
+                story.append(reading(point, "Small" if index else "Body"))
                 seen.add(point)
             matching = [fid for fid in remaining if figures.get(fid, {}).get("report_id") in view["report_ids"]]
             append_figures(matching, 4)
             remaining = [fid for fid in remaining if fid not in matching]
         append_figures(remaining, 4)
-        for key, label in [("data_points", "补充数据"), ("catalysts", "催化剂与后续观察")]:
-            points = [point for point in section.get(key, []) if point not in seen]
+        for key, label in [("data_points", "补充数据"), ("catalysts", "接下来关注什么")]:
+            points = [text for point in section.get(key, []) if (text := reader_text(point)) and text not in seen]
             if points:
                 story.append(Paragraph(label, styles["PortalLabel"]))
                 for point in points:
-                    story.append(ResearchText(clean_text(point), styles["PortalBody"]))
+                    story.append(reading(point))
                     seen.add(point)
 
     for roundup in supporting_roundups:
         story.append(PageBreak())
-        title = roundup.get("title") or SOURCE_GROUP_LABELS.get(str(roundup.get("source_group") or ""), "辅助信号")
-        story.append(Paragraph(clean_text("辅助信号｜" + str(title)), styles["PortalH1"]))
-        if roundup.get("summary"):
-            story.append(Paragraph(clean_text(roundup.get("summary")), styles["PortalSmall"]))
-        if not roundup.get("themes"):
-            story.append(Paragraph("- " + clean_text(roundup.get("summary") or "今日暂无新增报告。"), styles["PortalBody"]))
+        title = roundup.get("title") or SOURCE_GROUP_LABELS.get(str(roundup.get("source_group") or ""), "专题研究")
+        story.append(Paragraph(clean_text(reader_text(title) or "专题研究"), styles["PortalH1"]))
+        summary_text = reader_text(roundup.get("summary"))
+        if summary_text:
+            story.append(reading(summary_text, "Lead"))
         for theme in roundup.get("themes") or []:
-            block = [Paragraph(clean_text(theme.get("heading") or "辅助研究主题"), styles["PortalH2"])]
-            if theme.get("thesis"):
-                block.append(Paragraph("<b>" + clean_text(theme.get("thesis")) + "</b>", styles["PortalBody"]))
-            story.append(KeepTogether(block))
-            for bullet in theme.get("bullets") or []:
-                story.append(Paragraph("- " + clean_text(bullet), styles["PortalBody"]))
+            heading = reader_text(theme.get("heading")) or "研究观点"
+            refs = [citation(rid) for rid in theme.get("references", []) if rid in references]
+            if refs:
+                heading = clean_text(heading) + '  <font size="8.5">' + " ".join(refs) + '</font>'
+            else:
+                heading = clean_text(heading)
+            story.append(Paragraph(heading, styles["PortalH2"]))
+            for item in [theme.get("thesis"), *theme.get("bullets", [])]:
+                if reader_text(item):
+                    story.append(reading(item))
             append_figures(theme.get("figure_ids") or [], 2)
-            story.append(Paragraph(
-                clean_text(coverage_sentence(theme.get("references") or [], reports)),
-                styles["PortalRef"],
-            ))
 
-    if summary.get("closing") and not summary["closing"].startswith(("按上述主题对照", "后续重点是跟踪关键数据能否")):
+    if closing:
         story.append(Paragraph("后续观察", styles["PortalH1"]))
-        story.append(ResearchText(clean_text(concise(summary.get("closing"), 600)), styles["PortalBody"]))
+        story.append(reading(concise(closing, 600)))
 
-    story.append(PageBreak())
-    story.append(Paragraph("覆盖概览", styles["PortalH1"]))
-    story.append(Paragraph(
-        clean_text(
-            f"今日共纳入 {len(reports)} 篇研究，其中投行/券商 {source_counts['bank_research']} 篇，"
-            f"战略咨询 {source_counts['consulting']} 篇，智库/国际机构 {source_counts['institution']} 篇。"
-        ),
-        styles["PortalBody"],
-    ))
-    if summary.get("source_kind") == "daily-digest":
-        delivery = summary.get("delivery_coverage") or {}
-        story.append(Paragraph(clean_text(
-            f"选定来源 {daily_total} 份；"
-            f"已整理 {delivery.get('included_reports', len(reports))} 份；"
-            f"暂缺 {daily_missing} 份。"
-            "来源摘要保留原文观点和数字，不将单篇摘录表述为跨机构共识。"
-        ), styles["PortalBody"]))
-        skipped = [*(summary.get("skipped_reports") or []), *(summary.get("unavailable_originals") or [])]
-        if skipped:
-            story.append(Paragraph("暂未纳入的来源", styles["PortalH2"]))
-            for report in skipped:
-                story.append(Paragraph(clean_text(sanitize_text(report.get("source_pdf") or "未命名文件")), styles["PortalSmall"]))
-    if summary.get("source_kind") == "ocr-synthesis":
-        inventory = summary.get("source_inventory") or {}
-        story.append(Paragraph(clean_text(
-            f"原始文件 {inventory.get('selected_originals', len(reports))} 份；"
-            f"已尝试 {inventory.get('attempted_originals', len(reports))} 份；"
-            f"完成整理 {len(reports)} 份；跳过 {inventory.get('skipped_originals', 0)} 份。"
-        ), styles["PortalBody"]))
-        skipped = summary.get("skipped_reports") or []
-        if skipped:
-            story.append(Paragraph("跳过文件（单篇处理未完成，已继续其余报告）", styles["PortalH2"]))
-            for report in skipped:
-                story.append(Paragraph(clean_text(sanitize_text(report.get("source_pdf") or "未命名文件")), styles["PortalSmall"]))
-    original_coverage = original_source_coverage_sentence(reports)
-    if original_coverage:
-        story.append(ResearchText(clean_text(original_coverage), styles["PortalBody"]))
-    bank_counts: dict[str, int] = {}
-    for report in reports.values():
-        if report_source_group(report) != "bank_research":
-            continue
-        name = report_bank_name(report)
-        bank_counts[name] = bank_counts.get(name, 0) + 1
-    if bank_counts:
-        bank_mix = " / ".join(f"{name} {count}篇" for name, count in sorted(bank_counts.items(), key=lambda item: (-item[1], item[0])))
-        story.append(ResearchText(clean_text("投行覆盖：" + bank_mix), styles["PortalBody"]))
-    story.append(Paragraph("<b>主题分布</b>", styles["PortalLabel"]))
-    for section in bank_roundup.get("sections") or []:
-        story.append(Paragraph(
-            "- " + clean_text(f"{section.get('heading') or '投行主题'}：{len(section.get('references') or [])} 篇"),
-            styles["PortalBody"],
-        ))
-    if reports:
-        story.append(Paragraph("报告来源索引", styles["PortalH2"]))
-        for rid, report in reports.items():
-            source = report_source_name(report)
-            title = concise(sanitize_text(report.get("title") or ""), 100)
-            entry = title if title.startswith(source) else f"{source} · {title}"
-            story.append(Paragraph(clean_text(f"{rid} · {entry}"), styles["PortalSmall"]))
+    if groups:
+        story.append(PageBreak())
+        story.append(Paragraph("本期研究来源", styles["PortalH1"]))
+        for heading, ids in groups:
+            story.append(Paragraph(clean_text(reader_text(heading) or "相关研究"), styles["SourceHeading"]))
+            for rid in ids:
+                number = references[rid]
+                name = source_label(report_source_name(reports[rid]))
+                title = titles[rid]
+                if name and title.startswith(name + "："):
+                    title = title[len(name) + 1:].strip()
+                title = title or name or heading
+                label = f'<font color="#99491E">[{number}]</font>'
+                if rid in anchors:
+                    label = f'<link href="#passage-{number}">{label}</link>'
+                entry = f'<a name="source-{number}"/>{label}  '
+                if name and not title.startswith(name):
+                    entry += '<font color="#132F4A">' + clean_text(name) + '</font>   '
+                entry += clean_text(concise(title, 200))
+                story.append(Paragraph(entry, styles["SourceEntry"]))
 
     story.append(PageBreak())
     story.append(Paragraph("Disclaimer", styles["PortalH1"]))
@@ -1040,6 +1016,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     render_stats = {
         "pdf_sha256": hashlib.sha256(output_pdf.read_bytes()).hexdigest(),
         "summary_sha256": hashlib.sha256((summary_dir / "market_views_structured.json").read_bytes()).hexdigest(),
+        "source_count": len(reports),
+        "source_alias_count": sum(len(row.get("source_aliases") or []) for row in reports.values()),
         "figure_candidate_count": len(figures),
         "selected_figure_count": len(selected_figure_ids),
         "rendered_figure_count": len(rendered_figure_ids),

@@ -18,6 +18,15 @@ def _require(condition, category):
         raise ValueError(category)
 
 
+def _check_private_omissions(summary, skipped, category):
+    """Match the audit field directly. Reader text cannot substitute for an omission record."""
+    expected = {row["source_pdf"]: row["reason"] for row in skipped}
+    actual = summary.get("skipped_reports", [])
+    _require(isinstance(actual, list) and len(actual) == len(expected)
+             and all(isinstance(row, dict) and isinstance(row.get("source_pdf"), str) for row in actual)
+             and {row["source_pdf"]: row.get("reason") for row in actual} == expected, category)
+
+
 def source_inventory_sha256(reports):
     """Hash every attempted original, including explicitly skipped reports."""
     _require(isinstance(reports, list) and reports, "empty_source_inventory")
@@ -126,9 +135,8 @@ def validate_daily_delivery_pdf(pdf_path, receipt):
              "daily_delivery_pdf_source_mismatch")
     _require(summary.get("delivery_coverage") == {key: receipt[key] for key in
                  ("expected_reports", "included_reports", "skipped_reports")}, "daily_delivery_pdf_coverage_mismatch")
-    omitted = {row["source_pdf"] for row in receipt["reports"] if row["status"] == "skipped"}
-    _require({row.get("source_pdf") for row in summary.get("skipped_reports", [])} == omitted,
-             "daily_delivery_pdf_omissions_missing")
+    _check_private_omissions(summary, (row for row in receipt["reports"] if row["status"] == "skipped"),
+                             "daily_delivery_pdf_omissions_missing")
     _require(summary.get("unavailable_originals", []) == receipt.get("unavailable_originals", [])
              and summary.get("expected_source_reports", receipt["expected_reports"]) ==
                  receipt.get("expected_source_reports", receipt["expected_reports"]),
@@ -189,7 +197,7 @@ def validate_ocr_synthesis_receipt(root, *, date_folder, expected_reports, sourc
     """Validate exact handoff identity, per-report outcomes and all output bytes.
 
     Complete means every selected original was attempted, with at least one
-    actual summary. Skipped inputs remain in the inventory and PDF disclosure.
+    actual summary. Skipped inputs stay in the private inventory and summary metadata.
     """
     from upload_market_view_to_r2 import parse_issue_date
     root = Path(root)
@@ -335,10 +343,7 @@ def validate_ocr_synthesis_receipt(root, *, date_folder, expected_reports, sourc
             _require(covered == refs, "incomplete_cross_report_content_coverage")
     else:
         _require(len(sections) == summarized, "missing_synthesized_sections")
-    # An explicit disclosure is required even though a skipped report is allowed.
-    if failed:
-        serialized = json.dumps(summary, ensure_ascii=False)
-        _require(all(row["source_pdf"] in serialized for row in failed), "missing_skipped_report_disclosure")
+    _check_private_omissions(summary, failed, "missing_skipped_report_disclosure")
     return {**value, "source_inventory_sha256": inventory_sha,
             "source_receipt_sha256": hashlib.sha256(raw).hexdigest()}
 

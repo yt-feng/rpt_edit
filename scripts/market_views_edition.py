@@ -110,35 +110,116 @@ def restore_archived_sections(directory: Path, roundup: dict, reports: dict, fig
     roundup["sections"] = topics
 
 
+# Editorial labels must describe the research, including on old cached issues.
+# Keep all of the underlying evidence identifiers and counts in the source JSON.
+_PROCESS = re.compile(
+    r"跳过文件|未命名文件|暂未纳入|暂缺\s*\d+\s*份|选定来源\s*\d+|已整理\s*\d+\s*[/份]|"
+    r"已尝试\s*\d+|原始文件\s*\d+|未完成来源|交付时限|主解析|单篇处理|来源绑定|"
+    r"逐篇落实到机构观点|综合模型暂不可用|本模块归纳\s*\d+|该报告仅保留来源覆盖|"
+    r"暂无新增报告|没有足够文本|需要纳入本.{0,6}判断的新增|本节按主题列出|"
+    r"^(?:本期按|今日以 \d+ 篇|今日纳入\s*\d+|本节综合\s*\d+|按上述主题对照|后续重点是跟踪关键数据能否)|"
+    r"\b(?:MinerU|DeepSeek|source_handoff|delivery_coverage|skipped_reports|SHA-?256)\b.{0,30}(?:识别失败|不可用|解析失败|错误|超时|[:：])",
+    re.I,
+)
+_ID = re.compile(r"(?<![A-Za-z0-9])R\d{3,}(?:-C\d+-P\d+)?(?![A-Za-z0-9])")
+_FILE_PREFIX = re.compile(
+    r"^\d{1,4}[-_](?:(?:GS|MS|JPM|DB|NOM|BofA|Citi|Bernstein|UBS|HSBC|Jefferies|Barclays)[-_])?", re.I)
+_FILE_SUFFIX = re.compile(r"(?:[-_]\d{6,8})?(?:\.pdf)?$", re.I)
+_NAMES = {"JPM": "摩根大通", "MS": "摩根士丹利", "GS": "高盛", "NOM": "野村",
+          "Citi": "花旗", "BofA": "美银", "Bernstein": "伯恩斯坦", "UBS": "瑞银",
+          "DB": "德银", "Jefferies": "杰富瑞", "Barclays": "巴克莱", "HSBC": "汇丰"}
+
+
+def reader_text(value) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if _PROCESS.search(text) or re.search(r"(?i)\.pdf\b", text):
+        text = " ".join(s for s in re.split(r"(?<=[。！？])|\n+", text)
+                        if not _PROCESS.search(s.strip()) and not re.search(r"(?i)\.pdf\b", s))
+    text = re.sub(r"[［\[]R\d{3,} p\.[^\]］]+[\]］]", "", text)
+    text = _ID.sub("", text)
+    text = re.sub(r"\\([%$&*_\-])", r"\1", text)
+    text = re.sub(r"(?<=[。！？；]) +", "", text)
+    return re.sub(r"\s+", " ", text).strip(" \t·")
+
+
+def source_title(value) -> str:
+    text = _FILE_PREFIX.sub("", str(value or "").strip())
+    text = _FILE_SUFFIX.sub("", text)
+    text = re.sub(r"^(?:GS|MS|JPM|NOM|BofA|Citi|Bernstein)[：:]\s*", "", text)
+    text = text.replace("_", " ").replace("~", "-")
+    return reader_text(text).strip(" -–—|｜")
+
+
+def source_label(value) -> str:
+    text = reader_text(value)
+    if _FILE_PREFIX.match(text) or text in {"投行/券商", "来源机构", "未知来源", "投行"}:
+        return ""
+    return " / ".join(_NAMES.get(part, part) for part in text.split(" / "))
+
+
+def subject_label(title: str) -> str:
+    """A short, literal subject from the report title, never a clipped filename."""
+    head = re.split(r"[：:｜|]| [–—] |(?<=）)\s*", title, maxsplit=1)[0].strip()
+    company = re.match(r"^(.{2,40}?\b(?:Inc\.|Corp\.|Corporation|Co\.,? Ltd\.?|Limited|plc))(?=\s+|[（(]|$)", head, re.I)
+    if company:
+        return company.group(1)
+    if 2 <= len(head) <= 35:
+        return head
+    head = re.split(r"[（(]", head, maxsplit=1)[0].strip()
+    return head if 2 <= len(head) <= 30 else ""
+
+
+def _cover_sentence(item: str) -> str:
+    text = reader_text(clean_legacy_excerpt(item))
+    if not text or _METADATA.search(text):
+        return ""
+    # English takes more characters for the same reading width. Avoid cutting
+    # a sentence between the number and the comparison that explains it.
+    limit = 115 if re.search(r"[\u3400-\u9fff]{4}", text) else 270
+    if len(text) <= limit and not text.endswith(("…", "...")):
+        return text
+    stops = [m.end() for m in re.finditer(r"[。！？]|(?<=[a-z0-9%])[.!?](?=\s|$)", text[:limit])]
+    return text[:stops[-1]].strip() if stops and stops[-1] > 18 else ""
+
+
 def front_page_items(summary: dict, sections: list[dict]) -> list[str]:
-    """Lead with attributed research even on a cached or source-only day."""
+    """Use a short set of distinct, complete findings. Never pad a sparse day."""
     highlights = []
-    for item in summary.get("executive_summary", []):
-        if ("综合模型暂不可用" in item or "逐篇落实到机构观点" in item
-                or _METADATA.search(item) or re.search(r"^.{1,18} · .{0,20}\.pdf\b", item)):
+    for item in summary.get("executive_summary") or []:
+        text = _cover_sentence(item)
+        if not text:
             continue
-        if summary.get("source_excerpt_edition") and not re.search(r"[。！？.!?]$", item.strip()):
+        if summary.get("source_excerpt_edition") and not re.search(r"[。！？.!?]$", text):
             continue
-        text = _excerpt(item, 110)
-        if text and text not in highlights:
+        if text not in highlights:
             highlights.append(text)
     if not highlights:
         for section in sections:
-            leads = [text for view in section["bank_views"] if (text := _lead(view))]
-            if leads:
-                highlights.append(max(leads, key=_salience))
+            leads = [_cover_sentence(_lead(view)) for view in section["bank_views"]]
+            choices = [text for text in leads if text and text not in highlights]
+            if choices:
+                highlights.append(max(choices, key=_salience))
     if not highlights:
         for section in sections:
-            view = next((row for row in section["bank_views"] if not _METADATA.search(row["view"])), None)
-            if view:
-                text = _excerpt(view["view"], 96)
-                highlights.append(text if view["bank"] in text else f'{view["bank"]} · {text}')
+            for view in section["bank_views"]:
+                text = _cover_sentence(view["view"])
+                if text:
+                    bank = source_label(view["bank"])
+                    entry = f"{bank} · {text}" if bank and bank not in text else text
+                    if entry not in highlights:
+                        highlights.append(entry)
+                    break
     return highlights[:4]
 
 
 def view_lines(view: dict) -> list[str]:
-    lines = [view["view"]]
-    for item in [*view["data_points"], view["marginal_change"]]:
-        if item and all(item.strip("。 ") not in line for line in lines):
+    lines = []
+    for raw in [view["view"], *view["data_points"], view["marginal_change"]]:
+        item = reader_text(raw)
+        if not item or (lines and item.endswith(("…", "..."))):
+            continue
+        if all(item.strip("。 ") not in line for line in lines):
             lines.append(item)
     return lines

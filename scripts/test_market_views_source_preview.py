@@ -81,12 +81,56 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(preview.readable_pdf(public))
         preview.verify_pdf(public, 2)
         with fitz.open(public) as document:
-            self.assertEqual(len(document), 4)
+            self.assertEqual(len(document), 3)
             text = "\n".join(page.get_text() for page in document)
-            self.assertIn("备用来源版", text)
-            self.assertIn(self.rows[0]["content_sha256"], text)
+            self.assertIn(preview.TITLE, text)
+            self.assertIn("原报告第 1 页", text)
+            self.assertIn("原报告第 2 页", text)
+            for token in (self.rows[0]["content_sha256"], CTX["sha"], "source.pdf", "备用来源版",
+                          "解析服务异常", "状态", "SHA-256", "代码版本", "来源运行", "degraded",
+                          "selected_pages", "未选入", "覆盖", "跳过文件"):
+                self.assertNotIn(token, text)
             self.assertNotIn("171bp", text, "No numeric OCR/model claim may be introduced")
-            self.assertEqual(sum(bool(p.get_images()) for p in document), 2)
+            self.assertEqual([link["page"] for link in document[0].get_links()], [1, 2])
+            for page in list(document)[1:]:
+                self.assertTrue(page.get_images())
+                self.assertIn("返回原页目录", page.get_text())
+                self.assertEqual([link["page"] for link in page.get_links()], [0])
+
+    def test_legacy_receipt_hides_unreadable_sources_and_numbers_only_visible_reports(self):
+        self.pdf("01-omitted.pdf", pages=1, blank=True)
+        self.pdf("02-GS-private-title.pdf", pages=1)
+        receipt = self.prepare()
+        self.assertEqual(receipt["reports"][0]["status"], "no_nonblank_page_in_scan_window")
+        self.assertEqual(receipt["reports"][0]["content_sha256"], self.rows[0]["content_sha256"])
+        receipt["title"] = preview.LEGACY_TITLE
+        (self.source / "source_preview_receipt.json").write_text(json.dumps(receipt))
+        private, public = self.root / "private.pdf", self.root / "public.pdf"
+        preview.render(self.source, private, 2, **CTX)
+        prepare_public_copy(private, public)
+        for path in (private, public):
+            with self.subTest(path=path.name), fitz.open(path) as document:
+                text = "\n".join(page.get_text() for page in document)
+                self.assertIn(preview.TITLE, text)
+                self.assertRegex(text, r"01\s+高盛")
+                for token in ("omitted", "private-title", "02   高盛", "1/2", "解析服务异常",
+                              "no_nonblank_page_in_scan_window", "selected_pages"):
+                    self.assertNotIn(token, text)
+
+    def test_second_directory_page_links_survive_public_export_and_do_not_inflate_coverage(self):
+        for index in range(5):
+            self.pdf(f"report-{index}.pdf", pages=2)
+        self.prepare()
+        private, public = self.root / "private.pdf", self.root / "public.pdf"
+        preview.render(self.source, private, 5, **CTX)
+        prepare_public_copy(private, public)
+        preview.verify_pdf(public, 10)
+        with self.assertRaisesRegex(ValueError, "original images"):
+            preview.verify_pdf(public, 11)
+        with fitz.open(public) as document:
+            self.assertEqual(len(document), 12)
+            self.assertEqual([link["page"] for link in document[1].get_links()], [11])
+            self.assertEqual([link["page"] for link in document[11].get_links()], [1])
 
     def test_real_degraded_pdf_upload_and_final_receipt_bind_exact_private_bytes(self):
         from test_upload_market_view_to_r2 import FakeR2Client
@@ -98,7 +142,7 @@ class PreviewTests(unittest.TestCase):
         client = FakeR2Client()
         item = upload_market_view(private, CTX['date'], client=client, bucket='test', edition='source-pages')
         self.assertEqual(item['quality_status'], 'degraded')
-        self.assertIn('备用来源版', item['title'])
+        self.assertEqual(item['title'], 'Market Views · 研究原页选读 · 2026-10-05')
         self.assertTrue(private_publication_complete(CTX['date'], client=client, bucket='test', expected_sha256=preview.digest(private)))
         self.assertFalse(private_publication_complete(CTX['date'], client=client, bucket='test', expected_sha256='a' * 64))
         with self.assertRaisesRegex(RuntimeError, 'editions disagree'):
@@ -119,7 +163,7 @@ class PreviewTests(unittest.TestCase):
                     self.assertEqual(extension, 'ttf')
                     self.assertTrue(font_bytes)
                     self.assertLess(len(font_bytes), len(preview._text_font_buffer()))
-                self.assertIn('备用来源版', document[0].get_text())
+                self.assertIn(preview.TITLE, document[0].get_text())
             preview.verify_pdf(path, 2)
 
     def test_verifier_rejects_original_unembedded_china_s_regression(self):
@@ -142,14 +186,14 @@ class PreviewTests(unittest.TestCase):
                                 check=True, capture_output=True, text=True, timeout=60)
         self.assertNotIn('Syntax Error', result.stderr)
         images = sorted(self.root.glob('poppler-*.png'))
-        self.assertEqual(len(images), 4)
+        self.assertEqual(len(images), 3)
         for index, image in enumerate(images):
             pixmap = fitz.Pixmap(str(image))
             gray = fitz.Pixmap(fitz.csGRAY, pixmap)
             self.assertGreater(sum(value < 245 for value in gray.samples), 1000,
                                f'Page {index + 1} must not be blank')
-            if index >= 2:
-                # Source images cannot make a missing degradation label pass.
+            if index >= 1:
+                # Source images cannot make missing original page labels pass.
                 for top, bottom in ((14, 53), (783, 831)):
                     start = round(top / 842 * gray.height) * gray.width
                     end = round(bottom / 842 * gray.height) * gray.width
