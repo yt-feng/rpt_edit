@@ -1,0 +1,65 @@
+{
+  "generated_at_bjt": "2026-12-12 19:42:01 +0800",
+  "dropbox_root": "/zip_backup",
+  "days": 5,
+  "date_order": [
+    "261211",
+    "261210",
+    "261209",
+    "261208",
+    "261207"
+  ],
+  "output_dir": "bank_report_catalogs/261211",
+  "banks": {
+    "Bernstein": {
+      "cn_name": "伯恩斯坦",
+      "report_count": 22,
+      "file": "bank_report_catalogs/261211/Bernstein.txt"
+    },
+    "BofA": {
+      "cn_name": "美银",
+      "report_count": 10,
+      "file": "bank_report_catalogs/261211/BofA.txt"
+    },
+    "DB": {
+      "cn_name": "德银",
+      "report_count": 4,
+      "file": "bank_report_catalogs/261211/DB.txt"
+    },
+    "GS": {
+      "cn_name": "高盛",
+      "report_count": 62,
+      "file": "bank_report_catalogs/261211/GS.txt"
+    },
+    "HSBC": {
+      "cn_name": "汇丰",
+      "report_count": 3,
+      "file": "bank_report_catalogs/261211/HSBC.txt"
+    },
+    "JPM": {
+      "cn_name": "摩根大通",
+      "report_count": 42,
+      "file": "bank_report_catalogs/261211/JPM.txt"
+    },
+    "MS": {
+      "cn_name": "摩根士丹利",
+      "report_count": 48,
+      "file": "bank_report_catalogs/261211/MS.txt"
+    },
+    "NOM": {
+      "cn_name": "野村",
+      "report_count": 23,
+      "file": "bank_report_catalogs/261211/NOM.txt"
+    },
+    "UBS": {
+      "cn_name": "瑞银",
+      "report_count": 1,
+      "file": "bank_report_catalogs/261211/UBS.txt"
+    },
+    "Other_IB": {
+      "cn_name": "其他投行",
+      "report_count": 20,
+      "file": "bank_report_catalogs/261211/Other_IB.txt"
+    }
+  }
+}
