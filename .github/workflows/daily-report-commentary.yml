@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
-          ref: 6bce51a76b5d9ca0d6ef8154d6ba971ad1eb16a7
+          ref: 81e1360caa8a96706ae58d8880c0e3210537d330
           token: ${{ secrets.GH_DISPATCH_TOKEN }}
           path: renderer
           persist-credentials: false
@@ -123,7 +123,6 @@ jobs:
         env:
           PYTHONPATH: src:../scripts
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY || secrets.DEEPSEEK_API_KEY }}
-          DEEPSEEK_API_KEY_BACKUP: ${{ secrets.DEEPSEEK_API_KEY_BACKUP }}
           DEEPSEEK_USAGE_STAGE: report-commentary
         run: python scripts/daily_commentary.py script
 
