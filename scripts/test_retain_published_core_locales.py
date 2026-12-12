@@ -102,6 +102,9 @@ class RetentionTests(unittest.TestCase):
         receipt = self.run_retention()
         remote_operations = list(self.client.operations)
         self.compose_extended_links()
+        # The verified source inventory can exceed one MiB on a live release.
+        with (self.root / "data/extended-locales/assembly.json").open("ab") as handle:
+            handle.write(b" " * (1024 * 1024))
         result = retention.validate_retention(self.root, self.receipt_path, self.active_path)
         self.assertEqual(result["retained_files"], receipt["retained_files"])
         self.assertEqual(self.client.operations, remote_operations)

@@ -119,12 +119,12 @@ def validate_html_discovery(root: Path, relative: str, raw: bytes, proof: dict[s
                             context: dict[str, Any]) -> None:
     """Permit only the exact extended publisher's verified hreflang cluster."""
     from assemble_portal_extended_locales import head_alternates
-    from portal_extended_locales import ADDITIONAL, HREFLANG, PublicParser, locale_url
+    from portal_extended_locales import ADDITIONAL, HREFLANG, MAX_EXTENDED_ASSEMBLY_BYTES, PublicParser, locale_url
     require(html_discovery_digest(raw) == proof["normalized_sha256"],
             f"Retained published file changed outside language links: {relative}")
     if "ledger" not in context:
         ledger_path = local_target(root, "data/extended-locales/assembly.json")
-        require(ledger_path.is_file() and not ledger_path.is_symlink() and ledger_path.stat().st_size <= 1024 * 1024,
+        require(ledger_path.is_file() and not ledger_path.is_symlink() and ledger_path.stat().st_size <= MAX_EXTENDED_ASSEMBLY_BYTES,
                 "Changed retained language links require an assembled extended ledger")
         ledger = json.loads(ledger_path.read_bytes())
         locales, sources = ledger.get("locales"), ledger.get("source_urls_by_locale")
