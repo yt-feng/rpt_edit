@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${PORTAL_PRIVATE_PUBLISH_ASSET_KEY:?PORTAL_PRIVATE_PUBLISH_ASSET_KEY is required}"
-
 workspace="$(pwd -P)"
 prompt_root="${1:-prompts}"
 if [[ "$prompt_root" != /* ]]; then
@@ -17,9 +15,15 @@ case "$prompt_root/" in
     ;;
 esac
 
-# Only draft uploads opt in. Market Views and image audits use the footer alone.
+# Keep the subscriber PDF card independent of WeChat posts and site imagery.
+ciphertext="$workspace/prompts/private_assets/social-card.jpg.enc"
+key_name=PORTAL_PRIVATE_PUBLISH_ASSET_KEY
 case "${2:-}" in
   "") ;;
+  --market-views)
+    ciphertext="$workspace/prompts/private_assets/mv-reader-card.jpg.enc"
+    key_name=MARKET_VIEWS_CARD_KEY_V1
+    ;;
   --wechat)
     mid_target="$prompt_root/zsxq_mid.jpg"
     rm -f -- "$mid_target"
@@ -27,8 +31,10 @@ case "${2:-}" in
     ;;
   *) echo "unknown publishing image option" >&2; exit 2 ;;
 esac
-
-ciphertext="$workspace/prompts/private_assets/social-card.jpg.enc"
+if [[ -z "${!key_name:-}" ]]; then
+  echo "$key_name is required" >&2
+  exit 2
+fi
 target="$prompt_root/zsxq_img.jpg"
 if [[ ! -f "$ciphertext" ]]; then
   echo "encrypted social asset bundle is missing" >&2
@@ -42,7 +48,7 @@ umask 077
 openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 \
   -in "$ciphertext" \
   -out "$temporary" \
-  -pass env:PORTAL_PRIVATE_PUBLISH_ASSET_KEY
+  -pass "env:$key_name"
 
 magic="$(LC_ALL=C od -An -tx1 -N3 "$temporary" | tr -d ' \n')"
 if [[ "$magic" != "ffd8ff" ]]; then
@@ -50,6 +56,14 @@ if [[ "$magic" != "ffd8ff" ]]; then
   exit 2
 fi
 
+if [[ "${2:-}" == "--market-views" ]]; then
+  digest="$(openssl dgst -sha256 -r "$temporary" | awk '{print $1}')"
+  if [[ "$digest" != "242211938d82cd9d2863ca868d3340279d1e74881c07f5e2b54d8bfa23431844" ]]; then
+    echo "Market Views subscriber card failed validation" >&2
+    exit 2
+  fi
+  echo "Verified Market Views subscriber card v1"
+fi
 install -m 0600 "$temporary" "$target"
 echo "private social asset materialized"
 

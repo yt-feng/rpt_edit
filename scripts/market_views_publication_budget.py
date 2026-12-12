@@ -21,7 +21,7 @@ def concise(value, limit):
     return head + "…"
 
 
-def bound_roundups(bank, supporting, *, module_chars=4200, figures_per_module=4):
+def bound_roundups(bank, supporting, *, module_chars=6000, figures_per_module=4):
     """Editorial display budget only; never mutate source JSON or source refs."""
     bank, supporting = deepcopy(bank), deepcopy(supporting)
     modules = bank.get("sections", [])
@@ -48,16 +48,19 @@ def bound_roundups(bank, supporting, *, module_chars=4200, figures_per_module=4)
         views = module.get("bank_views") or []
         # Institutions remain attributed; use less detail per institution on
         # busy days instead of silently dropping a report's source binding.
-        view_budget = max(90, min(500, module_chars // max(len(views), 1)))
+        view_budget = max(90, min(550, module_chars // max(len(views), 1)))
         # Let longer sentences use space left by short entries in this section.
         spare = max(0, module_chars - sum(min(view_budget, len(v.get("view") or "")) for v in views))
+        # Start with full evidence. Reduce secondary detail only when a
+        # measured PDF exceeded the publication ceiling on an earlier pass.
+        detail_count = 3 if module_chars >= 4200 else 2 if module_chars >= 3000 else 1 if module_chars >= 2000 else 0
         for view in views:
             size = len(view.get("view") or "")
-            allowance = min(500, view_budget + spare)
+            allowance = min(550, view_budget + spare)
             spare -= max(0, min(allowance, size) - view_budget)
             view["bank"] = concise(view.get("bank"), 55)
             view["view"] = concise(view.get("view"), allowance)
-            view["data_points"] = [concise(item, 120) for item in (view.get("data_points") or [])[:1]]
+            view["data_points"] = [concise(item, 280) for item in (view.get("data_points") or [])[:detail_count]]
             view["marginal_change"] = concise(view.get("marginal_change"), 140)
         module["figure_ids"] = list(dict.fromkeys(module.get("figure_ids") or []))[:figures_per_module]
     for group in supporting:
@@ -67,6 +70,6 @@ def bound_roundups(bank, supporting, *, module_chars=4200, figures_per_module=4)
         for index, theme in enumerate(themes):
             theme["heading"] = concise(theme.get("heading"), 60)
             theme["thesis"] = concise(theme.get("thesis"), min(each, 400))
-            theme["bullets"] = [concise(item, min(each // 2, 180)) for item in (theme.get("bullets") or [])[:2]]
+            theme["bullets"] = [concise(item, min(each // 2, 220)) for item in (theme.get("bullets") or [])[:3]]
             theme["figure_ids"] = (theme.get("figure_ids") or [])[:1] if index < 3 else []
     return bank, supporting

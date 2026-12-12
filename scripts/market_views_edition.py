@@ -11,19 +11,8 @@ from market_views_cross_report import (
     deterministic_plan,
     selected_figures,
 )
-from market_views_publication_budget import concise
 
 
-def _excerpt(text: str, limit: int) -> str:
-    text = clean_legacy_excerpt(text).strip()
-    if len(text) <= limit:
-        return text
-    stops = [m.end() for m in re.finditer(r"[。！？]|[.!?](?=\s)", text[:limit])]
-    return text[:stops[-1]] if stops else concise(text, limit)
-
-
-
-# Limit the archival selection to the original report and one page group.
 # Keep whole sentences so comparisons, signs and conditions stay together.
 _METADATA = re.compile(
     r"投行服务|注册做市商|服务客户关系|投行补偿|GS因子|证券相关服务|投资银行服务|"
@@ -65,49 +54,193 @@ def _lead(view: dict) -> str:
     return ""
 
 
-def _archived_view(directory: Path, report: dict) -> dict:
-    """Use one report and its own page references instead of splicing unrelated sources."""
+# Long reports often end with distribution terms, coverage statistics and
+# analyst contacts. Dates and percentages in those notices are not evidence.
+_DISCLOSURE = re.compile(
+    r"联系(?:方式|电话|信息|人)|电话或邮箱|指定网址|持牌|证券研究牌照|分析师覆盖|"
+    r"署名作者|独立研究分析师|投行收入|与报告观点|实益持有|标的发行人|可能持不同|"
+    r"证券持仓互不披露|策略师、销售|数据feed|发布时通知|销售与交易|一般性建议|"
+    r"分析师(?:及其|薪酬|不得|可能|报酬|持有|判断不定期)|投行客户|覆盖(?:范围名单|中增持)|"
+    r"研究覆盖|国别披露|公司特定披露|特定披露|独立分析师|免责声明|监管合规|合规页|"
+    r"研究建议|(?:投资|股票|研究|全球)覆盖中|投行关系|投资公司服务|获集团重大服务|"
+    r"建议(?:分为|分布|占比|分战术)|固定收益(?:研究|建议)|交易建议|自动平仓|止损水平|"
+    r"提交发布|建议可.{0,5}执行|发行人注册|FDIC|受保存款|政府担保仅|策略交易成本|"
+    r"授权参与|分销赚取|证券借贷|交易型报酬|适合所有投资者|合格机构投资者|"
+    r"销售佣金|投资决策|相反的市场评论|研究观点相反|本报告(?:建议|观点|所述)|"
+    r"专有数据库|四舍五入.{0,20}100%|被覆盖公司|与其关联方|及其关联方|全球综合投行|"
+    r"信息的完整|不保证完整|书面同意|版权为|禁止将|提示或输入|批量下载|爬虫|抓取器|"
+    r"不得(?:使用|将|用于|复制)|未经授权|交易商可能|取得本报告|分配比例|"
+    r"(?:买入|增持|中性|持有|卖出|减持)(?:占比|约)?\s*\d+(?:\.\d+)?[%％].{0,64}(?:买入|中性|持有|卖出|减持)|"
+    r"证券的进一步信息|术语表|报告日期|不另行通知|不定期发布|客户群体|暂停覆盖|未覆盖（|"
+    r"投资者应|自行寻求|独立评估|投资建议|投资顾问|适合接收|财务状况或|直系亲属|"
+    r"经纪交易商|金融产品建议|交易员及其他|人工智能工具|提示词|研究产品|法律意见|"
+    r"过往表现|未来回报无保证|司法辖区|研究过程|风险披露|信息仅供|批发客户|零售客户|"
+    r"许可下|发行人建议|不构成推荐|分发|分销声明|报告首页|报告未经|编制并|研究由|"
+    r"私人银行客户|提前撤销|专有财务数据库|交易想法|催化剂观察|为作者在|注册银行|金融工具可得性|"
+    r"研究分发|网站查询|^页面|^披露|^页脚|^并定义|^所载信息|^如需|^因四舍五入|^本文件|"
+    r"^独立性|^报告提示|^投资者须|^不同司法|^资料来源|^其他情况下|^上述信息|"
+    r"FINRA|IBOR|\b(?:disclaimer|redistribution|all rights reserved|compensation|conflicts? of interest)\b|"
+    r"(?:\+\d{1,3}|\(\d{2,3}\))[\s-]*\d{3,4}[\s-]*\d{4}\b|https?://|[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+    re.I)
+_EVIDENCE = re.compile(
+    r"营收|销量|销售|交付|产能|扩产|投产|订单|新签|库存|需求|供给|短缺|价格|定价|成本|"
+    r"净利|盈利|利润|收入|支出|资本开支|现金流|折旧|负债|产量|份额|渗透率|增速|估值|"
+    r"税率|关税|进出口|进口|出口|通胀|就业|加息|降息|政策利率|汇率|经济增速|中间价|"
+    r"同比|环比|增长|下降|回升|升至|降至|高于|低于|上调|下调|增加|减少|改善|放缓|推迟|"
+    r"利率|收益率|市盈率|市净率|市值|溢价|折价|股息|净流入|净流出|回购|股本|"
+    r"EPS|EBITDA|GDP|CPI|PPI|(?:sales|demand|margin|revenue|orders|growth|forecast|supply|yield|production|guidance|inflation)\b", re.I)
+
+
+def _source_finding(text: str) -> bool:
+    return (not _DISCLOSURE.search(text)
+            and bool(_EVIDENCE.search(text))
+            and bool(_VALUE.search(text) or _SIGNAL.search(text) or re.search(
+                r"预测|预计|计划|推迟|环比|推动|支撑|驱动|受益|影响|改善|放缓|提速|上调|回落|压缩|扩张|"
+                r"上行|下行|带动|增加|减少|导致|依赖|取决于|主要来自|加息|降息|"
+                r"rise|fall|expect|increase|decrease|growth|decline|forecast|driven|drives", text, re.I)))
+
+
+def _source_passages(records: list[dict], excluded: list[str], limit: int, max_paragraphs: int) -> tuple[list[str], list[int]]:
+    """Read completed evidence. Keep each sentence tied to its own source pages."""
+    from build_market_views_ocr_fallback import boilerplate_only, editorial_norm
+    from market_views_source_digest import complete_observation
+
+    candidates = []
+    seen = [editorial_norm(v) for v in excluded if v]
+    for record in records:
+        pages = record.get("pages", [])
+        # A source-excerpt summary is a concatenation of the first two rows.
+        # The rows themselves carry the more precise single-page citations.
+        fields = [] if record.get("method") == "source-excerpt" and record.get("excerpts") else [
+            (record["summary"], pages)]
+        for key in ("key_points", "differences", "data_points"):
+            fields.extend((item, pages) for item in record.get(key, []))
+        fields.extend((item["text"], [item["page"]]) for item in record.get("excerpts", []))
+        for field, origin in fields:
+            if not origin or any(type(page) is not int or page < 1 for page in origin):
+                continue
+            for sentence in _sentences(reader_text(clean_legacy_excerpt(field))):
+                if not 10 <= len(sentence) <= 280 or not complete_observation(sentence):
+                    continue
+                if not _source_finding(sentence) or boilerplate_only(sentence) or re.search(r"^[-•*]?\s*(?:本块|该块|本分块|上述|如下|接上页)|https?://", sentence):
+                    continue
+                key = editorial_norm(sentence)
+                if re.match(r"^(?:约|近)?[+-]?\d+(?:\.\d+)?[%％].{0,12}[：:]图表", sentence):
+                    continue
+                if any(key in item or (len(item) >= 22 and item in key) for item in seen):
+                    continue
+                seen.append(key)
+                candidates.append((sentence, origin))
+
+    # Rank on evidence and rotate across distinct page groups before using
+    # a second sentence from a page. Keep source order within each paragraph.
+    by_pages = {}
+    for index, (sentence, origin) in enumerate(candidates):
+        by_pages.setdefault(tuple(origin), []).append((index, sentence))
+    ranked = []
+    for origin, items in by_pages.items():
+        items.sort(key=lambda row: -_salience(row[1]))
+        for turn, (index, sentence) in enumerate(items):
+            ranked.append((turn, -_salience(sentence), index, sentence, origin))
+    kept, pages, remaining = [], set(), limit
+    for _, _, index, line, origin in sorted(ranked):
+        if len(line) > remaining:
+            continue
+        paragraph = next((items for refs, items in kept
+                          if refs == origin and sum(len(s) + 1 for _, s in items) + len(line) <= 280), None)
+        if paragraph is None:
+            if len(kept) >= max_paragraphs:
+                continue
+            paragraph = []
+            kept.append((origin, paragraph))
+        paragraph.append((index, line))
+        pages.update(origin)
+        remaining -= len(line) + 1
+        if remaining < 10:
+            break
+    return [reader_text(" ".join(line for _, line in sorted(items))) for _, items in kept], sorted(pages)
+
+
+def _archived_view(directory: Path, report: dict, *, excluded=(), limit: int = 540,
+                   max_paragraphs: int = 4) -> dict:
+    """Work from the original report only. Never change the signed OCR files."""
     rid = report["id"]
-    text, evidence = "", []
     path = directory / "ocr_sources" / rid / "summaries.json"
+    lines, pages = [], []
     if re.fullmatch(r"R\d+", rid) and path.is_file():
-        candidates = []
-        for record in json.loads(path.read_text(encoding="utf-8")):
-            lines = _sentences(clean_legacy_excerpt(record["summary"]))
-            if not lines:
-                for item in record.get("key_points", []):
-                    lines.extend(_sentences(clean_legacy_excerpt(item)))
-            if lines:
-                candidates.append((max(map(_salience, lines)), "".join(lines), record["pages"]))
-        if candidates:
-            _, passage, pages = max(candidates, key=lambda item: item[0])
-            text = _excerpt(passage, 250)
-            evidence = [{"report_id": rid, "pages": pages}]
+        records = json.loads(path.read_text(encoding="utf-8"))
+        lines, pages = _source_passages(records, list(excluded), limit, max_paragraphs)
     return {
         "bank": report.get("institution_name") or "研究摘录",
-        "view": text or report["title"],
-        "report_ids": [rid], "sources": evidence, "data_points": [], "marginal_change": "",
+        "view": lines[0] if lines else report.get("title", ""),
+        "report_ids": [rid], "sources": [{"report_id": rid, "pages": pages}] if pages else [],
+        "data_points": lines[1:], "marginal_change": "",
     }
 
 
+def _with_report_evidence(directory: Path, section: dict, reports: dict) -> list[dict]:
+    """Keep cross-institution comparisons together and attribute additional evidence individually."""
+    enriched = []
+    used = set()
+    for view in section["bank_views"]:
+        ids = view["report_ids"]
+        # Legacy deterministic views contain the report identifier prefixed
+        # to a clipped extract. Prefer intact, separately attributed findings.
+        fallback = bool(re.match(r"^R\d+\s+[^：]{1,30}：", view["view"]))
+        single = len(ids) == 1 and not fallback
+        existing = view_lines(view) if not fallback else []
+        excluded = [section.get("thesis"), *existing] if not fallback else []
+        available = 540 - sum(map(len, existing)) // max(1, len(ids))
+        additions = []
+        for rid in ids:
+            if rid in used or rid not in reports:
+                continue
+            detail = _archived_view(directory, reports[rid], excluded=excluded, limit=available,
+                                    max_paragraphs=3 - len(view["data_points"]) if single else 4)
+            if detail["sources"]:
+                additions.append(detail)
+                used.add(rid)
+        if single and additions:
+            detail = additions[0]
+            pages = sorted({p for row in view["sources"] + detail["sources"] for p in row["pages"]})
+            enriched.append({**view, "sources": [{"report_id": ids[0], "pages": pages}],
+                             "data_points": [*view["data_points"], detail["view"], *detail["data_points"]]})
+        else:
+            if not fallback or len(additions) != len(ids):
+                enriched.append(view)
+            enriched.extend(additions)
+    return enriched
+
+
 def restore_archived_sections(directory: Path, roundup: dict, reports: dict, figures: dict) -> None:
-    """Re-index a wholly unavailable legacy OCR edition from its bound research records."""
+    """Restore research depth after receipt validation, without another model call."""
     sections = roundup.get("sections") or []
-    if not sections or not all("综合模型暂不可用" in row.get("thesis", "") for row in sections):
+    if not sections:
         return
-    inventory = [{"source_pdf": "", **report} for report in reports.values()]
-    plan = balance_plan(deterministic_plan(inventory))
-    topics = []
-    eligible = [fig for fig in figures.values()
-                if not _METADATA.search(str(fig.get("label") or ""))] or list(figures.values())
-    for topic in plan:
-        ids = topic["report_ids"]
-        topics.append({
-            "heading": topic["heading"], "references": ids,
-            "bank_views": [_archived_view(directory, reports[rid]) for rid in ids],
-            "figure_ids": selected_figures(eligible, ids)[:2],
-        })
-    roundup["sections"] = topics
+    legacy = all("综合模型暂不可用" in row.get("thesis", "") for row in sections)
+    if legacy:
+        inventory = [{"source_pdf": "", **report} for report in reports.values()]
+        sections = [{"heading": row["heading"], "references": row["report_ids"],
+                     "bank_views": [_archived_view(directory, reports[rid]) for rid in row["report_ids"]]}
+                    for row in balance_plan(deterministic_plan(inventory))]
+        roundup["sections"] = sections
+    eligible = []
+    for fig in figures.values():
+        spec = fig.get("chart_spec") or {}
+        # A single axis cannot compare prices per ounce with prices per
+        # tonne. Legacy cards list separate units on separate lines.
+        unit = str(spec.get("unit") or "")
+        if re.search(r"[\n;；]", unit):
+            continue
+        if not _METADATA.search(str(fig.get("label") or "")):
+            eligible.append(fig)
+    for section in sections:
+        ids = section["references"]
+        if not legacy and (directory / "ocr_sources").is_dir():
+            section["bank_views"] = _with_report_evidence(directory, section, reports)
+        chosen = section.get("figure_ids", [])
+        ordered = sorted(eligible, key=lambda row: row["figure_id"] not in chosen)
+        section["figure_ids"] = selected_figures(ordered, ids, limit=4)
 
 
 # Editorial labels must describe the research, including on old cached issues.

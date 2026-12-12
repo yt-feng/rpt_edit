@@ -161,8 +161,8 @@ jobs:
       - name: Materialize private publishing image
         if: steps.prepare.outputs.should_build == 'true'
         env:
-          PORTAL_PRIVATE_PUBLISH_ASSET_KEY: ${{ secrets.PORTAL_PRIVATE_PUBLISH_ASSET_KEY }}
-        run: bash scripts/materialize_private_social_asset.sh prompts
+          MARKET_VIEWS_CARD_KEY_V1: ${{ secrets.MARKET_VIEWS_CARD_KEY_V1 }}
+        run: bash scripts/materialize_private_social_asset.sh prompts --market-views
       - name: Build and publish available daily issue
         id: publish
         if: steps.prepare.outputs.should_build == 'true'

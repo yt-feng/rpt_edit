@@ -630,7 +630,7 @@ def verify_ending_image(document, path: Path) -> None:
         raise RuntimeError("Market Views final page does not match the publishing image")
 
 
-def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200) -> None:
+def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 6000) -> None:
     summary = load_json(summary_dir / "market_views_structured.json")
     font = register_cjk_font()
     reports = {item["id"]: item for item in load_json(summary_dir / "report_inputs.json")}
@@ -644,8 +644,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         restore_archived_sections(summary_dir, bank_roundup, reports, figures)
     supporting_roundups = normalized_supporting_roundups(summary, reports, figures)
     bank_roundup, supporting_roundups = bound_roundups(bank_roundup, supporting_roundups,
-        module_chars=max(4200, _budget_chars) if summary.get("synthesis_mode") == "cross-report-v1" else _budget_chars,
-        figures_per_module=3 if summary.get("synthesis_mode") == "cross-report-v1" else 4)
+        module_chars=_budget_chars, figures_per_module=4)
     cta_path = repo_asset_path(summary_dir, "prompts/zsxq_img.jpg")
     if not cta_path.exists():
         raise RuntimeError(f"Required Market Views ending image is missing: {cta_path}")
@@ -690,7 +689,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     style("EnglishLead", 13, 18, face="Times-Roman", spaceAfter=9, color=navy)
     style("EnglishBody", 11.7, 16.6, face="Times-Roman", spaceAfter=8)
     style("EnglishSmall", 10.6, 14.5, face="Times-Roman", spaceAfter=6, color=muted)
-    style("PortalSmall", 9.5, 14.5, color=muted, spaceAfter=5)
+    style("PortalSmall", 10.6, 16.8, face=body, color=ink, spaceAfter=6, wordWrap="CJK")
     style("PortalCaption", 9, 15, color=muted, spaceAfter=9)
     style("PortalDisclaimer", 9, 13.5, face="Helvetica", color=muted, spaceAfter=8, alignment=TA_LEFT)
     style("PortalCTA", 16, 22, color=navy, alignment=TA_CENTER, spaceAfter=12)
@@ -987,11 +986,11 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         story.append(Paragraph(clean_text(paragraph), styles["PortalDisclaimer"]))
 
     story.append(PageBreak())
-    story.append(Spacer(1, 0.8 * cm))
-    story.append(Paragraph("扫码查看更多研报", styles["PortalCTA"]))
-    cta_image = image_flowable(cta_path, max_width=10.5 * cm, max_height=12.5 * cm)
+    cta_image = image_flowable(cta_path, max_width=min(doc.width, 15 * cm), max_height=12.5 * cm)
     if not cta_image:
         raise RuntimeError(f"Could not render required Market Views ending image: {cta_path}")
+    story.append(Spacer(1, max(12, (doc.height - cta_image.drawHeight - 34) * .40)))
+    story.append(Paragraph("扫码查看更多研报", styles["PortalCTA"]))
     story.append(cta_image)
 
     doc.multiBuild(story)
@@ -1002,8 +1001,9 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         page_count = len(rendered_pdf)
         if private_ending:
             verify_ending_image(rendered_pdf, cta_path)
+            log("Verified subscriber PDF ending against the materialized card")
     if page_count > MAX_PAGES:
-        if _budget_chars > 1600 and summary.get("synthesis_mode") != "cross-report-v1":
+        if _budget_chars > 1600:
             log(f"PDF has {page_count} pages; compacting module detail while retaining every source reference.")
             return build_pdf(summary_dir, output_pdf, _budget_chars=max(1600, _budget_chars - 1300))
         raise RuntimeError(f"Market Views exceeds the {MAX_PAGES}-page publication limit ({page_count}).")

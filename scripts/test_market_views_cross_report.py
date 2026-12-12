@@ -267,6 +267,105 @@ class CrossReportTests(unittest.TestCase):
         self.assertEqual(cross.selected_figures(figures, ["R001"]), ["F1", "F2", "F3"])
         self.assertEqual(cross.selected_figures([figures[0]] * 4, ["R001"]), ["F0"])
 
+    def test_rendered_ocr_has_four_distinct_numeric_charts_without_changing_synthesis_receipt(self):
+        import market_views_edition as edition
+        figures = [{"figure_id": f"F{i}", "report_id": rid, "chart_spec": {"kind": "bar"}}
+                   for i, rid in enumerate(["R001", "R001", "R002", "R003", "R004", "R005"])]
+        figures[5]["chart_spec"]["kind"] = "qualitative"
+        ids = [f"R{i:03d}" for i in range(1, 6)]
+        signed = cross.selected_figures(figures, ids)
+        self.assertEqual(signed, ["F0", "F2", "F3"])
+        roundup = {"sections": [{"references": ids, "bank_views": [], "figure_ids": signed}]}
+        edition.restore_archived_sections(self.cache, roundup, {}, {f["figure_id"]: f for f in figures})
+        self.assertEqual(roundup["sections"][0]["figure_ids"], ["F0", "F2", "F3", "F4"])
+        self.assertEqual(signed, ["F0", "F2", "F3"])
+
+    def test_archive_keeps_early_and_late_page_groups_and_context_without_duplicate_or_footer(self):
+        import market_views_edition as edition
+        path = self.cache / "ocr_sources/R001/summaries.json"
+        path.parent.mkdir(parents=True)
+        main = "新订单增加带动行业收入同比增长12%，其中海外市场贡献过半。"
+        records = [{"summary": main, "key_points": [main], "pages": [1, 2]},
+                   {"summary": "分析师确认观点真实，且薪酬与具体推荐无关联，上升15%。", "pages": [3]},
+                   {"summary": "国内库存周转天数降至42天，主要源于交付节奏改善。", "pages": [9]},
+                   {"summary": "免责声明：本报告仅供参考。",
+                    "differences": ["若扩产推迟，订单确认时间将由三季度移至四季度。"],
+                    "data_points": ["预计产能利用率将从目前的71%升至85%。"], "pages": [39, 40]}]
+        path.write_text(json.dumps(records))
+        original = path.read_bytes()
+        view = edition._archived_view(self.cache, {"id": "R001", "title": "订单与收入", "institution_name": "GS"})
+        text = "".join(edition.view_lines(view))
+        self.assertEqual(text.count(main), 1)
+        for phrase in ("42天", "扩产推迟", "71%升至85%"):
+            self.assertIn(phrase, text)
+        self.assertNotIn("薪酬", text)
+        self.assertNotIn("免责", text)
+        self.assertEqual(view["sources"], [{"report_id": "R001", "pages": [1, 2, 9, 39, 40]}])
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_ocr_enrichment_keeps_comparisons_separate_and_page_bound_without_more_calls(self):
+        import market_views_edition as edition
+        results, reports, _ = fixture(2)
+        source_by_id = {r["id"]: r for r in reports}
+        for rid, value in (("R001", 13), ("R002", 28)):
+            path = self.cache / "ocr_sources" / rid / "summaries.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps([{"method": "source-excerpt", "pages": [1], "summary": "旧版已压缩。",
+                "excerpts": [{"text": f"设备交付提速令海外业务收入同比增长{value}%。", "page": value},
+                             {"text": "市场份额从上年同期的19%升至22%。", "page": 50}]}]))
+        comparison = {"view": "两家机构均上调收入预测，但交付周期的假设不同。", "bank": "GS / JPM",
+                      "report_ids": list(source_by_id), "data_points": [], "marginal_change": "",
+                      "sources": [{"report_id": rid, "pages": [1]} for rid in source_by_id]}
+        section = {"references": list(source_by_id), "bank_views": [comparison]}
+        edition.restore_archived_sections(self.cache, {"sections": [section]}, source_by_id, {})
+        combined, first, second = section["bank_views"]
+        self.assertEqual(combined, comparison)
+        self.assertEqual(first["sources"], [{"report_id": "R001", "pages": [13, 50]}])
+        self.assertEqual(second["sources"], [{"report_id": "R002", "pages": [28, 50]}])
+        self.assertNotIn("28%", "".join(edition.view_lines(first)))
+        self.assertNotIn("13%", "".join(edition.view_lines(second)))
+        solo = {**comparison, "report_ids": ["R001"], "sources": [comparison["sources"][0]]}
+        section["bank_views"] = [solo]
+        edition.restore_archived_sections(self.cache, {"sections": [section]}, source_by_id, {})
+        self.assertEqual(len(section["bank_views"]), 1)
+        self.assertIn("增长13%", "".join(section["bank_views"][0]["data_points"]))
+        self.assertEqual(section["bank_views"][0]["sources"], [{"report_id": "R001", "pages": [1, 13, 50]}])
+
+    def test_detailed_edition_keeps_research_away_from_legal_and_contact_paragraphs(self):
+        from market_views_edition import _source_passages, restore_archived_sections
+        trade = "海外订单持续改善，预计明年收入同比增长22%。"
+        records = [
+            {"pages": [1], "summary": trade + "报告日期为2026年12月10日。"},
+            {"pages": [5], "summary": "投行客户占比为95%，与研究覆盖比例不同。"},
+            {"pages": [6], "summary": "分析师联系方式为公司邮箱，去年投行收入增长12%。"},
+            {"pages": [7], "summary": "关联方可能实益持有标的发行人1%以上的债务证券。"},
+            {"pages": [8], "summary": "本块为尾部合规页，没有业务分析和研究结论。"},
+            {"pages": [9], "summary": "研究建议分布按季度变化，买入占比由33%降至32%。"},
+            {"pages": [10], "summary": "关于ETF，授权参与方可能就份额分销赚取佣金。"},
+            {"pages": [11], "summary": "固定收益研究建议分为战术与战略，价格可能高于实际水平。"},
+            {"pages": [12], "summary": "未经书面同意，不得将报价用于自动化工具，含定价信息。"},
+            {"pages": [13], "summary": "股价与收益率取自提交发布时的数据，可能低于实际水平。"},
+        ]
+        lines, pages = _source_passages(records, [], 540, 4)
+        self.assertEqual(lines, [trade])
+        self.assertEqual(pages, [1])
+        section = {"references": ["R001"], "bank_views": []}
+        figures = {fid: {"report_id": "R001", "figure_id": fid, "chart_spec": {"unit": unit}}
+                   for fid, unit in [("F1", "美元/盎司；\\n美元/吨"), ("F2", "百万吨")]}
+        restore_archived_sections(self.cache, {"sections": [section]}, {}, figures)
+        self.assertEqual(section["figure_ids"], ["F2"])
+
+    def test_publication_excerpt_bound_uses_whole_sentences(self):
+        from market_views_edition import _source_passages
+        records = [{"pages": [i], "summary": "".join(
+            f"研究机构预计第{i}个市场的订单同比增长{j}%，主要由产能爬坡和海外需求变化带动。"
+            for j in range(10, 25))} for i in range(1, 7)]
+        lines, pages = _source_passages(records, [], 540, 4)
+        self.assertEqual(pages, [1, 2, 3, 4])
+        self.assertGreater(sum(map(len, lines)), 350)
+        self.assertLessEqual(sum(map(len, lines)), 540)
+        self.assertTrue(all(line.endswith("。") and len(line) <= 280 for line in lines))
+
     def test_numeric_chart_is_active_source_bound_evidence_even_with_legal_summary(self):
         data = fixture(1)
         summary = data[0][0]["summaries"][0]

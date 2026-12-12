@@ -209,6 +209,7 @@ class DeliveryPublicationTests(unittest.TestCase):
             {'page': 2, 'text': 'We expect telecom demand to improve as household incomes recover over the coming year.'},
             {'page': 3, 'text': 'Broadband investment has increased while the market continues to expand in rural regions.'},
             {'page': 4, 'text': 'Subscriber earnings are expected to rise as demand strengthens over the coming quarter.'},
+            {'page': 5, 'text': 'The carrier raised its forecast for annual network investment after signing new contracts.'},
             {'page': 33, 'text': 'Satellite market revenues have grown substantially in a later appendix that is not quoted.'},
         ]})
         report = {'id': 'R001', 'path': str(path), 'title': 'Cables Satellite Telecom Market Outlook',
@@ -219,7 +220,9 @@ class DeliveryPublicationTests(unittest.TestCase):
         view = section['bank_views'][0]
         self.assertEqual(section['heading'], '电信、宽带与有线网络')
         self.assertTrue(view['view'].startswith('We expect telecom'))
-        self.assertEqual(view['sources'], [{'report_id': 'R001', 'pages': [2, 3]}])
+        self.assertEqual(view['sources'], [{'report_id': 'R001', 'pages': [2, 3, 4, 5]}])
+        self.assertEqual(len(view['data_points']), 3)
+        self.assertNotIn('later appendix', json.dumps(view))
         self.assertNotIn('Valuations Reset', json.dumps(summary))
         self.assertTrue(summary['source_excerpt_edition'])
         self.assertEqual(summary['delivery_coverage']['skipped_reports'], 1)

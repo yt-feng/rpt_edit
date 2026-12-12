@@ -192,10 +192,14 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
         self.assertIn('MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"', render)
         guard = (workflows / "market-views-daily-guard.yml").read_text()
         self.assertIn('MARKET_VIEWS_REQUIRE_PRIVATE_ENDING: "1"', guard)
+        for job in (guard, materialize):
+            self.assertIn("secrets.MARKET_VIEWS_CARD_KEY_V1", job)
+            self.assertIn("materialize_private_social_asset.sh prompts --market-views", job)
+        self.assertIn("--figures-per-bank-section 4", (workflows / "market-views-latex-pdf.yml").read_text())
         placeholder = repo / "prompts/zsxq_img.jpg"
         with self.assertRaisesRegex(RuntimeError, "not materialized"):
             require_private_ending(placeholder)
-        for kind in ("mineru-recovery", "ocr-synthesis"):
+        for kind in ("mineru-recovery", "ocr-synthesis", "daily-digest"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 folder, output = self.make_summary(Path(tmp))
                 data = folder / "market_views_structured.json"
@@ -209,6 +213,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
                     self.assertIn("扫码查看更多研报", "".join(doc[-1].get_text().split()))
                     self.assertNotIn("portal.example.invalid", doc[-1].get_text())
                     verify_ending_image(doc, image)
+                    bbox = fitz.Rect(doc[-1].get_image_info()[0]["bbox"])
+                    self.assertGreater(bbox.width, 400)
+                    self.assertAlmostEqual(bbox.x0, doc[-1].rect.width - bbox.x1, places=2)
                     with self.assertRaisesRegex(RuntimeError, "does not match"):
                         verify_ending_image(doc, placeholder)
                 from prepare_public_market_view_pdf import prepare_public_copy
@@ -269,6 +276,32 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             self.assertEqual(stats["module_count"], 10)
             self.assertLessEqual(stats["page_count"], stats["max_pages"])
             self.assertEqual(path.read_bytes(), original_bytes)
+
+    def test_detailed_edition_keeps_three_complete_supporting_passages(self):
+        from build_market_views_pdf import report_view_fallback
+        from market_views_publication_budget import bound_roundups
+        sentences = [
+            "We expect revenue growth to accelerate as the new orders enter the delivery phase.",
+            "Customer demand for new equipment has continued to grow at a faster pace than expected at the beginning of the year as new facilities open.",
+            "Management raised its outlook for annual sales as orders improved during the second quarter.",
+            "Operating margins are expected to rise further as manufacturing costs decline across regions.",
+        ]
+        report = {"id": "R001", "title": "JPM - Equipment", "extract": " ".join(sentences)}
+        view = report_view_fallback(report)
+        self.assertEqual(view["data_points"], sentences[1:])
+        bounded, _ = bound_roundups({"sections": [{"bank_views": [view]}]}, [])
+        self.assertEqual(bounded["sections"][0]["bank_views"][0]["data_points"], sentences[1:])
+        with tempfile.TemporaryDirectory() as tmp:
+            root, pdf = self.make_summary(Path(tmp))
+            path = root / "market_views_structured.json"
+            summary = json.loads(path.read_text())
+            summary["bank_roundup"]["sections"][0]["bank_views"] = [view]
+            write_json(path, summary)
+            build_pdf(root, pdf)
+            with fitz.open(pdf) as doc:
+                text = " ".join(" ".join(p.get_text() for p in doc).split())
+                for sentence in sentences:
+                    self.assertIn(sentence, text)
 
     def test_cross_report_retains_multiple_comparisons_from_same_sources(self):
         from render_market_views_reportlab_pdf import normalized_bank_roundup

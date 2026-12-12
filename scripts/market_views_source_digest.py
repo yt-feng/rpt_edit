@@ -21,18 +21,20 @@ import time
 LEGAL = re.compile(r"disclaimer|disclosure|all rights reserved|not (?:an? )?(?:offer|investment advice)|"
                    r"copyright|analyst certification|distribution of ratings|免责声明|版权|分析师声明|评级分布|"
                    r"(?:investors?|recipients?)\s+should\s+consider.{0,160}(?:single|one)\s+factor.{0,100}investment\s+decision|"
+                   r"(?:materials?|documents?|reports?)\s+(?:is|are)\s+(?:not|neither)\s+intended|"
+                   r"intended\s+(?:to\s+be\s+distributed|for\s+distribution)|investment\s+consultancy\s+services|"
                    r"intended\s+solely\s+for\s+(?:the\s+)?recipient|may\s+not\s+be\s+(?:further\s+)?distributed|"
                    r"does\s+and\s+seeks\s+to\s+do\s+business\s+with|"
                    r"https?://|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", re.I)
 RESEARCH = re.compile(r"growth|inflation|econom|market|forecast|expect|demand|supply|revenue|earnings|"
-                      r"investment|interest rate|valuation|policy|yield|equity|capital|consumer|"
-                      r"增长|通胀|经济|市场|预计|预测|需求|供给|收入|盈利|投资|利率|估值|政策|资本|消费", re.I)
+                      r"investment|interest rate|valuation|policy|yield|equity|capital|consumer|sales|guidance|operating margin|"
+                      r"增长|通胀|经济|市场|预计|预测|需求|供给|收入|盈利|投资|利率|估值|政策|资本|消费|销量|指引|利润率", re.I)
 FIGURE = re.compile(r"\b(?:exhibit|figure|chart)\s*\d|图表\s*\d|图\s*\d", re.I)
 FILENAME_LINE = re.compile(r"^\d{2,6}[-_](?:[A-Za-z]|[\u3400-\u9fff])|\.pdf(?:\s|$)|[-_]\d{6,8}$", re.I)
 EN_ASSERTION = re.compile(r"\b(?:is|are|was|were|has|have|had|will|would|can|could|may|might|must|should|"
     r"expects?|expected|believes?|believed|anticipates?|anticipated|forecasts?|forecasted|projects?|projected|"
     r"remains?|remained|increases?|increased|decreases?|decreased|declines?|declined|grows?|grew|rises?|rose|falls?|fell|"
-    r"improves?|improved|supports?|supported|suggests?|suggested|reflects?|reflected|continues?|continued|"
+    r"raises?|raised|lowers?|lowered|improves?|improved|supports?|supported|suggests?|suggested|reflects?|reflected|continues?|continued|"
     r"indicates?|indicated|benefits?|benefited|depends?|depended|generates?|generated|accounts?|accounted|"
     r"represents?|represented|reaches?|reached|leads?|led|reduces?|reduced|expands?|expanded|contracts?|contracted|"
     r"shows?|showed|observes?|observed|sees?|saw|finds?|found|notes?|noted|argues?|argued|estimates?|estimated)\b", re.I)
@@ -82,6 +84,13 @@ def substantive_sentences(text: str, *, limit: int = 12, max_chars: int = 600) -
 
 def complete_observation(sentence: str) -> bool:
     """Prefer stand-alone findings when several verified excerpts are available."""
+    # Partial lines in the source transcript can end with a full stop, a
+    # month abbreviation or the middle of a list. Only excerpt intact prose.
+    text = re.sub(r"^(?:[-•*]\s+)+", "", sentence.strip())
+    if re.match(r"^[a-z]{2,}\b", text) or re.search(
+        r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|vs|Fig|e\.g|i\.e)\.$", text, re.I
+    ):
+        return False
     return bool(re.search(r"[。！？.!?][\"”')]*$", sentence) and not re.search(
         r"\.\.\.|…|\||unless otherwise noted|modelware|analyst certification|"
         r"^reported eps|disclosure|^date event location|^below are|"
@@ -341,10 +350,11 @@ def make_summary(reports: list[dict], figures: list[dict], receipt: dict) -> dic
                     for sentence in substantive_sentences(row.get("text", ""), limit=3):
                         if sentence not in {entry["text"] for entry in evidence_rows}:
                             evidence_rows.append({"text": sentence, "page": row["page"]})
-                # The publication renderer retains one main view and one
-                # supporting excerpt; cite only the text it will display.
+                # One main finding and up to three complete supporting passages.
+                # Keep the quoted pages with their original report.
                 preferred = [row for row in evidence_rows if complete_observation(row["text"])]
-                selected = (preferred or evidence_rows)[:2]
+                eligible = preferred or evidence_rows
+                selected = eligible[:1] + [row for row in eligible[1:] if len(row["text"]) <= 280][:3]
                 sentences = [row["text"] for row in selected]
                 pages = sorted({row["page"] for row in selected})
             else:
@@ -353,10 +363,11 @@ def make_summary(reports: list[dict], figures: list[dict], receipt: dict) -> dic
                 # original transcript may supply quotations without page evidence.
                 raw_source = Path(report.get("path", "")) / "source_mineru.md"
                 candidates = substantive_sentences(raw_source.read_text(encoding="utf-8"))
-                sentences = ([text for text in candidates if complete_observation(text)] or candidates)[:2]
+                eligible = [text for text in candidates if complete_observation(text)] or candidates
+                sentences = eligible[:1] + [text for text in eligible[1:] if len(text) <= 280][:3]
             if not sentences:
                 raise ValueError("daily_digest_report_has_no_substantive_excerpt")
-            views.append({"bank": bank_alias(report), "view": sentences[0], "data_points": sentences[1:3],
+            views.append({"bank": bank_alias(report), "view": sentences[0], "data_points": sentences[1:4],
                           "marginal_change": "", "report_ids": [rid]})
             if pages:
                 views[-1]["sources"] = [{"report_id": rid, "pages": pages}]

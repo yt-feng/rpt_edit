@@ -289,7 +289,12 @@ def balance_plan(plan: list[dict]) -> list[dict]:
     return pieces
 
 
-def selected_figures(figures: list[dict], ids: list[str]) -> list[str]:
+def selected_figures(figures: list[dict], ids: list[str], *, limit: int = MAX_FIGURES) -> list[str]:
+    """Prefer quantitative exhibits from distinct sources, preserving input order.
+
+    The signed synthesis and the overview prompt retain their original limit.
+    The PDF can use additional verified figures without changing that receipt.
+    """
     candidates = [row for row in figures if row["report_id"] in ids]
     numeric = [row for row in candidates if row.get("chart_spec", {}).get("kind") != "qualitative"]
     # Qualitative diagrams repeat the source narrative; at most one is useful
@@ -301,9 +306,9 @@ def selected_figures(figures: list[dict], ids: list[str]) -> list[str]:
     for row in candidates:
         if row["report_id"] not in covered:
             chosen.append(row["figure_id"]); covered.add(row["report_id"])
-        if len(chosen) == MAX_FIGURES:
+        if len(chosen) == limit:
             return chosen
-    return (chosen + [row["figure_id"] for row in candidates if row["figure_id"] not in chosen])[:MAX_FIGURES]
+    return (chosen + [row["figure_id"] for row in candidates if row["figure_id"] not in chosen])[:limit]
 
 
 def fallback_section(topic: dict, cards: list[dict], evidence: dict[str, dict], reports: dict, figures: list[dict]) -> dict:
