@@ -331,6 +331,25 @@ class CrossReportTests(unittest.TestCase):
         self.assertIn("增长13%", "".join(section["bank_views"][0]["data_points"]))
         self.assertEqual(section["bank_views"][0]["sources"], [{"report_id": "R001", "pages": [1, 13, 50]}])
 
+    def test_detailed_edition_keeps_research_away_from_legal_and_contact_paragraphs(self):
+        from market_views_edition import _source_passages, restore_archived_sections
+        trade = "海外订单持续改善，预计明年收入同比增长22%。"
+        records = [
+            {"pages": [1], "summary": trade + "报告日期为2026年12月10日。"},
+            {"pages": [5], "summary": "投行客户占比为95%，与研究覆盖比例不同。"},
+            {"pages": [6], "summary": "分析师联系方式为公司邮箱，去年投行收入增长12%。"},
+            {"pages": [7], "summary": "关联方可能实益持有标的发行人1%以上的债务证券。"},
+            {"pages": [8], "summary": "本块为尾部合规页，没有业务分析和研究结论。"},
+        ]
+        lines, pages = _source_passages(records, [], 540, 4)
+        self.assertEqual(lines, [trade])
+        self.assertEqual(pages, [1])
+        section = {"references": ["R001"], "bank_views": []}
+        figures = {fid: {"report_id": "R001", "figure_id": fid, "chart_spec": {"unit": unit}}
+                   for fid, unit in [("F1", "美元/盎司；\\n美元/吨"), ("F2", "百万吨")]}
+        restore_archived_sections(self.cache, {"sections": [section]}, {}, figures)
+        self.assertEqual(section["figure_ids"], ["F2"])
+
     def test_publication_excerpt_bound_uses_whole_sentences(self):
         from market_views_edition import _source_passages
         records = [{"pages": [i], "summary": "".join(

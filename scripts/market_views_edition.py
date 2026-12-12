@@ -54,6 +54,39 @@ def _lead(view: dict) -> str:
     return ""
 
 
+# Long reports often end with distribution terms, coverage statistics and
+# analyst contacts. Dates and percentages in those notices are not evidence.
+_DISCLOSURE = re.compile(
+    r"联系(?:方式|电话|信息|人)|电话或邮箱|指定网址|持牌|证券研究牌照|分析师覆盖|"
+    r"署名作者|独立研究分析师|投行收入|与报告观点|实益持有|标的发行人|可能持不同|"
+    r"证券持仓互不披露|策略师、销售|数据feed|发布时通知|销售与交易|一般性建议|"
+    r"分析师(?:及其|薪酬|不得|可能|报酬|持有|判断不定期)|投行客户|覆盖(?:范围名单|中增持)|"
+    r"研究覆盖|国别披露|公司特定披露|特定披露|独立分析师|免责声明|监管合规|合规页|"
+    r"证券的进一步信息|术语表|报告日期|不另行通知|不定期发布|客户群体|暂停覆盖|未覆盖（|"
+    r"投资者应|自行寻求|独立评估|投资建议|投资顾问|适合接收|财务状况或|直系亲属|"
+    r"经纪交易商|金融产品建议|交易员及其他|人工智能工具|提示词|研究产品|法律意见|"
+    r"过往表现|未来回报无保证|司法辖区|研究过程|风险披露|信息仅供|批发客户|零售客户|"
+    r"许可下|发行人建议|不构成推荐|分发|分销声明|报告首页|报告未经|编制并|研究由|"
+    r"私人银行客户|提前撤销|专有财务数据库|交易想法|催化剂观察|为作者在|注册银行|金融工具可得性|"
+    r"研究分发|网站查询|^页面|^披露|^页脚|^并定义|^所载信息|^如需|^因四舍五入|^本文件|"
+    r"^独立性|^报告提示|^投资者须|^不同司法|^资料来源|^其他情况下|^上述信息|"
+    r"FINRA|IBOR|\b(?:disclaimer|redistribution|all rights reserved|compensation|conflicts? of interest)\b|"
+    r"(?:\+\d{1,3}|\(\d{2,3}\))[\s-]*\d{3,4}[\s-]*\d{4}\b|https?://|[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+    re.I)
+_EVIDENCE = re.compile(
+    r"营收|销量|销售|交付|产能|扩产|投产|订单|新签|库存|需求|供给|短缺|价格|定价|成本|"
+    r"净利|盈利|利润|收入|支出|资本开支|现金流|折旧|负债|产量|份额|渗透率|增速|估值|"
+    r"税率|关税|进出口|进口|出口|通胀|就业|加息|降息|政策利率|汇率|经济增速|中间价|"
+    r"同比|环比|增长|下降|回升|升至|降至|高于|低于|上调|下调|增加|减少|改善|放缓|推迟|"
+    r"利率|收益率|市盈率|市净率|市值|溢价|折价|股息|净流入|净流出|回购|股本|"
+    r"EPS|EBITDA|GDP|CPI|PPI|(?:sales|demand|margin|revenue|orders|growth|forecast|supply|yield|production|guidance|inflation)\b", re.I)
+
+
+def _source_finding(text: str) -> bool:
+    return (not _DISCLOSURE.search(text)
+            and bool(_EVIDENCE.search(text) or _VALUE.search(text)))
+
+
 def _source_passages(records: list[dict], excluded: list[str], limit: int, max_paragraphs: int) -> tuple[list[str], list[int]]:
     """Read completed evidence. Keep each sentence tied to its own source pages."""
     from build_market_views_ocr_fallback import boilerplate_only, editorial_norm
@@ -76,10 +109,10 @@ def _source_passages(records: list[dict], excluded: list[str], limit: int, max_p
             for sentence in _sentences(reader_text(clean_legacy_excerpt(field))):
                 if not 10 <= len(sentence) <= 280 or not complete_observation(sentence):
                     continue
-                if boilerplate_only(sentence) or re.search(r"^[-•*]?\s*(?:本块|该块|本分块|上述|如下|接上页)|https?://", sentence):
+                if not _source_finding(sentence) or boilerplate_only(sentence) or re.search(r"^[-•*]?\s*(?:本块|该块|本分块|上述|如下|接上页)|https?://", sentence):
                     continue
                 key = editorial_norm(sentence)
-                if any(key in item for item in seen):
+                if any(key in item or (len(item) >= 22 and item in key) for item in seen):
                     continue
                 seen.append(key)
                 candidates.append((sentence, origin))
@@ -176,8 +209,16 @@ def restore_archived_sections(directory: Path, roundup: dict, reports: dict, fig
                      "bank_views": [_archived_view(directory, reports[rid]) for rid in row["report_ids"]]}
                     for row in balance_plan(deterministic_plan(inventory))]
         roundup["sections"] = sections
-    eligible = [fig for fig in figures.values()
-                if not _METADATA.search(str(fig.get("label") or ""))] or list(figures.values())
+    eligible = []
+    for fig in figures.values():
+        spec = fig.get("chart_spec") or {}
+        # A single axis cannot compare prices per ounce with prices per
+        # tonne. Legacy cards list separate units on separate lines.
+        unit = str(spec.get("unit") or "")
+        if re.search(r"[\n;；]", unit):
+            continue
+        if not _METADATA.search(str(fig.get("label") or "")):
+            eligible.append(fig)
     for section in sections:
         ids = section["references"]
         if not legacy and (directory / "ocr_sources").is_dir():
