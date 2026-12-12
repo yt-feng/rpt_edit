@@ -2398,7 +2398,9 @@ def _main(imf_browser=None) -> int:
             dedup_key = f"{key}:{item['guid'] or item['source_url']}"
             filename_hash = short_hash(dedup_key)
             recovered_key = recovered_publication_key(key, item['source_url'], item['date'], filename_hash)
-            if recovered_key in seen_items and not force_reprocess:
+            # ADB's queue already excluded accepted GUIDs and recovery aliases.
+            queued_adb = key == "adb" and adb_intake and item["guid"] in adb_intake.items
+            if recovered_key in seen_items and not force_reprocess and not queued_adb:
                 continue
             known_title = item['title'] or item['guid'] or item['source_url']
             held_name = f"{cfg['token']}_{slug(known_title)}_{filename_hash}.pdf"
@@ -2407,7 +2409,6 @@ def _main(imf_browser=None) -> int:
                     pending.observe_hold(dedup_key)
                 skipped.append({'institution': key, 'reason': 'dependency_hold', 'source_url': item['source_url']})
                 continue
-            queued_adb = key == "adb" and adb_intake and item["guid"] in adb_intake.items
             if (dedup_key in seen_items and not force_reprocess
                     and not (key == "imf" and pending and dedup_key in pending.items)
                     and not (queued_adb and seen_items[dedup_key].get("status") not in {"downloaded", "duplicate_pdf"})):

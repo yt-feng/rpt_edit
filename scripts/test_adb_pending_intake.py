@@ -152,6 +152,49 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(set(adb.AdbIntake(root / "adb.json", committed_seen, after_cutoff).items),
                              {r["guid"] for r in ROWS[1:]})
 
+    def test_recovered_aliases_free_retry_slots_before_the_queue_limit(self):
+        def alias(row):
+            return fetcher.recovered_publication_key(
+                "adb", row["source_url"], row["date"], fetcher.short_hash("adb:" + row["guid"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "adb.json"
+            queue = adb.AdbIntake(path, {}, NOW, FIXTURE["run_id"])
+            for row in ROWS:
+                queue.remember(row, 7)
+            accepted = {"status": "downloaded", "first_seen": "2026-12-03"}
+            target, other = ROWS[4:]
+            seen = {
+                alias(ROWS[0]): accepted,
+                alias(ROWS[1]): {**accepted, "status": "duplicate_pdf"},
+                "adb:" + ROWS[2]["guid"]: accepted,
+                "adb:" + ROWS[3]["guid"]: accepted,
+                alias(ROWS[3]): accepted,
+                alias(target): {**accepted, "status": "too_old"},
+                alias({**target, "source_url": other["source_url"]}): accepted,
+                alias({**target, "guid": other["guid"]}): accepted,
+                alias({**target, "date": "2026-11-26"}): accepted,
+            }
+            (root / "seen.json").write_text(json.dumps({"version": 1, "items": seen}))
+            after_cutoff = datetime(2026, 12, 9, 4, tzinfo=timezone.utc)
+            self.assertEqual(list(adb.AdbIntake(path, seen, after_cutoff).items), [target["guid"], other["guid"]])
+            # A recovery verifying the raw queue still receives every original GUID.
+            self.assertEqual(list(adb.AdbIntake(path, {}, after_cutoff).items), [r["guid"] for r in ROWS])
+
+            def respond(url):
+                if url.endswith("/rss/publications"):
+                    return 200, feed([]), {}
+                self.assertEqual(url, target["source_url"])
+                return 429, "Please retry later", {}
+
+            calls, _ = self.run_fetch(root, after_cutoff, respond, cap=1)
+            self.assertEqual(calls, ["https://www.adb.org/rss/publications", target["source_url"]])
+            saved = json.loads(path.read_text())
+            self.assertEqual(list(saved["items"]), [other["guid"], target["guid"]])
+            self.assertEqual(saved["retry_at"], "2026-12-10T00:00:00+08:00")
+            self.assertEqual(json.loads((root / "seen.json").read_text())["items"], seen)
+
 
 if __name__ == "__main__":
     unittest.main()
