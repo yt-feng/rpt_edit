@@ -95,9 +95,13 @@ def _summary(day: str, status: str, ledger: dict | None = None) -> None:
         pass  # A logging failure cannot turn a paid response into a retry.
 
 
+def _ledger_key(day: str) -> str:
+    return f"_workflow-state/market-views/deepseek-flash-v1/{day}.json"
+
+
 def _update(client, bucket, day, ticket, amount, *, settle=False):
     """A failed/ambiguous conditional write never authorizes a POST."""
-    key = f"_workflow-state/market-views/deepseek-flash-v1/{day}.json"
+    key = _ledger_key(day)
     for attempt in range(10):
         ledger, condition = _read(client, bucket, key, day)
         pending = ledger["pending"]
@@ -109,7 +113,8 @@ def _update(client, bucket, day, ticket, amount, *, settle=False):
                 ledger["settled"] += amount
         else:
             if ticket in pending or ledger["settled"] + sum(pending.values()) + amount > DAILY_LIMIT:
-                _summary(day, "budget exhausted", ledger)
+                if not day.startswith("acceptance-"):
+                    _summary(day, "budget exhausted", ledger)
                 raise MarketBudgetUnavailable("Market Views daily allowance unavailable")
             pending[ticket] = amount
         try:
@@ -123,6 +128,37 @@ def _update(client, bucket, day, ticket, amount, *, settle=False):
                 raise
             time.sleep(random.uniform(0.02, min(1, 0.05 * 2**attempt)))
     raise MarketBudgetUnavailable("Market Views daily ledger busy")
+
+
+def check_ledger_storage() -> None:
+    """Exercise the actual conditional-write path under a unique, non-date key."""
+    client, bucket = build_r2_client(), r2_bucket()
+    day = "acceptance-" + uuid4().hex
+    key = _ledger_key(day)
+    try:
+        _update(client, bucket, day, "first", DAILY_LIMIT)
+        _, stale = _read(client, bucket, key, day)
+        try:
+            _update(client, bucket, day, "second", 1)
+        except MarketBudgetUnavailable as exc:
+            if str(exc) != "Market Views daily allowance unavailable":
+                raise
+        else:
+            raise RuntimeError("Expected the shared limit to reject a second reservation")
+        _update(client, bucket, day, "first", 2, settle=True)
+        try:
+            client.put_object(Bucket=bucket, Key=key, Body=b"{}", **stale)
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode") != 412:
+                raise
+        else:
+            raise RuntimeError("Ledger accepted a stale writer")
+        result, _ = _read(client, bucket, key, day)
+        if result != {"day": day, "settled": 2, "pending": {}}:
+            raise RuntimeError("Ledger readback differs from settlement")
+    finally:
+        client.delete_object(Bucket=bucket, Key=key)
+    print("Verified isolated R2 reservation, limit rejection, settlement and stale-write rejection. No model calls.")
 
 
 def _receipt(response):

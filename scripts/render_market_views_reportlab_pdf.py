@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Fast PDF renderer for market view summaries.
 
-This renderer guarantees a PDF without installing TeX Live. It uses ReportLab's
-built-in CJK CID font first, so Chinese text works even when Noto TTC font files
-cannot be registered as TrueType fonts.
+ReportLab embeds the reading and heading fonts with no TeX installation.
 """
 from __future__ import annotations
 
@@ -24,7 +22,6 @@ try:
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
     from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import (
         BaseDocTemplate,
@@ -37,8 +34,6 @@ try:
         PageTemplate,
         Paragraph,
         Spacer,
-        Table,
-        TableStyle,
     )
     from reportlab.platypus.tableofcontents import TableOfContents
 except Exception as exc:  # pragma: no cover
@@ -103,31 +98,12 @@ def latest_date_dir(root: Path) -> Path:
     return max(candidates, key=lambda p: int(p.name))
 
 
-def register_cjk_font(*, embedded: bool = False) -> str:
-    if embedded:
-        # OCR synthesis is a complete public report. Embed the bundled font so
-        # its Chinese text does not depend on a reader's external CID font pack.
-        import io
-        import fitz
-        pdfmetrics.registerFont(TTFont("MARKET_EMBEDDED_CJK", io.BytesIO(fitz.Font("cjk").buffer)))
-        return "MARKET_EMBEDDED_CJK"
-    try:
-        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
-        return "STSong-Light"
-    except Exception as exc:
-        log(f"Could not register STSong-Light CID font: {exc}")
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-    ]
-    for path in candidates:
-        if Path(path).exists():
-            try:
-                pdfmetrics.registerFont(TTFont("PORTAL_CJK", path))
-                return "PORTAL_CJK"
-            except Exception as exc:
-                log(f"Skip font {path}: {exc}")
-    return "Helvetica"
+def register_cjk_font() -> str:
+    import io
+    import fitz
+
+    pdfmetrics.registerFont(TTFont("MARKET_EMBEDDED_CJK", io.BytesIO(fitz.Font("cjk").buffer)))
+    return "MARKET_EMBEDDED_CJK"
 
 
 def clean_text(value: Any) -> str:
@@ -661,7 +637,7 @@ def verify_ending_image(document, path: Path) -> None:
 
 def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200) -> None:
     summary = load_json(summary_dir / "market_views_structured.json")
-    font = register_cjk_font(embedded=True)
+    font = register_cjk_font()
     reports = {item["id"]: item for item in load_json(summary_dir / "report_inputs.json")}
     figures = {
         item["figure_id"]: item
@@ -711,8 +687,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     style("PortalTocTitle", 13, 18, color=copper, spaceBefore=12, spaceAfter=7, keepWithNext=True)
     style("PortalH1", 17, 24, color=navy, spaceBefore=14, spaceAfter=10, keepWithNext=True)
     style("PortalH2", 14, 20, color=navy, spaceBefore=10, spaceAfter=6, keepWithNext=True)
-    style("PortalLead", 12.3, 19.5, face=body, color=navy, spaceAfter=8)
-    style("PortalBody", 11.3, 18.2, face=body, spaceAfter=8)
+    style("PortalLead", 12.3, 19.5, face=body, color=navy, spaceAfter=8, wordWrap="CJK")
+    style("PortalBody", 11.3, 18.2, face=body, spaceAfter=8, wordWrap="CJK")
     style("PortalLabel", 10.5, 15.5, color=copper, spaceBefore=7, spaceAfter=3, keepWithNext=True)
     style("PortalRef", 9, 13.5, color=muted, spaceAfter=9)
     style("PortalSmall", 9.5, 14.5, color=muted, spaceAfter=5)
@@ -732,8 +708,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         top = A4[1] - 39
         canvas.setFillColor(navy)
         canvas.setFont("Helvetica-Bold", 9)
-        canvas.drawString(left, top, "MARKET VIEWS")
-        canvas.setFont(font, 9)
+        canvas.drawString(left, top, "GLOBAL RESEARCH")
         canvas.setFont("Helvetica", 9)
         canvas.drawRightString(right, top, issue)
         canvas.setStrokeColor(navy)
@@ -746,8 +721,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
         canvas.setLineWidth(.5)
         canvas.line(left, 49, right, 49)
         canvas.setFillColor(muted)
-        canvas.setFont(font, 8.5)
-        canvas.drawString(left, 33, "研究选读    /    Market Views")
+        canvas.setFont("Times-Italic", 10)
+        canvas.drawString(left, 33, "Market Views")
         canvas.setFillColor(navy)
         canvas.setFont("Helvetica-Bold", 9)
         canvas.drawRightString(right, 33, str(doc.page))
@@ -780,6 +755,15 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
             if re.fullmatch(r"原报告第\s*\d+\s*页", label):
                 context = report_bank_name(source)
             elif figure.get("chart_spec"):
+                # Reflow verified OCR data as vectors using the current palette.
+                # Keep the original PNG and receipt bytes intact for replay.
+                from build_market_views_ocr_fallback import chart_drawing, chart_spec
+                spec = chart_spec(figure["chart_spec"], figure.get("source_pages", []))
+                if spec:
+                    image = chart_drawing(spec, include_note=False)
+                    ratio = doc.width / image.width
+                    image.scale(ratio, ratio)
+                    image.width, image.height = doc.width, image.height * ratio
                 pages = page_ranges(figure.get("source_pages", []))
                 label = report_source_name(source)
                 context = f"原报告第 {pages} 页" if pages else ""
@@ -868,6 +852,8 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
                 if rid in reports:
                     pages = page_ranges(source.get("pages") or [])
                     refs.append(f"{rid} 第{pages}页" if pages else rid)
+            if not refs:
+                refs = [rid for rid in view["report_ids"] if rid in reports]
             byline = clean_text(view["bank"] or "研究摘录")
             if refs:
                 byline += '   <font color="#4D6170" size="8.5">' + clean_text(" · ".join(refs)) + '</font>'
@@ -911,7 +897,7 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
                 styles["PortalRef"],
             ))
 
-    if summary.get("closing") and not summary["closing"].startswith("按上述主题对照"):
+    if summary.get("closing") and not summary["closing"].startswith(("按上述主题对照", "后续重点是跟踪关键数据能否")):
         story.append(Paragraph("后续观察", styles["PortalH1"]))
         story.append(Paragraph(clean_text(concise(summary.get("closing"), 600)), styles["PortalBody"]))
 
@@ -970,8 +956,10 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     if reports:
         story.append(Paragraph("报告来源索引", styles["PortalH2"]))
         for rid, report in reports.items():
-            story.append(Paragraph(clean_text(f"{rid} · {report_source_name(report)} · "
-                                              + concise(sanitize_text(report.get("title") or ""), 100)), styles["PortalSmall"]))
+            source = report_source_name(report)
+            title = concise(sanitize_text(report.get("title") or ""), 100)
+            entry = title if title.startswith(source) else f"{source} · {title}"
+            story.append(Paragraph(clean_text(f"{rid} · {entry}"), styles["PortalSmall"]))
 
     story.append(PageBreak())
     story.append(Paragraph("Disclaimer", styles["PortalH1"]))

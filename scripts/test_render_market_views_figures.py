@@ -94,12 +94,23 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             write_json(path, edition)
             records = root / "ocr_sources/R001/summaries.json"
             records.parent.mkdir(parents=True)
-            write_json(records, [{"summary": "预计下半年收入增长达到12%，主要来自新增订单。", "pages": [7, 8]}])
+            write_json(records, [{"summary": "JPM维持买入评级。", "pages": [1]},
+                                 {"summary": "JPM预计下半年收入增长达到12%，主要来自新增订单。", "pages": [7, 8]}])
+            charts = root / "figure_candidates.json"
+            rows = json.loads(charts.read_text())
+            rows[0].update(source_pages=[7], chart_spec={
+                "kind": "bar", "title": "收入同比增速", "unit": "%", "labels": ["H1", "H2"],
+                "series": [{"name": "增速", "values": [9, 12]}], "source_pages": [7]})
+            write_json(charts, rows)
             original = records.read_bytes()
             build_pdf(root, pdf)
             with fitz.open(pdf) as document:
                 text = re.sub(r"\s+", "", "".join(page.get_text() for page in document))
                 self.assertIn("新增订单", document[0].get_text())
+                self.assertNotIn("买入评级", text)
+                self.assertNotIn("JPM·JPM", text)
+                self.assertIn("收入同比增速", text)
+                self.assertIn("单位：%", text)
                 self.assertIn("R001第7–8页", text)
                 self.assertNotIn("综合模型暂不可用", text)
                 self.assertIn("本期导读", text)

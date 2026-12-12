@@ -23,7 +23,7 @@ PAYLOAD = {"messages": [{"role": "user", "content": "private 资料"}], "max_tok
 
 class StoreError(Exception):
     def __init__(self, code):
-        self.response = {"Error": {"Code": code}}
+        self.response = {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": 412}}
 
 
 class Store:
@@ -49,6 +49,10 @@ class Store:
             self.objects[Key] = (Body, str(self.writes))
             if self.writes == self.lose_ack_on:
                 raise TimeoutError("lost acknowledgement")
+
+    def delete_object(self, *, Bucket, Key):
+        with self.lock:
+            del self.objects[Key]
 
     def ledger(self, day=DAY):
         key, = [key for key in self.objects if key.endswith("/" + day + ".json")]
@@ -77,6 +81,13 @@ class DailyBudgetTests(unittest.TestCase):
     def send(self, payload=PAYLOAD):
         return budget.budgeted_completion(payload=payload, timeout=10, label="private title",
                                           usage_operation="market_views.ocr")
+
+    def test_isolated_acceptance_probe_leaves_production_ledger_unchanged(self):
+        budget._update(self.store, "fixture-bucket", DAY, "live", 250)
+        original = dict(self.store.objects)
+        budget.check_ledger_storage()
+        self.assertEqual(original, self.store.objects)
+        self.post.assert_not_called()
 
     def test_one_flash_post_and_content_free_conservative_usage(self):
         result = self.send({**PAYLOAD, "model": "some-other-model", "thinking": {"type": "enabled"}})

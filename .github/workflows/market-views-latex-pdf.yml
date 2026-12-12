@@ -76,6 +76,7 @@ permissions:
 
 env:
   PYTHONUNBUFFERED: "1"
+  OFFLINE_PREVIEW: ${{ inputs.acceptance_only }}
   PRIVATE_HANDOFF_ROOT: "_private-workflow-handoff/xhs"
   PRIVATE_MARKET_SOURCES_ROOT: "_private-workflow-handoff/market-sources"
   PRIVATE_MINERU_SOURCES_ROOT: "_private-workflow-handoff/mineru-market-sources"
@@ -180,6 +181,15 @@ jobs:
 
       - name: Install private handoff dependency
         run: python -m pip install 'boto3>=1.37.32,<2' requests PyMuPDF Pillow pypdf reportlab
+
+      - name: Verify isolated budget storage on acceptance runs
+        if: ${{ inputs.acceptance_only == true }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'portal-suite-pdfs' }}
+        run: PYTHONPATH=scripts python -c 'from market_views_api_budget import check_ledger_storage; check_ledger_storage()'
 
       - name: Download bank inputs from private R2
         if: ${{ github.event.inputs.source_handoff_run_id != '' }}
@@ -530,7 +540,7 @@ jobs:
       - name: Build market views data and LaTeX source
         if: ${{ env.SHOULD_BUILD != 'false' && inputs.source_handoff_kind != 'ocr-synthesis' }}
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_MARKET_VIEWS_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ env.OFFLINE_PREVIEW != 'true' && secrets.DEEPSEEK_MARKET_VIEWS_API_KEY || '' }}
           DEEPSEEK_USAGE_STAGE: market-views
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

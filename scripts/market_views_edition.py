@@ -22,20 +22,59 @@ def _excerpt(text: str, limit: int) -> str:
     return text[:stops[-1]] if stops else concise(text, limit)
 
 
+
+# Limit the archival selection to the original report and one page group.
+# Keep whole sentences so comparisons, signs and conditions stay together.
+_METADATA = re.compile(
+    r"目标价|(?:买入|卖出|增持|减持|中性|持有|跑赢|跑输)[”’」】]?\s*评级|"
+    r"与会者包括|财务官|投资者关系|高管名单|(?:联席|首席)执行官|"
+    r"本报告为|主要介绍|报告封面|分发限制|版权声明|评级分布|评级体系|"
+    r"^(?:本页|该页|本表|本图|本段|上页|本节|图表显示|上图|下图|注：)"
+)
+_SIGNAL = re.compile(r"同比|环比|上升|下降|增长|高于|低于|下调|上调|变化|维持|预期|由于|因为|降至|升至|基点|较上")
+_VALUE = re.compile(r"\d(?:\.\d+)?(?:[%％]|亿|万|个基点|美元|元|倍|个百分点|bp\b)")
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+(?=[A-Z])", text)
+            if s.strip() and not _METADATA.search(s)]
+
+
+def _salience(sentence: str) -> int:
+    return 2 * bool(_VALUE.search(sentence)) + 2 * bool(_SIGNAL.search(sentence)) + int(18 <= len(sentence) <= 110)
+
+
+def _lead(view: dict) -> str:
+    bank = view["bank"]
+    choices = _sentences(clean_legacy_excerpt(view["view"]))
+    for sentence in choices:
+        if re.match(r"^(?:该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它)", sentence):
+            continue
+        if len(sentence) > 105:
+            sentence = re.split(r"[；;]", sentence)[0].rstrip() + "。"
+        if _salience(sentence) >= 3 and len(sentence) <= 105:
+            return sentence if bank in sentence else f"{bank} · {sentence}"
+    return ""
+
+
 def _archived_view(directory: Path, report: dict) -> dict:
     """Use one report and its own page references instead of splicing unrelated sources."""
     rid = report["id"]
     text, evidence = "", []
     path = directory / "ocr_sources" / rid / "summaries.json"
     if re.fullmatch(r"R\d+", rid) and path.is_file():
+        candidates = []
         for record in json.loads(path.read_text(encoding="utf-8")):
-            text = _excerpt(record["summary"], 260)
-            if text:
-                evidence = [{"report_id": rid, "pages": record["pages"]}]
-                break
+            lines = _sentences(clean_legacy_excerpt(record["summary"]))
+            if lines:
+                candidates.append((max(map(_salience, lines)), " ".join(lines), record["pages"]))
+        if candidates:
+            _, passage, pages = max(candidates, key=lambda item: item[0])
+            text = _excerpt(passage, 250)
+            evidence = [{"report_id": rid, "pages": pages}]
     return {
         "bank": report.get("institution_name") or "研究摘录",
-        "view": text or _excerpt(report.get("digest", ""), 250) or report["title"],
+        "view": text or report["title"],
         "report_ids": [rid], "sources": evidence, "data_points": [], "marginal_change": "",
     }
 
@@ -53,7 +92,7 @@ def restore_archived_sections(directory: Path, roundup: dict, reports: dict, fig
         topics.append({
             "heading": topic["heading"], "references": ids,
             "bank_views": [_archived_view(directory, reports[rid]) for rid in ids],
-            "figure_ids": selected_figures(list(figures.values()), ids),
+            "figure_ids": selected_figures(list(figures.values()), ids)[:2],
         })
     roundup["sections"] = topics
 
@@ -69,11 +108,15 @@ def front_page_items(summary: dict, sections: list[dict]) -> list[str]:
             highlights.append(text)
     if not highlights:
         for section in sections:
-            for view in section["bank_views"]:
+            leads = [text for view in section["bank_views"] if (text := _lead(view))]
+            if leads:
+                highlights.append(max(leads, key=_salience))
+    if not highlights:
+        for section in sections:
+            if section["bank_views"]:
+                view = section["bank_views"][0]
                 text = _excerpt(view["view"], 96)
-                if text:
-                    highlights.append(f'{view["bank"]}  ·  {text}')
-                    break
+                highlights.append(text if view["bank"] in text else f'{view["bank"]} · {text}')
     return highlights[:4]
 
 
