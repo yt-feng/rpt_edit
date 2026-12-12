@@ -554,6 +554,7 @@ jobs:
       - name: Translate and render the selected report
         timeout-minutes: 330
         env:
+          REPORT_REUSE_RETAINED_LINES: "1"
           WECHAT_FLASH_READING: "1"
           WECHAT_FLASH_DAILY_LEDGER: r2
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

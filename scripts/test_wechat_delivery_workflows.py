@@ -97,6 +97,27 @@ class DeliveryWorkflowTests(unittest.TestCase):
                     self.assertTrue(receipt["name"].endswith("-attempt-${{ github.run_attempt }}"))
                     self.assertIn("always()", steps[archive]["if"])
 
+    def test_long_report_jobs_resume_retained_lines_from_their_own_private_memo(self):
+        for filename, job, render, scope in (
+            ("institution-latest-pdf-to-wechat.yml", "translate-institution-report",
+             "Translate and render the selected report", '"$REPORT_CHECKPOINT_SCOPE"'),
+            ("consulting-latest-pdf-to-wechat.yml", "fetch-and-build",
+             "Build Portal translated report PDFs", "consulting"),
+        ):
+            with self.subTest(workflow=filename):
+                steps = workflow(filename)["jobs"][job]["steps"]
+                index = next(i for i, step in enumerate(steps) if step.get("name") == render)
+                self.assertEqual(steps[index]["env"].get("REPORT_REUSE_RETAINED_LINES"), "1")
+                restore = next(step for step in steps[:index]
+                               if "private_translation_checkpoint.py restore" in step.get("run", ""))
+                save = next(step for step in steps[index+1:]
+                            if "private_translation_checkpoint.py save" in step.get("run", ""))
+                for step in (restore, save):
+                    self.assertIn(f"--scope {scope}", step["run"])
+                    self.assertIn('--directory "$RUNNER_TEMP/report-translation-cache"', step["run"])
+                self.assertIn("always()", save["if"])
+                self.assertIn(f"steps.{restore['id']}.outcome == 'success'", save["if"])
+
     def test_missing_institution_or_consulting_handoff_cannot_exit_success(self):
         for name in ("institution-latest-pdf-to-wechat.yml", "consulting-latest-pdf-to-wechat.yml"):
             upload = next(step for step in workflow(name)["jobs"]["upload-wechat-drafts"]["steps"] if step.get("id") == "upload")
