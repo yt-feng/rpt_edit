@@ -1,5 +1,6 @@
 """Evidence and output checks for an interrupted Institution intake with partial overlap."""
 from base64 import b64encode
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -80,6 +81,42 @@ class DifferenceTests(unittest.TestCase):
         self.queue["workflow_runs"].insert(0, {"id": 40})
         with self.assertRaisesRegex(ValueError, "queue changed"):
             self.read()
+
+    def test_handoff_retires_only_proven_adb_guids_on_the_next_regular_intake(self):
+        with tempfile.TemporaryDirectory() as temp:
+            feeds = Path(temp)
+            queue = feeds / "pending_intake/adb.json"
+            state = feeds / "seen_state.json"
+            page = "https://www.adb.org/publications/rail"
+            item = dict(source_url=page, title="Rail", published="2026-12-08", since_days=7, run_id="42",
+                        observed_at="2026-12-11T00:00:00Z")
+            payload = dict(schema=1, institution="adb", retry_at="", items={
+                "123": item, "456": dict(item, source_url=page + "-other")})
+            recover.write_json(queue, payload)
+            name = f"ADB_Rail_{short_hash('adb:123')}.pdf"
+            rows = [dict(report(1, "261211"), source_page_url=page, title="Rail", published=item["published"],
+                         local_filename=name)]
+            keys = {"recovered-publication:opaque": name}
+            for old in ("pending", "duplicate_pdf", "downloaded"):
+                recover.write_json(state, {"items": {"adb:123": {"status": old}}})
+                with self.assertRaisesRegex(ValueError, "existing receipt"):
+                    recover.handoff_keys(feeds, rows, keys)
+            recover.write_json(state, {"items": {}})
+            for change in (dict(title="Changed"), dict(published="2026-12-09"), dict(source_page_url=page + "-new"),
+                           dict(local_filename="ADB_Rail_00000000.pdf")):
+                with patch.dict(rows[0], change), self.assertRaisesRegex(ValueError, "queued ADB publication changed"):
+                    recover.handoff_keys(feeds, rows, keys)
+            selected = recover.handoff_keys(feeds, rows, keys)
+            self.assertEqual(selected, {**keys, "adb:123": name})
+            self.assertEqual(json.loads(state.read_bytes()), {"items": {}})
+            recover.record_handoff(feeds, "261211", rows, selected)
+            seen = json.loads(state.read_bytes())["items"]
+            self.assertEqual({k: v["status"] for k, v in seen.items()}, {k: "downloaded" for k in selected})
+            pending = recover.AdbIntake(queue, seen, datetime.now(timezone.utc))
+            self.assertEqual(list(pending.items), ["456"])
+            self.assertEqual(json.loads(queue.read_bytes()), payload)
+            with self.assertRaisesRegex(ValueError, "existing receipt"):
+                recover.handoff_keys(feeds, rows, keys)
 
     def test_fork_or_prior_delivery_stops_recovery(self):
         later = self.api["actions/runs/20"]

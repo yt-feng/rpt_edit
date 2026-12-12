@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from base64 import b64decode
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -13,12 +14,13 @@ from zipfile import ZipFile
 
 import requests
 
+from adb_pending_intake import AdbIntake
 from portal_translation_shards import digest, load_plan, selected_report, write_json
 from private_workflow_handoff import download_directory, upload_directory
 from validate_wechat_image_receipt_source import ReceiptSourceError
 from restore_failed_institution_sources import (
     FEEDS, MANIFEST, WORKFLOW, github_json, handoff_already_recorded, read_manifest,
-    record_handoff, require, selection, step_conclusion, verify_failed_run,
+    record_handoff, require, selection, short_hash, step_conclusion, verify_failed_run,
 )
 
 
@@ -256,6 +258,33 @@ def verify_staged(api, current_id, data, root):
         checked_status(root, row)
 
 
+def handoff_keys(feeds, rows, keys):
+    # A recovered-publication key prevents rediscovery, but a rate-limited
+    # ADB item retires only when its original RSS GUID has a durable receipt.
+    seen = json.loads((feeds / "seen_state.json").read_bytes())["items"]
+    selected = dict(keys)
+    queue = AdbIntake(feeds / "pending_intake/adb.json", {}, datetime.now(timezone.utc))
+    for row in rows:
+        if row["institution"] != "adb":
+            continue
+        page = row["source_page_url"]
+        require(f"copublished:{row['published']}:{page}" not in seen, "already delivered by a copublisher")
+        matches = [(guid, item) for guid, item in queue.items.items()
+                   if item["source_url"] == page or row["local_filename"].endswith("_" + short_hash("adb:" + guid) + ".pdf")]
+        if not matches:
+            continue
+        require(len(matches) == 1, "ambiguous ADB queue identity")
+        guid, item = matches[0]
+        key = "adb:" + guid
+        require(item["source_url"] == page and item["title"] == row["title"] and item["published"] == row["published"]
+                and row["local_filename"].endswith(f"_{short_hash(key)}.pdf"),
+                "queued ADB publication changed")
+        selected[key] = row["local_filename"]
+    require(not set(selected).intersection(seen) and not handoff_already_recorded(rows, selected, seen),
+            "a remaining source has an existing receipt or unresolved state")
+    return selected
+
+
 def main(operation):
     repo = os.environ["GITHUB_REPOSITORY"]
     require(os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
@@ -270,8 +299,7 @@ def main(operation):
     if operation == "verify":
         verify_staged(api, current_id, data, Path("portal_translated_reports/institutions") / date)
     else:
-        seen = json.loads((FEEDS / "seen_state.json").read_bytes())["items"]
-        require(not handoff_already_recorded(rows, keys, seen), "a remaining source is already committed")
+        keys = handoff_keys(FEEDS, rows, keys)
         if operation == "restore":
             destination = Path("xhs_notes/institutions") / date
             require(not destination.exists(), "recovery directory must be empty")
