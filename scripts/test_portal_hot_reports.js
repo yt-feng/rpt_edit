@@ -33,7 +33,7 @@ const planDefinitions = worker.match(/const VID2PPT_PORTAL_GIFT_PLANS = \{[\s\S]
 assert.ok(planDefinitions, "Vid2PPT plan definitions must exist");
 const hotReportMinimumDefinition = worker.match(/^const HOT_REPORT_MIN_MONTHS = (\d+);$/m);
 assert.ok(hotReportMinimumDefinition, "hot report membership minimum must exist");
-assert.equal(Number(hotReportMinimumDefinition[1]), 1, "monthly memberships include hot reports");
+assert.equal(Number(hotReportMinimumDefinition[1]), 0, "hot reports have no minimum term");
 const publicBrandDefinition = worker.match(/^const PUBLIC_BRAND = .*;$/m);
 const publicSourceBrandPatternDefinition = worker.match(/^const PUBLIC_SOURCE_BRAND_PATTERN = .*;$/m);
 const publicSourceBrandDetectorDefinition = worker.match(/^const PUBLIC_SOURCE_BRAND_DETECTOR = .*;$/m);
@@ -44,6 +44,8 @@ assert.ok(publicSourceBrandDetectorDefinition, "public source-brand detector mus
 const accessSandbox = {};
 vm.runInNewContext(`
   const TRIAL_3D_DOWNLOAD_LIMIT = 10;
+  const TRIAL_3D_DURATION_VALUE = "trial_3d";
+  ${extractFunction(worker, "accountDisabled")}
   ${planDefinitions[0]}
   ${hotReportMinimumDefinition[0]}
   function isPrivilegedAccount(user) { return Boolean(user && user.privileged); }
@@ -53,6 +55,8 @@ vm.runInNewContext(`
 
   const activeAccess = (overrides = {}) => ({ active: true, lifetime: false, ...overrides });
   const accessResult = (kind, effective, entitlement = {}) => ({
+    can_download: true,
+    effective_access_components: [{ kind, access: activeAccess({ access_mode: "all", ...effective }) }],
     effective_access_kind: kind,
     effective_access: activeAccess(effective),
     entitlement: { active: true, plan: "annual", ...entitlement },
@@ -177,7 +181,7 @@ assert.match(
 );
 
 assert.match(indexHtml, /id="hotReportsSection"[\s\S]*?id="hotReportsResults"/, "the home page must expose the hot-report section");
-assert.match(indexHtml, /1个月及以上全站会员可下载全文/);
+assert.match(indexHtml, /有效全站会员可下载全文/);
 assert.match(indexHtml, /id="hotReportsPrev"[\s\S]*?id="hotReportsPageInfo"[\s\S]*?id="hotReportsNext"/, "hot reports must expose accessible page navigation");
 assert.match(indexHtml, /id="hotReportsRetry"[\s\S]*?重新加载/, "a failed page request must offer an explicit retry action");
 assert.match(app, /fetch\(hotReportRequestUrl\(cleanQuery, cursor, localeIds\), \{ signal: controller\.signal, headers: readerHeaders\(workerUrl\), cache: "no-store" \}\)/, "the home UI must load indexed hot-report pages");
@@ -269,8 +273,8 @@ const pdfHandler = extractFunction(worker, "handleHotReportPdf");
 assert.match(pdfHandler, /const password = String\(payload\.password \|\| ""\)/);
 assert.match(pdfHandler, /sharedReportPasswordMatches\(env, id, password\)/);
 assert.match(pdfHandler, /Password is incorrect\./);
-assert.match(pdfHandler, /const access = await hotReportAccessForUser\(env, user\)/);
-assert.match(pdfHandler, /if \(!access\.can_download\)/);
+assert.match(pdfHandler, /const access = user \? await hotReportAccessForUser\(env, user\)/);
+assert.match(pdfHandler, /if \(!passwordAllowed && !access\?\.can_download\)/);
 assert.match(pdfHandler, /return jsonResponse\(request, env, 402,/);
 const passwordHandler = extractFunction(worker, "handleAdminReportPassword");
 assert.match(passwordHandler, /source === HOT_REPORT_SOURCE/);
