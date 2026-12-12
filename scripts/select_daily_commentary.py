@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
@@ -154,7 +155,13 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
             continue
         path = folder.get("path_lower") or folder["path_display"]
         entries = list_folder(token, path, recursive=True)
-        ordered = sorted(candidates(entries, used, retired), key=lambda row: (-row[0], row[1]))
+        # Recovery schedules can try a different source of equal priority if
+        # one report repeatedly fails editorial review. Never relax eligibility.
+        salt = os.environ.get("COMMENTARY_TIEBREAKER", "")
+        def priority(row):
+            tie = hashlib.sha256((salt + row[1]).encode()).hexdigest() if salt else row[1]
+            return -row[0], tie
+        ordered = sorted(candidates(entries, used, retired), key=priority)
         fallback = None
         attempts = 0
         for _, digest, entry, institution in ordered:
