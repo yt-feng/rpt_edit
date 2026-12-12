@@ -715,7 +715,9 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     style("PortalCaption", 9, 15, color=muted, spaceAfter=9)
     style("PortalDisclaimer", 9, 13.5, face="Helvetica", color=muted, spaceAfter=8, alignment=TA_LEFT)
     style("PortalCTA", 16, 22, color=navy, alignment=TA_CENTER, spaceAfter=12)
-    style("PortalTocLevel0", 10.5, 16.5, color=navy, rightIndent=25, spaceBefore=3)
+    # ReportLab inserts a separately padded spacer row for every non-zero
+    # spaceBefore. Keep a single row per entry so the cover stays together.
+    style("PortalTocLevel0", 10.5, 17, color=navy, rightIndent=25)
 
     issue = summary_dir.name
     if re.fullmatch(r"\d{6}|\d{8}", issue):
@@ -838,8 +840,21 @@ def build_pdf(summary_dir: Path, output_pdf: Path, *, _budget_chars: int = 4200)
     if subtitle and edition not in {"daily-digest", "ocr-synthesis"} and not subtitle.startswith("今日以 "):
         story.append(Paragraph(clean_text(subtitle), styles["PortalSubtitle"]))
     items = front_page_items(summary, bank_roundup["sections"])
+    # Budget the first page using the measured title/abstract, TOC row
+    # heights and six points of vertical table padding per entry.
+    entries = [section["heading"] for section in bank_roundup["sections"]]
+    entries.extend("辅助信号｜" + str(row.get("title") or "") for row in supporting_roundups)
+    entries.extend(["覆盖概览", "Disclaimer", "后续观察"])
+    toc_style = styles["PortalTocLevel0"]
+    room = doc.height - 54 - sum(6 + Paragraph(clean_text(label), toc_style).wrap(doc.width, doc.height)[1]
+                                     for label in entries)
+    room -= sum(flow.wrap(doc.width, doc.height)[1] + flow.getSpaceAfter() for flow in story)
     for index, item in enumerate(items):
-        story.append(ResearchText(clean_text(item), styles["PortalLead" if index == 0 else "PortalBody"]))
+        lead = ResearchText(clean_text(item), styles["PortalLead" if index == 0 else "PortalBody"])
+        room -= lead.wrap(doc.width, doc.height)[1] + lead.getSpaceAfter()
+        if room < 0 and index:
+            break
+        story.append(lead)
     story.append(HRFlowable(width="100%", thickness=.7, color=hairline, spaceBefore=6))
     story.append(Paragraph("本期导读", styles["PortalTocTitle"]))
     toc = TableOfContents(dotsMinLevel=-1)

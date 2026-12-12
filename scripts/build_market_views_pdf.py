@@ -1255,7 +1255,8 @@ def report_signal_fallback(report: dict[str, Any], max_chars: int = 180) -> list
     if not signals:
         signals = signal_sentences(text, limit=4, max_chars=max_chars)
     title = normalize_space(str(report.get("title") or ""))
-    return [signal for signal in signals if signal != title and not title.startswith(signal)]
+    return [signal for signal in signals if signal != title and not title.startswith(signal)
+            and not re.search(r"unless otherwise noted|modelware|analyst certification|^reported eps|disclosure", signal, re.I)]
 
 
 def report_view_fallback(report: dict[str, Any]) -> dict[str, Any]:

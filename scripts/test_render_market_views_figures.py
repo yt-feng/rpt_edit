@@ -179,6 +179,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             summary = json.loads(path.read_text())
             summary.update(source_kind="ocr-synthesis", synthesis_mode="cross-report-v1")
             section = summary["bank_roundup"]["sections"][0]
+            summary["executive_summary"] = [f"第{i}组数据。" + "需求和估值的跨报告比较。" * 8 for i in range(4)]
+            summary["subtitle"] = "观察资本开支与订单的关系"
+            summary["closing"] = "核对下月营收。"
             section["thesis"] = "需求和估值的跨报告比较。" * 400
             section["bank_views"][0].update(view="经营增长并未同步转化为现金流，机构结论取决于投资周期。" * 1500,
                                            sources=[{"report_id": "R001", "pages": list(range(1, 11)) + [40]}])
@@ -194,7 +197,9 @@ class RenderMarketViewsFigureTests(unittest.TestCase):
             with fitz.open(output) as document:
                 self.assertLessEqual(len(document), 70)
                 self.assertGreaterEqual(len(document.get_toc()), 10)
-                self.assertTrue(any(page.get_links() for page in document))
+                self.assertIn("本期导读", document[0].get_text())
+                self.assertIn("Disclaimer", document[0].get_text())
+                self.assertTrue(document[0].get_links())
                 text = "".join(page.get_text() for page in document)
                 self.assertIn("R001", text)
                 self.assertIn("催化剂", text)

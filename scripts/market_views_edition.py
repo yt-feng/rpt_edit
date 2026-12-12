@@ -26,6 +26,8 @@ def _excerpt(text: str, limit: int) -> str:
 # Limit the archival selection to the original report and one page group.
 # Keep whole sentences so comparisons, signs and conditions stay together.
 _METADATA = re.compile(
+    r"投行服务|注册做市商|服务客户关系|投行补偿|GS因子|证券相关服务|投资银行服务|"
+    r"(?i:unless otherwise noted|modelware|analyst certification|disclosures?|^reported eps|important information)|"
     r"目标价|(?:买入|卖出|增持|减持|中性|持有|跑赢|跑输)[”’」】]?\s*评级|"
     r"与会者包括|财务官|投资者关系|高管名单|(?:联席|首席)执行官|"
     r"薪酬与|分析师.{0,35}(?:认证|隶属)|报告所载观点|个人看法|贡献作者|Reg AC|研究部分析师|"
@@ -51,7 +53,7 @@ def _lead(view: dict) -> str:
     bank = view["bank"]
     choices = _sentences(clean_legacy_excerpt(view["view"]))
     for sentence in choices:
-        if re.match(r"^(?:该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它|此前|过去|报告认为|管理层|公司|同时|另外|具体来看)", sentence):
+        if re.match(r"^(?:在报告|行业平均|在上述|该公司|其|其中|这|不过|但|此外|与此同时|据此|因此|前者|后者|上述|为此|他|她|它|此前|过去|报告认为|管理层|公司|同时|另外|具体来看)", sentence):
             continue
         if len(sentence) > 105:
             clause, *rest = re.split(r"[；;]", sentence)
@@ -112,7 +114,10 @@ def front_page_items(summary: dict, sections: list[dict]) -> list[str]:
     """Lead with attributed research even on a cached or source-only day."""
     highlights = []
     for item in summary.get("executive_summary", []):
-        if "综合模型暂不可用" in item or "逐篇落实到机构观点" in item:
+        if ("综合模型暂不可用" in item or "逐篇落实到机构观点" in item
+                or _METADATA.search(item) or re.search(r"^.{1,18} · .{0,20}\.pdf\b", item)):
+            continue
+        if summary.get("source_excerpt_edition") and not re.search(r"[。！？.!?]$", item.strip()):
             continue
         text = _excerpt(item, 110)
         if text and text not in highlights:
@@ -124,8 +129,8 @@ def front_page_items(summary: dict, sections: list[dict]) -> list[str]:
                 highlights.append(max(leads, key=_salience))
     if not highlights:
         for section in sections:
-            if section["bank_views"]:
-                view = section["bank_views"][0]
+            view = next((row for row in section["bank_views"] if not _METADATA.search(row["view"])), None)
+            if view:
                 text = _excerpt(view["view"], 96)
                 highlights.append(text if view["bank"] in text else f'{view["bank"]} · {text}')
     return highlights[:4]
