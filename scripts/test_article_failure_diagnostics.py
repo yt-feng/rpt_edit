@@ -9,6 +9,8 @@ import traceback
 import unittest
 from unittest.mock import patch
 
+import requests
+
 import article_generation_progress as progress
 import pdf_to_xhs_batch as producer
 import recover_report_articles as articles
@@ -27,6 +29,27 @@ class PrivateFailureTests(unittest.TestCase):
 
     def records(self):
         return [json.loads(path.read_bytes()) for path in sorted(self.failures.glob('ordinal_*.json'))]
+
+    def test_deepseek_payment_rejection_checkpoints_once_and_reports_unprocessed_items(self):
+        self.fixture(3)
+        summary = self.output.parent.parent / 'summary.md'
+        response = requests.Response()
+        response.url = 'https://api.deepseek.com/responses'
+        response.status_code = 402
+        with patch.object(producer, 'generate_wechat_article', side_effect=requests.HTTPError(
+                'PRIVATE', response=response)) as generate, self.case.private(), self.assertRaisesRegex(
+                articles.ArticleRecoveryError, 'deepseek_payment_required'):
+            articles.recover_articles(self.case.f.workspace / 'source', 'ocr-pages', self.output, 3, '261007',
+                self.case.h.args, source_run_id=fixtures.inspector.SOURCE_RUN_ID, source_execution_sha='a' * 40,
+                source_handoff_run_id=fixtures.inspector.HANDOFF_RUN_ID, source_handoff_execution_sha='b' * 40,
+                checkpoint_progress=True, persist_progress=lambda: self.case.persisted.append(True), delivery_context=self.case.context,
+                failure_summary=summary)
+        generate.assert_called_once()
+        self.assertEqual([r['category'] for r in self.records()], ['deepseek_payment_required'])
+        self.assertTrue(self.case.persisted)
+        self.assertIn('DeepSeek 返回 HTTP 402', summary.read_text())
+        self.assertIn('尚未处理 2 篇', summary.read_text())
+        self.assertNotIn('PRIVATE', summary.read_text())
 
     def test_summary_counts_every_failed_report_without_disclosing_content(self):
         self.fixture(3)
