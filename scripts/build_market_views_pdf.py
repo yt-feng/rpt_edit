@@ -1242,7 +1242,7 @@ def report_view_fallback(report: dict[str, Any]) -> dict[str, Any]:
     return {
         "bank": bank_alias(report),
         "view": signals[0] if signals else research_title(report),
-        "data_points": [value for value in signals[1:] if len(value) <= 120][:2],
+        "data_points": signals[1:4],
         "marginal_change": "",
         "report_ids": [report["id"]],
     }
@@ -1394,10 +1394,10 @@ def bank_section_prompt(
 
 硬性要求：
 1. heading 用 24 字内的中文问题或有事实依据的判断。thesis 用两句交代变化及原因。同一指标、市场和期限有多家证据时才写共识或分歧，各最多两条，否则留空。不可把不同统计口径写成分歧。
-2. bank_views 是正文内容，不是报告目录。可以把同一投行、同一子主题的多篇报告合并成一条，但每条写 80-150 字，先说研究对象和可核对的变化，再解释原因与条件。可比的前值与预测注明时期、单位、来源。一家机构时写署名观察。
+2. bank_views 是正文内容，不是报告目录。每份报告都保留独立发现，同一机构的不同公司或事件分别写。材料充分时每条写 140-240 字，先说研究对象和可核对的变化，再解释原因、传导路径与适用条件。可比的前值与预测注明时期、单位、来源。一家机构时写署名观察。
 3. 输入中的每个报告 ID 必须出现在某条 bank_view.report_ids 中；只放进 references 不算覆盖。不得漏掉任何 ID。
 4. 同一条 bank_view 不要混合不同投行。投行名称使用 GS、JPM、MS、BofA、Citi、UBS、DB、NOM 等缩写。
-5. 已在正文讲过的内容不要复述。data_points 只留至多两项补充数字。有可比旧值才写 marginal_change。catalysts 只写有依据的下一次验证事件和观察指标。
+5. 已在正文讲过的内容不要复述。data_points 可保留至多三条有明确时期、单位和比较基准的补充证据。材料不足时不要填充。有可比旧值才写 marginal_change。catalysts 只写有依据的下一次验证事件和观察指标。
 6. 从候选中选择最多 {getattr(args, 'figures_per_bank_section', 4)} 张真正支撑观点的原始报告图；优先来自不同报告。没有合适图可以少选，禁止编造 figure_id。
 7. 不写买卖评级，不写逐篇报告标题，不输出文件名，不做纯翻译堆叠。
 8. references 必须列出本栏目全部输入 ID，供程序校验，但这些 ID 不会在 PDF 正文显示。
@@ -1506,7 +1506,7 @@ def normalize_bank_section(
         bank_views.append({
             "bank": bank,
             "view": view,
-            "data_points": clean_string_list(raw_view.get("data_points") or [], 2),
+            "data_points": clean_string_list(raw_view.get("data_points") or [], 3),
             "marginal_change": reader_text(raw_view.get("marginal_change")),
             "report_ids": bank_report_ids,
         })
@@ -2224,7 +2224,7 @@ def render_latex(summary: dict[str, Any], reports_by_id: dict[str, dict[str, Any
         r"\newpage",
         r"\begin{center}",
         r"{\Large 扫码查看更多研报}\par\vspace{0.8cm}",
-        r"\includegraphics[width=0.58\linewidth]{\detokenize{../../prompts/zsxq_img.jpg}}",
+        r"\includegraphics[width=0.92\linewidth]{\detokenize{../../prompts/zsxq_img.jpg}}",
         r"\end{center}",
         r"\end{document}",
     ]

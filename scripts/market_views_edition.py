@@ -11,19 +11,8 @@ from market_views_cross_report import (
     deterministic_plan,
     selected_figures,
 )
-from market_views_publication_budget import concise
 
 
-def _excerpt(text: str, limit: int) -> str:
-    text = clean_legacy_excerpt(text).strip()
-    if len(text) <= limit:
-        return text
-    stops = [m.end() for m in re.finditer(r"[。！？]|[.!?](?=\s)", text[:limit])]
-    return text[:stops[-1]] if stops else concise(text, limit)
-
-
-
-# Limit the archival selection to the original report and one page group.
 # Keep whole sentences so comparisons, signs and conditions stay together.
 _METADATA = re.compile(
     r"投行服务|注册做市商|服务客户关系|投行补偿|GS因子|证券相关服务|投资银行服务|"
@@ -65,49 +54,137 @@ def _lead(view: dict) -> str:
     return ""
 
 
-def _archived_view(directory: Path, report: dict) -> dict:
-    """Use one report and its own page references instead of splicing unrelated sources."""
+def _source_passages(records: list[dict], excluded: list[str], limit: int, max_paragraphs: int) -> tuple[list[str], list[int]]:
+    """Read completed evidence. Keep each sentence tied to its own source pages."""
+    from build_market_views_ocr_fallback import boilerplate_only, editorial_norm
+    from market_views_source_digest import complete_observation
+
+    candidates = []
+    seen = [editorial_norm(v) for v in excluded if v]
+    for record in records:
+        pages = record.get("pages", [])
+        # A source-excerpt summary is a concatenation of the first two rows.
+        # The rows themselves carry the more precise single-page citations.
+        fields = [] if record.get("method") == "source-excerpt" and record.get("excerpts") else [
+            (record["summary"], pages)]
+        for key in ("key_points", "differences", "data_points"):
+            fields.extend((item, pages) for item in record.get(key, []))
+        fields.extend((item["text"], [item["page"]]) for item in record.get("excerpts", []))
+        for field, origin in fields:
+            if not origin or any(type(page) is not int or page < 1 for page in origin):
+                continue
+            for sentence in _sentences(reader_text(clean_legacy_excerpt(field))):
+                if not 10 <= len(sentence) <= 280 or not complete_observation(sentence):
+                    continue
+                if boilerplate_only(sentence) or re.search(r"^[-•*]?\s*(?:本块|该块|本分块|上述|如下|接上页)|https?://", sentence):
+                    continue
+                key = editorial_norm(sentence)
+                if any(key in item for item in seen):
+                    continue
+                seen.append(key)
+                candidates.append((sentence, origin))
+
+    # Rank on evidence and rotate across distinct page groups before using
+    # a second sentence from a page. Keep source order within each paragraph.
+    by_pages = {}
+    for index, (sentence, origin) in enumerate(candidates):
+        by_pages.setdefault(tuple(origin), []).append((index, sentence))
+    ranked = []
+    for origin, items in by_pages.items():
+        items.sort(key=lambda row: -_salience(row[1]))
+        for turn, (index, sentence) in enumerate(items):
+            ranked.append((turn, -_salience(sentence), index, sentence, origin))
+    kept, pages, remaining = [], set(), limit
+    for _, _, index, line, origin in sorted(ranked):
+        if len(line) > remaining:
+            continue
+        paragraph = next((items for refs, items in kept
+                          if refs == origin and sum(len(s) + 1 for _, s in items) + len(line) <= 280), None)
+        if paragraph is None:
+            if len(kept) >= max_paragraphs:
+                continue
+            paragraph = []
+            kept.append((origin, paragraph))
+        paragraph.append((index, line))
+        pages.update(origin)
+        remaining -= len(line) + 1
+        if remaining < 10:
+            break
+    return [reader_text(" ".join(line for _, line in sorted(items))) for _, items in kept], sorted(pages)
+
+
+def _archived_view(directory: Path, report: dict, *, excluded=(), limit: int = 540,
+                   max_paragraphs: int = 4) -> dict:
+    """Work from the original report only. Never change the signed OCR files."""
     rid = report["id"]
-    text, evidence = "", []
     path = directory / "ocr_sources" / rid / "summaries.json"
+    lines, pages = [], []
     if re.fullmatch(r"R\d+", rid) and path.is_file():
-        candidates = []
-        for record in json.loads(path.read_text(encoding="utf-8")):
-            lines = _sentences(clean_legacy_excerpt(record["summary"]))
-            if not lines:
-                for item in record.get("key_points", []):
-                    lines.extend(_sentences(clean_legacy_excerpt(item)))
-            if lines:
-                candidates.append((max(map(_salience, lines)), "".join(lines), record["pages"]))
-        if candidates:
-            _, passage, pages = max(candidates, key=lambda item: item[0])
-            text = _excerpt(passage, 250)
-            evidence = [{"report_id": rid, "pages": pages}]
+        records = json.loads(path.read_text(encoding="utf-8"))
+        lines, pages = _source_passages(records, list(excluded), limit, max_paragraphs)
     return {
         "bank": report.get("institution_name") or "研究摘录",
-        "view": text or report["title"],
-        "report_ids": [rid], "sources": evidence, "data_points": [], "marginal_change": "",
+        "view": lines[0] if lines else report.get("title", ""),
+        "report_ids": [rid], "sources": [{"report_id": rid, "pages": pages}] if pages else [],
+        "data_points": lines[1:], "marginal_change": "",
     }
 
 
+def _with_report_evidence(directory: Path, section: dict, reports: dict) -> list[dict]:
+    """Keep cross-institution comparisons together and attribute additional evidence individually."""
+    enriched = []
+    used = set()
+    for view in section["bank_views"]:
+        ids = view["report_ids"]
+        # Legacy deterministic views contain the report identifier prefixed
+        # to a clipped extract. Prefer intact, separately attributed findings.
+        fallback = bool(re.match(r"^R\d+\s+[^：]{1,30}：", view["view"]))
+        single = len(ids) == 1 and not fallback
+        existing = view_lines(view) if not fallback else []
+        excluded = [section.get("thesis"), *existing] if not fallback else []
+        available = 540 - sum(map(len, existing)) // max(1, len(ids))
+        additions = []
+        for rid in ids:
+            if rid in used or rid not in reports:
+                continue
+            detail = _archived_view(directory, reports[rid], excluded=excluded, limit=available,
+                                    max_paragraphs=3 - len(view["data_points"]) if single else 4)
+            if detail["sources"]:
+                additions.append(detail)
+                used.add(rid)
+        if single and additions:
+            detail = additions[0]
+            pages = sorted({p for row in view["sources"] + detail["sources"] for p in row["pages"]})
+            enriched.append({**view, "sources": [{"report_id": ids[0], "pages": pages}],
+                             "data_points": [*view["data_points"], detail["view"], *detail["data_points"]]})
+        else:
+            if not fallback or len(additions) != len(ids):
+                enriched.append(view)
+            enriched.extend(additions)
+    return enriched
+
+
 def restore_archived_sections(directory: Path, roundup: dict, reports: dict, figures: dict) -> None:
-    """Re-index a wholly unavailable legacy OCR edition from its bound research records."""
+    """Restore research depth after receipt validation, without another model call."""
     sections = roundup.get("sections") or []
-    if not sections or not all("综合模型暂不可用" in row.get("thesis", "") for row in sections):
+    if not sections:
         return
-    inventory = [{"source_pdf": "", **report} for report in reports.values()]
-    plan = balance_plan(deterministic_plan(inventory))
-    topics = []
+    legacy = all("综合模型暂不可用" in row.get("thesis", "") for row in sections)
+    if legacy:
+        inventory = [{"source_pdf": "", **report} for report in reports.values()]
+        sections = [{"heading": row["heading"], "references": row["report_ids"],
+                     "bank_views": [_archived_view(directory, reports[rid]) for rid in row["report_ids"]]}
+                    for row in balance_plan(deterministic_plan(inventory))]
+        roundup["sections"] = sections
     eligible = [fig for fig in figures.values()
                 if not _METADATA.search(str(fig.get("label") or ""))] or list(figures.values())
-    for topic in plan:
-        ids = topic["report_ids"]
-        topics.append({
-            "heading": topic["heading"], "references": ids,
-            "bank_views": [_archived_view(directory, reports[rid]) for rid in ids],
-            "figure_ids": selected_figures(eligible, ids)[:2],
-        })
-    roundup["sections"] = topics
+    for section in sections:
+        ids = section["references"]
+        if not legacy and (directory / "ocr_sources").is_dir():
+            section["bank_views"] = _with_report_evidence(directory, section, reports)
+        chosen = section.get("figure_ids", [])
+        ordered = sorted(eligible, key=lambda row: row["figure_id"] not in chosen)
+        section["figure_ids"] = selected_figures(ordered, ids, limit=4)
 
 
 # Editorial labels must describe the research, including on old cached issues.
