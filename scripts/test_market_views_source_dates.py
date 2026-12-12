@@ -54,6 +54,18 @@ class SourceDateDirsTest(unittest.TestCase):
         report["extract"] += "\n\n" + finding
         self.assertEqual(report_view_fallback(report)["view"], finding)
 
+    def test_expanded_extracts_reject_distribution_notices_and_split_lines(self):
+        from build_market_views_pdf import signal_sentences
+        source = (
+            "This material is neither intended to be distributed to other investors nor to provide securities investment consultancy services.\n\n"
+            "the NTM should management's plan play out as expected.\n\n"
+            "loud business will benefit from market share gains in Asia while its competitors are exiting.\n\n"
+            "We expect revenue to grow by at least 10% in the coming quarter, Dec.\n\n"
+            "- We expect revenue growth of $>10%$ on new orders worth $125 million during the next quarter."
+        )
+        self.assertEqual(signal_sentences(source), [
+            "We expect revenue growth of >10% on new orders worth $125 million during the next quarter."])
+
     def test_unattributed_merged_claims_do_not_turn_into_institutional_consensus(self):
         from build_market_views_pdf import normalize_bank_section
         reports = [{"id": "R001", "title": "GS", "institution_name": "GS",

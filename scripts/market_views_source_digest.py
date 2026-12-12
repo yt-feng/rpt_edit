@@ -21,6 +21,8 @@ import time
 LEGAL = re.compile(r"disclaimer|disclosure|all rights reserved|not (?:an? )?(?:offer|investment advice)|"
                    r"copyright|analyst certification|distribution of ratings|免责声明|版权|分析师声明|评级分布|"
                    r"(?:investors?|recipients?)\s+should\s+consider.{0,160}(?:single|one)\s+factor.{0,100}investment\s+decision|"
+                   r"(?:materials?|documents?|reports?)\s+(?:is|are)\s+(?:not|neither)\s+intended|"
+                   r"intended\s+(?:to\s+be\s+distributed|for\s+distribution)|investment\s+consultancy\s+services|"
                    r"intended\s+solely\s+for\s+(?:the\s+)?recipient|may\s+not\s+be\s+(?:further\s+)?distributed|"
                    r"does\s+and\s+seeks\s+to\s+do\s+business\s+with|"
                    r"https?://|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", re.I)
@@ -82,6 +84,13 @@ def substantive_sentences(text: str, *, limit: int = 12, max_chars: int = 600) -
 
 def complete_observation(sentence: str) -> bool:
     """Prefer stand-alone findings when several verified excerpts are available."""
+    # Partial lines in the source transcript can end with a full stop, a
+    # month abbreviation or the middle of a list. Only excerpt intact prose.
+    text = re.sub(r"^(?:[-•*]\s+)+", "", sentence.strip())
+    if re.match(r"^[a-z]{2,}\b", text) or re.search(
+        r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|vs|Fig|e\.g|i\.e)\.$", text, re.I
+    ):
+        return False
     return bool(re.search(r"[。！？.!?][\"”')]*$", sentence) and not re.search(
         r"\.\.\.|…|\||unless otherwise noted|modelware|analyst certification|"
         r"^reported eps|disclosure|^date event location|^below are|"

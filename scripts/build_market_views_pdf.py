@@ -1221,7 +1221,11 @@ def signal_sentences(text: str, limit: int = 3, max_chars: int = 280) -> list[st
         if re.search(r"^(?:analyst|global investment research|equity research)\b|\btel(?:ephone)?\s*:", sentence, re.I):
             continue
         sentence = sentence.replace("**", "").replace("`", "")
-        signals.append(re.sub(r"\\([%$])", r"\1", sentence))
+        sentence = re.sub(r"^[-•*]\s+", "", sentence)
+        sentence = re.sub(r"\\([%$])", r"\1", sentence)
+        # Remove paired math delimiters only from percentages. Keep currency.
+        sentence = re.sub(r"\$([<>≤≥+−-]?\d+(?:\.\d+)?%)\$", r"\1", sentence)
+        signals.append(sentence)
         if len(signals) >= limit:
             break
     return signals
