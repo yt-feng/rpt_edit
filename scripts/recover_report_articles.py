@@ -15,6 +15,9 @@ import re
 import shutil
 import sys
 import traceback
+from urllib.parse import urlsplit
+
+from requests import HTTPError
 
 import pdf_to_xhs_batch as producer
 from wechat_generation_result import valid_wechat_skip
@@ -79,6 +82,8 @@ def write_json(path, value):
 
 def public_failure_reason(category, status):
     """Only fixed labels leave the private log. A rejected candidate need not be the final title."""
+    if category == "deepseek_payment_required":
+        return "DeepSeek 返回 HTTP 402，补足余额后可从已保存的进度继续"
     if category != "generated_article_unbound":
         if category in ("article_progress_pending", "article_progress_request_pending"):
             return "模型请求结果待确认"
@@ -116,6 +121,9 @@ def write_failure_summary(path, total, passed, rows):
         with path.open("a", encoding="utf-8") as summary:
             print("### 研报生成未完成，本次未投递微信草稿", file=summary)
             print(f"\n共 {total} 篇，通过成稿校验 {passed} 篇，失败 {len(rows)} 篇。序号按原始材料顺序计算。\n", file=summary)
+            unprocessed = total - passed - len(rows)
+            if unprocessed:
+                print(f"本轮尚未处理 {unprocessed} 篇。\n", file=summary)
             for ordinal, reason in rows:
                 print(f"- 第 {ordinal} 篇，{reason}", file=summary)
     except OSError:
@@ -678,6 +686,10 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                 # Independent reports may finish; the batch cannot be delivered until every report binds.
                 from article_generation_progress import ProgressError
                 category = error.category if isinstance(error,(ArticleRecoveryError,ProgressError)) else "article_generation_failed"
+                if (isinstance(error, HTTPError) and error.response is not None
+                        and error.response.status_code == 402
+                        and urlsplit(error.response.url or "").hostname == "api.deepseek.com"):
+                    category = "deepseek_payment_required"
                 failure = ArticleRecoveryError(category, ordinal)
                 # The batch raises after finishing other independent reports. Keep
                 # the original private cause explicitly across that loop boundary.
@@ -705,6 +717,8 @@ def recover_articles(source_dir, source_kind, output_dir, expected_reports, date
                 if failure_summary is not None:
                     summary_rows.append((ordinal, public_failure_reason(category, status)))
                 failures.append(failure)
+                if category == "deepseek_payment_required":
+                    break
                 continue
             if isinstance(error, ArticleRecoveryError):
                 error.source_ordinal = ordinal
