@@ -1,4 +1,4 @@
-"""Prepare one audio-only edition using verified public KC Desk articles. Never posts."""
+"""Prepare one audio-only edition using verified public archive articles. Never posts."""
 from __future__ import annotations
 
 import argparse
