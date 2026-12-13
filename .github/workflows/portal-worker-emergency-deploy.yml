@@ -586,19 +586,22 @@ jobs:
           expected = {"code": "EMAIL_DOMAIN_BLOCKED", "detail": "无法注册"}
           if not domains:
               raise SystemExit("No configured signup domains to verify")
-          for domain in domains:
+          checks = {domain.lower(): expected for domain in domains}
+          for domain in ("yopmail.com", "temp-mail.org"):
+              checks.setdefault(domain, {"code": "EMAIL_DOMAIN_BLOCKED", "detail": "暂不支持使用该邮箱域名注册，请使用其他邮箱。"})
+          for domain, rejection in checks.items():
               body = {"action": "register", "email": f"deployment-check@{domain}"}
               for attempt in range(3):
                   try:
                       response = requests.post(endpoint, json=body, allow_redirects=False, timeout=(5, 10))
-                      if response.status_code == 400 and response.json() == expected:
+                      if response.status_code == 400 and response.json() == rejection:
                           break
                   except (requests.RequestException, ValueError):
                       pass
                   if attempt == 2:
                       raise SystemExit("Live registration did not return the expected domain rejection")
                   time.sleep(3)
-          print(f"Verified signup rejection for {len(domains)} configured domain(s)")
+          print(f"Verified signup rejection for {len(checks)} configured and disposable domain(s)")
           PY
 
           # Exercise the real catalog and R2 read paths. A shallow health check
