@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Top up pinned Buffer channels from already published Chinese WeChat articles."""
+from __future__ import annotations
+
+import argparse
+import base64
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+from zoneinfo import ZoneInfo
+
+import requests
+
+from buffer_articles import candidates, is_public
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+DAY = timedelta(days=1)
+LOOKBACK = 7
+QUEUE_LIMIT = 10
+# Give Shorts a margin over the rolling two-in-24-hours ceiling.
+CADENCE = {"twitter": 144, "linkedin": 288, "youtube": 725}
+ACTIVE = {"scheduled", "sending", "needs_approval"}
+POST_FIELDS = "id channelId status text dueAt sentAt schedulingType"
+SNAPSHOT = """
+query Distribution($org: OrganizationId!, $ids: [ChannelId!]!, $since: DateTime!, $after: String) {
+  channels(input:{organizationId:$org}) {
+    id service isLocked isDisconnected isQueuePaused allowedActions
+  }
+  queue: posts(first:100, input:{organizationId:$org,filter:{
+    channelIds:$ids,status:[scheduled,sending]}}) {
+    edges { node { FIELDS } } pageInfo { hasNextPage }
+  }
+  approvals: posts(first:100, input:{organizationId:$org,filter:{
+    channelIds:$ids,status:[needs_approval]}}) {
+    edges { node { FIELDS } } pageInfo { hasNextPage }
+  }
+  history: posts(first:100,after:$after,input:{organizationId:$org,filter:{
+    channelIds:$ids,status:[sent,error],dueAt:{start:$since}}}) {
+    edges { node { FIELDS } } pageInfo { hasNextPage endCursor }
+  }
+}
+""".replace("FIELDS", POST_FIELDS)
+CREATE = """
+mutation Distribute($input:CreatePostInput!) {
+  createPost(input:$input) {
+    __typename
+    ... on PostActionSuccess { post { FIELDS } }
+    ... on MutationError { message }
+  }
+}
+""".replace("FIELDS", POST_FIELDS)
+
+
+def stamp(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def instant(post):
+    value = post.get("sentAt") or post["dueAt"]
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(SHANGHAI)
+
+
+class DistributionError(Exception):
+    """Only fixed public diagnostics may be raised here. Never log API payloads."""
+
+
+def log(message):
+    print(message, flush=True)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(message, file=summary)
+
+
+class Buffer:
+    def __init__(self, key, config):
+        self.org = config["organizationId"]
+        self.channels = {s: config[s] for s in CADENCE}
+        if not key or not self.org or not all(self.channels.values()) or len(set(self.channels.values())) != 3:
+            raise DistributionError("incomplete channel configuration")
+        self.headers = {"Authorization": "Bearer " + key}
+        self.remaining = None
+
+    def request(self, url, *, read=False, upload_headers=None, **kwargs):
+        # Only read queries can be automatically retried. A timed-out create may
+        # already exist on Buffer, so reconcile against the queue before any refill.
+        for attempt in range(3 if read else 1):
+            try:
+                response = requests.post(url, headers={**self.headers, **(upload_headers or {})}, allow_redirects=False,
+                                         timeout=(8, 90), **kwargs)
+                if response.status_code < 500 or not read or attempt == 2:
+                    if not 200 <= response.status_code < 300:
+                        raise DistributionError(f"Buffer HTTP {response.status_code}")
+                    if "x-ratelimit-remaining" in response.headers:
+                        self.remaining = int(response.headers["x-ratelimit-remaining"])
+                    return response.json()
+            except (requests.RequestException, ValueError):
+                if not read or attempt == 2:
+                    raise DistributionError("Buffer response unavailable") from None
+            time.sleep(2 ** attempt)
+
+    def graphql(self, query, variables):
+        if self.remaining is not None and self.remaining < 3:
+            raise DistributionError("Buffer request budget exhausted")
+        data = self.request("https://api.buffer.com", read=query == SNAPSHOT,
+                            json={"query": query, "variables": variables})
+        if data.get("errors") or not data.get("data"):
+            raise DistributionError("Buffer GraphQL request rejected")
+        return data["data"]
+
+    def snapshot(self, now):
+        variables = {"org": self.org, "ids": list(self.channels.values()),
+                     "since": stamp(now - (LOOKBACK + 1) * DAY), "after": None}
+        history = {}
+        for _ in range(12):
+            page = self.graphql(SNAPSHOT, variables)
+            if any(page[group]["pageInfo"]["hasNextPage"] for group in ("queue", "approvals")):
+                raise DistributionError("incomplete Buffer queue")
+            for edge in page["history"]["edges"]:
+                post = edge["node"]
+                history[post["id"]] = post
+            info = page["history"]["pageInfo"]
+            if not info["hasNextPage"]:
+                break
+            variables["after"] = info["endCursor"]
+        else:
+            raise DistributionError("incomplete Buffer history")
+        # Combining needs_approval with scheduled hides scheduled posts on the live API.
+        for edge in page["queue"]["edges"] + page["approvals"]["edges"]:
+            post = edge["node"]
+            history[post["id"]] = post
+        allowed = {c["service"] for c in page["channels"]
+                   if c["id"] == self.channels.get(c["service"])
+                   and "scheduleUpdates" in c["allowedActions"]
+                   and not (c["isLocked"] or c["isDisconnected"] or c["isQueuePaused"])}
+        return allowed, list(history.values())
+
+    def upload(self, path):
+        def encode(value):
+            return base64.b64encode(value.encode()).decode("ascii")
+
+        size = path.stat().st_size
+        if not 0 < size <= 100 * 1024 ** 2:
+            raise DistributionError("invalid video size")
+        with path.open("rb") as stream:
+            asset = self.request("https://uploads.buffer.com/uploads", data=stream,
+                                 upload_headers={
+                                     "Tus-Resumable": "1.0.0",
+                                     "Content-Type": "application/offset+octet-stream",
+                                     "Upload-Length": str(size),
+                                     "Upload-Metadata": f"filename {encode(path.name)},organizationId {encode(self.org)}",
+                                 })
+        if asset.get("type") != "video" or asset.get("status") != "ready" or not asset.get("id"):
+            raise DistributionError("Buffer video is not ready")
+        return asset["id"]
+
+    def create(self, service, article, due):
+        payload = {"channelId": self.channels[service], "text": article.text(service),
+                   "mode": "customScheduled", "schedulingType": "automatic", "dueAt": stamp(due)}
+        if service == "youtube":
+            from buffer_short import render_short
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / f"{article.slug}.mp4"
+                render_short(article.title, article.paragraphs, path)
+                asset = self.upload(path)
+            payload["assets"] = [{"video": {"id": asset}}]
+            payload["metadata"] = {"youtube": {
+                "title": article.title, "type": "short", "categoryId": "27",
+                "privacy": "public", "madeForKids": False, "embeddable": True,
+                "isAiGenerated": True, "license": "youtube", "notifySubscribers": True,
+            }}
+        # Rendering can take longer on shared runners. Never submit a past slot.
+        if due <= datetime.now(SHANGHAI) + timedelta(seconds=45):
+            raise DistributionError("schedule too close, replan next run")
+        result = self.graphql(CREATE, {"input": payload})["createPost"]
+        if result["__typename"] != "PostActionSuccess":
+            raise DistributionError("createPost rejected: " + result["__typename"])
+        post = result["post"]
+        if (post["channelId"] != payload["channelId"] or post["status"] != "scheduled"
+                or post["schedulingType"] != "automatic" or abs(instant(post) - due) > timedelta(seconds=60)):
+            raise DistributionError("unexpected scheduling receipt")
+        return post
+
+
+def slots(service, now, posts, *, stock=None):
+    """Fill only the coming day. Count manual items too, even on paused/error runs."""
+    free = QUEUE_LIMIT - sum(p["status"] in ACTIVE for p in posts)
+    if free <= 0:
+        return []
+    gap = timedelta(minutes=CADENCE[service])
+    if stock is not None:
+        # Slow down when there is less than two days of material left.
+        gap = max(gap, DAY / max(1, stock // 2))
+    lead = timedelta(minutes=5 if service == "youtube" else 3)
+    cursor = now.replace(second=0, microsecond=0) + lead
+    occupied = sorted(instant(p) for p in posts if p["status"] != "error"
+                      and (p.get("sentAt") or p.get("dueAt")))
+    result = []
+    while cursor < now + DAY and len(result) < free:
+        overlap = [dt for dt in occupied if abs(cursor - dt) < gap]
+        if overlap:
+            cursor = max(overlap) + gap
+            continue
+        if service == "youtube":
+            # Two manually scheduled Shorts may be closer together than our interval.
+            conflict = next((a for a, b in zip(occupied, occupied[1:])
+                             if max(cursor, b) - min(cursor, a) <= DAY), None)
+            if conflict is not None:
+                cursor = conflict + DAY + timedelta(minutes=1)
+                continue
+        result.append(cursor)
+        cursor += gap
+    return result
+
+
+def used(article, posts):
+    # Buffer may shorten links, but preserves the opening headline.
+    slugs = {article.slug, *article.related_slugs}
+    return any(p["text"].strip().splitlines()[:1] == [article.title]
+               or any(slug in p["text"] for slug in slugs)
+               for p in posts if p.get("text"))
+
+
+def choose(pool, count, checks, verify):
+    selected = []
+    missing = Counter()
+    for article in pool:
+        if len(selected) == count:
+            break
+        # A fresh day can be archived hours before the website deploys.
+        # Sample that day, then look for live pages from previous editions.
+        day = article.slug[:8]
+        if article.slug not in checks:
+            if missing[day] >= 4:
+                continue
+            checks[article.slug] = verify(article)
+        if not checks[article.slug]:
+            missing[day] += 1
+        else:
+            selected.append(article)
+    return selected
+
+
+def distribute(api, now, pool, *, apply=False, verify=is_public):
+    allowed, posts = api.snapshot(now)
+    checks, created, failures = {}, {}, []
+    for service, channel in api.channels.items():
+        rows = [p for p in posts if p["channelId"] == channel]
+        if service not in allowed:
+            log(f"- {service} unavailable, locked or paused")
+            failures.append(service)
+            continue
+        try:
+            available = [a for a in pool if not used(a, rows)]
+            due = slots(service, now, rows, stock=len(available))
+            selected = choose(available, len(due), checks, verify)
+            if due and not selected and not any(p["status"] in ACTIVE for p in rows):
+                raise DistributionError("no eligible published article")
+            for article, at in zip(selected, due):
+                label = f"{service} {at:%Y-%m-%d %H:%M} {article.slug}"
+                if apply:
+                    post = api.create(service, article, at)
+                    created[post["id"]] = (service, article)
+                    log("- scheduled " + label)
+                else:
+                    log("- preview " + label)
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, DistributionError) else type(exc).__name__
+            log(f"- {service} stopped ({reason})")
+            failures.append(service)
+    if apply and (created or failures):
+        _, posts = api.snapshot(datetime.now(SHANGHAI))
+        indexed = {p["id"]: p for p in posts}
+        for post_id, (service, article) in created.items():
+            item = indexed.get(post_id)
+            if (not item or item["channelId"] != api.channels[service] or not used(article, [item])
+                    or item["status"] not in {"scheduled", "sending", "sent"}
+                    or item["schedulingType"] != "automatic"):
+                failures.append(service)
+    for service, channel in api.channels.items():
+        counts = Counter(p["status"] for p in posts if p["channelId"] == channel and
+                         (p["status"] in ACTIVE or instant(p) >= now - DAY))
+        log(f"- {service} scheduled {counts['scheduled']}, sent over 24h {counts['sent']}, errors {counts['error']}")
+        if counts["error"]:
+            failures.append(service)
+    log(f"- Buffer API remaining {api.remaining}, verified public pages {sum(checks.values())}")
+    return not failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="actually submit posts")
+    args = parser.parse_args()
+    now = datetime.now(SHANGHAI)
+    log("### Buffer · 北京时间 " + now.strftime("%Y-%m-%d %H:%M"))
+    api = Buffer(os.environ.pop("BUFFER_API_KEY"), json.loads(os.environ.pop("BUFFER_CHANNELS_JSON")))
+    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply) else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        log(str(error) if isinstance(error, DistributionError) else type(error).__name__)
+        raise SystemExit(1)

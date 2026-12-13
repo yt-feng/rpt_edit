@@ -1,0 +1,252 @@
+"""Exercise Buffer's HTTP contracts and end-to-end reconciliation without a live account."""
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta
+import re
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import requests
+
+import buffer_dispatch as bd
+from buffer_articles import Article
+
+CONFIG = {"organizationId": "organization", "twitter": "x1", "linkedin": "l1", "youtube": "y1"}
+ARTICLE = Article(
+    "20261212-0123456789abcdef", "0123456789abcdef" * 4, "研究院：加拿大企业更新设备，运输行业采购增幅最大",
+    ["调查覆盖六百家企业，设备采购总额增长了百分之十四。", "其中，运输企业的设备采购增长最快。"],
+)
+VIDEO = b"example-mp4-bytes"
+
+
+def response(data, status=200, headers=None):
+    return Mock(status_code=status, headers=headers or {}, json=Mock(return_value=data))
+
+
+def post(identifier, service="twitter", status="scheduled", **kwargs):
+    return dict({
+        "id": identifier, "channelId": CONFIG[service], "text": ARTICLE.text(service),
+        "status": status, "schedulingType": "automatic",
+        "dueAt": bd.stamp(datetime.now(bd.SHANGHAI) + timedelta(hours=1)), "sentAt": None,
+    }, **kwargs)
+
+
+def connection(nodes, cursor=None):
+    return {"edges": [{"node": node} for node in nodes],
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}}
+
+
+def snapshot(queue=(), history=(), approvals=(), cursor=None):
+    return {"channels": [
+        {"id": CONFIG[name], "service": name, "isLocked": False, "isQueuePaused": False,
+         "isDisconnected": False, "allowedActions": ["scheduleUpdates"]} for name in bd.CADENCE
+    ], "queue": connection(queue), "approvals": connection(approvals),
+        "history": connection(history, cursor)}
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.api = bd.Buffer("unit-test-key", CONFIG)
+        self.now = datetime.now(bd.SHANGHAI).replace(second=0, microsecond=0)
+        self.due = self.now + timedelta(hours=1)
+        self.http = self.enterContext(patch.object(bd.requests, "post"))
+        self.sleep = self.enterContext(patch.object(bd.time, "sleep"))
+        self.log = self.enterContext(patch.object(bd, "log"))
+        self.render = Mock(side_effect=lambda title, paragraphs, path: path.write_bytes(VIDEO))
+        self.enterContext(patch.dict(sys.modules, {"buffer_short": SimpleNamespace(render_short=self.render)}))
+
+    def test_queue_approvals_separate_and_paginated_history_deduplicated(self):
+        # Live Buffer silently drops scheduled posts when needs_approval shares their filter.
+        filters = re.findall(r"status:\[([^\]]+)\]", re.sub(r"\s+", "", bd.SNAPSHOT))
+        self.assertIn("scheduled,sending", filters)
+        self.assertIn("needs_approval", filters)
+        self.assertFalse(any("scheduled" in group and "needs_approval" in group for group in filters))
+        pages = [
+            snapshot(history=[post("one", status="sent")], cursor="second"),
+            snapshot(queue=[post("two")], approvals=[post("three", status="needs_approval")],
+                     history=[post("one", status="sent"), post("four", status="error")]),
+        ]
+        after = []
+
+        def handle(url, *, json, **kwargs):
+            self.assertEqual(url, "https://api.buffer.com")
+            self.assertEqual(json["query"], bd.SNAPSHOT)
+            after.append(json["variables"]["after"])
+            self.assertFalse(kwargs["allow_redirects"])
+            self.assertEqual(kwargs["headers"]["Authorization"], "Bearer unit-test-key")
+            return response({"data": pages.pop(0)}, headers={"x-ratelimit-remaining": "97"})
+
+        self.http.side_effect = handle
+        allowed, rows = self.api.snapshot(self.now)
+        self.assertEqual(allowed, set(bd.CADENCE))
+        self.assertEqual(after, [None, "second"])
+        self.assertCountEqual([row["id"] for row in rows], ["one", "two", "three", "four"])
+        self.assertEqual(self.api.remaining, 97)
+
+    def test_incomplete_snapshot_stops_before_creating_any_posts(self):
+        for group in ("queue", "approvals", "history"):
+            with self.subTest(group=group):
+                page = snapshot()
+                page[group] = connection([], cursor="more")
+                self.http.reset_mock()
+                self.http.return_value = response({"data": page})
+                with self.assertRaises(bd.DistributionError):
+                    self.api.snapshot(self.now)
+                self.assertLessEqual(self.http.call_count, 12)
+                self.assertTrue(all(c.kwargs["json"]["query"] == bd.SNAPSHOT
+                                    for c in self.http.call_args_list))
+
+    def test_unavailable_channels_are_not_substituted(self):
+        page = snapshot()
+        page["channels"][0]["isQueuePaused"] = True
+        page["channels"][1]["isLocked"] = True
+        page["channels"][2]["isDisconnected"] = True
+        self.http.return_value = response({"data": page})
+        self.assertFalse(self.api.snapshot(self.now)[0])
+        page = snapshot()
+        page["channels"][0]["id"] = "a-different-account"
+        page["channels"][1]["allowedActions"] = []
+        page["channels"].pop()
+        self.http.return_value = response({"data": page})
+        self.assertFalse(self.api.snapshot(self.now)[0])
+        with self.assertRaises(bd.DistributionError):
+            bd.Buffer("example", {**CONFIG, "youtube": CONFIG["twitter"]})
+
+    def test_reads_retry_timeout_and_503_with_bounded_backoff(self):
+        self.http.side_effect = [requests.Timeout(), response({}, 503), response({"data": snapshot()})]
+        self.assertEqual(self.api.snapshot(self.now)[0], set(bd.CADENCE))
+        self.assertEqual([c.args for c in self.sleep.call_args_list], [(1,), (2,)])
+
+    def test_http_rejection_graphql_error_and_budget_stop_without_leaking_response(self):
+        for reply in (response({}, 401), response({}, 429), response({}, 307),
+                      response({"errors": [{"message": "private body"}], "data": snapshot()})):
+            with self.subTest(status=reply.status_code):
+                self.http.reset_mock()
+                self.http.return_value = reply
+                with self.assertRaises(bd.DistributionError) as caught:
+                    self.api.snapshot(self.now)
+                self.assertNotIn("private body", str(caught.exception))
+                self.http.assert_called_once()
+        self.http.reset_mock()
+        self.api.remaining = 1
+        with self.assertRaises(bd.DistributionError):
+            self.api.create("linkedin", ARTICLE, self.due)
+        self.http.assert_not_called()
+
+    def test_video_tus_direct_upload_and_public_automatic_short(self):
+        def handle(url, *, headers, **kwargs):
+            self.assertFalse(kwargs["allow_redirects"])
+            if url == "https://uploads.buffer.com/uploads":
+                self.assertEqual(headers["Tus-Resumable"], "1.0.0")
+                self.assertEqual(headers["Content-Type"], "application/offset+octet-stream")
+                self.assertEqual(int(headers["Upload-Length"]), len(VIDEO))
+                self.assertEqual(kwargs["data"].read(), VIDEO)
+                metadata = {k: base64.b64decode(v).decode() for k, v in
+                            (x.split(" ", 1) for x in headers["Upload-Metadata"].split(","))}
+                self.assertEqual(metadata, {"filename": ARTICLE.slug + ".mp4", "organizationId": "organization"})
+                return response({"type": "video", "status": "ready", "id": "video-file"}, 201)
+            self.assertEqual(url, "https://api.buffer.com")
+            graph = kwargs["json"]
+            self.assertEqual(graph["query"], bd.CREATE)
+            payload = graph["variables"]["input"]
+            self.assertEqual(payload["assets"], [{"video": {"id": "video-file"}}])
+            self.assertEqual(payload["schedulingType"], "automatic")
+            self.assertEqual(payload["mode"], "customScheduled")
+            self.assertEqual(payload["channelId"], CONFIG["youtube"])
+            self.assertEqual(payload["text"], ARTICLE.text("youtube"))
+            self.assertEqual(payload["dueAt"], bd.stamp(self.due))
+            meta = payload["metadata"]["youtube"]
+            self.assertEqual((meta["title"], meta["privacy"], meta["type"]), (ARTICLE.title, "public", "short"))
+            self.assertTrue(meta["isAiGenerated"])
+            self.assertFalse(meta["madeForKids"])
+            receipt = post("new", "youtube", dueAt=payload["dueAt"])
+            return response({"data": {"createPost": {"__typename": "PostActionSuccess", "post": receipt}}})
+
+        self.http.side_effect = handle
+        self.assertEqual(self.api.create("youtube", ARTICLE, self.due)["id"], "new")
+        self.render.assert_called_once()
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_unready_upload_or_upload_timeout_never_creates_a_post(self):
+        for failure in (requests.Timeout(), response({"type": "video", "status": "processing", "id": "file"})):
+            self.http.reset_mock()
+            self.http.side_effect = [failure]
+            with self.assertRaises(bd.DistributionError):
+                self.api.create("youtube", ARTICLE, self.due)
+            self.http.assert_called_once()
+            self.assertEqual(self.http.call_args.args[0], "https://uploads.buffer.com/uploads")
+
+    def test_create_rejection_and_wrong_receipt_are_never_retried(self):
+        cases = [{"__typename": "LimitReachedError", "message": "private body"}]
+        for change in ({"channelId": "other"}, {"status": "needs_approval"},
+                       {"schedulingType": "notification"}, {"dueAt": bd.stamp(self.due + bd.DAY)}):
+            cases.append({"__typename": "PostActionSuccess", "post": post("bad", **change)})
+        for result in cases:
+            self.http.reset_mock()
+            self.http.return_value = response({"data": {"createPost": result}})
+            with self.assertRaises(bd.DistributionError) as caught:
+                self.api.create("twitter", ARTICLE, self.due)
+            self.assertNotIn("private body", str(caught.exception))
+            self.http.assert_called_once()
+
+    def test_dry_run_performs_only_snapshot_and_verifies_once_across_services(self):
+        self.http.return_value = response({"data": snapshot()})
+        verify = Mock(return_value=True)
+        self.assertTrue(bd.distribute(self.api, self.now, [ARTICLE], verify=verify))
+        verify.assert_called_once_with(ARTICLE)
+        self.http.assert_called_once()
+        self.assertEqual(self.http.call_args.kwargs["json"]["query"], bd.SNAPSHOT)
+        self.render.assert_not_called()
+
+    def test_missing_channel_does_not_block_other_channels_but_marks_failure(self):
+        page = snapshot()
+        page["channels"] = [row for row in page["channels"] if row["service"] != "youtube"]
+        self.http.return_value = response({"data": page})
+        self.assertFalse(bd.distribute(self.api, self.now, [ARTICLE], verify=lambda a: True))
+        messages = [call.args[0] for call in self.log.call_args_list]
+        self.assertTrue(any("preview twitter" in m for m in messages))
+        self.assertTrue(any("preview linkedin" in m for m in messages))
+        self.assertFalse(any("preview youtube" in m for m in messages))
+
+    def test_timeout_after_acceptance_does_not_repeat_mutation_even_on_rerun(self):
+        # The other two channels already have this article. The X server commits
+        # the write but the client times out, then sees the shortened link on readback.
+        queue = [post("y", "youtube"), post("l", "linkedin")]
+        writes = []
+
+        def handle(url, *, json, **kwargs):
+            if json["query"] == bd.SNAPSHOT:
+                return response({"data": snapshot(queue=queue)})
+            payload = json["variables"]["input"]
+            writes.append(payload)
+            queue.append(post("accepted", text=ARTICLE.title + "\n\n短链接", dueAt=payload["dueAt"]))
+            raise requests.Timeout("must never log raw body")
+
+        self.http.side_effect = handle
+        bd.distribute(self.api, self.now, [ARTICLE], apply=True, verify=lambda a: True)
+        self.assertGreaterEqual(self.http.call_count, 3)
+        self.assertTrue(bd.distribute(self.api, self.now, [ARTICLE], apply=True, verify=lambda a: True))
+        self.assertEqual([w["channelId"] for w in writes], [CONFIG["twitter"]])
+        self.assertNotIn("must never log raw body", str(self.log.call_args_list))
+
+    def test_readback_requires_same_article_channel_status_and_automatic_mode(self):
+        already = [post("y", "youtube"), post("l", "linkedin")]
+        receipt = post("new")
+        for changes in (None, {"text": "wrong item"}, {"channelId": CONFIG["linkedin"]},
+                        {"status": "needs_approval"}, {"schedulingType": "notification"},
+                        {"status": "sent"}, {}):
+            with self.subTest(changes=changes):
+                rows = already + ([] if changes is None else [{**receipt, **changes}])
+                with patch.object(self.api, "snapshot", side_effect=[
+                    (set(bd.CADENCE), already), (set(bd.CADENCE), rows)
+                ]), patch.object(self.api, "create", return_value=receipt) as create:
+                    ok = bd.distribute(self.api, self.now, [ARTICLE], apply=True, verify=lambda a: True)
+                    self.assertEqual(ok, changes in ({"status": "sent"}, {}))
+                    create.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
