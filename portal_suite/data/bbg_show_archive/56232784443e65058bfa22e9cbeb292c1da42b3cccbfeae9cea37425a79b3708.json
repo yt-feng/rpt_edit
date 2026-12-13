@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "56232784443e65058bfa22e9cbeb292c1da42b3cccbfeae9cea37425a79b3708",
+  "slug": "bbg-20261212-56232784443e6505",
+  "date": "2026-12-12",
+  "title": "纳斯达克CEO：2800家银行数据共享，如何围剿金融欺诈？",
+  "speaker": "Adena Friedman",
+  "category": "shows",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-12/bloomberg-this-weekend-12-12-2026-video",
+  "start": 4957.06,
+  "end": 5036.0,
+  "segments": [
+    {
+      "start": 4957.06,
+      "end": 4962.42,
+      "en": "for 2,800 banks across North America, the smallest community banks all the way up to the largest banks.",
+      "zh": "服务北美2800家银行，从最小的社区银行到最大的银行。"
+    },
+    {
+      "start": 4962.42,
+      "end": 4970.1,
+      "en": "And we're really proud of that because we do this in a way that shares data across the, we are allowed under the Patriot Act",
+      "zh": "我们为此感到自豪，因为我们在《爱国者法案》允许的范围内共享数据。"
+    },
+    {
+      "start": 4970.1,
+      "end": 4974.1,
+      "en": "to, banks are allowed to share data with a neutral third party for the purpose of crime management.",
+      "zh": "银行可以与中立的第三方共享数据，用于犯罪管理。"
+    },
+    {
+      "start": 4974.1,
+      "end": 4984.94,
+      "en": "That's actually a law in this country that other countries are now trying to adopt because it has made it more effective to be able to evaluate both the payee and the payor.",
+      "zh": "这是我国的一项法律，其他国家正在尝试采纳，因为它能更有效地评估收款人和付款人。"
+    },
+    {
+      "start": 4984.94,
+      "end": 4990.18,
+      "en": "Like if a bank is only looking at its own data, it has no idea who they're sending that payment to.",
+      "zh": "如果银行只看自己的数据，就不知道付款去向。"
+    },
+    {
+      "start": 4990.18,
+      "end": 4996.22,
+      "en": "And they don't know if that account has been flagged for fraud detection in the past or whether it's a valid account.",
+      "zh": "他们不知道那个账户是否曾因欺诈被标记，或者是否有效。"
+    },
+    {
+      "start": 4996.22,
+      "end": 5003.9,
+      "en": "But if you can look at the data across 2800 banks which really represents about a $13 trillion bank today and be able to evaluate that data,",
+      "zh": "但如果你能查看2800家银行的数据——这些银行如今合计约13万亿美元——并评估这些数据，"
+    },
+    {
+      "start": 5003.9,
+      "end": 5009.06,
+      "en": "it actually makes it much more effective in rooting up patterns and practices, finding criminal rings.",
+      "zh": "就能更有效地发现模式和做法，找到犯罪团伙。"
+    },
+    {
+      "start": 5009.06,
+      "end": 5017.26,
+      "en": "And Gen AI, what we've been able to identify now in the last year against that data, we've always used AI to look at patterns and practices",
+      "zh": "过去一年，我们利用生成式AI在这些数据中识别出——我们一直用AI分析模式和做法，"
+    },
+    {
+      "start": 5017.26,
+      "end": 5026.66,
+      "en": "using Bayesian models, but now Gen AI, you can use some of the unstructured data too, to really find those criminal networks and how they're actually interrelated to each other.",
+      "zh": "使用贝叶斯模型，但现在生成式AI还能利用非结构化数据，真正找到犯罪网络及其相互关联。"
+    },
+    {
+      "start": 5026.66,
+      "end": 5034.42,
+      "en": "So that you can be much more effective in the banks, can be more effective in engaging with law enforcement, and a small bank can be as effective as a big bank",
+      "zh": "这样银行能更高效，与执法部门合作也更有效，小银行也能像大银行一样有效地"
+    },
+    {
+      "start": 5034.42,
+      "end": 5036.0,
+      "en": "in trying to solve this problem.",
+      "zh": "解决这个问题。"
+    }
+  ]
+}
