@@ -70,6 +70,7 @@ class Article:
     _expectation: dict = field(default_factory=dict, repr=False, compare=False)
 
     related_slugs: tuple[str, ...] = field(default=(), compare=False)
+    related_titles: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def url(self) -> str:
@@ -203,14 +204,17 @@ def candidates(today: date, days: int = 3) -> list[Article]:
                 batch.append(item)
         for item in _rank(batch):
             if item.report_key:
-                aliases.setdefault(item.report_key, []).append(item.slug)
+                aliases.setdefault(item.report_key, []).append((item.slug, item.title))
             keys = {item.fingerprint, document_name_key(item.title), item.paragraphs[0]}
             if item.report_key:
                 keys.add(item.report_key)
             if not keys.intersection(seen):
                 result.append(item)
                 seen.update(keys)
-    return [replace(item, related_slugs=tuple(aliases.get(item.report_key, ()))) for item in result]
+    return [replace(item,
+                    related_slugs=tuple(slug for slug, _ in aliases.get(item.report_key, ())),
+                    related_titles=tuple(title for _, title in aliases.get(item.report_key, ())))
+            for item in result]
 
 
 def is_public(article: Article) -> bool:

@@ -246,6 +246,19 @@ def _soundtrack(pages: list[str], folder: Path) -> list[int]:
     return counts
 
 
+def can_render_short(title: str, paragraphs: list[str]) -> bool:
+    """Reject unsuitable excerpts before choosing a slot or making any upload."""
+    try:
+        pages = [title, *_pages(paragraphs)]
+        for index, page in enumerate(pages):
+            if not re.search("[一-龥]", page):
+                return False
+            _layout(page, index == 0)
+    except ValueError:
+        return False
+    return True
+
+
 def render_short(title: str, paragraphs: list[str], output: Path) -> None:
     """Render an H.264/AAC MP4, publishing the file only after encoding finishes."""
     pages = [title, *_pages(paragraphs)]

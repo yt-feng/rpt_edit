@@ -82,7 +82,7 @@ class ArchiveTest(unittest.TestCase):
         self.assertNotEqual(*[a.title.partition("：")[0] for a in recent[:2]])
         full = articles.candidates(DAY)
         self.assertEqual(full[:3], recent)
-        self.assertTrue(any(len(item.related_slugs) == 2 for item in full))
+        self.assertTrue(any(len(item.related_slugs) == 2 and len(item.related_titles) == 2 for item in full))
         self.assertEqual(len(full), 4)
         self.assertIn("跨境货运", full[-1].title)
         self.assertEqual(len({x.report_key for x in full}), 4)

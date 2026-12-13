@@ -219,17 +219,23 @@ def slots(service, now, posts, *, stock=None):
 def used(article, posts):
     # Buffer may shorten links, but preserves the opening headline.
     slugs = {article.slug, *article.related_slugs}
-    return any(p["text"].strip().splitlines()[:1] == [article.title]
+    titles = {article.title, *article.related_titles}
+    return any(p["text"].strip().partition("\n")[0].strip() in titles
                or any(slug in p["text"] for slug in slugs)
                for p in posts if p.get("text"))
 
 
-def choose(pool, count, checks, verify):
+def choose(pool, count, checks, verify, *, service=None):
     selected = []
     missing = Counter()
     for article in pool:
         if len(selected) == count:
             break
+        if service == "youtube":
+            from buffer_short import can_render_short
+            description = article.text(service)
+            if "<" in description or ">" in description or not can_render_short(article.title, article.paragraphs):
+                continue
         # A fresh day can be archived hours before the website deploys.
         # Sample that day, then look for live pages from previous editions.
         day = article.slug[:8]
@@ -256,7 +262,7 @@ def distribute(api, now, pool, *, apply=False, verify=is_public):
         try:
             available = [a for a in pool if not used(a, rows)]
             due = slots(service, now, rows, stock=len(available))
-            selected = choose(available, len(due), checks, verify)
+            selected = choose(available, len(due), checks, verify, service=service)
             if due and not selected and not any(p["status"] in ACTIVE for p in rows):
                 raise DistributionError("no eligible published article")
             for article, at in zip(selected, due):

@@ -53,9 +53,18 @@ class ScheduleTest(unittest.TestCase):
 
     def test_rewritten_source_and_shortened_url(self):
         a = Article("20261213-fresh", "hash", "这是改写后的文章标题", ["中文导语。"],
-                    related_slugs=("20261212-old",))
+                    related_slugs=("20261212-old",), related_titles=("旧标题",))
+        self.assertTrue(used(a, [{"text": "旧标题\n\n短链接"}]))
         self.assertTrue(used(a, [{"text": "旧标题\n\n/blog/20261212-old.html"}]))
         self.assertTrue(used(a, [{"text": a.title + "\n\n短链接"}]))
+
+    def test_ineligible_video_cannot_starve_following_stories(self):
+        invalid = Article("20261212-first", "1", "文章标题", ["AT&T、Verizon、"])
+        angle = Article("20261212-second", "2", "测算结果>预期", ["中文导语。"])
+        good = Article("20261212-third", "3", "行业观察", ["中文导语。"])
+        pool = [invalid, angle, good]
+        self.assertEqual(choose(pool, 1, {}, lambda a: True, service="youtube"), [good])
+        self.assertEqual(choose(pool, 1, {}, lambda a: True, service="linkedin"), [invalid])
 
     def test_late_publication_uses_recent_live_archive_and_caches_probes(self):
         pool = [Article(f"20261213-{i}", str(i), "文章标题", ["中文原文。"]) for i in range(50)]

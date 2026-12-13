@@ -56,7 +56,9 @@ class DispatchTests(unittest.TestCase):
         self.sleep = self.enterContext(patch.object(bd.time, "sleep"))
         self.log = self.enterContext(patch.object(bd, "log"))
         self.render = Mock(side_effect=lambda title, paragraphs, path: path.write_bytes(VIDEO))
-        self.enterContext(patch.dict(sys.modules, {"buffer_short": SimpleNamespace(render_short=self.render)}))
+        self.enterContext(patch.dict(sys.modules, {"buffer_short": SimpleNamespace(
+            render_short=self.render, can_render_short=lambda *args: True,
+        )}))
 
     def test_queue_approvals_separate_and_paginated_history_deduplicated(self):
         # Live Buffer silently drops scheduled posts when needs_approval shares their filter.
