@@ -1,0 +1,105 @@
+name: MacroNotes RSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the isolated podcast Worker and verify the route
+        type: boolean
+        default: false
+      refresh_only:
+        description: Refresh channel metadata without adding any episode
+        type: boolean
+        default: false
+  schedule:
+    # Beijing 07:25, 11:25, 19:25. Always stage tomorrow's 08:30 episode in advance.
+    - cron: '25 23,3,11 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: macronotes-rss
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main' && (inputs.deploy || vars.MACRONOTES_RSS_ENABLED == 'true') && vars.MACRONOTES_PAUSED != 'true' && vars.PORTAL_AUTOMATION_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            workers/macronotes
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the release boundary
+        run: |
+          node --test workers/macronotes/test/*.test.mjs
+          python -B -m unittest discover -s scripts -p 'test_macronotes_publish.py'
+          python -B -m unittest discover -s scripts -p 'test_macronotes_feed.py'
+          python -B -m unittest discover -s scripts -p 'test_macronotes_verified.py'
+          python -B -m unittest discover -s scripts -p 'test_macronotes_route.py'
+          python -m pip install -q 'boto3>=1.36,<2'
+      - name: Stage verified edition and read it back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          MACRONOTES_OWNER_EMAIL: ${{ vars.MACRONOTES_OWNER_EMAIL }}
+          REFRESH_ONLY: ${{ inputs.refresh_only }}
+        run: python -B scripts/macronotes_publish.py
+
+  deploy:
+    needs: stage
+    if: github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            workers/macronotes
+            scripts/macronotes_route.py
+          sparse-checkout-cone-mode: false
+      - name: Configure only the podcast store
+        env:
+          BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          bucket = os.environ['BUCKET']
+          assert re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]', bucket)
+          config = {
+              'name': 'macronotes-feed', 'main': 'src/index.mjs',
+              'compatibility_date': '2026-05-01', 'workers_dev': True,
+              'preview_urls': False,
+              'r2_buckets': [{'binding': 'PODCAST', 'bucket_name': bucket}],
+          }
+          Path('workers/macronotes/wrangler.json').write_text(json.dumps(config))
+          PY
+      - name: Deploy the standalone feed
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          workingDirectory: workers/macronotes
+          wranglerVersion: '4.125.0'
+          command: deploy
+      - name: Connect the podcast path and verify the public feed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+        run: python3 -B scripts/macronotes_route.py | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
