@@ -1,0 +1,44 @@
+name: Portal disposable email domains
+
+on:
+  schedule:
+    # 10:37 Asia/Shanghai
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: portal-disposable-domains
+      cancel-in-progress: false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/r2_transport.py
+            scripts/sync_disposable_domains.py
+            scripts/test_sync_disposable_domains.py
+            workers/portal-suite-worker/src/signup-protected-domains.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test list validation and publication
+        run: |
+          python -m pip install --disable-pip-version-check "boto3==1.44.3" "requests>=2.32,<3" "publicsuffixlist>=1.1.2,<2"
+          python -B scripts/test_sync_disposable_domains.py
+      - name: Refresh and verify private registration list
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+        run: python -B scripts/sync_disposable_domains.py --upload-r2

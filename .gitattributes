@@ -1,2 +1,3 @@
 # Unified diff context lines retain their required leading space.
 docs/experiments/market-views-ocr-fallback-20261004.patch whitespace=-blank-at-eol
+workers/portal-suite-worker/src/disposable-domain-fallback.json linguist-generated=true

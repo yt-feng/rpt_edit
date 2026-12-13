@@ -5,6 +5,35 @@ Production reads the registration domain list from the Worker secret
 whitespace. Public registration and admin account creation return “无法注册”
 for matching domains and their subdomains. Existing users can still log in.
 
+## Disposable email registration
+
+The public and admin creation routes also reject disposable addresses with
+HTTP 400 and `EMAIL_DOMAIN_BLOCKED` before creating accounts or sending welcome
+mail. The private restriction above takes precedence. Existing disposable email
+accounts retain normal login and password-based recovery. Domain matching
+respects label boundaries and ignores case and trailing dots. Common providers
+including YOPmail, Temp Mail and Mailinator are pinned in `disposable-email.js`.
+
+The `Portal disposable email domains` workflow on main runs daily at 02:37 UTC
+(10:37 Shanghai) and supports manual dispatch. It combines the
+[CC0 blocklist](https://github.com/disposable-email-domains/disposable-email-domains)
+and [FakeFilter's provider list](https://github.com/7c/fakefilter)
+([BSD notice](../workers/portal-suite-worker/DISPOSABLE-DOMAINS-LICENSE.txt)).
+Only public lists are fetched. No registration data is sent to those sources.
+The job filters public suffixes and institutional suffixes, checks protected
+providers in `signup-protected-domains.json`, and rejects malformed feeds or
+large drops. It replaces a single private R2 object and verifies its contents
+by reading it back. Failed source checks preserve the previous list.
+
+After a valid captcha or admin authorization, the Worker caches the private
+list for 15 minutes. If the read fails it retains the last good list or uses
+the bundled snapshot. Requests without a valid captcha only use local rules.
+Run `python scripts/sync_disposable_domains.py` with the workflow dependencies
+to validate both sources locally. Use `--write-fallback` to regenerate the
+bundled JSON before a release. Daily updates require no Worker deployment.
+
+## Account and form confirmations
+
 New registrations receive a Chinese/English account confirmation from the public
 info mailbox. Registration emails contain no WeChat or WhatsApp details.
 Accepted membership, report, research-quota, Newsfeed, course and feedback

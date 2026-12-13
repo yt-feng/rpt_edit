@@ -9,6 +9,7 @@ import { researchNewsEvidence } from "./research-news.js";
 import { handleReportRefresh } from "./report-refresh.js";
 import { wakeDailyReportSource } from "./daily-source-wakeup.js";
 import { journeyAnalyticsPayload } from "./journey-analytics.js";
+import { isDisposableSignupDomain } from "./disposable-email.js";
 import { readResearchNewsSnapshot, researchNewsPublicUrl } from "./research-news-snapshot.js";
 import {
   membershipEligibleAt,
@@ -1801,14 +1802,25 @@ function normalizeEmail(value) {
   return EMAIL_PATTERN.test(email) ? email : "";
 }
 
-function registrationEmailPolicy(env, normalizedEmail) {
-  const domain = (normalizedEmail.split("@")[1] || "").replace(/\.+$/, "");
-  if (!domain) return null;
+async function registrationEmailPolicy(env, rawEmail, { useSnapshot = true } = {}) {
+  // Only canonicalize for matching. Keep the existing account and login keys.
+  const email = normalizeEmail(String(rawEmail || "").replace(/[。．｡]/gu, "."));
+  if (!email) return null;
+  const rawDomain = email.split("@")[1].normalize("NFKC").replace(/[\u200b-\u200d\u2060\ufeff]/gu, "");
+  let domain = "";
+  if (rawDomain && !/[/?#:\\%<>\s@]/u.test(rawDomain)) {
+    try {
+      domain = new URL("https://" + rawDomain).hostname.replace(/\.+$/, "");
+    } catch { /* Invalid internationalized domain. */ }
+  }
+  if (!domain || domain.length > 253) {
+    return { blockRecovery: false, detail: "请输入有效邮箱。" };
+  }
   const deniedDomains = String(env.PORTAL_SIGNUP_DENIED_DOMAINS || "").trim().toLowerCase().split(/[\s,]+/);
   if (deniedDomains.some((entry) => entry && (domain === entry || domain.endsWith(`.${entry}`)))) {
     return { blockRecovery: true, detail: "无法注册" };
   }
-  if (domain === "mailinator.com" || domain.endsWith(".mailinator.com")) {
+  if (await isDisposableSignupDomain(useSnapshot ? env.REPORT_BUCKET : null, domain)) {
     return { blockRecovery: false, detail: "暂不支持使用该邮箱域名注册，请使用其他邮箱。" };
   }
   return null;
@@ -4815,9 +4827,14 @@ async function handleAuth(request, env) {
     return jsonResponse(request, env, 400, { detail: "Unsupported auth action." });
   }
   const email = action === "register" ? normalizeEmail(payload.email) : "";
-  const emailPolicy = email ? registrationEmailPolicy(env, email) : null;
-  if (emailPolicy?.blockRecovery) return registrationDeniedResponse(request, env, emailPolicy);
-  if (!(await verifyCaptchaResponse(env, String(payload.captcha_token || ""), String(payload.captcha_answer || "")))) {
+  const captchaValid = await verifyCaptchaResponse(env, String(payload.captcha_token || ""), String(payload.captcha_answer || ""));
+  // Invalid challenges never read R2. Existing accounts may still recover with valid credentials.
+  const emailPolicy = action === "register"
+    ? await registrationEmailPolicy(env, payload.email, { useSnapshot: captchaValid }) : null;
+  if (emailPolicy && (emailPolicy.blockRecovery || !email || !captchaValid)) {
+    return registrationDeniedResponse(request, env, emailPolicy);
+  }
+  if (!captchaValid) {
     return jsonResponse(request, env, 400, { detail: "验证码不正确或已过期。" });
   }
   if (!USERNAME_PATTERN.test(username)) {
@@ -24289,7 +24306,7 @@ async function handleAccountAdminUserCreate(request, env) {
   const username = normalizeUsername(payload.username);
   const email = normalizeEmail(payload.email);
   const password = String(payload.password || "");
-  const emailPolicy = registrationEmailPolicy(env, email);
+  const emailPolicy = await registrationEmailPolicy(env, payload.email);
   if (emailPolicy) return registrationDeniedResponse(request, env, emailPolicy);
   if (!USERNAME_PATTERN.test(username)) {
     return jsonResponse(request, env, 400, { detail: "用户名需为 3-32 位小写字母、数字、点、短横线或下划线。" });

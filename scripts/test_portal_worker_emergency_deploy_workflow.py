@@ -160,13 +160,15 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn(key + ": ${{ secrets." + key + " }}", smoke)
         source = dedent(smoke.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
         rejection = {"code": "EMAIL_DOMAIN_BLOCKED", "detail": "无法注册"}
+        disposable = {**rejection, "detail": "暂不支持使用该邮箱域名注册，请使用其他邮箱。"}
         env = {key: "first.example, second.example\nthird.example", "PORTAL_SITE_URL": "https://portal.invalid/"}
         with patch.dict(os.environ, env), patch("requests.post") as post, patch("time.sleep"):
             post.return_value.status_code = 400
-            post.return_value.json.return_value = rejection
+            post.return_value.json.side_effect = [rejection] * 3 + [disposable] * 2
             exec(source, {})
-            self.assertEqual(post.call_count, 3)
-            for call, domain in zip(post.call_args_list, ("first.example", "second.example", "third.example")):
+            domains = ("first.example", "second.example", "third.example", "yopmail.com", "temp-mail.org")
+            self.assertEqual(post.call_count, len(domains))
+            for call, domain in zip(post.call_args_list, domains):
                 self.assertEqual(call.args, ("https://portal.invalid/api/auth",))
                 self.assertEqual(call.kwargs["json"], {"action": "register", "email": f"deployment-check@{domain}"})
                 self.assertIs(call.kwargs["allow_redirects"], False)

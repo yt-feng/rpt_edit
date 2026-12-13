@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import worker from "../../workers/portal-suite-worker/src/index.js";
+import fallbackDomains from "../../workers/portal-suite-worker/src/disposable-domain-fallback.json" with { type: "json" };
 import { ACK_TAG, assertAcknowledgement } from "./form-acknowledgement-fixture.mjs";
 
 const ORIGIN = "https://portal.example.invalid";
@@ -217,26 +218,43 @@ test("welcome provider failure never rolls back new registration", async (t) => 
   assert.equal(sent.length, 1);
 });
 
+const disposableDetail = "暂不支持使用该邮箱域名注册，请使用其他邮箱。";
+const disposableEmails = [
+  "reader@notmailinator.com", // Also listed independently as a disposable domain.
+  "reader@mailinator.com", "  Reader@MAILINATOR.COM  ", "reader@sub.mailinator.com", "reader@mailinator.com.",
+  "reader@yopmail.com", "reader@yopmail.net", "reader@yopmail.fr", "  Reader+tag@A.B.YOPMAIL.COM.  ",
+  "reader@ＹＯＰＭＡＩＬ.com", "reader@yopmail．com",
+  "reader@yop\u00admail.com", "reader@yopm\ufe0fail.com", "reader@yopmail。com",
+  "reader@temp-mail.org", "reader@temp-mail.io", "reader@tempmail.com", "reader@10minutemail.com",
+  "reader@mail.tm", "reader@maildrop.cc", "reader@guerrillamail.com", "reader@1secmail.com",
+];
 
 for (const route of ["/auth", "/api/auth"]) {
-  test(`${route} refuses new Mailinator accounts without writes or email delivery`, async (t) => {
+  test(`${route} refuses new disposable accounts without writes or email delivery`, async (t) => {
     const { env, bucket } = fixture();
     const sent = mockDelivery(t);
-    for (const email of ["reader@mailinator.com", "  Reader@MAILINATOR.COM  ", "reader@sub.mailinator.com", "reader@mailinator.com."]) {
+    for (const email of disposableEmails) {
       const rejected = await auth(env, "register", { email }, route);
-      assert.equal(rejected.response.status, 400, JSON.stringify(rejected.data));
-      assert.equal(rejected.data.code, "EMAIL_DOMAIN_BLOCKED");
-      assert.match(rejected.data.detail, /请使用其他邮箱/u);
+      assert.equal(rejected.response.status, 400, email);
+      assert.deepEqual(rejected.data, { code: "EMAIL_DOMAIN_BLOCKED", detail: disposableDetail }, email);
       assert.equal(bucket.rows.size, 0, "blocked signup must not create users, acknowledgement reservations, or other records");
       assert.equal(sent.length, 0, "blocked signup must not send verification or welcome email");
-      assert.equal(rejected.data.token, undefined);
     }
   });
-}
 
-for (const route of ["/auth", "/api/auth"]) {
+  test(`${route} rejects a Yopmail registration probe without credentials or captcha`, async (t) => {
+    const { env, bucket } = fixture();
+    const sent = mockDelivery(t);
+    const probe = await request(env, route, { action: "register", email: "probe@yopmail.com" });
+    assert.equal(probe.response.status, 400);
+    assert.deepEqual(probe.data, { code: "EMAIL_DOMAIN_BLOCKED", detail: disposableDetail });
+    assert.equal(bucket.rows.size, 0);
+    assert.equal(sent.length, 0);
+  });
+
   test(`${route} refuses configured domains before account lookup or recovery`, async (t) => {
     const { env, bucket } = fixture();
+    env.PORTAL_SIGNUP_DENIED_DOMAINS += ", yopmail.com";
     const sent = mockDelivery(t);
     const user = seedAuthUser(bucket, env, {
       id: "existing-firm-reader", username: "existing-reader", email: "existing-reader@firm.example",
@@ -247,6 +265,7 @@ for (const route of ["/auth", "/api/auth"]) {
       { email: "  Team+Reader@FIRM.EXAMPLE  " },
       { email: "new@sh.firm.example." },
       { email: "new@another.example" },
+      { email: "new@sub.yopmail.com" },
       { email: user.email },
       { username: user.username, email: user.email },
       { username: user.username, email: "new@firm.example" },
@@ -267,14 +286,63 @@ for (const route of ["/auth", "/api/auth"]) {
   });
 }
 
+test("signup uses the latest verified domain list after captcha and keeps it across a failed refresh", async (t) => {
+  const { env, bucket } = fixture();
+  const sent = mockDelivery(t);
+  const key = "_account/disposable-domains/v1/domains.txt";
+  const get = bucket.get.bind(bucket);
+  let now = Date.now(), reads = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(bucket, "get", async (name) => {
+    if (name !== key) return get(name);
+    reads++;
+    if (reads === 2) throw new Error("transient snapshot read failure");
+    return get(name);
+  });
+  await bucket.put(key, [...fallbackDomains, "rotating.example"].sort().join("\n") + "\n");
+  const email = "reader@east.rotating.example";
+  const probe = await request(env, "/api/auth", { action: "register", email });
+  assert.match(probe.data.detail, /验证码/u);
+  assert.equal(reads, 0);
+  for (const elapsed of [0, 1, 16 * 60_000]) {
+    now += elapsed;
+    const denied = await auth(env, "register", { email });
+    assert.equal(denied.data.code, "EMAIL_DOMAIN_BLOCKED");
+  }
+  assert.equal(reads, 2);
+  assert.equal(bucket.rows.size, 1);
+  assert.equal(sent.length, 0);
+  now += 61_000;
+  await bucket.put(key, fallbackDomains.join("\n") + "\n");
+  assert.equal((await auth(env, "register", { email })).response.status, 201);
+  assert.equal(reads, 3, "a successful refresh must honor removals");
+});
+
+test("a truncated private snapshot keeps bundled disposable aliases active", async (t) => {
+  const { env, bucket } = fixture();
+  const sent = mockDelivery(t);
+  await bucket.put("_account/disposable-domains/v1/domains.txt", "yopmail.com\nmailinator.com\ntemp-mail.org\n");
+  for (const email of ["reader@1200b.com", "reader@zx81.ovh", "reader@yopm.zone.id", "reader@sub.notmailinator.com"]) {
+    assert.equal((await auth(env, "register", { email })).data.code, "EMAIL_DOMAIN_BLOCKED", email);
+  }
+  assert.equal(bucket.rows.size, 1);
+  assert.equal(sent.length, 0);
+});
+
 test("signup domain matching keeps other email domains and similar names eligible", async (t) => {
   const { env, bucket } = fixture();
   const sent = mockDelivery(t);
-  const allowed = ["reader@example.net", "reader@notmailinator.com", "reader@mailinator.com.example.net",
-    "reader@notfirm.example", "reader@firm.example.net"];
+  const allowed = [
+    "reader@example.net", "reader@companymailinator.com", "reader@mailinator.com.example.net",
+    "reader@notyopmail.com", "reader@yopmail.com.example.net", "reader@notfirm.example", "reader@firm.example.net",
+    "reader@qq.com", "reader@163.com", "reader@126.com", "reader@foxmail.com",
+    "reader@agent.qq.com", "reader@263.com", "reader@vip.126.com", "reader@wo.com.cn",
+    "reader@company.zone.id", "reader@company.it.com", "reader@company.f5.si",
+    "reader+tag@gmail.com", "reader@outlook.com", "reader@icloud.com", "reader@proton.me",
+  ];
   for (const [index, email] of allowed.entries()) {
     const created = await auth(env, "register", { username: `allowed-reader-${index}`, email });
-    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    assert.equal(created.response.status, 201, email);
     assert.equal(created.data.user.email, email);
     assert.ok(created.data.token);
   }
@@ -310,24 +378,28 @@ function authToken(env, user) {
   return `${payload}.${signature}`;
 }
 
-test("an existing Mailinator user can still log in, refresh a session, and recover the same account", async (t) => {
-  const { env, bucket } = fixture();
-  const sent = mockDelivery(t);
-  const user = seedAuthUser(bucket, env, {
-    id: "existing-mailinator-id", username: "existing-reader", email: "existing-reader@mailinator.com",
-  }, "test-password-123");
-  for (const action of ["login", "register"]) {
-    const result = await auth(env, action, { username: user.username, email: user.email });
-    assert.equal(result.response.status, 200, JSON.stringify(result.data));
-    assert.equal(result.data.user.id, user.id);
-    assert.ok(result.data.token);
-  }
-  const refreshed = await request(env, "/api/auth", undefined, { Authorization: `Bearer ${authToken(env, user)}` });
-  assert.equal(refreshed.response.status, 200);
-  assert.equal(refreshed.data.user.id, user.id);
-  assert.equal(sent.length, 0);
-  assert.equal(bucket.json(ACK_PREFIX).length, 0);
-});
+for (const domain of ["mailinator.com", "yopmail.com"]) {
+  test(`existing ${domain} users can log in, refresh a session, and recover the same account`, async (t) => {
+    const { env, bucket } = fixture();
+    const sent = mockDelivery(t);
+    const user = seedAuthUser(bucket, env, {
+      id: "existing-reader-id", username: "existing-reader", email: `existing-reader@${domain}`,
+    }, "test-password-123");
+    for (const [action, username] of [["login", user.username], ["register", user.username], ["register", "other-reader"]]) {
+      const result = await auth(env, action, { username, email: user.email });
+      assert.equal(result.response.status, 200, JSON.stringify(result.data));
+      assert.equal(result.data.user.id, user.id);
+      assert.ok(result.data.token);
+      if (action === "register") assert.equal(result.data.recovered, true);
+    }
+    const refreshed = await request(env, "/api/auth", undefined, { Authorization: `Bearer ${authToken(env, user)}` });
+    assert.equal(refreshed.response.status, 200);
+    assert.equal(refreshed.data.user.id, user.id);
+    assert.equal(bucket.json("_account/users/id/").length, 1);
+    assert.equal(sent.length, 0);
+    assert.equal(bucket.json(ACK_PREFIX).length, 0);
+  });
+}
 
 for (const route of ["/account-admin/user", "/api/account-admin/user"]) {
   test(`${route} applies the same new-account email rule`, async (t) => {
@@ -338,15 +410,15 @@ for (const route of ["/account-admin/user", "/api/account-admin/user"]) {
     }, "test-password-123");
     const before = [...bucket.rows.entries()];
     for (const [email, detail] of [
-      ["reader@SUB.MAILINATOR.COM", "暂不支持使用该邮箱域名注册，请使用其他邮箱。"],
+      ...disposableEmails.map((email) => [email, disposableDetail]),
       ["reader@FIRM.EXAMPLE", "无法注册"],
       ["reader@sub.firm.example", "无法注册"],
     ]) {
       const rejected = await request(env, route, {
         username: "admin-created-reader", email, password: "test-password-123",
       }, { Authorization: `Bearer ${authToken(env, admin)}` });
-      assert.equal(rejected.response.status, 400, JSON.stringify(rejected.data));
-      assert.deepEqual(rejected.data, { code: "EMAIL_DOMAIN_BLOCKED", detail });
+      assert.equal(rejected.response.status, 400, email);
+      assert.deepEqual(rejected.data, { code: "EMAIL_DOMAIN_BLOCKED", detail }, email);
     }
     assert.deepEqual([...bucket.rows.entries()], before, "admin creation rejection must not mutate existing accounts or write new rows");
     assert.equal(sent.length, 0);
