@@ -37,7 +37,7 @@ class NarrationTests(TestCase):
         self.assertFalse(voice._assess("每件定价为十一美元", "每件定价为十亿美元", phones)["accepted"])
 
     def _render(self, path, responses):
-        def encode(_samples, staged):
+        def encode(_samples, staged, _engine):
             staged.write_bytes(b"new")
             return range(32000), {"lufs": -16, "true_peak_dbtp": -2}
 
@@ -46,7 +46,7 @@ class NarrationTests(TestCase):
              patch.object(voice, "_join", return_value=(None, [0.1, 1.1], [(0.1, 1), (1.1, 2)])), \
              patch.object(voice, "_master", side_effect=encode), \
              patch.object(voice, "_transcribe", side_effect=responses):
-            result = voice.render(["一百美元。", "今天下雨。"], path, Path("unused"))
+            result = voice._render(["一百美元。", "今天下雨。"], path, Path("unused"), offline=True)
         return result, speaker.call_args_list
 
     def test_retry_only_failure_and_recheck_whole_mp3(self):
@@ -71,6 +71,45 @@ class NarrationTests(TestCase):
                 self._render(path, ["一千美元", "今天下雨"] * len(voice._VARIANTS))
             self.assertEqual(list(Path(d).iterdir()), [path])
             self.assertEqual(path.read_bytes(), b"old")
+
+
+class ReleaseVoiceTests(TestCase):
+    def test_primary_first_even_after_an_outage(self):
+        attempts = [voice.VoiceFailure("unavailable"), {"tts": voice._TTS}, {"tts": "jianying"}]
+        with patch.object(voice, "_render", side_effect=attempts) as renderer:
+            calls = [voice.render(["今天关注就业。"], Path("out"), Path("models")) for _ in range(2)]
+        self.assertEqual([call.kwargs["offline"] for call in renderer.call_args_list], [False, True, False])
+        self.assertEqual(calls[0]["fallback_reason"], "provider")
+        self.assertEqual(calls[1]["tts"], "jianying")
+
+    def test_quality_fallback_restarts_every_sentence(self):
+        with patch.object(voice, "_render", side_effect=[voice.VoiceFailure("Speech verification failed"), {}]) as synth:
+            result = voice.render(["欢迎收听。", "今天关注贸易。"], Path("a"), Path("b"))
+            self.assertEqual(result["fallback_reason"], "verification")
+            self.assertEqual(synth.call_args_list[0].args, synth.call_args_list[1].args)
+
+    def test_manual_redub_cannot_silently_fall_back(self):
+        with patch.object(voice, "_render", side_effect=voice.VoiceFailure) as renderer:
+            with self.assertRaises(voice.VoiceFailure):
+                voice.render(["欢迎收听。"], Path("a"), Path("b"), primary_only=True)
+        renderer.assert_called_once()
+
+    def test_primary_checks_final_mp3(self):
+        def encode(_, staged, engine):
+            self.assertEqual(engine, "jianying")
+            staged.write_bytes(b"checked")
+            return range(32000), {"lufs": -16, "true_peak_dbtp": -2}
+        with TemporaryDirectory() as d, patch.object(voice, "_engines", return_value=(None, None, {})), \
+             patch.object(voice, "_enterprise") as speaker, patch.object(voice, "_speak") as backup, \
+             patch.object(voice, "_join", return_value=(None, [0.1], [(0.1, 1)])), \
+             patch.object(voice, "_master", side_effect=encode), \
+             patch.object(voice, "_transcribe", side_effect=["十美元", "一百美元"]):
+            result = voice.render(["一百美元。"], Path(d) / "episode.mp3", Path(d))
+            self.assertEqual(result["speaker"], "zh_male_iclvop_surenyyypeixun")
+            self.assertFalse(result["fallback"])
+            self.assertEqual(speaker.call_args_list[0].args[1], 1.3)
+            self.assertEqual(speaker.call_count, 2)
+            backup.assert_not_called()
 
 
 if __name__ == "__main__":

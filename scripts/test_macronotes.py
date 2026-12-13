@@ -59,7 +59,7 @@ class DailyTests(unittest.TestCase):
         self.assertRegex(m.key(first), "^[a-f0-9]{24}$")
 
     def test_bundle(self):
-        def simulated(paragraphs, path, _):
+        def simulated(paragraphs, path, _, **kwargs):
             path.write_bytes(b"audio")
             return dict(duration=210, starts=[30 * i for i in range(len(paragraphs))])
         with TemporaryDirectory() as tmp, patch.object(voice, "render", side_effect=simulated):
@@ -71,6 +71,27 @@ class DailyTests(unittest.TestCase):
             for text in ("00:30", "AI 合成", "nso.gov.vn", "kcdesk.com", "假设"):
                 self.assertIn(text, notes)
             self.assertIn("一百美元", (dest / "transcript.txt").read_text())
+
+
+class VoiceEditionTests(unittest.TestCase):
+    def test_no_spoken_credit_both_templates(self):
+        daily = m.article_script(article("20261213-1234567890abcdef"))
+        for script in (PILOT, daily):
+            self.assertTrue(script["paragraphs"][0].startswith("欢迎收听宏观笔记。"))
+            self.assertNotRegex("".join(script["paragraphs"]), r"(人工智能|AI).{0,6}(合成语音|语音播报)")
+        self.assertIn("AI 合成语音", m.DISCLAIMER)
+
+    def test_revoice_pins_original_and_rechecks_publication(self):
+        first, second = article(), article("20261213-1111111111111111", "other")
+        ledger = {"20261213": m.key(first)}
+        select = lambda k, slug, verify: m.choose_replacement(DAY, ledger, [second, first], k, slug, verify)
+        self.assertEqual(select(m.key(first), "", lambda _: True)["slug"], first.slug)
+        self.assertEqual(select("", second.slug, lambda _: True)["slug"], second.slug)
+        with self.assertRaises(ValueError):
+            select(m.key(second), "", lambda _: True)
+        with self.assertRaises(RuntimeError):
+            select(m.key(first), "", lambda item: item == second)
+        self.assertEqual(ledger, {"20261213": m.key(first)})
 
 
 if __name__ == "__main__":

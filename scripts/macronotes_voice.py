@@ -1,4 +1,4 @@
-"""Offline Mandarin narration. Only replace the MP3 after checking the encoded audio."""
+"""Jianying narration with an offline whole-episode fallback. Only replace the MP3 after checking the encoded audio."""
 from difflib import SequenceMatcher
 import json
 import math
@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import wave
 
 _RATE = 24000
 _ASR_RATE = 16000
@@ -13,6 +14,9 @@ _TTS = "kokoro-multi-lang-v1_1"
 _ASR = "sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03"
 # Keep a single narrator, adjusting the pace only on failed sentences.
 _VARIANTS = ((3, 1.0), (3, 0.93), (3, 1.05), (3, 0.89))
+SPEAKER = "zh_male_iclvop_surenyyypeixun"
+TEMPO = 1.30
+_PRIMARY = tuple((SPEAKER, speed) for speed in (TEMPO, 1.23, 1.15, 1.05))
 _MIN_SIMILARITY = 0.90
 _HAN = r"\u3400-\u9fff"
 _DIGITS = "零一二三四五六七八九十百千万亿两兆"
@@ -69,7 +73,7 @@ def _assess(expected: str, heard: str, phones: dict) -> dict:
     }
 
 
-def _engines(models):
+def _engines(models, offline):
     import sherpa_onnx as so
 
     t, a = models / _TTS, models / _ASR
@@ -80,6 +84,11 @@ def _engines(models):
             word, _, pronunciation = row.strip().partition(" ")
             if len(word) == 1 and pronunciation:
                 phones[word] = pronunciation
+    asr = so.OfflineRecognizer.from_zipformer_ctc(
+        model=str(a / "model.int8.onnx"), tokens=str(a / "tokens.txt"), num_threads=2,
+    )
+    if not offline:
+        return None, asr, phones
     kokoro = so.OfflineTtsKokoroModelConfig(
         model=str(t / "model.onnx"), voices=str(t / "voices.bin"),
         tokens=str(t / "tokens.txt"), lexicon=str(t / "lexicon-us-en.txt") + "," + str(lexicon),
@@ -91,9 +100,6 @@ def _engines(models):
     if not config.validate():
         raise ValueError("Invalid Kokoro model configuration")
     tts = so.OfflineTts(config)
-    asr = so.OfflineRecognizer.from_zipformer_ctc(
-        model=str(a / "model.int8.onnx"), tokens=str(a / "tokens.txt"), num_threads=2,
-    )
     return tts, asr, phones
 
 
@@ -103,16 +109,21 @@ def _speak(tts, text, voice, speed):
     clip = tts.generate(text, sid=voice, speed=speed)
     samples = np.asarray(clip.samples, dtype=np.float32)
     if clip.sample_rate != _RATE or not samples.size or not np.isfinite(samples).all():
-        raise RuntimeError("Kokoro returned invalid audio")
+        raise RuntimeError("Voice engine returned invalid audio")
+    return _prepare(samples)
+
+
+def _prepare(samples):
+    import numpy as np
     peak = float(np.abs(samples).max())
     if peak < 1e-4:
-        raise RuntimeError("Kokoro returned silence")
+        raise RuntimeError("Voice engine returned silence")
     active = np.flatnonzero(np.abs(samples) > 0.005 * peak)
     samples = samples[max(0, active[0] - 1500):active[-1] + 2100].copy()
     samples *= min(0.84 / peak, 0.1 / float(np.sqrt(np.mean(samples ** 2))))
     fade = np.linspace(0, 1, min(len(samples) // 2, 120))
     if not len(fade):
-        raise RuntimeError("Kokoro returned a truncated clip")
+        raise RuntimeError("Voice engine returned a truncated clip")
     samples[:len(fade)] *= fade
     samples[-len(fade):] *= fade[::-1]
     return samples
@@ -143,7 +154,7 @@ def _ffmpeg(args, raw=None):
     )
 
 
-def _master(samples, path):
+def _master(samples, path, engine):
     """Two passes followed by metering the encoded file and decoding it for ASR."""
     import numpy as np
 
@@ -165,8 +176,7 @@ def _master(samples, path):
                f":offset={m['target_offset']}:linear=true")
     _ffmpeg([*source, "-af", filters, "-ar", str(_RATE), "-ac", "1",
              "-c:a", "libmp3lame", "-b:a", "96k", "-id3v2_version", "3",
-             "-metadata", "comment=本期使用 AI 合成语音播报。",
-             "-metadata", "AI_GENERATED=Kokoro v1.1 synthetic speech", str(path)], raw)
+             "-metadata", f"AI_GENERATED={engine}", str(path)], raw)
     encoded = ["-i", str(path)]
     result = measure(encoded)
     if not (-17.5 <= result["input_i"] <= -14.5 and result["input_tp"] <= -0.5):
@@ -188,27 +198,61 @@ def _transcribe(asr, decoded, bounds):
     return stream.result.text
 
 
-def render(paragraphs: list[str], path: Path, models: Path) -> dict:
-    """Synthesize one episode and return JSON-safe timings and per-sentence checks."""
+class VoiceFailure(RuntimeError):
+    """A provider or narration failed, not a packaging error."""
+
+
+def _enterprise(text, speed, work):
+    """Use the same pinned renderer as the daily commentary. No mixed speakers."""
+    import numpy as np
+    try:
+        from old_powerful.jianying_tts import synthesize_script
+    except ImportError:
+        raise VoiceFailure("renderer unavailable") from None
+    wav = work / "segment.wav"
+    try:
+        meta = synthesize_script(text, wav, speaker=SPEAKER, tempo=speed, pitch_semitones=0.0,
+                                 gain_db=0.0, timeout=14, cache_dir=work / "cache")
+        if (meta["speaker"] != SPEAKER or not meta["timings"]
+                or any(t["voice"] != SPEAKER or t["tempo"] != speed for t in meta["timings"])):
+            raise VoiceFailure("Unexpected voice")
+        with wave.open(str(wav), "rb") as stream:
+            if (stream.getframerate(), stream.getnchannels(), stream.getsampwidth()) != (_RATE, 1, 2):
+                raise VoiceFailure("Unexpected WAV format")
+            raw = stream.readframes(stream.getnframes())
+        if not raw:
+            raise VoiceFailure("Missing speech")
+        return _prepare(np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768)
+    except Exception as exc:
+        # Never pass through renderer responses or internal request details to public logs.
+        raise VoiceFailure("Primary synthesis failed: " + type(exc).__name__) from None
+
+
+def _render(paragraphs, path, models, *, offline):
+    variants = _VARIANTS if offline else _PRIMARY
+    engine = _TTS if offline else "jianying"
     if not paragraphs or isinstance(paragraphs, str):
         raise ValueError("Expected a nonempty list of paragraphs")
     units = [(p, s) for p, paragraph in enumerate(paragraphs) for s in _sentences(paragraph)]
-    tts, asr, phones = _engines(models)
+    tts, asr, phones = _engines(models, offline)
     path.parent.mkdir(parents=True, exist_ok=True)
     clips, attempts = [None] * len(units), [0] * len(units)
     failed = list(range(len(units)))
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "episode.mp3"
-        for _ in _VARIANTS:
+        for _ in variants:
             for i in failed:
-                clips[i] = _speak(tts, units[i][1], *_VARIANTS[attempts[i]])
+                voice, speed = variants[attempts[i]]
+                text = units[i][1]
+                clips[i] = (_speak(tts, text, voice, speed) if offline
+                            else _enterprise(text, speed, Path(tmp)))
                 attempts[i] += 1
             samples, starts, bounds = _join(units, clips)
-            decoded, levels = _master(samples, staged)
+            decoded, levels = _master(samples, staged, engine)
             checks = []
             for i, (p, text) in enumerate(units):
                 verdict = _assess(text, _transcribe(asr, decoded, bounds[i]), phones)
-                voice, speed = _VARIANTS[attempts[i] - 1]
+                voice, speed = variants[attempts[i] - 1]
                 checks.append(dict(verdict, paragraph=p, text=text, start=bounds[i][0],
                                    end=bounds[i][1], voice=voice, speed=speed, attempts=attempts[i]))
             failed = [i for i, v in enumerate(checks) if not v["accepted"]]
@@ -218,7 +262,21 @@ def render(paragraphs: list[str], path: Path, models: Path) -> dict:
                 score = sum(len(c["text"]) * c["similarity"] for c in checks)
                 info = dict(duration=len(decoded) / _ASR_RATE, starts=starts, **levels,
                             similarity=round(score / sum(len(c["text"]) for c in checks), 5),
-                            sentences=checks, tts=_TTS, asr=_ASR)
+                            sentences=checks, tts=engine, asr=_ASR, speaker=variants[0][0],
+                            tempo=variants[0][1], fallback=offline)
                 staged.replace(path)
                 return info
-        raise RuntimeError(f"Speech verification failed: {[checks[i] for i in failed][:4]}")
+        raise VoiceFailure(f"Speech verification failed: {[checks[i] for i in failed][:4]}")
+
+def render(paragraphs: list[str], path: Path, models: Path, *, primary_only=False) -> dict:
+    """Every new edition starts with the enterprise voice, including after a fallback."""
+    try:
+        return _render(paragraphs, path, models, offline=False)
+    except VoiceFailure as exc:
+        if primary_only:
+            raise
+        reason = "verification" if str(exc).startswith("Speech verification") else "provider"
+        print(f"Primary voice unavailable ({reason}). Rebuilding the entire episode offline.")
+        result = _render(paragraphs, path, models, offline=True)
+        result["fallback_reason"] = reason
+        return result
