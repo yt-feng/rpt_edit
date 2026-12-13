@@ -49,6 +49,12 @@ def _sentences(paragraph: str) -> list[str]:
             result.append(sentence if sentence[-1] in "。！？；" else sentence + "。")
     if not result:
         raise ValueError("Each paragraph must contain speech")
+    # A short lead such as "先看时间这一端。" sounds clipped in isolation.
+    # Give the narrator and the recognizer the following sentence as context.
+    # Keep the sentence boundary, the paragraph start and exact numeric checks.
+    if (len(result) >= 2 and result[0].endswith("。") and len(result[0]) <= 10
+            and 14 <= len(result[1]) <= 64 - len(result[0])):
+        result[:2] = [result[0] + result[1]]
     return result
 
 

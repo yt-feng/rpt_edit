@@ -20,6 +20,15 @@ class NarrationTests(TestCase):
             with self.subTest(text=invalid), self.assertRaises(ValueError):
                 voice._sentences(invalid)
 
+    def test_short_lead_gets_the_next_sentence_for_context(self):
+        lead = "先看时间这一端。"
+        explanation = "报告附图的统计口径是美国十五岁以上人口，按性别拆分每天的总游戏时长。"
+        self.assertEqual(voice._sentences(lead + explanation), [lead + explanation])
+        self.assertEqual(voice._sentences(lead), [lead])
+        self.assertEqual(voice._sentences(lead + "长" * 56 + "。"), [lead, "长" * 56 + "。"])
+        changed = explanation.replace("十五岁", "五十岁")
+        self.assertFalse(voice._assess(lead + explanation, lead + changed, {})["accepted"])
+
     def test_numbers_override_fuzzy_acceptance(self):
         for source, mistaken in [("一百美元", "一美元"), ("百分之十一", "百分之十亿"),
                                   ("负三点一", "三点一"), ("一百美元", "一百元"),
