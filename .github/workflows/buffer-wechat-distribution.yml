@@ -1,0 +1,71 @@
+name: Distribute Chinese WeChat articles via Buffer
+
+on:
+  workflow_run:
+    workflows:
+      - Daily report articles and translations
+      - Institution latest PDF to WeChat
+      - Consulting latest PDF to WeChat
+      - ARK Invest feed to WeChat
+      - Recover private WeChat handoff
+      - Recover report article delivery
+      - Upload XHS notes to WeChat drafts
+    branches: [main]
+    types: [completed]
+  schedule:
+    # Refill after delayed site releases and on days without new drafts (Shanghai 04/10/16/22).
+    - cron: "37 2,8,14,20 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Schedule real posts to the three configured channels
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A refill always reads the latest archive and the full live queue. Coalesce pending triggers.
+concurrency:
+  group: buffer-wechat-distribution
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.PORTAL_AUTOMATION_ENABLED == 'true' &&
+      vars.BUFFER_DISTRIBUTION_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            portal_suite/data/blog_archive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install caption and video tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          python -m pip install --disable-pip-version-check 'requests>=2.32,<3' 'Pillow>=11,<13' 'numpy>=1.26,<3' 'edge-tts>=7,<8'
+      - name: Test Chinese copy, video and delivery contracts offline
+        run: python -B -m unittest discover -s scripts -p 'test_buffer_*.py'
+      - name: Check live pages and fill open slots
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_CHANNELS_JSON: ${{ secrets.BUFFER_CHANNELS_JSON }}
+          PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        run: |
+          args=()
+          if [[ "$PUBLISH" == "true" ]]; then args+=(--apply); fi
+          python -B scripts/buffer_dispatch.py "${args[@]}"

@@ -1,0 +1,80 @@
+"""Exercise rolling limits, manual work and empty publication days."""
+from datetime import datetime, timedelta
+import unittest
+
+from buffer_articles import Article
+from buffer_dispatch import CADENCE, DAY, SHANGHAI, choose, slots, stamp, used
+
+
+NOW = datetime(2026, 12, 13, 15, 57, tzinfo=SHANGHAI)
+
+
+def row(at, status="scheduled"):
+    return {"dueAt": stamp(at), "status": status}
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_empty_channels_rolling_plan_and_rerun(self):
+        for service, count in (("twitter", 10), ("linkedin", 5), ("youtube", 2)):
+            planned = slots(service, NOW, [])
+            self.assertEqual(len(planned), count)
+            self.assertLess(planned[-1], NOW + DAY)
+            self.assertTrue(all(b - a >= timedelta(minutes=CADENCE[service])
+                                for a, b in zip(planned, planned[1:])))
+            self.assertEqual(slots(service, NOW, [row(t) for t in planned]), [])
+
+    def test_manual_and_approval_slots_respected(self):
+        queued = [row(NOW + DAY * i, "needs_approval") for i in range(1, 10)]
+        self.assertEqual(len(slots("twitter", NOW, queued)), 1)
+        self.assertFalse(slots("twitter", NOW, queued + [row(NOW, "sending")]))
+        manual = [row(NOW - timedelta(hours=i), "sent") for i in (16, 15)]
+        first = slots("youtube", NOW, manual)[0]
+        self.assertGreater(first, NOW + timedelta(hours=8))
+
+    def test_continuous_30_days_with_six_hourly_refills(self):
+        for service in CADENCE:
+            moments = []
+            for hours in range(0, 30 * 24, 6):
+                now = NOW + timedelta(hours=hours)
+                incoming = [row(t, "sent" if t < now else "scheduled") for t in moments if t >= now - DAY * 2]
+                refill = slots(service, now, incoming)
+                self.assertLessEqual(len(refill) + sum(t >= now for t in moments), 10)
+                moments.extend(refill)
+            for n in range(30):
+                self.assertTrue(any(NOW + n * DAY <= t < NOW + (n + 1) * DAY for t in moments))
+            if service == "youtube":
+                self.assertTrue(all(b - a > DAY for a, b in zip(moments, moments[2:])))
+            self.assertLessEqual(len(moments), 31 * 10)
+
+    def test_reserve_material_for_the_next_day(self):
+        self.assertEqual(len(slots("twitter", NOW, [], stock=4)), 2)
+        self.assertEqual(len(slots("linkedin", NOW, [], stock=2)), 1)
+        self.assertEqual(len(slots("youtube", NOW, [], stock=3)), 1)
+
+    def test_rewritten_source_and_shortened_url(self):
+        a = Article("20261213-fresh", "hash", "这是改写后的文章标题", ["中文导语。"],
+                    related_slugs=("20261212-old",), related_titles=("旧标题",))
+        self.assertTrue(used(a, [{"text": "旧标题\n\n短链接"}]))
+        self.assertTrue(used(a, [{"text": "旧标题\n\n/blog/20261212-old.html"}]))
+        self.assertTrue(used(a, [{"text": a.title + "\n\n短链接"}]))
+
+    def test_ineligible_video_cannot_starve_following_stories(self):
+        invalid = Article("20261212-first", "1", "文章标题", ["AT&T、Verizon、"])
+        angle = Article("20261212-second", "2", "测算结果>预期", ["中文导语。"])
+        good = Article("20261212-third", "3", "行业观察", ["中文导语。"])
+        pool = [invalid, angle, good]
+        self.assertEqual(choose(pool, 1, {}, lambda a: True, service="youtube"), [good])
+        self.assertEqual(choose(pool, 1, {}, lambda a: True, service="linkedin"), [invalid])
+
+    def test_late_publication_uses_recent_live_archive_and_caches_probes(self):
+        pool = [Article(f"20261213-{i}", str(i), "文章标题", ["中文原文。"]) for i in range(50)]
+        older = Article("20261212-1", "01", "较早的文章", ["文章正文。"])
+        checks = {}
+        for _ in range(2):
+            selected = choose(pool + [older], 1, checks, lambda a: a == older)
+            self.assertEqual(selected, [older])
+        self.assertEqual(len(checks), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

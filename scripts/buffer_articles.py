@@ -1,0 +1,228 @@
+"""Select Chinese WeChat articles from the approved public archive for Buffer."""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from build_portal_suite_site import (
+    SEO_INDUSTRY_RULES, blog_title_core, validate_blog_archive_record,
+)
+from fetch_release_asset import fetch_release_asset
+from portal_discovery_quality import (
+    TextBlocks, compact, document_name_key, editorial_topic_labels, title_quality_flags,
+)
+from portal_report_visibility import member_only_report
+from watch_recovered_article_publication import record_expectation, verify_live
+from wechat_jefferies import draft_article_reason
+
+ARCHIVE = Path(__file__).resolve().parents[1] / "portal_suite/data/blog_archive"
+ORIGIN = "https://kcdesk.com"
+# The producers commit these sources after successful draft submission and readback.
+SOURCES = {"xhs_notes", "institutions", "consulting", "ark", "institutions_bis_repair", "root"}
+HAN = re.compile(r"[\u3400-\u9fff]")
+END = re.compile(r'[。！？!?][”’」』）"\]]*')
+FOOTER = re.compile(r"^(?:欢迎扫码|扫码|撰稿|责编|排版|本期研报|更新信息参见|Original report|.*免责声明)", re.I)
+EXCLUDE = re.compile(
+    r"https?://|www\.|\b\w+\.(?:com|pdf|invalid)\b|@|\u200b|\ufffd|…|\.{3}|"
+    r"知识星球|公众号|点击阅读|扫码|加入会员|正文暂不可用|未命名文章|待补充|"
+    r"KC桌面|KC评论|编辑评论|原文译摘|如[下上]图|见图\s*\d|^图\s*\d",
+    re.I,
+)
+
+
+def _chinese(value: str) -> bool:
+    # Keep technical proper nouns and economic figures, but no parallel English copy.
+    count = len(HAN.findall(value))
+    return count >= 6 and count * 3 >= len(value) and not EXCLUDE.search(value)
+
+
+def _weight(value: str) -> int:
+    # X's single-weight ranges. Counting multi-codepoint emoji individually is conservative.
+    return sum(1 if ord(c) <= 4351 or 8192 <= ord(c) <= 8205 or 8208 <= ord(c) <= 8223
+               or 8242 <= ord(c) <= 8247 else 2 for c in value)
+
+
+def _excerpt(value: str, available: int, measure=len) -> str:
+    """Keep only a contiguous run of complete sentences, with paired quotation marks."""
+    best = ""
+    for match in END.finditer(value):
+        prefix = value[:match.end()]
+        if measure(prefix) > available:
+            break
+        if all(prefix.count(left) == prefix.count(right) for left, right in
+               (("“", "”"), ("（", "）"), ("「", "」"), ("《", "》"))):
+            best = prefix
+    return best
+
+
+@dataclass(frozen=True)
+class Article:
+    slug: str
+    fingerprint: str
+    title: str
+    paragraphs: list[str]
+    report_key: str = ""
+    _expectation: dict = field(default_factory=dict, repr=False, compare=False)
+
+    related_slugs: tuple[str, ...] = field(default=(), compare=False)
+    related_titles: tuple[str, ...] = field(default=(), compare=False)
+
+    @property
+    def url(self) -> str:
+        return f"{ORIGIN}/blog/{self.slug}.html"
+
+    def twitter_lead(self) -> str:
+        remaining = 280 - 23 - _weight(self.title + "\n\n\n\n")
+        return _excerpt(self.paragraphs[0], remaining, _weight)
+
+    def text(self, service: str) -> str:
+        if service == "twitter":
+            return "\n\n".join((self.title, self.twitter_lead(), self.url))
+        if service not in {"linkedin", "youtube"}:
+            raise ValueError("Unsupported Buffer service")
+        # Prefer the original complete opening paragraphs over the short WeChat
+        # digest, which often appends a fragment or repeats the shortened headline.
+        limit, count = (520, 3) if service == "linkedin" else (310, 2)
+        blocks = [self.title]
+        for paragraph in self.paragraphs[:count]:
+            excerpt = _excerpt(paragraph, limit)
+            if excerpt:
+                blocks.append(excerpt)
+            if excerpt != paragraph:
+                break
+            limit -= len(excerpt)
+        blocks.append("阅读全文 " + self.url)
+        return "\n\n".join(blocks)
+
+
+def _report_key(record: dict, lines: list[str]) -> str:
+    """Match rewrites across days, including the older English footer format."""
+    marker = re.compile(r"^(?:本期研报|Original report)[：:\s]+(.+)", re.I)
+    footer = next((m[1] for line in reversed(lines) if (m := marker.match(line))), "")
+    label = footer or record.get("source_report_name", "")
+    # Daily ingestion may renumber the PDF and its bundle on a later retry.
+    # Preserve the report's own title, dates, product numbers and institution.
+    if record["source"] in {"xhs_notes", "root"}:
+        label = re.sub(r"^(?:\d{4}-)?\d{1,3}-(?=[A-Za-z])", "", label)
+    identity = document_name_key(label) or record.get("source_report_id", "")
+    return hashlib.sha256(identity.encode()).hexdigest() if identity else ""
+
+
+def _article(path: Path, day: date) -> Article | None:
+    record = validate_blog_archive_record(json.loads(path.read_text(encoding="utf-8")), path, day)
+    if record["source"] not in SOURCES or draft_article_reason(record) or member_only_report(record):
+        return None
+    parser = TextBlocks()
+    parser.feed(record["content"])
+    parser.close()
+    lines = [compact(s) for s in "".join(parser.parts).splitlines() if s.strip()]
+    # WeChat's listing title is length-constrained. The body carries the full
+    # editorial headline immediately after the masthead, even for rewritten titles.
+    title = blog_title_core(record["title"])
+    if len(lines) >= 2 and lines[0] == "外资精译":
+        title = blog_title_core(lines[1])
+        lines = lines[2:]
+    if (not _chinese(title) or title_quality_flags(title) or len(title) > 75
+            or re.search(r"(?:因为|由于|以及|达到|来自|预计|约为|仍在|意味着|却|的|在|和|与|为|至)$", title)):
+        return None
+
+    paragraphs = []
+    seen = {title.rstrip("。！？"), title.partition("：")[2].rstrip("。！？")}
+    for line in lines:
+        if FOOTER.search(line):
+            break
+        value = re.sub(r"^导语\s*[：:]\s*", "", line)
+        if not _chinese(value) or not END.search(value):
+            continue
+        value = _excerpt(value, len(value))
+        if len(value) < 20 or value.rstrip("。！？") in seen:
+            continue
+        paragraphs.append(value)
+        seen.add(value.rstrip("。！？"))
+    if len(paragraphs) < 2:
+        return None
+
+    article = Article(record["slug"], record["fingerprint"], title, paragraphs,
+                      _report_key(record, lines), record_expectation(record, ORIGIN))
+    # Require at least one complete sentence on X; do not ship a headline-only link.
+    lead = article.twitter_lead()
+    if not _chinese(lead) or len(lead) < 20:
+        return None
+    return article
+
+
+def _rank(items: list[Article]) -> list[Article]:
+    """Prefer useful cross-border topics and figures, rotating subjects and publishers."""
+    pool = []
+    for item in items:
+        issuer, _, headline = item.title.partition("：")
+        topics = editorial_topic_labels(headline or item.title, item.paragraphs[0], SEO_INDUSTRY_RULES)
+        topic = topics[0] if topics else "综合"
+        lead = item.twitter_lead()
+        score = (3 * bool(re.search(r"中国|美国|美联储|香港|全球|亚太|欧洲|跨境|出口|AI|芯片|汇率|贸易", item.title))
+                 + 2 * bool(re.search(r"\d(?:%|万|亿|倍|美元|个基点)", item.title))
+                 + 2 * bool(re.search(r"美联储|加拿大|美元利率|住房|房贷|租金|教育|就业|税率|通胀|人工智能|算力|半导体", item.title))
+                 + 2 * bool(re.search(r"\d(?:%|万|亿|倍|美元|个基点)", lead))
+                 + (len(lead) >= 65)
+                 + bool(re.search(r"却|为何|如何|但|反而", item.title)))
+        pool.append((score, issuer, topic, item))
+    by_issuer, by_topic = Counter(), Counter()
+    result = []
+    while pool:
+        best = max(pool, key=lambda row: row[0] - 4 * by_issuer[row[1]] - 3 * by_topic[row[2]])
+        pool.remove(best)
+        _, issuer, topic, item = best
+        by_issuer[issuer] += 1
+        by_topic[topic] += 1
+        result.append(item)
+    return result
+
+
+def candidates(today: date, days: int = 3) -> list[Article]:
+    """Use archive publication dates directly (the Daily source offset is already applied)."""
+    result, seen, aliases = [], set(), {}
+    for offset in range(days):
+        day = today - timedelta(days=offset)
+        folder = ARCHIVE / day.strftime("%Y%m%d")
+        if folder.is_symlink():
+            continue
+        batch = []
+        for path in sorted(folder.glob("*.json")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                item = _article(path, day)
+            except (ValueError, TypeError, IndexError):
+                # A malformed, blocked or incomplete shard cannot authorize publication.
+                continue
+            if item:
+                batch.append(item)
+        for item in _rank(batch):
+            if item.report_key:
+                aliases.setdefault(item.report_key, []).append((item.slug, item.title))
+            keys = {item.fingerprint, document_name_key(item.title), item.paragraphs[0]}
+            if item.report_key:
+                keys.add(item.report_key)
+            if not keys.intersection(seen):
+                result.append(item)
+                seen.update(keys)
+    return [replace(item,
+                    related_slugs=tuple(slug for slug, _ in aliases.get(item.report_key, ())),
+                    related_titles=tuple(title for _, title in aliases.get(item.report_key, ())))
+            for item in result]
+
+
+def is_public(article: Article) -> bool:
+    """Require HTTP 200, an exact canonical and the site's rendered body/reference hash."""
+    def fetch(url, path, **kwargs):
+        kwargs.update(max_time=8, connect_timeout=4, max_total_time=8)
+        return fetch_release_asset(url, path, **kwargs)
+
+    if not article._expectation or article._expectation.get("slug") != article.slug:
+        return False
+    return verify_live({"origin": ORIGIN, "records": [article._expectation]}, fetch=fetch)
