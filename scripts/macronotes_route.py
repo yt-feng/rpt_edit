@@ -116,7 +116,8 @@ def ensure_route(account):
 
 
 def verify(url):
-    request = Request(url, headers={"Accept": "application/rss+xml", "Cache-Control": "no-cache"})
+    request = Request(url, headers={"Accept": "application/rss+xml", "Cache-Control": "no-cache",
+                                    "User-Agent": "MacroNotesRSS/1.0"})
     for attempt in range(6):
         try:
             with build_opener(NoRedirect()).open(request, timeout=12) as response:
@@ -144,6 +145,11 @@ def publish():
         ensure_route(account)
         origin = "https://" + HOST
     except PermissionError:
+        print("Zone route unavailable to this token, checking public podcast endpoints.", file=sys.stderr)
+        try:
+            return verify("https://" + HOST + FEED)
+        except RouteError:
+            pass
         subdomain = read(f"/accounts/{account}/workers/subdomain")["subdomain"]
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
             raise RouteError("Invalid Workers subdomain")

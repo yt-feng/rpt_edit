@@ -110,17 +110,25 @@ class RouteTest(unittest.TestCase):
             route.publish()
         self.assertEqual(len(self.writes), 1)
 
+    def test_confirm_manually_connected_route_with_identified_feed_reader(self):
+        self.http.side_effect = [denied(), feed()]
+        self.assertEqual(route.publish(), URL)
+        request = self.requests[-1]
+        self.assertEqual(request.get_header("User-agent"), "MacroNotesRSS/1.0")
+        self.assertFalse(request.has_header("Authorization"))
+        self.assertEqual(self.writes, [])
+
     def test_fallback_for_unreadable_zone_or_route(self):
         for prefix in ([denied()], [api([])], [api(ZONES), denied()],
                        [api(ZONES), api([]), denied(), api([])]):
-            self.http.side_effect = [*prefix, api({"subdomain": "example-1"}), feed(ALT)]
+            self.http.side_effect = [*prefix, *[denied() for _ in range(6)], api({"subdomain": "example-1"}), feed(ALT)]
             self.assertEqual(route.publish(), ALT)
             self.assertEqual(self.requests[-2].full_url, route.API + TENANT)
             self.assertEqual(self.requests[-1].full_url, ALT)
             self.assertFalse(self.requests[-1].has_header("Authorization"))
 
     def test_no_unverified_link_or_untrusted_subdomain(self):
-        self.http.side_effect = [denied(), api({"subdomain": "x.example.org"})]
+        self.http.side_effect = [denied(), *[denied() for _ in range(6)], api({"subdomain": "x.example.org"})]
         with self.assertRaises(route.RouteError):
             route.publish()
         self.http.side_effect = [api(ZONES), api([PODCAST]), *[feed(ALT) for _ in range(6)]]
