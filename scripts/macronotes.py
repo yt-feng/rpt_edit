@@ -136,7 +136,7 @@ def article_script(article: Article) -> dict | None:
     day = datetime.strptime(article.slug[:8], "%Y%m%d")
     title = f"{focus}｜{issuer}研究选读 · {day.month}月{day.day}日"
     credit = f"，研究来自{issuer}" if issuer else ""
-    intro = spoken(f"欢迎收听宏观笔记。本期由人工智能合成语音播报。今天关注{focus}。"
+    intro = spoken(f"欢迎收听宏观笔记。今天关注{focus}。"
                    f"以下节选自{day.month}月{day.day}日发布的中文导读{credit}。")
     closing = "以上是这篇导读的节选。文章全文和出处，放在本期节目简介里。感谢收听，我们下期见。"
     summary = re.split(r"(?<=[。！？])", article.paragraphs[0])[0]
@@ -163,12 +163,12 @@ def select(today: date, history: dict, pool: list[Article], verify=is_public) ->
     raise RuntimeError("No eligible verified article. No audio will be uploaded.")
 
 
-def write_bundle(edition: dict, output: Path, models: Path) -> None:
+def write_bundle(edition: dict, output: Path, models: Path, *, primary_only=False) -> None:
     from macronotes_voice import render
 
     output.mkdir(parents=True, exist_ok=True)
     audio = output / "episode.mp3"
-    stats = render(edition["paragraphs"], audio, models)
+    stats = render(edition["paragraphs"], audio, models, primary_only=primary_only)
     if not 70 <= stats["duration"] <= 420 or len(stats["starts"]) != len(edition["paragraphs"]):
         raise ValueError("invalid duration or missing paragraph")
     sections = [DISCLAIMER, edition["summary"]]
@@ -184,9 +184,21 @@ def write_bundle(edition: dict, output: Path, models: Path) -> None:
     sections.append("延伸阅读 · KC桌面\n" + edition["url"])
     (output / "shownotes.txt").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
     (output / "transcript.txt").write_text("\n\n".join(edition["paragraphs"]) + "\n", encoding="utf-8")
-    record = {**edition, "audio": stats, "sha256": hashlib.sha256(audio.read_bytes()).hexdigest()}
+    record = {**edition, "edition_version": 2, "audio": stats, "sha256": hashlib.sha256(audio.read_bytes()).hexdigest()}
     (output / "episode.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(edition["title"], edition["url"], round(stats["duration"], 2), "seconds")
+
+
+def choose_replacement(day, ledger, pool, original_key, preview_slug, verify=is_public):
+    if bool(original_key) == bool(preview_slug):
+        raise ValueError("Choose a single redub or preview")
+    if original_key:
+        if ledger.get(day.strftime("%Y%m%d")) != original_key:
+            raise ValueError("No matching edition to redub")
+        selected = [a for a in pool if key(a) == original_key]
+    else:
+        selected = [a for a in pool if a.slug == preview_slug]
+    return select(day, {}, selected, verify=verify)
 
 
 def main():
@@ -195,9 +207,16 @@ def main():
     parser.add_argument("--history", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--redub-key", default="")
+    mode.add_argument("--preview-slug", default="")
     args = parser.parse_args()
     ledger = json.loads(args.history.read_text(encoding="utf-8"))
     pool = candidates(args.day, days=7)
+    if args.redub_key or args.preview_slug:
+        edition = choose_replacement(args.day, ledger, pool, args.redub_key, args.preview_slug)
+        write_bundle(edition, args.output, args.models, primary_only=True)
+        return
     for attempt in range(3):
         edition = select(args.day, ledger, pool)
         try:

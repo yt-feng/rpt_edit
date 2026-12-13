@@ -2,6 +2,15 @@ name: MacroNotes daily audio
 
 on:
   workflow_dispatch:
+    inputs:
+      redub_key:
+        description: Optional 24-character key of today's existing episode to revoice without changing topics
+        type: string
+        default: ''
+      preview_slug:
+        description: Optional recent public article slug for a separate voice preview outside the release ledger
+        type: string
+        default: ''
   schedule:
     # Beijing 04:13 and 06:43. The second pass fills missing days only.
     - cron: '13 20 * * *'
@@ -23,6 +32,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: '1'
       PYTHONDONTWRITEBYTECODE: '1'
+      REDUB: ${{ inputs.redub_key }}
+      PREVIEW: ${{ inputs.preview_slug }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,11 +53,37 @@ jobs:
         run: |
           date_key="$(TZ=Asia/Shanghai date +%Y%m%d)"
           python scripts/macronotes_history.py --output history.json
-          if jq -e --arg date "$date_key" 'has($date)' history.json >/dev/null; then
+          if [[ -n "$REDUB" && -n "$PREVIEW" ]]; then exit 1; fi
+          if [[ -n "$REDUB" ]]; then
+            [[ "$REDUB" =~ ^[a-f0-9]{24}$ ]]
+            jq -e --arg date "$date_key" --arg key "$REDUB" '.[$date] == $key' history.json >/dev/null
+            echo "day=$date_key" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$PREVIEW" ]]; then
+            [[ "$PREVIEW" =~ ^[0-9]{8}-[a-f0-9]{16}$ ]]
+            echo "day=$date_key" >> "$GITHUB_OUTPUT"
+          elif jq -e --arg date "$date_key" 'has($date)' history.json >/dev/null; then
             echo "Already produced $date_key. No upload." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "day=$date_key" >> "$GITHUB_OUTPUT"
           fi
+      - name: Load the pinned narration client used for daily commentary
+        if: steps.ledger.outputs.day
+        id: client
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
+          ref: cf52e6ac7e6fe2684db8a5496e5ea9209137f439
+          token: ${{ secrets.GH_DISPATCH_TOKEN }}
+          path: renderer
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/old_powerful/__init__.py
+            /src/old_powerful/jianying_tts.py
+            /src/old_powerful/xfyun_tts.py
       - name: Install open source audio tools and test release checks
         if: steps.ledger.outputs.day
         run: |
@@ -54,7 +91,7 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 update -qq
             sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg
           fi
-          python -m pip install --disable-pip-version-check 'sherpa-onnx==2.0.4' 'numpy>=2.1,<3' 'requests>=2.32,<3'
+          python -m pip install --disable-pip-version-check 'sherpa-onnx==2.0.4' 'numpy>=2.1,<3' 'requests>=2.32,<3' 'websocket-client>=1.8,<2'
           python -m unittest discover -s scripts -p 'test_macronotes*.py'
       - name: Fetch and verify pinned Mandarin models
         if: steps.ledger.outputs.day
@@ -75,11 +112,16 @@ jobs:
         if: steps.ledger.outputs.day
         env:
           DAY: ${{ steps.ledger.outputs.day }}
+          PYTHONPATH: ${{ steps.client.outcome == 'success' && 'renderer/src' || '' }}
         run: |
-          python scripts/macronotes.py --day "$DAY" --history history.json --models models --output edition
+          args=()
+          prefix=macronotes
+          if [[ -n "$REDUB" ]]; then args+=(--redub-key "$REDUB"); fi
+          if [[ -n "$PREVIEW" ]]; then args+=(--preview-slug "$PREVIEW"); prefix=macronotes-preview; fi
+          python scripts/macronotes.py --day "$DAY" --history history.json --models models --output edition "${args[@]}"
           key="$(jq -er '.source_key | select(test("^[0-9a-f]{24}$"))' edition/episode.json)"
-          echo "name=macronotes-$DAY-$key" >> "$GITHUB_OUTPUT"
-          jq -r '"### " + .title, .url, "MP3 " + (.audio.duration | floor | tostring) + " s · " + (.audio.lufs | tostring) + " LUFS", "Generated audio only. No distribution or subscriber notifications."' edition/episode.json >> "$GITHUB_STEP_SUMMARY"
+          echo "name=$prefix-$DAY-$key" >> "$GITHUB_OUTPUT"
+          jq -r '"### " + .title, .url, "Voice " + .audio.tts + " / " + (.audio.speaker | tostring), "MP3 " + (.audio.duration | floor | tostring) + " s · " + (.audio.lufs | tostring) + " LUFS", "Generated audio only. No distribution or subscriber notifications."' edition/episode.json >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the verified audio, script, metadata and show notes
         if: steps.audio.outputs.name
         uses: actions/upload-artifact@v4
