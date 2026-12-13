@@ -1,0 +1,91 @@
+name: MacroNotes daily audio
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Beijing 04:13 and 06:43. The second pass fills missing days only.
+    - cron: '13 20 * * *'
+    - cron: '43 22 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: macronotes-daily
+  cancel-in-progress: false
+
+jobs:
+  produce:
+    if: github.ref == 'refs/heads/main' && vars.MACRONOTES_PAUSED != 'true' && vars.PORTAL_AUTOMATION_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env:
+      PYTHONUNBUFFERED: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            portal_suite/data/blog_archive
+            workers/portal-suite-worker/src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check previous deliveries using read-only metadata
+        id: ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          date_key="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          python scripts/macronotes_history.py --output history.json
+          if jq -e --arg date "$date_key" 'has($date)' history.json >/dev/null; then
+            echo "Already produced $date_key. No upload." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "day=$date_key" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install open source audio tools and test release checks
+        if: steps.ledger.outputs.day
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg
+          fi
+          python -m pip install --disable-pip-version-check 'sherpa-onnx==2.0.4' 'numpy>=2.1,<3' 'requests>=2.32,<3'
+          python -m unittest discover -s scripts -p 'test_macronotes*.py'
+      - name: Fetch and verify pinned Mandarin models
+        if: steps.ledger.outputs.day
+        run: |
+          mkdir -p models
+          cd models
+          fetch_model() {
+            local archive="$2.tar.bz2"
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 3 --max-time 180 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/$1/$archive" -o "$archive"
+            echo "$3  $archive" | sha256sum --check
+            tar -xjf "$archive"
+          }
+          fetch_model tts-models kokoro-multi-lang-v1_1 b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed
+          fetch_model asr-models sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03 f3ad1814fea34c407eab0cc3df6f6b625419ac9a60d8aebd8efe772a8e85ef67
+      - name: Produce and transcribe the encoded episode
+        id: audio
+        if: steps.ledger.outputs.day
+        env:
+          DAY: ${{ steps.ledger.outputs.day }}
+        run: |
+          python scripts/macronotes.py --day "$DAY" --history history.json --models models --output edition
+          key="$(jq -er '.source_key | select(test("^[0-9a-f]{24}$"))' edition/episode.json)"
+          echo "name=macronotes-$DAY-$key" >> "$GITHUB_OUTPUT"
+          jq -r '"### " + .title, .url, "MP3 " + (.audio.duration | floor | tostring) + " s · " + (.audio.lufs | tostring) + " LUFS", "Generated audio only. No distribution or subscriber notifications."' edition/episode.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the verified audio, script, metadata and show notes
+        if: steps.audio.outputs.name
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.audio.outputs.name }}
+          path: edition/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
