@@ -1,26 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2026/how-executives-fix-failing-tech-ai-partnerships": {
-      "first_seen": "2026-08-14",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-cios-govern-ai-agents-at-scale": {
-      "first_seen": "2026-08-14",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-ceos-manage-ai-cybersecurity-risks": {
-      "first_seen": "2026-08-14",
-      "status": "downloaded"
-    },
-    "mckinsey:https://www.mckinsey.com/~/media/mckinsey/business%20functions/people%20and%20organizational%20performance/our%20insights/hr%20monitor%202026%20a%20turning%20point%20for%20the%20people%20function/hr-monitor-2026-a-turning-point-for-the-people-function_vf.pdf": {
-      "first_seen": "2026-08-15",
-      "status": "downloaded"
-    },
-    "mckinsey:https://www.mckinsey.com/~/media/mckinsey/business%20functions/quantumblack/our%20insights/the%20state%20of%20ai/november%202025/the-state-of-ai-2025-agents-innovation_cmyk-v1.pdf?u/": {
-      "first_seen": "2026-08-15",
-      "status": "downloaded"
-    },
     "bcg:https://www.bcg.com/publications/2026/germany-emerging-affluents-2026": {
       "first_seen": "2026-08-19",
       "status": "downloaded"
@@ -1480,6 +1460,14 @@
     "bcg:https://www.bcg.com/publications/2026/redesign-organizations-for-ai-agents": {
       "first_seen": "2026-12-12",
       "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/agentic-ai-retail-line-reviews": {
+      "first_seen": "2026-12-14",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/dram-memory-chip-shortage-response": {
+      "first_seen": "2026-12-14",
+      "status": "downloaded"
     }
   }
 }
