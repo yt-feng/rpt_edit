@@ -42,6 +42,8 @@ jobs:
           sparse-checkout: |
             scripts
             portal_suite/data/blog_archive
+            # The shared RSS staging tests verify the real podcast cover.
+            workers/macronotes
             workers/portal-suite-worker/src
       - uses: actions/setup-python@v5
         with:
