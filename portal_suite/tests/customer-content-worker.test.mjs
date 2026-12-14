@@ -109,6 +109,41 @@ test("actual Worker: super grant -> session key creation -> bearer catalog/PDF/C
   assert.equal(f.bucket.reads.some(path => path.startsWith("_workflow-cache/") || path.includes("/draft")), false);
 });
 
+test("full corpus grant requires a key and supports all five report and metadata requests without membership", async t => {
+  const f = setup(t), reports = "/api/content/v1/reports";
+  const scopes = ["reports:read", "reports:download", "artifacts:read"];
+  assert.equal((await f.grant({ access_mode: "granted_corpus", report_ids: [], scopes })).status, 200);
+  const anonymous = await f.call(reports, null);
+  assert.equal(anonymous.status, 401);
+  assert.equal((await anonymous.json()).error, "key_invalid");
+
+  const { secret } = await f.key();
+  const get = async path => {
+    const response = await f.call(path, secret);
+    assert.equal(response.status, 200, path);
+    return response;
+  };
+  const { items: [entry] } = await (await get(reports)).json();
+  assert.equal(entry.id, REPORT);
+  const path = `${reports}/${entry.id}`;
+  const { report } = await (await get(path)).json();
+  assert.deepEqual(report, entry);
+  assert.equal(report.title_en, "Synthetic report");
+  assert.equal(report.date, "2026-10-12");
+  assert.equal(report.pdf_listed, true);
+  const pdf = await get(`${path}/download`);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), Buffer.from("%PDF-synthetic-fixture"));
+
+  const { items } = await (await get(`${path}/artifacts?kind=metadata`)).json();
+  assert.ok(items.every(item => item.kind === "metadata" && item.report_id === entry.id));
+  const metadata = items.find(item => item.id === "report-metadata");
+  assert.ok(metadata);
+  const file = await get(`${path}/artifacts/${metadata.id}`);
+  assert.equal(file.headers.get("content-type"), "application/json");
+  assert.deepEqual(await file.json(), report);
+});
+
 test("actual Worker membership mode preserves current web entitlement and observes later revocation", async t => {
   const f = setup(t); await f.grant({ access_mode: "membership" }); const key = await f.key();
   const denied = await f.call(`/api/content/v1/reports/${REPORT}/download`, key.secret);

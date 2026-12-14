@@ -1263,7 +1263,7 @@
             </section>
             <details class="account-api-panel" id="accountApiPanel">
               <summary>开发者 API <span>管理自己的访问密钥</span></summary>
-              <p>管理员开通 API 权限后，可在这里生成密钥。<a href="/developer-api.html" target="_blank" rel="noopener">阅读 API 文档 ↗</a></p>
+              <p>管理员开通 API 权限后，可在这里生成密钥。<a href="/developer-api.html" target="_blank" rel="noopener">阅读 API 文档 ↗</a> · <a href="/developer-api-en.html#apiStart" lang="en" hreflang="en" target="_blank" rel="noopener">English API guide ↗</a></p>
               <div id="accountApiGrant" class="account-tool-note"></div>
               <button class="secondary-button" id="accountApiRefresh" type="button">刷新权限与密钥</button>
               <form id="accountApiCreate" class="account-tool-form">

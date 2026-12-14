@@ -1,4 +1,9 @@
 /* Scoped documentation styles; the site's account and report UI stay shared. */
+.api-doc-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 600px) {
+  .api-doc-nav { gap: 6px; }
+  .api-doc-nav a[href="/"], .api-doc-nav a[href="content-api.openapi.json"] { display: none; }
+}
 .api-reference { --api-soft: #edf6f3; --api-border: #cce1dc; --api-header-height: 66px; --api-tabs-height: 0px; max-width: 1180px; padding-top: 38px; }
 .api-reference * { box-sizing: border-box; }
 .api-reference [hidden] { display: none !important; }

@@ -106,7 +106,8 @@ function canonicalPath(pathname) {
 function contentLanguage(pathname) {
   const releaseCheck = RELEASE_CHECK_PATH.exec(String(pathname || ""));
   const contentPath = releaseCheck ? `/${releaseCheck[2] || ""}` : pathname;
-  if (contentPath === "/terms.html" || contentPath === "/terms") return "en";
+  if (contentPath === "/terms.html" || contentPath === "/terms"
+    || contentPath === "/developer-api-en.html" || contentPath === "/developer-api-en") return "en";
   const localizedData = /^\/data\/i18n\/([^/]+)(?=\/|$)/.exec(contentPath);
   if (localizedData && Object.hasOwn(LOCALE_CONTENT_LANGUAGES, localizedData[1])) {
     return LOCALE_CONTENT_LANGUAGES[localizedData[1]];

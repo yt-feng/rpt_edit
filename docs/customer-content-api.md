@@ -1,6 +1,10 @@
 # Customer content API implementation contract
 
-The public usage guide is `portal_suite/site_src/developer-api.html`. This note
+The [Chinese guide](../portal_suite/site_src/developer-api.html) and
+[English guide](../portal_suite/site_src/developer-api-en.html) share section
+IDs, the API contract, styles and tab behavior. Update both guides whenever a
+route, scope or schema changes. Run `node --test portal_suite/tests/developer-api-docs.test.mjs`
+to check their examples and links. This note
 documents the Worker boundary and its offline regression coverage. Existing web
 download and English editorial access policies are separate from these API routes.
 
