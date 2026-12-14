@@ -3512,6 +3512,46 @@
     "adb:1193901": {
       "first_seen": "2026-12-13",
       "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/distributional-impacts-of-extended-producer-responsibility-for-packaging_c35b4d12-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/critical-minerals-international-trade-and-economic-security_78f969ed-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/assessing-progress-towards-the-nordic-vision-2030_122288e5-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-impact-of-the-middle-east-conflict-on-asean-enterprises_afd6f622-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-investment-policy-reviews-zambia-2026_e8df6755-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/principles-for-better-investment-incentives-policies_e59c1393-en.html": {
+      "first_seen": "2026-12-14",
+      "status": "too_old"
+    },
+    "adb:1175811": {
+      "first_seen": "2026-12-14",
+      "status": "downloaded"
+    },
+    "adb:1198891": {
+      "first_seen": "2026-12-14",
+      "status": "downloaded"
+    },
+    "adb:1198806": {
+      "first_seen": "2026-12-14",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/world-economic-forum-annual-report-2025-2026": {
+      "first_seen": "2026-12-14",
+      "status": "no_pdf"
     }
   }
 }
