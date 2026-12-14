@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <title>Content API documentation · Report metadata and PDF downloads | KC桌面</title>
+  <meta name="description" content="Create an API key, find research reports, read JSON metadata and download PDFs. Includes cURL and Python examples, a field reference, and an OpenAPI specification.">
+  <link rel="canonical" href="https://portal.example.invalid/developer-api-en.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://portal.example.invalid/developer-api.html">
+  <link rel="alternate" hreflang="en" href="https://portal.example.invalid/developer-api-en.html">
+  <link rel="stylesheet" href="assets/styles.css?v=site-20260908a">
+  <link rel="stylesheet" href="assets/developer-api.css?v=docs-20261214a">
+</head>
+<body data-page="developer-api">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="KC桌面 home"><img src="assets/app-mark.svg" alt="" width="34" height="34"><span>KC桌面</span></a>
+    <nav class="api-doc-nav" aria-label="Site navigation">
+      <a class="topbar-link" href="/">Reports</a>
+      <a class="topbar-link" href="content-api.openapi.json">OpenAPI</a>
+      <a class="topbar-link" data-api-language href="/developer-api.html" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+      <button class="account-button" type="button" data-auth-open="login" data-auth-placement="navigation">Account</button>
+    </nav>
+  </header>
+  <main class="shell api-reference" data-api-docs>
+    <div class="api-hero"><div>
+      <p class="api-kicker">KC桌面 / Content API / v1</p>
+      <h1>Read report metadata<br>and download PDFs</h1>
+      <p class="api-lead">Find a report by title, institution or date. Use its ID to retrieve the original PDF, structured metadata, charts, text and available translations.</p>
+      <div class="api-hero-actions"><a class="api-primary" data-api-link href="#apiStart">Quickstart ↓</a><a data-api-link href="#api-examples">API reference</a><a data-api-link href="#api-access">Access &amp; limits</a></div>
+      <div class="api-facts"><span><strong>5</strong> GET endpoints</span><span><strong>7</strong> artifact types</span><span><strong>Bearer</strong> authentication</span></div>
+    </div>
+    <aside class="api-flow" aria-label="Request sequence">
+      <div class="api-flow-label"><span>One report ID</span><span>Read only</span></div>
+      <ol>
+        <li><span>01</span><div><b>Find a report</b><small>GET /reports → items[].id</small></div></li>
+        <li><span>02</span><div><b>Read its metadata</b><small>GET /reports/{id} → report</small></div></li>
+        <li><span>03</span><div><b>Download the original or related files</b><small>Choose /download or browse /artifacts</small></div></li>
+      </ol>
+    </aside></div>
+    <div class="api-tab-wrap"><nav class="api-tabs" data-api-tabs aria-label="API documentation sections">
+      <a id="tab-overview" data-api-tab href="#api-overview">Quickstart</a>
+      <a id="tab-reports" data-api-tab href="#api-reports">Report fields</a>
+      <a id="tab-charts" data-api-tab href="#api-charts">Charts &amp; images</a>
+      <a id="tab-text" data-api-tab href="#api-text">Text &amp; translations</a>
+      <a id="tab-metadata" data-api-tab href="#api-metadata">Metadata files</a>
+      <a id="tab-examples" data-api-tab href="#api-examples">API reference</a>
+      <a id="tab-agents" data-api-tab href="#api-agents">MCP &amp; agents</a>
+      <a id="tab-access" data-api-tab href="#api-access">Troubleshooting</a>
+    </nav><p class="api-tab-hint">Scroll sideways to see all sections.</p></div>
+<section class="api-panel" id="api-overview" data-api-panel>
+<p class="api-kicker">01 / Quickstart</p>
+<h2 id="apiStart">Make your first request</h2>
+<p class="api-panel-intro">If an administrator has already enabled API access, you can create a key now. For a new grant or a change to your access, contact <strong>info@kcdesk.com</strong>.</p>
+<ol class="api-steps">
+<li><strong>Open Account</strong> at the top of this page. If prompted, enter your username (<span lang="zh-Hans">用户名</span>), password (<span lang="zh-Hans">密码</span>) and verification answer (<span lang="zh-Hans">验证码</span>), then select <strong>Sign in</strong> (<span lang="zh-Hans">登录</span>). Expand <strong>Developer API</strong> (<span lang="zh-Hans">开发者 API</span>) in the account panel.</li>
+<li><strong>Create a key.</strong> Enter a name such as <code>Research library</code> in <span lang="zh-Hans">密钥名称</span>. Select <strong>Generate API key</strong> (<span lang="zh-Hans">生成 API 密钥</span>), then <strong>Copy key</strong> (<span lang="zh-Hans">复制密钥</span>). The full value appears only once.</li>
+<li><strong>Set <code>KCD_API_KEY</code></strong> in your server’s environment or secret manager. Keep it out of URLs, browser code and source control. The examples send it in the <code>Authorization: Bearer</code> header.</li>
+</ol>
+<div class="api-note">Base URL &nbsp; <code>https://kcdesk.com/api/content/v1</code></div>
+<h3>1. Find a report ID</h3>
+<div class="api-endpoint"><span class="api-method">GET</span><code>/reports?limit=25</code><span class="api-badge">reports:read</span></div>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · List reports</span><button type="button" data-api-copy="code-start" aria-label="Copy cURL · List reports">Copy</button></div><pre><code id="code-start">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports?limit=25&#x27;</code></pre></div>
+<div class="api-codebox"><div class="api-codebar"><span>JSON · Sample response</span><button type="button" data-api-copy="code-start-response" aria-label="Copy JSON · Sample response">Copy</button></div><pre><code id="code-start-response">{
+  &quot;ok&quot;: true,
+  &quot;items&quot;: [
+    {
+      &quot;id&quot;: &quot;0123456789abcdef01234567&quot;,
+      &quot;title&quot;: &quot;Global Energy Outlook — Example&quot;,
+      &quot;title_zh&quot;: &quot;全球能源展望 — 示例报告&quot;,
+      &quot;title_en&quot;: &quot;Global Energy Outlook — Example&quot;,
+      &quot;institution&quot;: &quot;Example Research Institute&quot;,
+      &quot;date&quot;: &quot;2026-10-08&quot;,
+      &quot;page_count&quot;: 24,
+      &quot;pdf_listed&quot;: true,
+      &quot;source&quot;: &quot;catalog&quot;,
+      &quot;processed_updated_at&quot;: &quot;2026-10-09T02:30:00Z&quot;
+    }
+  ],
+  &quot;next_cursor&quot;: null
+}</code></pre></div>
+<p>Copy an <code>id</code> from your own <code>items</code> array. Replace <code>REPORT_ID</code> in the commands below with that value. All sample IDs and data in this guide are fictional.</p>
+<h3>2. Read the report fields</h3>
+<p>The list already contains the title, institution, report date and other <a data-api-link href="#api-reports">report fields</a>. To refresh a single record, use this request and read the <code>report</code> object.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Get report metadata</span><button type="button" data-api-copy="code-report-request" aria-label="Copy cURL · Get report metadata">Copy</button></div><pre><code id="code-report-request">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID&#x27;</code></pre></div>
+<h3>3. Save the original PDF</h3>
+<p>Choose a record with <code>pdf_listed: true</code>. The <code>reports:download</code> scope allows you to fetch the PDF when it is available. The response contains the file itself.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Download a PDF</span><button type="button" data-api-copy="code-report-download" aria-label="Copy cURL · Download a PDF">Copy</button></div><pre><code id="code-report-download">curl --fail \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/download&#x27; \
+  --output report.pdf</code></pre></div>
+<h3>4. Save a separate metadata file</h3>
+<p>To save just the report fields as a JSON file, use the <code>report-metadata</code> artifact with the <code>artifacts:read</code> scope. Replace <code>REPORT_ID</code> with the same ID as above.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Save report metadata</span><button type="button" data-api-copy="code-save-report-metadata" aria-label="Copy cURL · Save report metadata">Copy</button></div><pre><code id="code-save-report-metadata">curl --fail \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts/report-metadata&#x27; \
+  --output metadata.json</code></pre></div>
+<p>Open <code>metadata.json</code> to see the report object without the outer <code>ok</code> and <code>report</code> fields.</p>
+<h3>5. Find other metadata files (optional)</h3>
+<p>To get chart descriptions or processing details, list the available JSON files. Replace <code>ARTIFACT_ID</code> with the selected item’s <code>id</code> and keep the same <code>REPORT_ID</code>. Additional files vary by report.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · List metadata files</span><button type="button" data-api-copy="code-list-json" aria-label="Copy cURL · List metadata files">Copy</button></div><pre><code id="code-list-json">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts?kind=metadata&#x27;</code></pre></div>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Download the selected JSON file</span><button type="button" data-api-copy="code-save-json" aria-label="Copy cURL · Download the selected JSON file">Copy</button></div><pre><code id="code-save-json">curl --fail \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts/ARTIFACT_ID&#x27; \
+  --output artifact.json</code></pre></div>
+<div class="api-card-grid">
+<article class="api-card"><p class="api-card-label">Charts</p><h3>Find an image</h3><p>Match chart images to titles, units, descriptions and source pages.</p><a data-api-link href="#api-charts">Explore chart data →</a></article>
+<article class="api-card"><p class="api-card-label">Documents</p><h3>Read a translation</h3><p>Check languages and distinguish excerpts from complete documents.</p><a data-api-link href="#api-text">Browse text files →</a></article>
+<article class="api-card"><p class="api-card-label">Python</p><h3>Sync your library</h3><p>Filter by date and follow each cursor until the last page.</p><a data-api-link href="#api-examples">See the Python example →</a></article>
+</div>
+</section>
+<section class="api-panel" id="api-reports" data-api-panel><p class="api-kicker">02 / REPORT SCHEMA</p><h2>Report and artifact fields</h2><p class="api-panel-intro">Use the report ID to find the original PDF and related files. Check each file’s type, size and checksum before adding it to your library.</p>
+<div class="api-endpoint"><span class="api-method">GET</span><code>/reports/{id}</code><span class="api-badge">reports:read</span></div><p>Each object in <code>items[]</code> on the report list uses the same fields as <code>report</code> in the detail response. The table shows which fields can be empty or absent.</p><div class="api-table-wrap" tabindex="0" role="region" aria-label="Report metadata · 11 fields"><table class="api-field-table"><caption>Report metadata · 11 fields</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>id</code></td><td>string · required</td><td>A stable identifier linking the report, its original PDF and its artifacts. Store it exactly as returned.</td></tr>
+<tr><td><code>title</code></td><td>string · required</td><td>The main report title. Use this as the default display name.</td></tr>
+<tr><td><code>title_zh</code></td><td>string · required</td><td>The Chinese title or an empty string. Fall back to <code>title</code> if needed.</td></tr>
+<tr><td><code>title_en</code></td><td>string · required</td><td>The English title or an empty string. Check the artifact list separately for an English translation of the report.</td></tr>
+<tr><td><code>institution</code></td><td>string · required</td><td>The name of the research institution. May be an empty string if unknown.</td></tr>
+<tr><td><code>date</code></td><td>string · required</td><td>The report date in <code>YYYY-MM-DD</code> format, or an empty string if unknown. The <code>date</code> query parameter filters on this field.</td></tr>
+<tr><td><code>page_count</code></td><td>integer · usually present</td><td>A nonnegative page count. A value of <code>0</code> means the page count is unknown. The PDF may still contain pages.</td></tr>
+<tr><td><code>pdf_listed</code></td><td>boolean · required</td><td>Whether the catalog lists an original PDF. Even when <code>true</code>, downloads depend on current permissions and file availability.</td></tr>
+<tr><td><code>source</code></td><td>string · required</td><td><code>catalog</code> identifies a catalog entry. <code>processed</code> identifies a separately published record of processed files.</td></tr>
+<tr><td><code>processed_updated_at</code></td><td>string · optional</td><td>The last update to processed files, usually an ISO 8601 timestamp in UTC. Use it to decide when to recheck artifacts. The API does not accept it as a query parameter.</td></tr>
+<tr><td><code>pdf_available</code></td><td>boolean · conditional</td><td>For <code>source=processed</code>, the value is <code>false</code> because the record has no original PDF. Catalog records typically omit this field.</td></tr>
+</tbody></table></div><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample report details</span><button type="button" data-api-copy="code-report-detail" aria-label="Copy JSON · Sample report details">Copy</button></div><pre><code id="code-report-detail">{
+  &quot;ok&quot;: true,
+  &quot;report&quot;: {
+    &quot;id&quot;: &quot;0123456789abcdef01234567&quot;,
+    &quot;title&quot;: &quot;Global Energy Outlook — Example&quot;,
+    &quot;title_zh&quot;: &quot;全球能源展望 — 示例报告&quot;,
+    &quot;title_en&quot;: &quot;Global Energy Outlook — Example&quot;,
+    &quot;institution&quot;: &quot;Example Research Institute&quot;,
+    &quot;date&quot;: &quot;2026-10-08&quot;,
+    &quot;page_count&quot;: 24,
+    &quot;pdf_listed&quot;: true,
+    &quot;source&quot;: &quot;catalog&quot;,
+    &quot;processed_updated_at&quot;: &quot;2026-10-09T02:30:00Z&quot;
+  }
+}</code></pre></div><details><summary>What if a report has processed files only?</summary><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample record without an original PDF</span><button type="button" data-api-copy="code-processed" aria-label="Copy JSON · Sample record without an original PDF">Copy</button></div><pre><code id="code-processed">{
+  &quot;ok&quot;: true,
+  &quot;report&quot;: {
+    &quot;id&quot;: &quot;abcdef0123456789abcdef01&quot;,
+    &quot;title&quot;: &quot;Energy Supply and Demand — Sample Processed Record&quot;,
+    &quot;title_zh&quot;: &quot;&quot;,
+    &quot;title_en&quot;: &quot;&quot;,
+    &quot;institution&quot;: &quot;&quot;,
+    &quot;date&quot;: &quot;2026-10-08&quot;,
+    &quot;page_count&quot;: 0,
+    &quot;pdf_listed&quot;: false,
+    &quot;pdf_available&quot;: false,
+    &quot;source&quot;: &quot;processed&quot;,
+    &quot;processed_updated_at&quot;: &quot;2026-10-09T02:30:00Z&quot;
+  }
+}</code></pre></div><p>This record may still have extracted text, translations or images. Check its artifact list and skip the original PDF download.</p></details><h3>How do I find the files for a report?</h3><p>Call <code>GET /reports/{id}/artifacts</code> to list the files available for a report. Each item describes one file. Use its ID to download the file contents in a separate request.</p><div class="api-table-wrap" tabindex="0" role="region" aria-label="Artifact descriptor · 10 fields"><table class="api-field-table"><caption>Artifact descriptor · 10 fields</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>id</code></td><td>string · required</td><td>The artifact ID. Combine it with <code>report_id</code> to build the download URL. Some IDs are readable names. Others look like hashes.</td></tr>
+<tr><td><code>report_id</code></td><td>string · required</td><td>The ID of the report this file belongs to.</td></tr>
+<tr><td><code>kind</code></td><td>string · required</td><td>One of <code>text</code>, <code>image</code>, <code>chart</code>, <code>metadata</code>, <code>translation</code>, <code>article</code> or <code>pdf</code>.</td></tr>
+<tr><td><code>language</code></td><td>string · required</td><td>The language of the file, such as <code>zh</code> or <code>en</code>. A value of <code>und</code> means the language is unspecified.</td></tr>
+<tr><td><code>mime_type</code></td><td>string · required</td><td>The file’s media type, such as <code>text/markdown</code>, <code>application/json</code> or <code>image/jpeg</code>.</td></tr>
+<tr><td><code>size</code></td><td>integer | null · required</td><td>The size in bytes. Some indexed charts return <code>null</code> in the list. The download response includes the actual <code>Content-Length</code>.</td></tr>
+<tr><td><code>filename</code></td><td>string · optional</td><td>A suggested local filename. Handle duplicate names and keep the artifact ID as the identifier.</td></tr>
+<tr><td><code>sha256</code></td><td>string · optional</td><td>A 64-character hexadecimal checksum for verifying a download. Published static files usually include it. Generated metadata, indexed charts and excerpts may omit it.</td></tr>
+<tr><td><code>text_scope</code></td><td>string · optional</td><td><code>partial_excerpt</code> identifies an excerpt. If the field is absent, the extent of the text is unknown.</td></tr>
+<tr><td><code>page_number</code></td><td>integer · optional</td><td>An optional page number. Look for <code>images[].page_number</code> in <code>figure-metadata.json</code> when the descriptor omits it.</td></tr>
+</tbody></table></div><p>Use the returned <code>id</code> to download the file. Use <code>sha256</code>, when available, to verify its contents.</p><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample artifact list</span><button type="button" data-api-copy="code-artifact-descriptor" aria-label="Copy JSON · Sample artifact list">Copy</button></div><pre><code id="code-artifact-descriptor">{
+  &quot;ok&quot;: true,
+  &quot;items&quot;: [
+    {
+      &quot;id&quot;: &quot;report-metadata&quot;,
+      &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+      &quot;kind&quot;: &quot;metadata&quot;,
+      &quot;language&quot;: &quot;und&quot;,
+      &quot;mime_type&quot;: &quot;application/json&quot;,
+      &quot;size&quot;: 376,
+      &quot;filename&quot;: &quot;0123456789abcdef01234567.json&quot;
+    },
+    {
+      &quot;id&quot;: &quot;extracted-text&quot;,
+      &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+      &quot;kind&quot;: &quot;text&quot;,
+      &quot;language&quot;: &quot;und&quot;,
+      &quot;mime_type&quot;: &quot;text/plain&quot;,
+      &quot;size&quot;: 4200,
+      &quot;filename&quot;: &quot;0123456789abcdef01234567.txt&quot;,
+      &quot;text_scope&quot;: &quot;partial_excerpt&quot;
+    },
+    {
+      &quot;id&quot;: &quot;abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789&quot;,
+      &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+      &quot;kind&quot;: &quot;translation&quot;,
+      &quot;language&quot;: &quot;en&quot;,
+      &quot;mime_type&quot;: &quot;text/markdown&quot;,
+      &quot;size&quot;: 18524,
+      &quot;filename&quot;: &quot;translated_en.md&quot;,
+      &quot;sha256&quot;: &quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;
+    }
+  ],
+  &quot;next_cursor&quot;: null
+}</code></pre></div><div class="api-note">An optional field may be absent. An empty string (<code>""</code>) means there is no current value. A file with <code>size: null</code> has an unknown size in the listing. Preserve these distinctions when storing the response.</div>
+</section>
+<section class="api-panel" id="api-charts" data-api-panel><p class="api-kicker">03 / CHARTS &amp; IMAGES</p><h2>Charts, images and their descriptions</h2><p class="api-panel-intro">Pair chart images with descriptions of trends, topics and the reports they come from.</p>
+<div class="api-split"><article class="api-card"><p class="api-card-label">CHART</p><h3>Indexed charts</h3><p><code>kind=chart</code> lists indexed charts, usually in JPEG format. A separate JSON file can include the chart title, trend summary, metrics, entities, periods, regions and units.</p></article><article class="api-card"><p class="api-card-label">IMAGE</p><h3>Extracted images</h3><p><code>kind=image</code> lists published PNG, JPEG and WebP images. Separate metadata files may contain source page numbers, pixel dimensions and positions on the page.</p></article></div><h3>Match an image to its description</h3><ol class="api-steps"><li>List files with <code>kind=chart</code> or <code>kind=image</code>.</li><li>Download the image using the returned <code>id</code>. List the related JSON files with <code>kind=metadata</code> and download the ones you need.</li><li>Match the image using <code>image_id</code> or <code>filename</code> in the JSON. For page references, see <a data-api-link href="#api-figure-fields">figure metadata</a>.</li></ol><div class="api-codebox"><div class="api-codebar"><span>cURL · List chart files</span><button type="button" data-api-copy="code-charts" aria-label="Copy cURL · List chart files">Copy</button></div><pre><code id="code-charts">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts?kind=chart&amp;limit=25&#x27;</code></pre></div><h3>Chart descriptions in JSON</h3><p>Each indexed chart has a JSON description listed under <code>kind=metadata</code>. A separate figure metadata file can help you locate images on the source page.</p><div class="api-table-wrap" tabindex="0" role="region" aria-label="Indexed chart fields"><table class="api-field-table"><caption>Indexed chart fields</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>id / image_id</code></td><td>string</td><td>The chart record ID and the image ID. Use <code>image_id</code> to match the description to its image.</td></tr>
+<tr><td><code>report_id / source_id</code></td><td>string</td><td>Identifiers for the parent report and its source. Retain both to trace the chart back to its origin.</td></tr>
+<tr><td><code>report_title / date_folder</code></td><td>string</td><td>The report title and numeric date folder. For a standard date, use <code>date</code> from the report record.</td></tr>
+<tr><td><code>title</code></td><td>string</td><td>The chart title to display alongside the image.</td></tr>
+<tr><td><code>description</code></td><td>string</td><td>A description of the chart’s contents.</td></tr>
+<tr><td><code>trend_summary</code></td><td>string</td><td>A summary of the main changes visible in the chart.</td></tr>
+<tr><td><code>content_kind</code></td><td>string</td><td>One of <code>chart</code>, <code>table</code>, <code>data_map</code>, <code>flow_diagram</code> or <code>data_visual</code>.</td></tr>
+<tr><td><code>chart_type</code></td><td>string</td><td>A more specific chart type when known. Defaults to <code>chart</code> if unspecified.</td></tr>
+<tr><td><code>metrics</code></td><td>string[]</td><td>Metric names such as “oil demand” or “year-over-year growth”. Individual values are unavailable in this field.</td></tr>
+<tr><td><code>entities</code></td><td>string[]</td><td>Names of companies, industries and other entities in the chart.</td></tr>
+<tr><td><code>periods</code></td><td>string[]</td><td>Years or time ranges mentioned in the chart, as strings.</td></tr>
+<tr><td><code>geographies</code></td><td>string[]</td><td>Countries, regions and other geographic areas covered.</td></tr>
+<tr><td><code>units</code></td><td>string[]</td><td>Units of measurement such as “million barrels per day” or “%”.</td></tr>
+<tr><td><code>keywords</code></td><td>string[]</td><td>Topic keywords for tagging and searching charts.</td></tr>
+<tr><td><code>quality_score</code></td><td>integer</td><td>A score used to select charts for the public index, currently 60–100. It does not measure the accuracy of the data or research.</td></tr>
+<tr><td><code>analysis_version</code></td><td>string</td><td>The chart description format, currently <code>chart-search-v2</code>. Save this version to track format changes.</td></tr>
+</tbody></table></div><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample chart description</span><button type="button" data-api-copy="code-chart-meta" aria-label="Copy JSON · Sample chart description">Copy</button></div><pre><code id="code-chart-meta">{
+  &quot;id&quot;: &quot;example_chart_01&quot;,
+  &quot;image_id&quot;: &quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;,
+  &quot;analysis_version&quot;: &quot;chart-search-v2&quot;,
+  &quot;title&quot;: &quot;Global Oil Demand — Sample Chart&quot;,
+  &quot;content_kind&quot;: &quot;chart&quot;,
+  &quot;quality_score&quot;: 86,
+  &quot;chart_type&quot;: &quot;line&quot;,
+  &quot;description&quot;: &quot;Global oil demand from 2020 to 2026.&quot;,
+  &quot;trend_summary&quot;: &quot;Oil demand rises over the period shown.&quot;,
+  &quot;metrics&quot;: [
+    &quot;Oil demand&quot;
+  ],
+  &quot;entities&quot;: [
+    &quot;Global energy market&quot;
+  ],
+  &quot;periods&quot;: [
+    &quot;2020–2026&quot;
+  ],
+  &quot;geographies&quot;: [
+    &quot;Worldwide&quot;
+  ],
+  &quot;units&quot;: [
+    &quot;Million barrels per day&quot;
+  ],
+  &quot;keywords&quot;: [
+    &quot;Energy&quot;,
+    &quot;Oil&quot;,
+    &quot;Demand&quot;
+  ],
+  &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+  &quot;source_id&quot;: &quot;0123456789abcdef01234567&quot;,
+  &quot;report_title&quot;: &quot;Global Energy Outlook — Example&quot;,
+  &quot;date_folder&quot;: &quot;261008&quot;
+}</code></pre></div><div class="api-note">These fields describe the <strong>chart and its source</strong>. Only some extracted images appear in the chart index. If you need the individual data points behind a chart, you will need to extract them separately.</div><p><a data-api-link href="#api-metadata">Find page numbers, image dimensions, captions, footnotes and coordinates →</a></p>
+</section>
+<section class="api-panel" id="api-text" data-api-panel><p class="api-kicker">04 / TEXT &amp; TRANSLATION</p><h2>Text and translations</h2><p class="api-panel-intro">Check the file type, language and text coverage before saving a document and its images together.</p>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="Text and translation file types"><table class="api-field-table"><caption>Text and translation file types</caption><thead><tr><th scope="col">kind</th><th scope="col">Contents</th><th scope="col">Typical files and usage</th></tr></thead><tbody>
+<tr><td><code>text</code></td><td>Extracted text and scripts</td><td><code>source_mineru.md</code>, <code>source_clean.md</code>, plain-text podcast scripts or excerpts from the search index.</td></tr>
+<tr><td><code>translation</code></td><td>Chinese and English translations</td><td>Usually Markdown files named <code>translated.md</code> (zh) or <code>translated_en.md</code> (en).</td></tr>
+<tr><td><code>article</code></td><td>Article drafts</td><td>Published drafts of WeChat articles, notes and Zhihu posts. Check <code>filename</code> and <code>language</code> to identify the draft.</td></tr>
+<tr><td><code>pdf</code></td><td>Translated PDFs</td><td>Published translation PDFs include a <code>language</code> code. For the original report PDF, use the separate <code>/download</code> endpoint.</td></tr>
+</tbody></table></div><div class="api-codebox"><div class="api-codebar"><span>cURL · Find English translations</span><button type="button" data-api-copy="code-translation" aria-label="Copy cURL · Find English translations">Copy</button></div><pre><code id="code-translation">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts?kind=translation&amp;language=en&amp;limit=25&#x27;</code></pre></div><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample list of English translations</span><button type="button" data-api-copy="code-translation-response" aria-label="Copy JSON · Sample list of English translations">Copy</button></div><pre><code id="code-translation-response">{
+  &quot;ok&quot;: true,
+  &quot;items&quot;: [
+    {
+      &quot;id&quot;: &quot;abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789&quot;,
+      &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+      &quot;kind&quot;: &quot;translation&quot;,
+      &quot;language&quot;: &quot;en&quot;,
+      &quot;mime_type&quot;: &quot;text/markdown&quot;,
+      &quot;size&quot;: 18524,
+      &quot;filename&quot;: &quot;translated_en.md&quot;,
+      &quot;sha256&quot;: &quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;
+    }
+  ],
+  &quot;next_cursor&quot;: null
+}</code></pre></div><div class="api-codebox"><div class="api-codebar"><span>cURL · Download the selected translation</span><button type="button" data-api-copy="code-download-translation" aria-label="Copy cURL · Download the selected translation">Copy</button></div><pre><code id="code-download-translation">curl --fail \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts/ARTIFACT_ID&#x27; \
+  --output translated_en.md</code></pre></div><h3>How do I identify the right file?</h3><div class="api-table-wrap" tabindex="0" role="region" aria-label="Language, text coverage and file format"><table class="api-field-table"><caption>Language, text coverage and file format</caption><thead><tr><th scope="col">Field</th><th scope="col">Meaning</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>language=zh / en</code></td><td>Known language</td><td>These values identify Chinese and English files respectively. Use the language codes returned for this report. Available languages depend on the published files.</td></tr>
+<tr><td><code>language=und</code></td><td>Unspecified language</td><td>Common for extracted source text and some images. Omit the language filter on your first request to see all available files.</td></tr>
+<tr><td><code>text_scope=partial_excerpt</code></td><td>Excerpt</td><td>An excerpt such as <code>extracted-text</code> is suitable for previews and indexing. Label it as an excerpt in your system.</td></tr>
+<tr><td><code>filename</code></td><td>File purpose</td><td><code>kind=text</code> can include extracted text and podcast scripts. Use the filename to tell them apart.</td></tr>
+<tr><td><code>mime_type</code></td><td>File format</td><td>Read <code>text/markdown</code> and <code>text/plain</code> as text. Save <code>application/pdf</code> as binary data.</td></tr>
+</tbody></table></div><h3>Keep image links working in Markdown</h3><p>Markdown image links use the filenames in the artifact list. Create a directory for each report ID and save the Markdown files and their images there under the supplied names. Check the artifact list for the files available for each report.</p><div class="api-codebox"><div class="api-codebar"><span>Example · Local files grouped by report ID</span><button type="button" data-api-copy="code-files" aria-label="Copy Example · Local files grouped by report ID">Copy</button></div><pre><code id="code-files">research-library/
+  0123456789abcdef01234567/
+    source_mineru.md
+    translated.md
+    translated_en.md
+    source_image_001.png
+    figure-metadata.json
+    translation-metadata.json</code></pre></div><div class="api-note">This directory is an example. The available files vary by report. If a report has no files in the requested language, the API returns an empty list. Reading content never starts a translation or an AI research task.</div>
+</section>
+<section class="api-panel" id="api-metadata" data-api-panel><p class="api-kicker">05 / PROCESS METADATA</p><h2>Source pages, figures and translation metadata</h2><p class="api-panel-intro">Find the page an image came from, read its captions and footnotes, and match the source image to its place in a translation.</p>
+<p>List JSON files with <code>kind=metadata</code> and download each one by its artifact ID. A report may have only some of the files below.</p><div class="api-codebox"><div class="api-codebar"><span>cURL · List metadata files</span><button type="button" data-api-copy="code-metadata-list" aria-label="Copy cURL · List metadata files">Copy</button></div><pre><code id="code-metadata-list">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts?kind=metadata&amp;limit=25&#x27;</code></pre></div><div class="api-table-wrap" tabindex="0" role="region" aria-label="Metadata files"><table class="api-field-table"><caption>Metadata files</caption><thead><tr><th scope="col">Content</th><th scope="col">Typical filenames</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td>Report metadata</td><td><code>{report_id}.json</code></td><td>The report object itself, as described in the <a data-api-link href="#api-reports">report fields table</a>. The file omits the outer <code>ok</code> and <code>report</code> keys.</td></tr>
+<tr><td>Indexed chart description</td><td><code>{image_id}.json</code></td><td>The chart title, metrics and trends. See <a data-api-link href="#api-charts">indexed chart fields</a> for details.</td></tr>
+<tr><td>Source pages and image positions</td><td><code>figure-metadata.json</code></td><td>Three arrays describing content blocks, pages and images (<code>records</code>, <code>pages</code> and <code>images</code>).</td></tr>
+<tr><td>Images in translations</td><td><code>translation-figures.json</code></td><td>A mapping from image placeholders to the supplied filenames.</td></tr>
+<tr><td>Processing and translation details</td><td><code>processing-metadata.json</code> or <code>translation-metadata.json</code></td><td>Extraction method, available translation languages, translation notes and the count of untranslated units.</td></tr>
+</tbody></table></div><h3 id="api-figure-fields">Source pages and image positions</h3><p>The three arrays in <code>figure-metadata.json</code> describe content blocks, pages and images. Use page numbers and captions to match them. There is no one-to-one mapping between <code>records</code> and <code>images</code>. Nested fields appear only when valid source values exist, and arrays can be empty.</p><div class="api-table-wrap" tabindex="0" role="region" aria-label="Page and image fields in figure-metadata.json"><table class="api-field-table"><caption>Page and image fields in figure-metadata.json</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>records[]</code></td><td>object[]</td><td>Extracted content such as images, tables, headings and text. See the block fields below.</td></tr>
+<tr><td><code>pages[].page_idx</code></td><td>integer</td><td>The zero-based page index in the source.</td></tr>
+<tr><td><code>pages[].page_size</code></td><td>number[2] · optional</td><td>The page dimensions in the source’s own units. These may differ from the image’s pixel dimensions.</td></tr>
+<tr><td><code>pages[].text_blocks[]</code></td><td>object[] · optional</td><td>Text and other content blocks on the page. Each uses the same fields as an entry in <code>records[]</code>.</td></tr>
+<tr><td><code>images[].filename</code></td><td>string</td><td>The image filename. Match it to <code>filename</code> in the artifact descriptor.</td></tr>
+<tr><td><code>images[].sha256</code></td><td>string</td><td>SHA-256 checksum of the image contents. Use it to verify the download and identify matching images.</td></tr>
+<tr><td><code>images[].page_number</code></td><td>integer · optional</td><td>The one-based source page number, derived from the page index.</td></tr>
+<tr><td><code>images[].pixel_size</code></td><td>number[2] · optional</td><td>The image width and height in pixels, useful for layout and preview sizing.</td></tr>
+</tbody></table></div><div class="api-table-wrap" tabindex="0" role="region" aria-label="Block fields in records[] and pages[].text_blocks[]"><table class="api-field-table"><caption>Block fields in records[] and pages[].text_blocks[]</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>index / block_index</code></td><td>integer · optional</td><td>The source record or block index. Use it to recover the original sequence.</td></tr>
+<tr><td><code>page_idx</code></td><td>integer · optional</td><td>The zero-based index of the page containing the block.</td></tr>
+<tr><td><code>level</code></td><td>integer · optional</td><td>The hierarchy level in the source, useful for reconstructing headings. It may differ from the HTML heading level.</td></tr>
+<tr><td><code>kind / type</code></td><td>string · optional</td><td>The block type in the source, such as <code>image</code>, <code>table</code>, <code>chart</code>, <code>text</code>, <code>title</code>, <code>equation</code> or <code>figure</code>.</td></tr>
+<tr><td><code>bbox / body_bbox / content_bbox</code></td><td>number[4] · optional</td><td>Bounding boxes for the record, body or content in the original coordinate system. Check the source units and scale before drawing an overlay.</td></tr>
+<tr><td><code>caption / text / body_text</code></td><td>string · optional</td><td>A caption, text or body text from the source. Use it for chart annotations or to reconstruct the page layout.</td></tr>
+<tr><td><code>captions / footnotes</code></td><td>array · optional</td><td>Captions or footnotes. Each item may be a string or an object of the form <code>{text, bbox?}</code>.</td></tr>
+<tr><td><code>content_captions / content_footnotes</code></td><td>array · optional</td><td>Captions and footnotes for the content area, in the same format as above.</td></tr>
+</tbody></table></div><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample page and image metadata</span><button type="button" data-api-copy="code-figure-metadata" aria-label="Copy JSON · Sample page and image metadata">Copy</button></div><pre><code id="code-figure-metadata">{
+  &quot;records&quot;: [
+    {
+      &quot;index&quot;: 0,
+      &quot;page_idx&quot;: 2,
+      &quot;block_index&quot;: 4,
+      &quot;kind&quot;: &quot;chart&quot;,
+      &quot;bbox&quot;: [
+        72,
+        140,
+        540,
+        400
+      ],
+      &quot;caption&quot;: &quot;Figure 1. Global Oil Demand — Example&quot;,
+      &quot;footnotes&quot;: [
+        {
+          &quot;text&quot;: &quot;Source — Example Research Institute&quot;,
+          &quot;bbox&quot;: [
+            72,
+            405,
+            540,
+            425
+          ]
+        }
+      ]
+    }
+  ],
+  &quot;pages&quot;: [
+    {
+      &quot;page_idx&quot;: 2,
+      &quot;page_size&quot;: [
+        612,
+        792
+      ],
+      &quot;text_blocks&quot;: [
+        {
+          &quot;type&quot;: &quot;title&quot;,
+          &quot;level&quot;: 1,
+          &quot;text&quot;: &quot;Energy Demand Outlook — Example&quot;,
+          &quot;bbox&quot;: [
+            72,
+            60,
+            540,
+            96
+          ]
+        }
+      ]
+    }
+  ],
+  &quot;images&quot;: [
+    {
+      &quot;filename&quot;: &quot;source_image_001.png&quot;,
+      &quot;sha256&quot;: &quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;,
+      &quot;page_number&quot;: 3,
+      &quot;pixel_size&quot;: [
+        1440,
+        810
+      ]
+    }
+  ]
+}</code></pre></div><h3>Images in translations</h3><p>In the <code>images[]</code> array of <code>translation-figures.json</code>, each <code>token</code> is an image placeholder. Use the corresponding <code>filename</code> to find the image in your local copy of the translation.</p><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample image mapping for a translation</span><button type="button" data-api-copy="code-translation-figures" aria-label="Copy JSON · Sample image mapping for a translation">Copy</button></div><pre><code id="code-translation-figures">{
+  &quot;images&quot;: [
+    {
+      &quot;token&quot;: &quot;[[PORTAL_IMAGE_001]]&quot;,
+      &quot;filename&quot;: &quot;source_image_001.png&quot;
+    }
+  ]
+}</code></pre></div><h3>Processing and translation details</h3><div class="api-table-wrap" tabindex="0" role="region" aria-label="Fields in processing-metadata.json and translation-metadata.json"><table class="api-field-table"><caption>Fields in processing-metadata.json and translation-metadata.json</caption><thead><tr><th scope="col">Field</th><th scope="col">Type / availability</th><th scope="col">Description</th></tr></thead><tbody>
+<tr><td><code>report_id / title / date</code></td><td>string</td><td>The report ID, title and source date for these files.</td></tr>
+<tr><td><code>extraction_method</code></td><td>string</td><td><code>mineru</code> identifies text extracted by MinerU. <code>stored_text</code> indicates previously saved text. The method alone cannot establish completeness or quality.</td></tr>
+<tr><td><code>translation_language</code></td><td>string</td><td>The first available translation language recorded in this metadata, or an empty string if none exists.</td></tr>
+<tr><td><code>translation_languages</code></td><td>string[]</td><td>Available translation languages, such as <code>["en","zh"]</code>. The array is empty if no translations exist.</td></tr>
+<tr><td><code>translation_notice</code></td><td>string</td><td>A saved translation note, possibly empty. When multiple languages are combined, the note comes from the first translation status record and may cover only one language.</td></tr>
+<tr><td><code>untranslated_unit_count</code></td><td>integer</td><td>The number of untranslated units in the same status record. A value of <code>0</code> can also mean the count was unknown or invalid. Check the translation separately for completeness and accuracy.</td></tr>
+</tbody></table></div><div class="api-codebox"><div class="api-codebar"><span>JSON · Sample processing and translation metadata</span><button type="button" data-api-copy="code-processing-metadata" aria-label="Copy JSON · Sample processing and translation metadata">Copy</button></div><pre><code id="code-processing-metadata">{
+  &quot;report_id&quot;: &quot;0123456789abcdef01234567&quot;,
+  &quot;title&quot;: &quot;Global Energy Outlook — Example&quot;,
+  &quot;date&quot;: &quot;2026-10-08&quot;,
+  &quot;extraction_method&quot;: &quot;mineru&quot;,
+  &quot;translation_language&quot;: &quot;zh&quot;,
+  &quot;translation_languages&quot;: [
+    &quot;en&quot;,
+    &quot;zh&quot;
+  ],
+  &quot;translation_notice&quot;: &quot;Sample note. Some proper names remain in the original language.&quot;,
+  &quot;untranslated_unit_count&quot;: 2
+}</code></pre></div><div class="api-note">Page numbers, coordinates and translation notes can be absent or empty. Treat them as unknown. To download a metadata file, use the ID from the artifact list. Filenames alone cannot identify a download.</div>
+</section>
+
+<section class="api-panel" id="api-examples" data-api-panel>
+<p class="api-kicker">06 / API reference</p>
+<h2>Endpoints and pagination</h2>
+<p class="api-panel-intro">All requests use GET and the same Bearer key. Append the paths below to <code>https://kcdesk.com/api/content/v1</code>. For the machine-readable contract, see <a href="content-api.openapi.json">OpenAPI 3.1</a>.</p>
+<h3 id="apiRoutes">Choose an endpoint</h3>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="Content API v1"><table class="api-field-table"><caption>Content API v1</caption><thead><tr><th scope="col">GET path</th><th scope="col">Required scope</th><th scope="col">Success response</th></tr></thead><tbody>
+<tr><td><code>/reports</code></td><td><code>reports:read</code></td><td>List reports as <code>{ok, items, next_cursor}</code>.</td></tr>
+<tr><td><code>/reports/{id}</code></td><td><code>reports:read</code></td><td>Read one record as <code>{ok, report}</code>.</td></tr>
+<tr><td><code>/reports/{id}/download</code></td><td><code>reports:download</code></td><td>Download the original PDF as a stream of bytes.</td></tr>
+<tr><td><code>/reports/{id}/artifacts</code></td><td><code>artifacts:read</code></td><td>List related files as <code>{ok, items, next_cursor}</code>.</td></tr>
+<tr><td><code>/reports/{id}/artifacts/{artifactId}</code></td><td><code>artifacts:read</code></td><td>Download one file in its declared media type.</td></tr>
+</tbody></table></div>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="Optional query parameters"><table class="api-field-table"><caption>Optional query parameters</caption><thead><tr><th scope="col">Name</th><th scope="col">Applies to</th><th scope="col">How to use it</th></tr></thead><tbody>
+<tr><td><code>q</code></td><td>Reports</td><td>Match a substring in the main, Chinese or English title, or the institution. Search ignores case, normalizes Unicode (NFKC) and collapses spaces. Use at most 200 normalized characters. Search covers these fields only.</td></tr>
+<tr><td><code>date</code></td><td>Reports</td><td>Filter by the exact report date in <code>YYYY-MM-DD</code> format. You can combine it with <code>q</code>.</td></tr>
+<tr><td><code>kind</code></td><td>Artifacts</td><td>Match one file type exactly, such as <code>metadata</code>, <code>chart</code> or <code>translation</code>.</td></tr>
+<tr><td><code>language</code></td><td>Artifacts</td><td>Match a language code such as <code>en</code> or <code>zh</code>. Use <code>und</code> for an unspecified language.</td></tr>
+<tr><td><code>limit</code></td><td>Both lists</td><td>Request 1 to 100 items per page. The default is 25.</td></tr>
+<tr><td><code>cursor</code></td><td>Both lists</td><td>URL-encode the previous <code>next_cursor</code> value and keep the same filters. Start over without a cursor if you change the query, account or grant.</td></tr>
+</tbody></table></div>
+<p>Send each parameter once. Detail and download endpoints take no query parameters. The API does not support date ranges or a filter for the last update time.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Filter on a report date</span><button type="button" data-api-copy="code-report-date" aria-label="Copy cURL · Filter on a report date">Copy</button></div><pre><code id="code-report-date">curl --fail-with-body \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports?date=2026-10-08&amp;limit=100&#x27;</code></pre></div>
+<h3>Handle the response</h3>
+<ul class="api-steps">
+<li>Check the HTTP status before writing a file. An error response is JSON. Successful downloads return file contents with <code>Content-Type</code>, <code>Content-Length</code>, <code>Content-Disposition</code> and sometimes <code>ETag</code>. Verify the file against <code>sha256</code> when supplied.</li>
+<li>On list endpoints, <code>items: []</code> is a valid empty result. Stop when <code>next_cursor</code> is <code>null</code>. Reports sort by date then ID, both descending. Artifacts sort by ID descending, independently of page number.</li>
+<li>For recurring syncs, revisit recent dates to pick up files added later. Deduplicate using the report ID, artifact ID and optional checksum. Cursors are for paging through a changing catalog.</li>
+</ul>
+<h3>Find English translations by date</h3>
+<p>This Python 3 example uses the standard library to list files. Change the date to one covered by your grant. For longer runs, pace requests and handle the <a data-api-link href="#apiErrors">error codes</a> below.</p>
+<div class="api-codebox"><div class="api-codebar"><span>Python · Page through reports and translations</span><button type="button" data-api-copy="code-python" aria-label="Copy Python · Page through reports and translations">Copy</button></div><pre><code id="code-python">import json
+import os
+import urllib.parse
+import urllib.request
+
+BASE = &quot;https://kcdesk.com/api/content/v1&quot;
+TOKEN = os.environ[&quot;KCD_API_KEY&quot;]
+
+def get_json(path, params):
+    query = urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        BASE + path + (&quot;?&quot; + query if query else &quot;&quot;),
+        headers={&quot;Authorization&quot;: &quot;Bearer &quot; + TOKEN},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+def pages(path, params=None):
+    params = dict(params or {})
+    params[&quot;limit&quot;] = 100
+    while True:
+        payload = get_json(path, params)
+        yield from payload[&quot;items&quot;]
+        cursor = payload.get(&quot;next_cursor&quot;)
+        if not cursor:
+            break
+        params[&quot;cursor&quot;] = cursor
+
+for report in pages(&quot;/reports&quot;, {&quot;date&quot;: &quot;2026-10-08&quot;}):
+    print(report[&quot;id&quot;], report[&quot;title&quot;])
+    path = &quot;/reports/&quot; + report[&quot;id&quot;] + &quot;/artifacts&quot;
+    for item in pages(path, {&quot;kind&quot;: &quot;translation&quot;, &quot;language&quot;: &quot;en&quot;}):
+        print(&quot;  &quot;, item[&quot;id&quot;], item.get(&quot;filename&quot;), item[&quot;mime_type&quot;])</code></pre></div>
+</section>
+<section class="api-panel" id="api-agents" data-api-panel>
+<p class="api-kicker">07 / Agent access</p>
+<h2>Use the API from a CLI or an MCP client</h2>
+<p class="api-panel-intro">The same account grant, key and limits apply across REST, the Python CLI, Agent Skills and the local MCP server.</p>
+<div class="api-hero-actions"><a class="api-primary" href="downloads/content-agent.zip" download>Download the toolkit ↓</a><a href="downloads/content-agent.zip.sha256">SHA-256 checksum</a><a href="content-api.openapi.json">OpenAPI specification</a></div>
+<h3>Run a search from the command line</h3>
+<ol class="api-steps">
+<li>Unzip the toolkit and open the <code>content-agent</code> directory. The CLI requires Python 3.10 or later and uses only the standard library.</li>
+<li>Set <code>KCD_API_KEY</code> in the environment. Set <code>CONTENT_DOWNLOAD_DIR</code> if you want a different location from the default <code>./content-downloads</code>.</li>
+<li>Run the search below, then use the report and artifact IDs in the results.</li>
+</ol>
+<div class="api-codebox"><div class="api-codebar"><span>CLI · Search titles and institutions</span><button type="button" data-api-copy="code-agent-search" aria-label="Copy CLI · Search titles and institutions">Copy</button></div><pre><code id="code-agent-search">python3 scripts/content_client.py search-reports --q &quot;semiconductor&quot; --limit 10</code></pre></div>
+<div class="api-split"><article class="api-card"><h3>Local MCP server</h3><p>Install <code>requirements-mcp.txt</code> in a virtual environment. Configure your client to run <code>scripts/content_mcp.py</code> over stdio using that environment’s Python interpreter. See the included README for absolute paths and host configuration.</p></article>
+<article class="api-card"><h3>OpenClaw and Hermes</h3><p>Copy the entire <code>content-agent</code> folder, including <code>SKILL.md</code> and <code>scripts/</code>, to your client’s skill directory. For Hermes, you can also configure the local MCP server. Verify the connection in your client.</p></article></div>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="MCP tools"><table class="api-field-table"><caption>MCP tools</caption><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><td><code>content_search_reports</code></td><td>Search by title, institution or date and page through results.</td></tr>
+<tr><td><code>content_get_report</code></td><td>Read a report’s fields and PDF listing status.</td></tr>
+<tr><td><code>content_get_metadata</code></td><td>Read the report-level JSON file.</td></tr>
+<tr><td><code>content_list_artifacts</code></td><td>List available materials with optional type and language filters.</td></tr>
+<tr><td><code>content_read_artifact</code></td><td>Read bounded text or JSON. Check whether the result is an excerpt or has been truncated.</td></tr>
+<tr><td><code>content_download</code></td><td>Save the original PDF or a selected artifact in your configured directory.</td></tr>
+</tbody></table></div>
+<div class="api-note">Each tool can make several API requests. Check usage across all keys on the account. The toolkit reads existing files and runs locally.</div>
+</section>
+<section class="api-panel" id="api-access" data-api-panel>
+<p class="api-kicker">08 / Access and support</p>
+<h2>Permissions, quotas and troubleshooting</h2>
+<p class="api-panel-intro">Check the account grant, the key and the permissions for the report. Each request uses the scopes shared by the active grant and key.</p>
+<h3 id="apiPermissions">What can my key access?</h3>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="Access and keys"><table class="api-field-table"><caption>Access and keys</caption><thead><tr><th scope="col">Setting</th><th scope="col">Effect</th></tr></thead><tbody>
+<tr><td>Website membership</td><td>Access follows the account’s current download rights. If a trial allowance applies, the website and API share it. Downloading multiple files for one report counts once against that report allowance.</td></tr>
+<tr><td>Independent API access</td><td>The administrator can grant a set of report IDs or the full API catalog. This grant leaves website membership unchanged.</td></tr>
+<tr><td>Scopes</td><td><code>reports:read</code> covers report lists and details. <code>reports:download</code> covers original PDFs. <code>artifacts:read</code> covers listing and downloading related files, including metadata JSON.</td></tr>
+<tr><td>Key expiry</td><td>An account can hold up to five active keys. By default a new key expires after 90 days or when the grant expires, whichever comes first.</td></tr>
+<tr><td>Revocation</td><td>Revoking one key leaves other keys active. Disabling API access revokes all existing keys. Create a fresh key after access is restored.</td></tr>
+<tr><td>Lost keys</td><td>The account panel displays the full value once. Revoke a lost key and generate a replacement.</td></tr>
+</tbody></table></div>
+<h3>Default account limits</h3>
+<div class="api-card-grid">
+<article class="api-card"><p class="api-card-label">Requests</p><h3>30 per minute</h3><p>Resets at each UTC minute boundary.</p></article>
+<article class="api-card"><p class="api-card-label">Daily requests</p><h3>1,000 per day</h3><p>Resets daily at 00:00 UTC.</p></article>
+<article class="api-card"><p class="api-card-label">File transfers</p><h3>1 GiB per day</h3><p>Resets daily at 00:00 UTC. Single files are limited to 256 MiB.</p></article>
+</div>
+<p>Your administrator can customize account limits. All keys share the same quotas. Requests count once authentication and scope checks pass, including requests that later return a missing file error.</p>
+<p>The server reserves bytes before streaming a download, so an interrupted transfer can count toward the daily byte limit. A metadata file counts toward this limit. List and detail JSON responses consume only request quota. AI research credits are tracked separately.</p>
+<h3 id="apiErrors">Troubleshoot a failed request</h3>
+<div class="api-codebox"><div class="api-codebar"><span>JSON · Example error</span><button type="button" data-api-copy="code-error" aria-label="Copy JSON · Example error">Copy</button></div><pre><code id="code-error">{
+  &quot;ok&quot;: false,
+  &quot;error&quot;: &quot;scope_denied&quot;
+}</code></pre></div>
+<div class="api-table-wrap" tabindex="0" role="region" aria-label="Content API errors"><table class="api-field-table"><caption>Content API errors</caption><thead><tr><th scope="col">HTTP status</th><th scope="col">Error code</th><th scope="col">What to do</th></tr></thead><tbody>
+<tr><td>400</td><td><code>invalid_request</code></td><td>Check the date, parameter names, duplicate query parameters and cursor. If filters changed, start from the first page.</td></tr>
+<tr><td>401</td><td><code>key_invalid</code> / <code>key_expired</code></td><td>Check the Bearer header and key expiry. Replace expired or revoked keys before retrying.</td></tr>
+<tr><td>403</td><td><code>api_permission_denied</code> / <code>scope_denied</code> / <code>report_denied</code> / <code>account_disabled</code></td><td>Check the account status, grant expiry, report scope and key permissions.</td></tr>
+<tr><td>403</td><td><code>membership_required</code></td><td>Ask the administrator to check the website download rights linked to your grant.</td></tr>
+<tr><td>403 / 409 / 503</td><td><code>download_limit_reached</code></td><td>Check the remaining allowance and current access. A conflict or temporary service error can also interrupt verification.</td></tr>
+<tr><td>404</td><td><code>content_not_found</code></td><td>Refresh the list and use an ID visible to this key. Check that the file belongs to that report.</td></tr>
+<tr><td>405</td><td><code>method_not_allowed</code></td><td>Send a GET request.</td></tr>
+<tr><td>410</td><td><code>publisher_retired</code></td><td>The publisher’s content is no longer available. Stop retrying that ID and refresh your list.</td></tr>
+<tr><td>429</td><td><code>rate_limited</code></td><td>Slow down and observe <code>Retry-After</code>. The minute limit currently returns 60 seconds.</td></tr>
+<tr><td>429</td><td><code>daily_request_limit</code> / <code>daily_byte_limit</code></td><td>Wait for the daily reset or request a higher quota. <code>Retry-After: 86400</code> is a conservative delay.</td></tr>
+<tr><td>503</td><td><code>service_unavailable</code></td><td>Retry a limited number of times with increasing delays, for example 2, 5 and 15 seconds. Record the status and stop if the error persists.</td></tr>
+</tbody></table></div>
+<h3>Common questions</h3>
+<details><summary>Why can I see a report but cannot download the PDF?</summary><p>A listing describes a record. The PDF endpoint checks file availability, current access, the download scope and remaining quota at request time. A processed-only record has no original PDF.</p></details>
+<details><summary>Why did the English filter return no files?</summary><p>Remove the language filter to see all available files. A file marked <code>und</code> has no specified language. Translations are available only when previously published.</p></details>
+<details><summary>How do I keep a library up to date?</summary><p>Page through reports by date and list each report’s artifacts. Revisit recent dates to find additions, then compare IDs and checksums with your saved files. The API has no push subscription.</p></details>
+<details><summary>Can I request a new translation or AI research?</summary><p>The Content API reads existing content. Use the website for AI research.</p></details>
+</section>
+    <div class="api-docs-footer">Content API v1 · For access or quota changes, contact <strong>info@kcdesk.com</strong>.</div>
+    <div id="api-copy-status" class="api-copy-status" role="status" aria-live="polite" aria-atomic="true"></div>
+  </main>
+  <footer class="legal-footer"><a href="/">Reports</a><a href="research.html">AI Research</a><a href="terms.html">Terms of Service</a><a href="privacy.html">Privacy Policy</a><a data-kc-public-account-contact href="/?request=support">Contact KC桌面</a></footer>
+  <script src="assets/contact.js?v=site-20260908a"></script>
+  <script src="assets/analytics.js"></script>
+  <script src="assets/app.js?v=site-20260908a"></script>
+  <script src="assets/developer-api.js?v=docs-20261214a"></script>
+</body>
+</html>

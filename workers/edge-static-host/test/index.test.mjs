@@ -268,6 +268,15 @@ test("static responses advertise the language selected by their locale path", as
     assert.equal(res.headers.get("content-language"), language, page);
   }
 
+  const docsEnv = fixture();
+  docsEnv.STATIC_BUCKET.seed("developer-api-en.html", '<html lang="en">Content API</html>', { contentType: "text/html" });
+  docsEnv.STATIC_BUCKET.seed("developer-api.html", '<html lang="zh-CN">开发者 API</html>', { contentType: "text/html" });
+  for (const path of ["/developer-api-en.html", "/developer-api-en", `/.well-known/edge-release/${RELEASE}/developer-api-en.html`, "/developer-api.html"]) {
+    const res = await worker.fetch(new Request("https://static.example.invalid" + path), docsEnv);
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get("content-language"), path === "/developer-api.html" ? "zh-Hans" : "en", path);
+  }
+
   const localizedRelease = await request(
     "/.well-known/edge-release/0123456789abcdef0123456789abcdef/ja/index.html",
   );

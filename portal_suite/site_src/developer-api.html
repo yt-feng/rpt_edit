@@ -7,8 +7,10 @@
   <title>开发者 API 文档 · 字段、图表与接入示例 | KC桌面</title>
   <meta name="description" content="了解 KC桌面 API 可读取的报告字段、图表描述、解析文本、中英翻译与过程稿元数据。提供完整字段表、JSON 示例、cURL 与 Python 接入步骤。">
   <link rel="canonical" href="https://portal.example.invalid/developer-api.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://portal.example.invalid/developer-api.html">
+  <link rel="alternate" hreflang="en" href="https://portal.example.invalid/developer-api-en.html">
   <link rel="stylesheet" href="assets/styles.css?v=site-20260908a">
-  <link rel="stylesheet" href="assets/developer-api.css?v=docs-20261018a">
+  <link rel="stylesheet" href="assets/developer-api.css?v=docs-20261214a">
 </head>
 <body data-page="developer-api">
   <header class="topbar">
@@ -20,7 +22,7 @@
       <p class="api-kicker">KC桌面 / CONTENT API / V1</p>
       <h1>让研究资料，<br>进入你的工作流。</h1>
       <p class="api-lead">从一份报告的标题与机构，到图表、解析文本、已有译文和源页面定位。通过一个 API，把已授权的研究内容接入自己的资料库、研究工作台与内部系统。</p>
-      <div class="api-hero-actions"><a class="api-primary" data-api-link href="#apiStart">开始接入 ↗</a><a data-api-link href="#api-reports">查看可用字段</a><a href="/?request=access">联系开通</a></div>
+      <div class="api-hero-actions"><a class="api-primary" data-api-link href="#apiStart">开始接入 ↗</a><a data-api-link href="#api-reports">查看可用字段</a><a data-api-language href="/developer-api-en.html" hreflang="en" lang="en">English</a><a href="/?request=access">联系开通</a></div>
       <div class="api-facts"><span><strong>5</strong> 个读取接口</span><span><strong>7</strong> 类关联材料</span><span><strong>JSON + 原文件</strong> 交付</span></div>
     </div><aside class="api-flow" aria-label="内容读取流程"><div class="api-flow-label"><span>ONE REPORT · CONNECTED CONTENT</span><span>READ ONLY</span></div><ol><li><span>01</span><div><b>找到报告</b><small>报告 ID · 标题 · 机构 · 日期</small></div></li><li><span>02</span><div><b>查看关联材料</b><small>图表 · 文本 · 译文 · 元数据</small></div></li><li><span>03</span><div><b>下载到自己的系统</b><small>PDF · Markdown · JSON · 图像</small></div></li></ol></aside></div>
     <div class="api-tab-wrap"><nav class="api-tabs" data-api-tabs aria-label="API 文档章节"><a id="tab-overview" data-api-tab href="#api-overview">概览与接入</a><a id="tab-reports" data-api-tab href="#api-reports">报告字段</a><a id="tab-charts" data-api-tab href="#api-charts">图表与图片</a><a id="tab-text" data-api-tab href="#api-text">文本与翻译</a><a id="tab-metadata" data-api-tab href="#api-metadata">过程稿元数据</a><a id="tab-examples" data-api-tab href="#api-examples">接口与示例</a><a id="tab-agents" data-api-tab href="#api-agents">MCP 与 Agent 接入</a><a id="tab-access" data-api-tab href="#api-access">权限与排错</a></nav><p class="api-tab-hint">左右滑动可查看全部章节</p></div>
@@ -445,6 +447,7 @@ for report in pages(&quot;/reports&quot;, {&quot;date&quot;: &quot;2026-10-08&qu
 <tr><td>400</td><td><code>invalid_request</code></td><td>检查日期、参数名、参数是否重复、分页游标与筛选条件。修正请求后再试。</td></tr>
 <tr><td>404</td><td><code>content_not_found</code></td><td>内容不可用或不在当前可见范围内；不一定意味着物理文件不存在。重新从列表取得 ID，并确认目标文件在当前可见材料中。</td></tr>
 <tr><td>405</td><td><code>method_not_allowed</code></td><td>内容接口仅支持 GET，请检查请求方法。</td></tr>
+<tr><td>410</td><td><code>publisher_retired</code></td><td>该来源已停止提供内容。请刷新报告列表，停止重试原 ID。</td></tr>
 <tr><td>429</td><td><code>rate_limited</code></td><td>降低调用频率，遵循 <code>Retry-After</code>；当前分钟限额响应提示等待 60 秒。</td></tr>
 <tr><td>429</td><td><code>daily_request_limit</code> / <code>daily_byte_limit</code></td><td>当日额度已满，等待新日窗口或联系管理员调整。响应可能给出保守的 <code>Retry-After: 86400</code>，并非下一次重置的精确倒计时。</td></tr>
 <tr><td>503</td><td><code>service_unavailable</code></td><td>采用有限次数的渐增等待重试，例如 2、5、15 秒；持续失败时停止并记录错误，避免循环占用额度。</td></tr>
@@ -454,6 +457,6 @@ for report in pages(&quot;/reports&quot;, {&quot;date&quot;: &quot;2026-10-08&qu
     <div id="api-copy-status" class="api-copy-status" role="status" aria-live="polite" aria-atomic="true"></div>
   </main>
   <footer class="legal-footer"><a href="/">报告检索</a><a href="research.html">AI 研究</a><a href="terms.html">Terms of Service</a><a href="privacy.html">Privacy Policy</a><a href="/?request=support">联系 KC桌面</a></footer>
-  <script src="assets/site-runtime.js"></script><script src="assets/contact.js?v=site-20260908a"></script><script src="assets/analytics.js"></script><script src="assets/app.js?v=site-20260908a"></script><script src="assets/developer-api.js?v=docs-20261018a"></script>
+  <script src="assets/site-runtime.js"></script><script src="assets/contact.js?v=site-20260908a"></script><script src="assets/analytics.js"></script><script src="assets/app.js?v=site-20260908a"></script><script src="assets/developer-api.js?v=docs-20261214a"></script>
 </body>
 </html>

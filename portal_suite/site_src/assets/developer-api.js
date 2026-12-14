@@ -5,6 +5,8 @@
   const navigation = root?.querySelector("[data-api-tabs]");
   if (!root || !navigation) return;
 
+  const english = document.documentElement.lang === "en";
+  const languageLink = document.querySelector("[data-api-language]");
   const panels = [...root.querySelectorAll("[data-api-panel]")];
   const entries = [...navigation.querySelectorAll("a[data-api-tab]")].map((tab) => {
     const href = tab.getAttribute("href") || "";
@@ -17,7 +19,7 @@
 
   navigation.setAttribute("role", "tablist");
   navigation.setAttribute("aria-orientation", "horizontal");
-  if (!navigation.hasAttribute("aria-label")) navigation.setAttribute("aria-label", "API 文档");
+  if (!navigation.hasAttribute("aria-label")) navigation.setAttribute("aria-label", english ? "API documentation" : "API 文档");
   for (const { tab, panel } of entries) {
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-controls", panel.id);
@@ -53,6 +55,7 @@
 
   function activate(selected) {
     activeEntry = selected;
+    if (languageLink) languageLink.hash = selected.panel.id;
     for (const entry of entries) {
       const active = entry === selected;
       entry.tab.setAttribute("aria-selected", String(active));
@@ -120,17 +123,17 @@
       if (status && ticket === copySequence) status.textContent = message;
     };
     if (!code || code.tagName !== "CODE" || !root.contains(code)) {
-      announce("未找到代码，请手动选择复制。");
+      announce(english ? "Code unavailable. Select and copy it manually." : "未找到代码，请手动选择复制。");
       return;
     }
     button.disabled = true;
-    announce("正在复制…");
+    announce(english ? "Copying…" : "正在复制…");
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
       await navigator.clipboard.writeText(code.textContent || "");
-      announce("代码已复制。");
+      announce(english ? "Code copied." : "代码已复制。");
     } catch {
-      announce("复制未完成，请手动选择代码复制。");
+      announce(english ? "Select the code and copy it manually." : "复制未完成，请手动选择代码复制。");
     } finally {
       button.disabled = false;
     }
