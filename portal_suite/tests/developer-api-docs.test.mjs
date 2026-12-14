@@ -56,7 +56,7 @@ for (const [language, html] of [["en", en], ["zh", zh]]) {
 test("English quickstart covers both report fields and downloadable metadata", () => {
   const quickstart = en.split('id="api-overview"')[1].split("</section>")[0];
   for (const term of ["KCD_API_KEY", "REPORT_ID/download", "artifacts?kind=metadata",
-    "report-metadata", "artifacts/ARTIFACT_ID", "--output metadata.json"]) {
+    "artifacts/report-metadata", "artifacts/ARTIFACT_ID", "--output metadata.json"]) {
     assert.ok(quickstart.includes(term), term);
   }
 });

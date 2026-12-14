@@ -94,15 +94,21 @@
   &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/download&#x27; \
   --output report.pdf</code></pre></div>
 <h3>4. Save a separate metadata file</h3>
-<p>With <code>artifacts:read</code>, list the report’s JSON files. Find <code>report-metadata</code> for the report fields, or select a chart or processing file. Replace <code>ARTIFACT_ID</code> with the returned item’s <code>id</code> and keep the same <code>REPORT_ID</code>.</p>
+<p>To save just the report fields as a JSON file, use the <code>report-metadata</code> artifact with the <code>artifacts:read</code> scope. Replace <code>REPORT_ID</code> with the same ID as above.</p>
+<div class="api-codebox"><div class="api-codebar"><span>cURL · Save report metadata</span><button type="button" data-api-copy="code-save-report-metadata" aria-label="Copy cURL · Save report metadata">Copy</button></div><pre><code id="code-save-report-metadata">curl --fail \
+  -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
+  &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts/report-metadata&#x27; \
+  --output metadata.json</code></pre></div>
+<p>Open <code>metadata.json</code> to see the report object without the outer <code>ok</code> and <code>report</code> fields.</p>
+<h3>5. Find other metadata files (optional)</h3>
+<p>To get chart descriptions or processing details, list the available JSON files. Replace <code>ARTIFACT_ID</code> with the selected item’s <code>id</code> and keep the same <code>REPORT_ID</code>. Additional files vary by report.</p>
 <div class="api-codebox"><div class="api-codebar"><span>cURL · List metadata files</span><button type="button" data-api-copy="code-list-json" aria-label="Copy cURL · List metadata files">Copy</button></div><pre><code id="code-list-json">curl --fail-with-body \
   -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
   &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts?kind=metadata&#x27;</code></pre></div>
 <div class="api-codebox"><div class="api-codebar"><span>cURL · Download the selected JSON file</span><button type="button" data-api-copy="code-save-json" aria-label="Copy cURL · Download the selected JSON file">Copy</button></div><pre><code id="code-save-json">curl --fail \
   -H &quot;Authorization: Bearer $KCD_API_KEY&quot; \
   &#x27;https://kcdesk.com/api/content/v1/reports/REPORT_ID/artifacts/ARTIFACT_ID&#x27; \
-  --output metadata.json</code></pre></div>
-<p>Open <code>metadata.json</code> to see the data directly. For <code>report-metadata</code>, this is the report object without the outer <code>ok</code> and <code>report</code> fields. Additional files vary by report.</p>
+  --output artifact.json</code></pre></div>
 <div class="api-card-grid">
 <article class="api-card"><p class="api-card-label">Charts</p><h3>Find an image</h3><p>Match chart images to titles, units, descriptions and source pages.</p><a data-api-link href="#api-charts">Explore chart data →</a></article>
 <article class="api-card"><p class="api-card-label">Documents</p><h3>Read a translation</h3><p>Check languages and distinguish excerpts from complete documents.</p><a data-api-link href="#api-text">Browse text files →</a></article>
