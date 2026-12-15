@@ -3552,6 +3552,94 @@
     "wef:https://www.weforum.org/publications/world-economic-forum-annual-report-2025-2026": {
       "first_seen": "2026-12-14",
       "status": "no_pdf"
+    },
+    "worldbank:099228012142620793": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "worldbank:099200112142625294": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/work1407.htm": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/work1406.htm": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/assessing-the-effectiveness-of-overlapping-environmental-policies_251554b8-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-review-of-digital-education-policy-in-lithuania_60dfcafb-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/building-ai-and-quantum-skills-and-expertise-through-academia-industry-collaboration_70697aa0-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/strengthening-women-s-economic-self-sufficiency-in-germany_a12f5525-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/strategic-hospital-planning-for-high-value-health-systems_e82464dc-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/how-do-imports-respond-to-external-trade-shocks_00b6e8d0-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-anatomy-of-public-sector-employment_371fc385-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/global-investment-outlook_77e85b04-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/minimum-capital-requirements-and-business-dynamism_865c0780-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/rethinking-lifelong-learning-in-low-density-communities_29658450-en.html": {
+      "first_seen": "2026-12-15",
+      "status": "too_old"
+    },
+    "adb:1199411": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "adb:1199231": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "adb:1175821": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/first-movers-coalition-impact-brief": {
+      "first_seen": "2026-12-15",
+      "status": "no_pdf"
+    },
+    "wef:https://www.weforum.org/publications/global-future-councils-network": {
+      "first_seen": "2026-12-15",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/pres_14dec26_585_e.htm": {
+      "first_seen": "2026-12-15",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/gc_11dec26_586_e.htm": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "bruegel:12792": {
+      "first_seen": "2026-12-15",
+      "status": "downloaded"
     }
   }
 }
