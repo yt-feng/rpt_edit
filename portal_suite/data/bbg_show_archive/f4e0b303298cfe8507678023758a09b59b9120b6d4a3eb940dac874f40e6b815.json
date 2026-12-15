@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "f4e0b303298cfe8507678023758a09b59b9120b6d4a3eb940dac874f40e6b815",
+  "slug": "bbg-20261215-f4e0b303298cfe85",
+  "date": "2026-12-15",
+  "title": "OpenAI新模型GPT-6.3 Astra发布 早期反馈积极",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-14/openai-s-latest-astra-model-gets-off-to-strong-start-video",
+  "start": 0.0,
+  "end": 85.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 11.0,
+      "en": "So Friday night, Astra 6.3 came out and the reason why that's kind of being seen as kind of a relief for the OpenAI ecosystem, if you like, is because 6.2 was",
+      "zh": "所以周五晚上，Astra 6.3 发布；对 OpenAI 生态圈来说，这之所以算是一种宽慰，是因为 6.2 曾被"
+    },
+    {
+      "start": 11.0,
+      "end": 24.0,
+      "en": "described by one trade rights voter as an unmitigated disaster. And if you look back at all those stories that we had about slowing revenue growth at OpenAI, it was all around the same times they launched the 6.2.",
+      "zh": "一位行业作者描述为彻底失败。如果你回看我们此前关于 OpenAI 收入增长放缓的那些报道，时间基本都集中在他们推出 6.2 的同一时期。"
+    },
+    {
+      "start": 24.0,
+      "end": 45.0,
+      "en": "So the 6.3 is kind of seen as a surprise. The launch has come out. The early reviews seem pretty pretty positive. Now there's a lot of chatter on X over the weekend that they've had the fastest ever adoption of this new model. Now one caveat to that is that particular X post was by the head of chat GPT development.",
+      "zh": "所以 6.3 算是个惊喜。发布后早期评价似乎相当积极。周末 X 上有很多讨论，称这是他们史上最快采用的新模型。但有个提醒：那条 X 帖子是 ChatGPT 开发负责人发的。"
+    },
+    {
+      "start": 45.0,
+      "end": 62.0,
+      "en": "So there is a potentially a marketing angle to that story. But some of the benchmark testing, semi-analysis etc, is saying that you get kind of 3X, the compute for the same price as the previous model. So that's a big uplifting and some of the other benchmark testing is early on. It's a really good model.",
+      "zh": "但 SemiAnalysis 等机构的一些基准测试显示，在价格与前代模型相同的情况下，你能获得约 3 倍的算力。这是很大的提升，其他一些早期基准测试也表明，这是一个很好的模型。"
+    },
+    {
+      "start": 62.0,
+      "end": 77.0,
+      "en": "So then the bigger question is then, well hang on, if they're able to release a new model with significant improvements over a matter of weeks and maybe leapfrogging over where anthropic and where Claude's at, and then it comes into question as well.",
+      "zh": "更大的问题是，如果他们能在几周内发布显著改进的新模型，并可能超越 Anthropic 和 Claude 的当前位置，那也值得质疑。"
+    },
+    {
+      "start": 77.0,
+      "end": 85.0,
+      "en": "Google recently with Neon had leapfrogged OpenAI, is that saying that the competitive mode is really low.",
+      "zh": "谷歌最近凭借 Neon 超越了 OpenAI，这是否说明竞争壁垒真的很低？"
+    }
+  ]
+}
