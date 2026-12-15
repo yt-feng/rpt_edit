@@ -1,6 +1,6 @@
 {
   "feed_url": "https://www.ark-invest.com/feed",
-  "date_folder": "261208",
+  "date_folder": "261216",
   "since_days": 1,
   "max_pub_age_days": 120,
   "include_types": [
@@ -9,24 +9,24 @@
     "newsletters",
     "white papers"
   ],
-  "feed_item_count": 1432,
+  "feed_item_count": 1434,
   "selected_count": 1,
   "written": [
     {
       "source": "ark_invest_feed",
       "institution_name": "木头姐ARK",
-      "title": "#536: Agentic Commerce Won Influence. Can It Win Checkout?",
+      "title": "#537: An R&D Explosion Is Driving Fundamental AI Breakthroughs, & More",
       "type": "Newsletters",
       "category": "Newsletters",
-      "source_url": "https://www.ark-invest.com/newsletters/issue-536",
-      "guid": "https://www.ark-invest.com/newsletters/issue-536",
-      "pub_date": "Mon, 07 Dec 2026 21:01:00 GMT",
-      "updated": "2026-12-08T02:14:23.074+00:00",
-      "event_datetime": "2026-12-08T02:14:23.074000+00:00",
-      "feed_key": "529bc6e31374f7ef",
+      "source_url": "https://www.ark-invest.com/newsletters/issue-537",
+      "guid": "https://www.ark-invest.com/newsletters/issue-537",
+      "pub_date": "Mon, 14 Dec 2026 21:00:00 GMT",
+      "updated": "2026-12-15T02:41:46.380+00:00",
+      "event_datetime": "2026-12-15T02:41:46.380000+00:00",
+      "feed_key": "1b6e3e2f707918da",
       "source_mineru": "source_mineru.md",
       "note": "note.md",
-      "output_dir": "xhs_notes/ark/261208/0001-ARK_536-Agentic-Commerce-Won-Influence.-Can-It-Win-Checkout_529bc6e31374f7ef"
+      "output_dir": "xhs_notes/ark/261216/0001-ARK_537-An-R-D-Explosion-Is-Driving-Fundamental-AI-Breakthroughs-More_1b6e3e2f707918da"
     }
   ],
   "status": "ok"
