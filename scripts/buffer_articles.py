@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -13,15 +14,22 @@ from build_portal_suite_site import (
     SEO_INDUSTRY_RULES, blog_title_core, validate_blog_archive_record,
 )
 from fetch_release_asset import fetch_release_asset
+from institution_names import INSTITUTION_PATTERNS, canonical_institution_name
 from portal_discovery_quality import (
-    TextBlocks, compact, document_name_key, editorial_topic_labels, title_quality_flags,
+    TextBlocks, compact, document_name_key, editorial_topic_labels, institution_prefix, title_quality_flags,
 )
+from portal_home_landing import INSTITUTION_HUBS
 from portal_report_visibility import member_only_report
 from watch_recovered_article_publication import record_expectation, verify_live
 from wechat_jefferies import draft_article_reason
 
 ARCHIVE = Path(__file__).resolve().parents[1] / "portal_suite/data/blog_archive"
 ORIGIN = "https://kcdesk.com"
+BRAND = "KC 桌面"
+INSTITUTIONS = frozenset(name for _, name in INSTITUTION_PATTERNS)
+# Only this published revision mixes incremental subscriptions with net surplus.
+# A corrected body has a new fingerprint and can be selected normally.
+REVIEW_SLUGS = frozenset({"20261216-9308eeaa4d0f0809"})
 # The producers commit these sources after successful draft submission and readback.
 SOURCES = {"xhs_notes", "institutions", "consulting", "ark", "institutions_bis_repair", "root"}
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -60,6 +68,33 @@ def _excerpt(value: str, available: int, measure=len) -> str:
     return best
 
 
+@lru_cache(maxsize=512)
+def _issuer(label: str) -> str:
+    """Resolve only a complete source label. A company in the story is not its author."""
+    name = canonical_institution_name(re.sub(r"(?:研究报告|研报解读|研报)$", "", label.strip()))
+    if name in INSTITUTIONS:
+        return name
+    bank, end = institution_prefix(name, INSTITUTION_HUBS)
+    if bank and end == len(name):
+        return bank["name_zh"]
+    return next((zh for pattern, zh in INSTITUTION_PATTERNS if pattern.fullmatch(name)), "")
+
+
+@lru_cache(maxsize=2048)
+def _byline(title: str) -> tuple[str, str]:
+    parts = re.split(r"[：:]", title, maxsplit=1)
+    if len(parts) == 2 and parts[1].strip():
+        name = _issuer(parts[0])
+        if name:
+            return name, parts[1].strip()
+    return "", title
+
+
+def social_headline(title: str) -> str:
+    issuer, topic = _byline(title)
+    return f"{issuer}研报解读｜{topic}" if issuer else title
+
+
 @dataclass(frozen=True)
 class Article:
     slug: str
@@ -71,6 +106,7 @@ class Article:
 
     related_slugs: tuple[str, ...] = field(default=(), compare=False)
     related_titles: tuple[str, ...] = field(default=(), compare=False)
+    issuer_conflict: bool = False
 
     @property
     def url(self) -> str:
@@ -80,15 +116,50 @@ class Article:
         remaining = 280 - 23 - _weight(self.title + "\n\n\n\n")
         return _excerpt(self.paragraphs[0], remaining, _weight)
 
+    @property
+    def video_title(self) -> str:
+        issuer, topic = _byline(self.title)
+        return f"{topic}｜{issuer}研报解读 · {BRAND}"
+
+    def needs_review(self) -> bool:
+        # The isolated first sentence must not put an analyst's or an executive's
+        # first-person forecast in the publisher's voice.
+        opener = END.split(self.paragraphs[0], maxsplit=1)[0]
+        return (self.issuer_conflict or self.slug in REVIEW_SLUGS
+                or "我们" in self.title or "我们" in opener)
+
+    def twitter_copy(self) -> str:
+        # Account for the single t.co URL separately. If the full headline crowds
+        # out the evidence, use a complete opening sentence with the byline.
+        heading = social_headline(self.title)
+        issuer, _ = _byline(self.title)
+        credit = BRAND if issuer else f"{BRAND} · 研报解读"
+        remaining = 280 - 23 - _weight(f"{heading}\n\n\n\n{credit} ")
+        lead = _excerpt(self.paragraphs[0], remaining, _weight)
+        if len(lead) >= 20:
+            return f"{heading}\n\n{lead}\n\n{credit} "
+        credit = f"{BRAND} · {issuer}研报解读"
+        lead = _excerpt(self.paragraphs[0], 280 - 23 - _weight(f"\n\n{credit} "), _weight)
+        return f"{lead}\n\n{credit} " if len(lead) >= 20 else ""
+
     def text(self, service: str) -> str:
-        if service == "twitter":
-            return "\n\n".join((self.title, self.twitter_lead(), self.url))
-        if service not in {"linkedin", "youtube"}:
+        if self.needs_review():
+            raise ValueError("Buffer copy requires editorial review")
+        if service not in {"twitter", "linkedin", "youtube"}:
             raise ValueError("Unsupported Buffer service")
+        link = self.url if service == "youtube" else (
+            f"{self.url}?utm_source={service}&utm_medium=social&utm_campaign=buffer"
+        )
+        if service == "twitter":
+            copy = self.twitter_copy()
+            if not copy:
+                raise ValueError("No full sentence fits the X budget")
+            return copy + link
         # Prefer the original complete opening paragraphs over the short WeChat
         # digest, which often appends a fragment or repeats the shortened headline.
         limit, count = (520, 3) if service == "linkedin" else (310, 2)
-        blocks = [self.title]
+        issuer, _ = _byline(self.title)
+        blocks = [social_headline(self.title)] if service == "linkedin" else []
         for paragraph in self.paragraphs[:count]:
             excerpt = _excerpt(paragraph, limit)
             if excerpt:
@@ -96,12 +167,15 @@ class Article:
             if excerpt != paragraph:
                 break
             limit -= len(excerpt)
-        blocks.append("阅读全文 " + self.url)
+        if service == "youtube":
+            blocks.append(f"{BRAND} · {issuer}研报解读\n{link}")
+        else:
+            credit = BRAND if issuer else f"{BRAND} · 研报解读"
+            blocks.append(f"{credit} · 阅读全文 {link}")
         return "\n\n".join(blocks)
 
 
-def _report_key(record: dict, lines: list[str]) -> str:
-    """Match rewrites across days, including the older English footer format."""
+def _report_label(record: dict, lines: list[str]) -> str:
     marker = re.compile(r"^(?:本期研报|Original report)[：:\s]+(.+)", re.I)
     footer = next((m[1] for line in reversed(lines) if (m := marker.match(line))), "")
     label = footer or record.get("source_report_name", "")
@@ -109,7 +183,24 @@ def _report_key(record: dict, lines: list[str]) -> str:
     # Preserve the report's own title, dates, product numbers and institution.
     if record["source"] in {"xhs_notes", "root"}:
         label = re.sub(r"^(?:\d{4}-)?\d{1,3}-(?=[A-Za-z])", "", label)
-    identity = document_name_key(label) or record.get("source_report_id", "")
+    return label
+
+
+def _conflicting_source(title: str, record: dict, lines: list[str]) -> bool:
+    issuer, _ = _byline(title)
+    for label in (_report_label(record, lines), _report_label(record, [])):
+        # Archive sources use "NN-Bank-Title" or "BCG Title". Ignore unmatched
+        # labels and never look inside a report's subject, ticker or body.
+        prefix = re.sub(r"^(?:\d{1,4}-){1,2}", "", label).split("-", 1)[0].strip()
+        source = _issuer(prefix) or _issuer(prefix.partition(" ")[0])
+        if issuer and source and issuer != source:
+            return True
+    return False
+
+
+def _report_key(record: dict, lines: list[str]) -> str:
+    """Match rewrites across days, including the older English footer format."""
+    identity = document_name_key(_report_label(record, lines)) or record.get("source_report_id", "")
     return hashlib.sha256(identity.encode()).hexdigest() if identity else ""
 
 
@@ -148,7 +239,8 @@ def _article(path: Path, day: date) -> Article | None:
         return None
 
     article = Article(record["slug"], record["fingerprint"], title, paragraphs,
-                      _report_key(record, lines), record_expectation(record, ORIGIN))
+                      _report_key(record, lines), record_expectation(record, ORIGIN),
+                      issuer_conflict=_conflicting_source(title, record, lines))
     # Require at least one complete sentence on X; do not ship a headline-only link.
     lead = article.twitter_lead()
     if not _chinese(lead) or len(lead) < 20:

@@ -107,6 +107,19 @@ class ScheduleTest(unittest.TestCase):
         self.assertTrue(used(a, [{"text": "旧标题\n\n/blog/20261212-old.html"}]))
         self.assertTrue(used(a, [{"text": a.title + "\n\n短链接"}]))
 
+    def test_branded_and_legacy_posts_survive_short_links(self):
+        lead = "加拿大企业去年采购设备的预算有所增加，" * 5 + "同比增长14%。"
+        item = Article("ref", "id", "伯恩斯坦：加拿大运输企业为何在今年增加设备采购预算", [lead],
+                       related_titles=("伯恩斯坦：运输企业的设备更新计划",))
+        for channel in ("linkedin", "twitter", "youtube"):
+            body = item.text(channel).partition(item.url)[0] + "https://short.invalid/abc"
+            self.assertTrue(used(item, [{"text": body}]))
+        self.assertTrue(used(item, [{"text": item.title + "\n\n短链接"}]))
+        self.assertTrue(used(item, [{"text": "伯恩斯坦研报解读｜运输企业的设备更新计划\n短链接"}]))
+        self.assertFalse(used(item, [{"text": "伯恩斯坦研报解读｜其他主题\n短链接"}]))
+        conflict = Article("other", "id2", item.title, [lead], issuer_conflict=True)
+        self.assertEqual(choose([conflict, item], 1, {}, lambda a: True, service="twitter"), [item])
+
     def test_ineligible_video_cannot_starve_following_stories(self):
         invalid = Article("20261212-first", "1", "文章标题", ["AT&T、Verizon、"])
         angle = Article("20261212-second", "2", "测算结果>预期", ["中文导语。"])
@@ -114,6 +127,16 @@ class ScheduleTest(unittest.TestCase):
         pool = [invalid, angle, good]
         self.assertEqual(choose(pool, 1, {}, lambda a: True, service="youtube"), [good])
         self.assertEqual(choose(pool, 1, {}, lambda a: True, service="linkedin"), [invalid])
+
+    def test_unattributed_openers_and_flagged_revision_are_not_amplified(self):
+        title = "高盛：全球资本开支如何变化"
+        first = "展望下一年，我们预计企业资本开支会随设备更新而增加。"
+        named = "高盛预计下一年企业资本开支会随设备更新而增加。"
+        pool = [Article("one", "1", title, [first]), Article("two", "2", "高盛：我们预计开支增长", [named]),
+                Article("20261216-9308eeaa4d0f0809", "3", title, [named]),
+                Article("corrected", "4", title, [named])]
+        for service in CADENCE:
+            self.assertEqual(choose(pool, 1, {}, lambda a: True, service=service), pool[-1:])
 
     def test_late_publication_uses_recent_live_archive_and_caches_probes(self):
         pool = [Article(f"20261213-{i}", str(i), "文章标题", ["中文原文。"]) for i in range(50)]

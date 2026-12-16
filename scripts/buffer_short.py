@@ -140,7 +140,7 @@ def _background() -> Image.Image:
             lines.ellipse((px - 2, py - 2, px + 2, py + 2), (162, 246, 234, 150))
     grid = grid.resize((W, H), Image.Resampling.LANCZOS)
     image.paste(grid, mask=grid)
-    draw.text((LEFT, 134), "KC桌面", font=_font(32), fill=WHITE, anchor="lm")
+    draw.text((LEFT, 134), "KC 桌面", font=_font(32), fill=WHITE, anchor="lm")
     draw.text((201, 134), "研 报 速 读", font=_font(22, False), fill=MINT, anchor="lm")
     draw.line((LEFT, 176, RIGHT, 176), fill=(175, 248, 255, 68))
     return image
@@ -288,7 +288,7 @@ def render_short(title: str, paragraphs: list[str], output: Path) -> None:
                 draw = ImageDraw.Draw(card)
                 draw.text((RIGHT, 134), f"{i + 1:02d} / {len(pages):02d}", font=_font(22), fill=WHITE, anchor="rm")
                 if i == len(pages) - 1:
-                    draw.text((LEFT, 723), "关注 KC桌面，明天接着读", font=_font(25), fill=GOLD)
+                    draw.text((LEFT, 723), "在 kcdesk.com 阅读完整解读", font=_font(25), fill=GOLD)
                 for n in range(count):
                     frame = card.copy()
                     shift = round(23 * max(0, 1 - n / 8) ** 3) if i else 0
