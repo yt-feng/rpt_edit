@@ -1052,8 +1052,16 @@ def bis_publication_guid(link: str) -> str:
 
 # Public hyperlinks recorded from the publisher's Download PDF controls. They
 # only supplement matching dated live registrations within the requested window.
-OECD_LINKS_PATH = (Path(__file__).resolve().parents[1] / "institution_feeds" / "reviewed_originals"
-                   / "oecd-2026-11-30-publisher-links.json")
+OECD_LINKS_DIR = Path(__file__).resolve().parents[1] / "institution_feeds" / "reviewed_originals"
+
+
+def reviewed_oecd_links() -> dict[tuple[str, str, str], str]:
+    """Index direct publisher files only for the Crossref editions reviewed."""
+    links = {}
+    for path in sorted(OECD_LINKS_DIR.glob("oecd-????-??-??-publisher-links.json")):
+        for row in json.loads(path.read_text(encoding="utf-8")):
+            links[row["doi"], row["source_page_url"], row["published"]] = row["pdf_url"]
+    return links
 
 
 def oecd_report_pdf(url: str, publication_id: str) -> bool:
@@ -1075,8 +1083,7 @@ def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: 
     except (ValueError, KeyError, TypeError, requests.RequestException) as exc:
         warn(f"OECD Crossref discovery failed: {exc}")
         return collect_html_listing_items(cfg, session, timeout)
-    reviewed_links = ({entry["doi"]: entry for entry in json.loads(OECD_LINKS_PATH.read_text(encoding="utf-8"))}
-                      if OECD_LINKS_PATH.is_file() else {})
+    reviewed_links = reviewed_oecd_links()
     items = []
     for row in rows:
         doi = re.fullmatch(r"10\.1787/([a-z0-9-]+-en)", str(row.get("DOI", "")))
@@ -1092,10 +1099,9 @@ def collect_oecd_items(cfg: dict[str, Any], session: requests.Session, timeout: 
         published = datetime(year, month, day).date().isoformat()
         candidates = [link["URL"] for link in row.get("link", [])
                       if oecd_report_pdf(str(link.get("URL", "")), doi[1])]
-        reviewed = reviewed_links.get(doi[0])
-        if (reviewed and reviewed["source_page_url"] == page and reviewed["published"] == published
-                and oecd_report_pdf(reviewed["pdf_url"], doi[1])):
-            candidates.append(reviewed["pdf_url"])
+        reviewed = reviewed_links.get((doi[0], page, published))
+        if reviewed and oecd_report_pdf(reviewed, doi[1]):
+            candidates.append(reviewed)
         item = dict(title=title, guid=page, source_url=page, date=published,
                     pdf_candidates=list(dict.fromkeys(candidates)), scrape_url=page)
         for partner in row["resource"].get("secondary", []):
