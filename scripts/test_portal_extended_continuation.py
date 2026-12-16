@@ -780,9 +780,11 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual(json.loads(result['pending_counts_json']), {'fr':2,'pt':26})
 
     def test_source_inventory_overlap_is_bounded_and_keeps_requested_order(self):
-        from portal_extended_continuation import MAX_SOURCE_SCAN_WORKERS, partition_stopped_locales
-        locales = ('fr', 'pt', 'de', 'es', 'it', 'ja', 'ko', 'ar')
-        barrier = threading.Barrier(MAX_SOURCE_SCAN_WORKERS)
+        from portal_extended_continuation import partition_stopped_locales
+        from portal_extended_locales import ADDITIONAL
+        # Two full batches demonstrate both overlap and the independent cap.
+        locales = ADDITIONAL[:16]
+        barrier = threading.Barrier(8)
         lock = threading.Lock()
         counts = {'active': 0, 'peak': 0}
         seen = []
@@ -792,7 +794,7 @@ class ContinuationTests(unittest.TestCase):
                 counts['peak'] = max(counts['peak'], counts['active'])
                 seen.append(locale)
             try:
-                # Four independent reads must overlap. A serial regression
+                # Eight independent reads must overlap. A serial regression
                 # breaks the barrier instead of silently consuming job time.
                 barrier.wait(timeout=2)
                 return {}
@@ -805,7 +807,7 @@ class ContinuationTests(unittest.TestCase):
             eligible, stopped = partition_stopped_locales(self.store, locales, progress=lambda **event: events.append(event))
         self.assertEqual((eligible, stopped), (locales, []))
         self.assertCountEqual(seen, locales)
-        self.assertEqual(counts, {'active': 0, 'peak': MAX_SOURCE_SCAN_WORKERS})
+        self.assertEqual(counts, {'active': 0, 'peak': 8})
         self.assertEqual(self.store.client.objects, before)
         self.assertEqual(len([event for event in events if event['stage'] == 'complete']), len(locales))
 
