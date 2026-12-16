@@ -52,6 +52,7 @@ from wechat_jefferies import (SKIP_REASON as JEFFERIES_SKIP, draft_article_reaso
 from sensitive_content_guard import (
     hard_blocked_wechat_title_reason,
     neutralize_wechat_title,
+    is_nomura_fixing_translation,
     nomura_sensitive_wechat_report_reason,
     nomura_sensitive_wechat_report_reasons,
     sanitize_wechat_stock_language,
@@ -3213,6 +3214,10 @@ def translated_article_title_metadata(
         return {"report_dir": str(report_dir), "source_report_name": source_name, "title": source_name,
                 "wechat_title": source_name, "institution_name": data.get("institution_name") or infer_institution_name(source_name),
                 "wechat_skip_reason": JEFFERIES_SKIP}
+    if is_nomura_fixing_translation(data):
+        title = data["source_title"]
+        return {"report_dir": str(report_dir), "source_report_name": title, "original_title": title,
+                "title": title, "wechat_title": title, "institution_name": data.get("institution_name") or ""}
     if has_flash_reading(report_dir):
         # A verifier may supply its legacy sanitized rendering. For this edition
         # the actual source/translation/article binding names the delivered copy.

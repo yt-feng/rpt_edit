@@ -68,6 +68,8 @@ from wechat_title_optimizer import (
     extract_title_candidates,
 )
 from sensitive_content_guard import (
+    NOMURA_WECHAT_SKIP_REASON,
+    nomura_fixing_title_match,
     sanitize_wechat_stock_language,
     wechat_title_neutrality_issues,
 )
@@ -1462,10 +1464,11 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
     prior = json.loads(original_status.read_bytes()) if original_status.is_file() else {}
     source_translation = None
 
-    def pdf_without_wechat(field, match):
+    def pdf_without_wechat(field, match, *, reason=JEFFERIES_SKIP_REASON):
         # Keep a complete report translation. Never substitute an old WeChat excerpt
         # for the PDF when replaying an excluded report.
-        (report_out_dir / "wechat_article.md").unlink(missing_ok=True)
+        for name in ("wechat_article.md", "wechat_flash.json"):
+            (report_out_dir / name).unlink(missing_ok=True)
         text = source_translation
         if text is None:
             offline_translator(args, cache_root / "hymt")
@@ -1484,7 +1487,7 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
             **extraction.identity(), "global_index": index, "source_report_dir": str(report_dir),
             "source_title": source_title, "title": title, "institution_name": institution_name,
             "wechat_routing_source_name": routing_source_name(report_dir),
-            "wechat_skip_reason": JEFFERIES_SKIP_REASON,
+            "wechat_skip_reason": reason,
             "wechat_skip_evidence": {"field": field, "matched_text": match, "source_sha256": extraction.sha256},
             "source_clean": "source_clean.md", "translated_markdown": translated.name,
             "pdf": pdf.name, "translated_pdf_sha256": pdf_digest,
@@ -1511,6 +1514,10 @@ def process_report(report_dir: Path, out_dir: Path, index: int, args: argparse.N
         if valid_wechat_skip(report_dir, prior):
             evidence = prior["wechat_skip_evidence"]
             return pdf_without_wechat(evidence["field"], evidence["matched_text"])
+    # A fixing note is excluded from WeChat even when its upstream Flash text exists.
+    # Translate the original without reusing that text or changing its screening result.
+    if match := nomura_fixing_title_match(source_title, institution_name):
+        return pdf_without_wechat("source_title", match, reason=NOMURA_WECHAT_SKIP_REASON)
     import wechat_flash_producer as flash
     offline = getattr(args, "offline_only", False)
     flash_result = None

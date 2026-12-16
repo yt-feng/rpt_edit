@@ -440,6 +440,21 @@ def is_nomura_wechat_report(metadata: dict[str, Any]) -> bool:
     return False
 
 
+def nomura_fixing_title_match(source_title: str, institution_name: str = "") -> str | None:
+    """Identify a PDF-only Nomura fixing report from original metadata, never a generated headline."""
+    if not is_nomura_wechat_report({"institution_name": institution_name, "original_title": source_title}):
+        return None
+    match = NOMURA_RMB_FIXING_RE.search(source_title)
+    return match.group() if match else None
+
+
+def is_nomura_fixing_translation(status: dict[str, Any]) -> bool:
+    """A skip code by itself cannot stand in for a missing WeChat edition."""
+    return status.get("wechat_skip_reason") == NOMURA_WECHAT_SKIP_REASON and bool(
+        nomura_fixing_title_match(status.get("source_title") or "", status.get("institution_name") or "")
+    )
+
+
 def nomura_sensitive_wechat_report_reasons(
     metadata: dict[str, Any],
     article_text: str = "",
