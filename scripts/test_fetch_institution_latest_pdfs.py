@@ -114,14 +114,35 @@ class RecentPublicationTests(unittest.TestCase):
                     self.assertIn(f"copublished:{date}:{adb_url}", seen)
 
     def test_recorded_links_are_unique_official_and_exclude_joint_editions(self):
-        rows = json.loads(fetcher.OECD_LINKS_PATH.read_text())
-        self.assertEqual(len(rows), 41)
+        batches = {path.name: json.loads(path.read_text())
+                   for path in fetcher.OECD_LINKS_DIR.glob("oecd-????-??-??-publisher-links.json")}
+        self.assertEqual(len(batches["oecd-2026-11-30-publisher-links.json"]), 41)
+        self.assertEqual(len(batches["oecd-2026-12-16-publisher-links.json"]), 33)
+        rows = [row for batch in batches.values() for row in batch]
+        self.assertEqual(len(fetcher.reviewed_oecd_links()), len(rows))
         self.assertEqual(len({row["doi"] for row in rows}), len(rows))
         self.assertFalse({"10.1787/48512df1-en", "10.1787/64707ff8-en"} & {row["doi"] for row in rows})
         for row in rows:
             key = row["doi"].removeprefix("10.1787/")
             self.assertTrue(fetcher.oecd_report_pdf(row["pdf_url"], key))
             self.assertTrue(row["source_page_url"].endswith(f"_{key}.html"))
+
+    def test_oecd_reviewed_files_require_a_live_crossref_match_across_batches(self):
+        rows = []
+        expected = []
+        for date, key in [("2026-11-30", "41257da5-en"), ("2026-12-16", "072ba1b4-en")]:
+            path = fetcher.OECD_LINKS_DIR / f"oecd-{date}-publisher-links.json"
+            entry = next(x for x in json.loads(path.read_text()) if x["doi"] == "10.1787/" + key)
+            page = entry["source_page_url"]
+            row = {"DOI": entry["doi"], "resource": {"primary": {"URL": page}}, "title": ["A report"],
+                   "published": {"date-parts": [list(map(int, date.split("-")))]}}
+            rows.extend([row, dict(row, published={"date-parts": [[2026, 11, 29]]}),
+                         dict(row, resource={"primary": {"URL": page.replace("publications/", "publications/other-")}})])
+            expected.extend([[entry["pdf_url"]], [], []])
+        response = FakeResponse(json_data={"message": {"items": rows}})
+        with patch.object(fetcher, "http_get", return_value=response):
+            items = fetcher.collect_oecd_items(fetcher.INSTITUTIONS["oecd"], Mock(), 15, "2026-12-16")
+        self.assertEqual([item["pdf_candidates"] for item in items], expected)
 
     def test_copublisher_selects_only_english_full_report_matching_registered_doi(self):
         from test_imf_ieo_followup import pdf_bytes
