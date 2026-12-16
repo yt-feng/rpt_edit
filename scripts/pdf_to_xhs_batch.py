@@ -141,6 +141,28 @@ def download_and_unzip(url: str, result_dir: Path) -> None:
         zf.extractall(result_dir)
 
 
+class ResultCertificateExpired(NetworkStop):
+    """Strict HTTPS rejected the official result CDN before any bytes were read."""
+
+
+def download_source_result(url, scope):
+    if scope not in {'institution', 'consulting'}:
+        return download_result(url, strict_downloader=download_once)
+    # These workflows can use the verified original PDF. Never enter the
+    # separate daily workflow's certificate recovery path for their ZIPs.
+    try:
+        return download_once(url), None
+    except NetworkStop as error:
+        if error.args != ('tls_certificate_expired',):
+            raise
+        from mineru_pinned_result_transport import fixed_result_uri, PinnedTransportError
+        try:
+            fixed_result_uri(url)  # Only validate the same exact origin, without connecting.
+        except PinnedTransportError:
+            raise NetworkStop('fixed_result_origin_required') from None
+        raise ResultCertificateExpired('tls_certificate_expired') from None
+
+
 def reuse_segmented_originals(ledger, sources, plans, workspace, result_cache, *, timeout, interval):
     """GET-only effective coverage; an original provider failure remains a failure."""
     from mineru_completed_child_reuse import _controller, read_completed_batch
@@ -192,7 +214,7 @@ def reuse_segmented_originals(ledger, sources, plans, workspace, result_cache, *
         if budget <= 0:
             raise LedgerError('Page segments: execution deadline reached')
         assembled = run_segments(ledger,path,source,Path(workspace)/sid,result_cache=result_cache,
-            downloader=lambda url: download_result(url,strict_downloader=download_once),
+            downloader=lambda url: download_source_result(url, ledger.scope),
             timeout=budget,interval=interval,allow_new=False)
         deliveries[sid] = {'state':'segmented_complete','data_id':sid,'_segment_delivery':assembled}
     for key, expected in snapshots.items():
@@ -305,7 +327,7 @@ def run_source_batch(ledger, sources, *, timeout, interval=15, queue_budget=600,
         for path, source, binding in segmented:
             assembled = run_segments(ledger, path, source, Path(temporary) / binding['id'],
                 result_cache=result_cache,
-                downloader=lambda url: download_result(url, strict_downloader=download_once),
+                downloader=lambda url: download_source_result(url, ledger.scope),
                 timeout=remaining(), interval=interval, allow_new=not ledger.forbid_new_submissions)
             summary['provider_posts'] += assembled['provider_posts']
             deliveries.append((Path(path), {'state': 'segmented_complete', 'data_id': binding['id'],
@@ -359,7 +381,7 @@ def download_cached_result(pdf_path, row, raw_dir, cache, contexts):
     cache_hit = payload is not None
     authentication = None
     if not cache_hit:
-        payload, authentication = download_result(row['full_zip_url'], strict_downloader=download_once)
+        payload, authentication = download_source_result(row['full_zip_url'], binding['scope'])
     # Never merge a new extraction into an old raw directory. Validate and
     # persist the complete archive before releasing text to paid generation.
     with tempfile.TemporaryDirectory(prefix='.mineru-result-', dir=raw_dir.parent) as temporary:
@@ -1671,11 +1693,17 @@ def main() -> int:
 
         if institution_ocr_fallback:
             args._ocr_fallback_inventory = ocr_inventory()
-        results, task_summary = run_source_batch(ledger,
-            sources,
-            timeout=args.poll_timeout, interval=args.poll_interval,
-            queue_budget=args.mineru_no_progress_timeout,
-        )
+        try:
+            results, task_summary = run_source_batch(ledger,
+                sources,
+                timeout=args.poll_timeout, interval=args.poll_interval,
+                queue_budget=args.mineru_no_progress_timeout,
+            )
+        except ResultCertificateExpired:
+            # Segmented results are downloaded before the ordinary report loop.
+            if consulting_ocr_fallback:
+                args._ocr_fallback_inventory = ocr_inventory()
+            raise
         if (dependencies_enabled and not institution_ocr_fallback and not task_summary.get("ready_for_generation")
                 and hold_terminal_failure(ledger, sources)):
             sources, held_now = filter_sources(ledger, sources)
@@ -1746,7 +1774,8 @@ def main() -> int:
                 if args._mineru_result_cache is not None and isinstance(exc, (ResultCacheError, NetworkStop, ConsumerError)):
                     # No retries, CDN fallback or later paid generation after a
                     # failed private cache read or strict result download.
-                    if (not consulting_ocr_fallback and recoverable_provider_error(exc)
+                    if ((not consulting_ocr_fallback or isinstance(exc, ResultCertificateExpired))
+                            and recoverable_provider_error(exc)
                             and all(not item.get("error") or item.get("mineru_figure_failure_category")
                                     for item in summary)):
                         record_provider_outcome(args, "mineru_unavailable")
