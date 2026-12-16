@@ -1,4 +1,4 @@
-"""A catalog refresh must not retain check-ins or rewards or previous Terms."""
+"""Only retain current Terms and a gated check-in loader with no legacy controls."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,7 +10,7 @@ from build_portal_locales import locale_page_kind
 class CoreLocalePolicy(unittest.TestCase):
     def setUp(self):
         self.expected = b'<main data-policy-revision="2026-12-16">'
-        self.clean = {"terms.html": self.expected, "assets/app.js": b'fetch(base+"/entitlement")',
+        self.clean = {"terms.html": self.expected, "assets/app.js": b"\n".join(publication.LOADER_MARKERS),
                       "assets/styles.css": b".account-modal {}", "assets/analytics.js": b'["page_view"]'}
         self.files = {locale+"/"+name: body for locale in publication.LOCALES for name, body in self.clean.items()}
 
@@ -21,12 +21,21 @@ class CoreLocalePolicy(unittest.TestCase):
         self.assertFalse(self.outdated())
         self.assertEqual(locale_page_kind("https://site.invalid/terms.html", "https://site.invalid"), "core")
 
+    def test_locale_without_login_verified_loader_selects_full_rebuild(self):
+        app = self.clean["assets/app.js"]
+        self.files["ja/assets/app.js"] = b'fetch(base+"/entitlement")'
+        self.assertTrue(self.outdated())
+        for marker in publication.LOADER_MARKERS:
+            with self.subTest(marker=marker):
+                self.files["ja/assets/app.js"] = app.replace(marker, b"")
+                self.assertTrue(self.outdated())
+
     def test_any_legacy_checkin_claim_or_terms_selects_rebuild(self):
         for marker in publication.RETIRED_UI:
             with self.subTest(marker=marker):
-                self.files["ja/assets/app.js"] = marker
+                self.files["ja/assets/app.js"] = self.clean["assets/app.js"] + marker
                 self.assertTrue(self.outdated())
-        self.files["ja/assets/app.js"] = b'ok'
+        self.files["ja/assets/app.js"] = self.clean["assets/app.js"]
         for path, stale in (("assets/analytics.js", b'["reward_checkin"]'),
                             ("assets/styles.css", b".daily-goal-button {}"),
                             ("terms.html", self.expected + b"Check-in credits")):
@@ -52,7 +61,8 @@ class CoreLocalePolicy(unittest.TestCase):
             mf.parent.mkdir(parents=True)
             mf.write_text("{}")
             publication.verify_candidate(root,self.expected)
-            for path, stale in (("ko/assets/app.js", b'fetch(api + "/rewards/claim")'),
+            for path, stale in (("ar/assets/app.js", b'fetch(api + "/entitlement")'),
+                                ("ko/assets/app.js", b'fetch(api + "/rewards/claim")'),
                                 ("assets/app.js", b'fetch(api + "/rewards")'),
                                 ("activity.html", b'<option value="reward_checkin">')):
                 with self.subTest(path=path):

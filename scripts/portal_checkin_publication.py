@@ -7,7 +7,18 @@ LOCALES = ("ko", "ja", "ar")
 RETIRED_UI = (b"/rewards", b"accountReward", b"focusRewards", b"refreshRewards", b"checked_in_today",
               b"daily-goal-button", b"account-rewards", b"reward_checkin", b"reward_claim", b'"checkin"',
               "签到".encode())
+# Locale reuse and UI hotfixes keep translated app bundles. A release without
+# the verified-session loader cannot gain it until the full builder runs.
+LOADER_MARKERS = (
+    b"/api/daily-checkin.js", b"initDailyCheckin(workerUrl);",
+    b"verifiedAuthUser?.features?.daily_checkin === true", b"verifiedAuthToken === session.token",
+)
 REVISION = re.compile(rb'\bdata-policy-revision=["\'](\d{4}-\d{2}-\d{2})["\']')
+
+
+def checkin_loader_current(app):
+    return (all(marker in app for marker in LOADER_MARKERS)
+            and not any(marker in app for marker in RETIRED_UI))
 
 
 def revision(body):
@@ -23,7 +34,9 @@ def outdated(read, expected_terms, prefixes):
         terms = read(prefix + "terms.html")
         if not terms or revision(terms) != expected or b"check-in" in terms.lower():
             return True
-        for name in ("assets/app.js", "assets/analytics.js", "assets/styles.css"):
+        if not checkin_loader_current(read(prefix + "assets/app.js") or b""):
+            return True
+        for name in ("assets/analytics.js", "assets/styles.css"):
             body = read(prefix + name)
             if not body or any(marker in body for marker in RETIRED_UI):
                 return True
@@ -52,7 +65,7 @@ def verify_candidate(root, expected_terms):
     if (root / "data/i18n/manifest.json").is_file():
         prefixes.extend(locale + "/" for locale in LOCALES)
     if outdated(read, expected_terms, prefixes):
-        raise ValueError("Candidate still contains check-in UI or carries outdated Terms; rebuild the catalog and locales")
+        raise ValueError("Candidate has an outdated check-in loader, legacy controls or outdated Terms; rebuild the catalog and locales")
 
 
 if __name__ == "__main__":

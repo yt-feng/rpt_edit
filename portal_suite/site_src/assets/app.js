@@ -750,9 +750,11 @@
   }
 
   let verifiedAuthUser = null;
+  let verifiedAuthToken = "";
 
   function saveAuthSession(session) {
     verifiedAuthUser = session.user;
+    verifiedAuthToken = session.token;
     try {
       localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
     } catch (_error) {
@@ -763,6 +765,7 @@
 
   function clearAuthSession() {
     verifiedAuthUser = null;
+    verifiedAuthToken = "";
     try {
       localStorage.removeItem(AUTH_SESSION_KEY);
     } catch (_error) {
@@ -1061,6 +1064,49 @@
     return entry.promise;
   }
 
+  function initDailyCheckin(workerUrl) {
+    let owner, close, loading = false;
+    function current() {
+      const session = loadAuthSession();
+      return verifiedAuthUser?.features?.daily_checkin === true && session?.user.features?.daily_checkin === true
+        && verifiedAuthUser.id === session.user.id && verifiedAuthToken === session.token ? session : null;
+    }
+    function sync() {
+      const session = current();
+      if (close && owner !== session?.user.id) { close(); close = null; }
+      if (!session || close || loading) return;
+      if (window.PortalDailyCheckin) {
+        owner = session.user.id;
+        close = window.PortalDailyCheckin({
+          workerUrl, current,
+          open: () => showAccountModal(workerUrl, { placement: "navigation" }),
+          disable() { verifiedAuthToken = ""; sync(); },
+        });
+        return;
+      }
+      loading = true;
+      const script = document.createElement("script");
+      script.src = "/api/daily-checkin.js";
+      script.onload = () => { loading = false; if (window.PortalDailyCheckin) sync(); };
+      script.onerror = () => { loading = false; script.remove(); };
+      document.head.append(script);
+    }
+    document.addEventListener("portal-auth-change", sync);
+    window.addEventListener("storage", (event) => {
+      if (event.key !== null && event.key !== AUTH_SESSION_KEY) return;
+      if (!current()) verifiedAuthToken = "";
+      sync();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted || !verifiedAuthToken) return;
+      const enabled = Boolean(close || loading);
+      verifiedAuthToken = "";
+      sync();
+      if (enabled) refreshAuthSession(workerUrl);
+    });
+    sync();
+  }
+
   function initAccountGate(workerUrl) {
     const gate = document.getElementById("accountGate");
     if (gate) {
@@ -1076,6 +1122,7 @@
     }
 
     initJourneyEntrypoints(workerUrl);
+    initDailyCheckin(workerUrl);
     document.addEventListener("portal-open-auth", (event) => {
       const detail = event.detail || {};
       showAccountModal(workerUrl, {

@@ -212,6 +212,7 @@ jobs:
           OPS_ALERT_EMAIL: ${{ secrets.OPS_ALERT_EMAIL || vars.OPS_ALERT_EMAIL || '' }}
           F_REPORT_PILOT_USERNAME: ${{ secrets.F_REPORT_PILOT_USERNAME }}
           HOT_REPORT_CLEANUP_ENABLED: ${{ vars.HOT_REPORT_CLEANUP_ENABLED || 'false' }}
+          PORTAL_CHECKIN_ENABLED: ${{ vars.PORTAL_CHECKIN_ENABLED || 'false' }}
           LOCALE_DETAIL_TRANSLATION_ENABLED: ${{ vars.LOCALE_DETAIL_TRANSLATION_ENABLED || 'false' }}
           LOCALE_DETAIL_DAILY_MAX_REQUESTS: ${{ vars.LOCALE_DETAIL_DAILY_MAX_REQUESTS || '100' }}
           LOCALE_DETAIL_DAILY_MAX_CHARS: ${{ vars.LOCALE_DETAIL_DAILY_MAX_CHARS || '100000' }}
@@ -242,6 +243,8 @@ jobs:
           import re
           if not re.fullmatch(r"(?:[a-z0-9][a-z0-9_.-]{2,31})?", os.environ["F_REPORT_PILOT_USERNAME"]):
               raise SystemExit("Invalid F report pilot account name")
+          if os.environ["PORTAL_CHECKIN_ENABLED"] not in ("true", "false"):
+              raise SystemExit("PORTAL_CHECKIN_ENABLED must be true or false")
           if os.environ["LOCALE_DETAIL_TRANSLATION_ENABLED"] not in ("true", "false"):
               raise SystemExit("LOCALE_DETAIL_TRANSLATION_ENABLED must be true or false")
           for name, maximum in (("LOCALE_DETAIL_DAILY_MAX_REQUESTS", 1000), ("LOCALE_DETAIL_DAILY_MAX_CHARS", 1000000)):
@@ -270,6 +273,7 @@ jobs:
           OPS_ALERT_EMAIL = "$OPS_ALERT_EMAIL"
           F_REPORT_PILOT_USERNAME = "$F_REPORT_PILOT_USERNAME"
           HOT_REPORT_CLEANUP_ENABLED = "$HOT_REPORT_CLEANUP_ENABLED"
+          PORTAL_CHECKIN_ENABLED = "$PORTAL_CHECKIN_ENABLED"
           LOCALE_DETAIL_TRANSLATION_ENABLED = "$LOCALE_DETAIL_TRANSLATION_ENABLED"
           LOCALE_DETAIL_DAILY_MAX_REQUESTS = "$LOCALE_DETAIL_DAILY_MAX_REQUESTS"
           LOCALE_DETAIL_DAILY_MAX_CHARS = "$LOCALE_DETAIL_DAILY_MAX_CHARS"
@@ -524,6 +528,7 @@ jobs:
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           PORTAL_SIGNUP_DENIED_DOMAINS: ${{ secrets.PORTAL_SIGNUP_DENIED_DOMAINS }}
+          PORTAL_CHECKIN_ENABLED: ${{ vars.PORTAL_CHECKIN_ENABLED || 'false' }}
           LOCALE_DETAIL_TRANSLATION_ENABLED: ${{ vars.LOCALE_DETAIL_TRANSLATION_ENABLED || 'false' }}
         run: |
           set -euo pipefail
@@ -542,6 +547,8 @@ jobs:
           payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           if payload.get("ok") is not True:
               raise SystemExit(1)
+          if payload.get("daily_checkin_enabled") is not (os.environ["PORTAL_CHECKIN_ENABLED"] == "true"):
+              raise SystemExit("Unexpected daily check-in activation")
           expected = os.environ["LOCALE_DETAIL_TRANSLATION_ENABLED"] == "true"
           if payload.get("locale_detail_translation_v1") != {"supported": True, "enabled": expected}:
               raise SystemExit("Locale detail capability or activation does not match this release")
@@ -561,23 +568,32 @@ jobs:
           import requests
 
           origin = os.environ["PORTAL_SITE_URL"].rstrip("/")
-          for method, path, code in (
-              ("GET", "/api/rewards", "checkin_retired"),
-              ("POST", "/api/rewards", "checkin_retired"),
-              ("POST", "/api/rewards/claim", "checkin_report_download_retired"),
+          enabled = os.environ["PORTAL_CHECKIN_ENABLED"] == "true"
+          # Both check-in calls are anonymous, so even the opt-in smoke cannot earn points.
+          status = 401 if enabled else 410
+          code = None if enabled else "checkin_retired"
+          for method, path, expected, error_code in (
+              ("GET", "/api/rewards", status, code),
+              ("POST", "/api/rewards", status, code),
+              ("GET", "/api/daily-checkin.js", 200 if enabled else 410, code),
+              ("POST", "/api/rewards/claim", 410, "checkin_report_download_retired"),
           ):
               for attempt in range(5):
                   try:
                       response = requests.request(method, origin + path, json={} if method == "POST" else None,
                                                   timeout=(5, 10), allow_redirects=False)
-                      if response.status_code == 410 and response.json().get("error_code") == code:
-                          break
+                      if response.status_code == expected and "no-store" in response.headers.get("Cache-Control", ""):
+                          if expected == 200:
+                              if "javascript" in response.headers.get("Content-Type", "") and "PortalDailyCheckin" in response.text:
+                                  break
+                          elif response.json().get("error_code") == error_code:
+                              break
                   except (requests.RequestException, ValueError):
                       pass
                   if attempt == 4:
-                      raise SystemExit(f"Retirement check failed for {method} {path}")
+                      raise SystemExit(f"Check-in policy check failed for {method} {path}")
                   time.sleep(3)
-          print("Verified retirement of daily check-in and report redemption")
+          print(f"Verified daily check-in enabled={enabled} and report redemption disabled")
           PYSMOKE
 
           # Omit username, password and captcha so this cannot complete a registration.

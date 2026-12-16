@@ -4,9 +4,9 @@ This document defines the production contract for attribution analytics
 and the gated Course page. Public source must keep using
 the neutral Portal Suite identity and the existing contact placeholders.
 
-## Retired check-in routes
+## Daily check-in
 
-The [retirement policy](reward-engagement-v2-architecture.md) covers historical balances and report access. The Worker responds with HTTP 410 for `GET /rewards`, `POST /rewards` and `POST /rewards/claim`. Previously redeemed vouchers and points cannot grant report access. Independently purchased reports, valid subscriptions and manual access grants retain their existing terms.
+The [daily check-in flag](reward-engagement-v2-architecture.md) defaults to disabled. In that state the Worker responds with HTTP 410 for `GET /rewards` and `POST /rewards`. The claim route `POST /rewards/claim` returns HTTP 410 in both modes. Previously redeemed vouchers and points cannot grant report access. Independently purchased reports, valid subscriptions and manual access grants retain their existing terms.
 
 ## Course gate
 

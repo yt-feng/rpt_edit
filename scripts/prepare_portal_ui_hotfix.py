@@ -39,7 +39,7 @@ from portal_home_landing import institution_slugs, patch_institution_footer
 from portal_extended_locales import ORIGIN
 from portal_locale_home_sitemap import LOCALE_HOMES, add_locale_homepages
 from verify_portal_market_discovery import market_discovery_pins
-from retire_locale_report_rewards import patch_bundle as retire_locale_report_rewards
+from portal_checkin_publication import checkin_loader_current
 
 ADDED_ASSETS = frozenset(('admin-report-refresh.js', 'admin-users.js', 'fxbaogao-search.js', 'member-reports.js',
                           'home-mode.js', 'guest-research-home.css', 'guest-research-home.js'))
@@ -364,6 +364,7 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         require(relative in files, 'App references a missing lazy asset')
         return match[1] + '?v=' + files[relative]['sha256'][:12]
     app = re.sub(r'(/?assets/[a-z0-9_.-]+\.(?:js|css))\?v=[^\"\x27\s]+', lazy, bodies['assets/app.js'].decode('utf-8')).encode('utf-8')
+    require(checkin_loader_current(app), 'Expected the verified-session check-in loader in the current application')
     bodies['assets/app.js'] = app; files['assets/app.js'] = descriptor_with_body(old['assets/app.js'], app)
     active_app = read_verified_candidate_body(client, bucket, publish.slot_prefix(active['slot']) + 'assets/app.js', old['assets/app.js'], maximum=MAX_ASSET_BYTES)
     budget = check_budget(app, active_app)
@@ -410,7 +411,10 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
             continue
         prefix = publish.slot_prefix(active['slot'])
         raw = read_verified_candidate_body(client, bucket, prefix + relative, old[relative], maximum=MAX_ASSET_BYTES)
-        updated = retire_locale_report_rewards(retire_public_locale_search(raw), locale)
+        # Keep the translated loader intact. A legacy bundle must be rebuilt
+        # from source rather than gaining account logic through a text patch.
+        updated = retire_public_locale_search(raw)
+        require(checkin_loader_current(updated), f'Rebuild the {locale} application with the full locale builder')
         # The post-download module is a shared, unlocalized file in full builds.
         # Copy the current module and version its link before hashing the localized app.
         invite_path = 'assets/download-invitation.js'
