@@ -10,12 +10,16 @@ import unittest
 from unittest.mock import patch
 
 import prepare_portal_ui_hotfix as hotfix
+from portal_checkin_publication import LOADER_MARKERS, checkin_loader_current
 import publish_static_slot as publish
 import portal_english_publication as english
 import portal_locale_manifest as locale_manifest
 import verify_prepared_static_slot as prepared_slot
 from portal_english_ui import PUBLIC_ASSET_NAMES, detail, homepage
 from verify_prepared_static_slot import static_tree_sha256, verify_candidate_locale_routes
+
+
+LOADER = b"\n".join(LOADER_MARKERS) + b"\n"
 
 
 class S3Error(Exception):
@@ -91,7 +95,7 @@ class HotfixTests(unittest.TestCase):
         bodies['data/search_index.json'] = b'{"items":[]}'
         for name in hotfix.ASSETS:
             (self.locale/name if name == 'english-commentary.js' else self.source/'assets'/name).write_bytes(f'// replacement {name}\n'.encode())
-        (self.source/'assets/app.js').write_text('const AUTH_SESSION_KEY = "deployment_auth_session"; const feedback="/assets/site-feedback.js?v=feedback-v1"; const news="assets/newsfeed-app.js?v=old";')
+        (self.source/'assets/app.js').write_bytes(LOADER + b'const AUTH_SESSION_KEY = "deployment_auth_session"; const feedback="/assets/site-feedback.js?v=feedback-v1"; const news="assets/newsfeed-app.js?v=old";')
         (self.locale/'english-commentary.js').write_text('const SESSION = "portal_auth_session";')
         private_body = {'schema_version': 1, 'policy': english.POLICY, 'locale': 'en', 'content_kind': 'secondary-commentary',
                         'id': '20261024-'+'c'*16, 'title': 'Approved interpretation', 'preview': 'A short approved preview.',
@@ -451,7 +455,7 @@ class HotfixTests(unittest.TestCase):
             page = prefix + 'terms.html'
             rows[page] = old
             if prefix:
-                rows[prefix+'assets/app.js'] = b'// already clean after the UI deployment'
+                rows[prefix+'assets/app.js'] = LOADER
             body = (b'<urlset><url><loc>'+site + page.encode() +
                     b'</loc><lastmod>2026-09-12</lastmod></url><url><loc>'+site +
                     b'privacy.html</loc><lastmod>2026-09-12</lastmod></url></urlset>')
@@ -495,56 +499,31 @@ class HotfixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unexpected December'):
                 hotfix.terms.apply_terms(previous.replace(b'<h1>', b'<p>Unexpected</p><h1>'), source, code)
 
-    def test_locale_checkin_only_release_removes_panel_and_requests_and_keeps_research(self):
-        legacy = """    if (actions && !actions.querySelector("[data-auth-open='checkin']")) {
-      actions.append(checkin);
-    }
-    const seen = new WeakSet();
-    showAccountModal(workerUrl, { placement, focusRewards: mode === "checkin" });
-              <button class="secondary-button" id="accountAiCreditsRefresh" type="button">更新</button>
-            <section class="account-rewards" id="accountRewards" hidden>
-              <a href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">研究</a>
-              <button id="accountRewardCheckin">チェックイン</button>
-            </section>
-    const rewards = document.getElementById("accountRewards");
-    const rewardCheckin = document.getElementById("accountRewardCheckin");
-    let currentRewardState = null;
-    let rewardActionTimer = 0;
-    function setRewardStatus(text, kind) {}
-    function setMembershipRequestStatus(text, kind) {}
-      window.clearInterval(rewardActionTimer);
-      rewardActionTimer = 0;
-      revokeContactQr();
-    function beginRewardAction(button, label) {}
-    async function refreshRewards() { return fetch("/rewards"); }
-    function refreshUi() {
-      if (rewards) rewards.hidden = !signedIn;
-        refreshRewards();
-        refreshVerifiedContactQr();
-    }
-    if (rewardCheckin) {
-      trackEvent(workerUrl, "reward_checkin");
-    }
-    if (adminOpen) {}
-    if (rewards && summary) summary.insertBefore(rewards, passwordForm);
-    refreshUi();
-    if (context.focusRewards && rewards) rewards.scrollIntoView();
-    fetchRewardRequest("/access");
-""".encode()
-        clean = hotfix.retire_locale_report_rewards(legacy, 'ja')
-        for marker in (b'checkin', b'reward', 'チェックイン'.encode()):
-            self.assertNotIn(marker, clean.lower())
-        for marker in (b'accountAiCreditsRefresh', 'account_goal">研究</a>'.encode(), b'refreshVerifiedContactQr();',
-                       b'setMembershipRequestStatus', b'revokeContactQr();', b'if (adminOpen)', b'fetchAccessRequest("/access")'):
-            self.assertIn(marker, clean)
-        self.assertEqual(hotfix.retire_locale_report_rewards(clean, 'ja'), clean)
-        with self.assertRaises(ValueError):
-            hotfix.retire_locale_report_rewards(legacy.replace(b'if (adminOpen)', b'if (unknown)'), 'ja')
+    def test_retain_verified_loader_without_reintroducing_inline_controls(self):
+        app = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/assets/app.js').read_bytes()
+        bundles = {f'{locale}/assets/app.js': app + f'\n// {locale} translation'.encode()
+                   for locale in ('ko', 'ja', 'ar')}
+        self.replace_source_bodies(bundles)
+        self.run_prepare()
+        for path in bundles:
+            updated = self.client.objects[self.target_prefix + path]['Body']
+            self.assertTrue(checkin_loader_current(updated))
+            self.assertEqual(updated.count(b'/api/daily-checkin.js'), 1)
+            self.assertIn(bundles[path].splitlines()[-1], updated)
+
+    def test_missing_or_legacy_locale_loader_requires_full_build_before_any_writes(self):
+        for stale in (b'// no loader', b'/rewards/claim', b'/rewards', b'accountRewardCheckin',
+                      LOADER + b'/rewards', LOADER + b'accountRewardCheckin'):
+            with self.subTest(bundle=stale):
+                self.replace_source_bodies({'ko/assets/app.js': stale})
+                with self.assertRaisesRegex(RuntimeError, 'full locale builder'):
+                    self.run_prepare()
+                self.assertEqual(self.client.trace, [])
 
     def test_shared_locale_analytics_and_styles_are_updated_even_with_clean_app(self):
         page = (b'<link rel="stylesheet" href="assets/styles.css?v=old">'
                 b'<script src="/ja/assets/analytics.js?v=old"></script><script src="assets/app.js?v=old"></script>')
-        self.replace_source_bodies({'ja/index.html': page, 'ja/assets/app.js': b'// clean app',
+        self.replace_source_bodies({'ja/index.html': page, 'ja/assets/app.js': LOADER,
                                     'ja/assets/analytics.js': b'["reward_checkin"]',
                                     'ja/assets/styles.css': b'.daily-goal-button {}'})
         self.run_prepare()
@@ -555,14 +534,6 @@ class HotfixTests(unittest.TestCase):
             self.assertIn(asset.encode() + b'?v=' + hashlib.sha256(body).hexdigest()[:12].encode(), updated)
         with self.assertRaisesRegex(RuntimeError, 'localized homepage app reference'):
             hotfix.root_html_versions(b'<script src="assets/analytics.js"></script>', self.manifest['files'], locale='ja')
-
-    def test_partial_account_redemption_migration_is_rejected(self):
-        for code in ('ko', 'ja', 'ar'):
-            clean = b'function account() {return "/entitlement";}'
-            self.assertEqual(hotfix.retire_locale_report_rewards(clean, code), clean)
-            for marker in (b'/rewards/claim', b'/rewards', b'accountRewardCheckin'):
-                with self.assertRaisesRegex(ValueError, 'Incomplete'):
-                    hotfix.retire_locale_report_rewards(clean + marker, code)
 
     def test_only_pre_pilot_locale_homepage_retires_its_public_source(self):
         registration = 'runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),'
@@ -579,7 +550,8 @@ class HotfixTests(unittest.TestCase):
       if (fxbaogao) fxbaogao.reset();
       searchResultCounts.fxbaogao = 0;
           """ + registration + "\n").encode()
-        ja = b'// pre-feature locale application'
+        old = LOADER + old
+        ja = LOADER + b'// pre-search locale application'
         ar = (Path(__file__).resolve().parents[1] / 'portal_suite/site_src/assets/app.js').read_bytes()
         home = b'<p>Retained locale home</p><script src="assets/app.js?v=cached"></script>'
         self.replace_source_bodies({'ko/index.html': home, 'ko/assets/app.js': old,
@@ -590,7 +562,7 @@ class HotfixTests(unittest.TestCase):
                          {'ko/index.html', 'ko/report.html', 'ko/assets/app.js', 'ar/index.html', 'ar/assets/app.js'})
         self.assertIn(b'/assets/download-invitation.js?v=' + result['changed_files']['assets/download-invitation.js']['sha256'][:12].encode(), self.client.objects[self.target_prefix + 'ar/assets/app.js']['Body'])
         bundle = self.client.objects[self.target_prefix + 'ko/assets/app.js']['Body']
-        self.assertEqual(bundle, b'    async function runAuthoritySearch() {}\n')
+        self.assertEqual(bundle, LOADER + b'    async function runAuthoritySearch() {}\n')
         digest = hashlib.sha256(bundle).hexdigest()[:12].encode()
         self.assertEqual(self.client.objects[self.target_prefix + 'ko/index.html']['Body'],
                          home.replace(b'cached', digest))

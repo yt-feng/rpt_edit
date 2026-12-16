@@ -304,7 +304,7 @@ async function jsonRequest(env, pathName, options = {}, context = { waitUntil() 
   return { response, data };
 }
 
-async function register(env) {
+async function passwordSession(env, action) {
   const captcha = await jsonRequest(env, "/captcha");
   assert.equal(captcha.response.status, 200);
   const svg = Buffer.from(String(captcha.data.image).split(",", 2)[1], "base64").toString("utf8");
@@ -315,7 +315,7 @@ async function register(env) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      action: "register",
+      action,
       username: "reward-reader",
       email: "reward-reader@example.com",
       password: "test-pass-123",
@@ -323,9 +323,13 @@ async function register(env) {
       captcha_answer: answer,
     }),
   }));
-  assert.equal(auth.response.status, 201);
+  assert.equal(auth.response.status, action === "register" ? 201 : 200);
   assert.ok(auth.data.token);
-  return auth.data.token;
+  return auth.data;
+}
+
+async function register(env) {
+  return (await passwordSession(env, "register")).token;
 }
 
 function signedUserToken(user, secret = "test-password-secret") {
@@ -411,20 +415,53 @@ function v2RewardState(overrides = {}) {
   };
 }
 
-test("old status and check-in requests return 410 without accessing accounts or recording activity", async () => {
+const disabledCheckinSettings = [undefined, "false", "", "1", "TRUE", " true ", "yes", true, 1, null];
+
+function assertSessionFeatures(session, enabled) {
+  assert.equal(session.user.features.f_report_search, true);
+  if (enabled) assert.equal(session.user.features.daily_checkin, true);
+  else assert.equal(Object.hasOwn(session.user.features, "daily_checkin"), false);
+}
+
+test("registration, login and session refresh expose daily check-in only for the exact enabled setting", async () => {
+  const bucket = new MemoryR2();
+  const env = envFor(bucket);
+  const registered = await passwordSession(env, "register");
+  assertSessionFeatures(registered, false);
+  const enabled = { ...env, PORTAL_CHECKIN_ENABLED: "true" };
+  const loggedIn = await passwordSession(enabled, "login");
+  assertSessionFeatures(loggedIn, true);
+  for (const setting of ["true", ...disabledCheckinSettings, "true"]) {
+    const config = setting === undefined ? env : { ...env, PORTAL_CHECKIN_ENABLED: setting };
+    const refreshed = await jsonRequest(config, "/api/auth", { headers: bearer(loggedIn.token) });
+    assert.equal(refreshed.response.status, 200);
+    assertSessionFeatures(refreshed.data, setting === "true");
+    const health = await jsonRequest(config, "/api/health");
+    assert.equal(health.response.status, 200);
+    assert.equal(health.data.daily_checkin_enabled, setting === "true");
+  }
+  assert.equal(bucket.rows.has(rewardStateKey()), false);
+  const newAccount = await passwordSession({ ...envFor(new MemoryR2()), PORTAL_CHECKIN_ENABLED: "true" }, "register");
+  assertSessionFeatures(newAccount, true);
+});
+
+test("missing, disabled or malformed check-in flags return 410 without account access or activity", async () => {
   const bucket = new MemoryR2(), env = envFor(bucket), token = await register(env);
   assert.equal(bucket.rows.has(rewardStateKey()), false);
   bucket.putKeys.length = bucket.getKeys.length = bucket.deleteKeys.length = 0;
-  const context = { waitUntil() { assert.fail("retired endpoint scheduled a write"); } };
-  for (const path of ["/rewards", "/api/rewards"]) {
-    for (const headers of [{}, bearer(token), bearer("stale-token")]) {
-      for (const method of ["GET", "POST"]) {
-        const body = method === "POST" ? "invalid" : undefined;
-        const { response, data } = await jsonRequest(env, path, { method, headers, body }, context);
-        assert.equal(response.status, 410);
-        assert.equal(data.error_code, "checkin_retired");
-        assert.deepEqual(Object.keys(data).sort(), ["detail", "error_code"]);
-        assert.match(response.headers.get("cache-control"), /no-store/);
+  const context = { waitUntil() { assert.fail("disabled endpoint scheduled a write"); } };
+  for (const setting of disabledCheckinSettings) {
+    const config = setting === undefined ? env : { ...env, PORTAL_CHECKIN_ENABLED: setting };
+    for (const path of ["/rewards", "/api/rewards"]) {
+      for (const headers of [{}, bearer(token), bearer("stale-token")]) {
+        for (const method of ["GET", "POST"]) {
+          const body = method === "POST" ? "invalid" : undefined;
+          const { response, data } = await jsonRequest(config, path, { method, headers, body }, context);
+          assert.equal(response.status, 410, JSON.stringify(setting));
+          assert.equal(data.error_code, "checkin_retired");
+          assert.deepEqual(Object.keys(data).sort(), ["detail", "error_code"]);
+          assert.match(response.headers.get("cache-control"), /no-store/);
+        }
       }
     }
   }
@@ -433,24 +470,72 @@ test("old status and check-in requests return 410 without accessing accounts or 
   assert.deepEqual(bucket.deleteKeys, []);
 });
 
-test("old claim URLs always return 410 and never inspect or change an account, balance, or PDF", async () => {
+test("enabled check-in is idempotent, still earns points and never issues a report voucher", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), PORTAL_CHECKIN_ENABLED: "true" };
+  const token = await register(env);
+  for (const method of ["GET", "POST"]) {
+    const anonymous = await jsonRequest(env, "/api/rewards", { method });
+    assert.equal(anonymous.response.status, 401);
+  }
+  assert.equal(bucket.rows.has(rewardStateKey()), false);
+  const options = { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: "{}" };
+  const initial = await jsonRequest(env, "/rewards", { headers: bearer(token) });
+  assert.equal(initial.response.status, 200);
+  assert.equal(initial.data.report_redemption_enabled, false);
+  assert.equal(initial.data.points_report_cost, null);
+  assert.equal(initial.data.next_milestone.type, "d7_freeze");
+  assert.match(initial.response.headers.get("cache-control"), /no-store/);
+  const pending = [];
+  const context = { waitUntil(promise) { pending.push(promise); } };
+  const results = await Promise.all([
+    jsonRequest(env, "/rewards", options, context),
+    jsonRequest(env, "/api/rewards", options, context),
+  ]);
+  await Promise.all(pending);
+  for (const {response, data} of results) {
+    assert.equal(response.status, 200);
+    assert.equal(data.checked_in_today, true);
+    assert.equal(data.current_streak, 1);
+    assert.equal(data.points, 10);
+    assert.equal(data.credits_available, 0);
+    assert.deepEqual(data.credits, []);
+    assert.equal(data.daily_available, false);
+  }
+  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
+  assert.deepEqual(stored.credits, []);
+  assert.equal(Object.keys(stored.checkins).length, 1);
+  const events = [...bucket.rows]
+    .filter(([key]) => key.startsWith("_account/usage/"))
+    .map(([, row]) => JSON.parse(row.value))
+    .filter(row => row.event_type === "reward_checkin");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].metadata.points, 10);
+});
+
+test("report redemption stays retired regardless of the check-in setting", async () => {
   const bucket = new MemoryR2(), env = envFor(bucket), token = await register(env);
   bucket.seed(rewardStateKey(), v2RewardState({points: 1000, credits: [{id:"unused-old-credit"}]}));
   const original = bucket.rows.get(rewardStateKey()).value;
-  bucket.putKeys.length = bucket.getKeys.length = 0;
-  for (const [path, headers, body] of [
-    ["/rewards/claim", {}, "invalid"],
-    ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"daily", report_id:"a".repeat(24)})],
-    ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"points", report_id:"a".repeat(24)})],
-    ["/rewards/claim", {authorization:"Bearer old-session"}, "{}"],
-  ]) {
-    const result = await jsonRequest(env, path, {method:"POST", headers, body});
-    assert.equal(result.response.status, 410);
-    assert.equal(result.data.error_code, "checkin_report_download_retired");
-    assert.match(result.response.headers.get("cache-control"), /no-store/);
+  bucket.putKeys.length = bucket.getKeys.length = bucket.deleteKeys.length = 0;
+  const context = { waitUntil() { assert.fail("retired claim scheduled a write"); } };
+  for (const config of [env, { ...env, PORTAL_CHECKIN_ENABLED: "false" }, { ...env, PORTAL_CHECKIN_ENABLED: "true" }]) {
+    for (const [path, headers, body] of [
+      ["/rewards/claim", {}, "invalid"],
+      ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"daily", report_id:"a".repeat(24)})],
+      ["/api/rewards/claim", bearer(token), JSON.stringify({reward_kind:"points", report_id:"a".repeat(24)})],
+      ["/rewards/claim", {authorization:"Bearer old-session"}, "{}"],
+    ]) {
+      const result = await jsonRequest(config, path, {method:"POST", headers, body}, context);
+      assert.equal(result.response.status, 410);
+      assert.equal(result.data.error_code, "checkin_report_download_retired");
+      assert.match(result.response.headers.get("cache-control"), /no-store/);
+    }
   }
   assert.equal(bucket.rows.get(rewardStateKey()).value, original);
-  assert.deepEqual(bucket.getKeys, []); assert.deepEqual(bucket.putKeys, []);
+  assert.deepEqual(bucket.getKeys, []);
+  assert.deepEqual(bucket.putKeys, []);
+  assert.deepEqual(bucket.deleteKeys, []);
 });
 
 test("history, unspent vouchers and old grants survive status/check-in without conferring report access", async () => {
@@ -518,6 +603,108 @@ test("Supabase compatibility mirror cannot reauthorize a retired claim, but a se
   assert.equal((await access()).data.can_download,false);
   receipt = "txn_"+"8".repeat(26);
   assert.equal((await access()).data.can_download,true);
+});
+
+test("switching check-in on, off and back on preserves history and never awards twice", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), PORTAL_CHECKIN_ENABLED: "true" };
+  const headers = bearer(await register(env));
+  const yesterday = bjtDateOffset(-1);
+  const history = v2RewardState({
+    policy_version: 0, points: 95, current_streak: 2, longest_streak: 2, last_checkin_date: yesterday,
+    checkins: { [yesterday]: { base_points: 10, bonus_points: 0, streak_after: 2 } },
+    claims: { [yesterday]: { points: { report_id: "a".repeat(24), points_spent: 70 } } },
+    grants: { ["a".repeat(24)]: { report_id: "a".repeat(24), reward_kind: "points" } },
+    credits: [{ id: "unused", reason: "streak_d3", expires_at: "2099-01-01T00:00:00Z" }],
+  });
+  bucket.seed(rewardStateKey(), history);
+  const status = await jsonRequest(env, "/rewards", { headers });
+  assert.equal(status.response.status, 200);
+  assert.equal(status.data.points, 95);
+  assert.equal(status.data.credits_available, 0);
+  assert.deepEqual(JSON.parse(bucket.rows.get(rewardStateKey()).value), history);
+  const post = { method: "POST", headers, body: "{}" };
+  const first = await jsonRequest(env, "/api/rewards", post);
+  assert.equal(first.response.status, 200);
+  assert.equal(first.data.current_streak, 3);
+  assert.equal(first.data.points, 110);
+  const saved = bucket.rows.get(rewardStateKey());
+  const stored = JSON.parse(saved.value);
+  assert.deepEqual(stored.checkins[yesterday], history.checkins[yesterday]);
+  assert.equal(Object.keys(stored.checkins).length, 2);
+  for (const field of ["claims", "grants", "credits"]) assert.deepEqual(stored[field], history[field], field);
+
+  env.PORTAL_CHECKIN_ENABLED = "false";
+  for (const options of [{ headers }, post]) {
+    const result = await jsonRequest(env, "/api/rewards", options);
+    assert.equal(result.response.status, 410);
+    assert.equal(result.data.error_code, "checkin_retired");
+  }
+  assert.equal(bucket.rows.get(rewardStateKey()), saved);
+  env.PORTAL_CHECKIN_ENABLED = "true";
+  for (const options of [{ headers }, post]) {
+    const result = await jsonRequest(env, "/api/rewards", options);
+    assert.equal(result.response.status, 200);
+    assert.equal(result.data.checked_in_today, true);
+    assert.equal(result.data.points, 110);
+    assert.equal(result.data.current_streak, 3);
+    assert.equal(result.data.report_redemption_enabled, false);
+  }
+  assert.equal(bucket.rows.get(rewardStateKey()), saved);
+});
+
+test("enabled check-in retains D3, D7 and D30 milestones without issuing report vouchers", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), PORTAL_CHECKIN_ENABLED: "true" };
+  const headers = bearer(await register(env));
+  const yesterday = bjtDateOffset(-1);
+  for (const [day, before, after, freezeCards, next] of [
+    [3, 20, 35, 0, "d7_freeze"],
+    [7, 70, 100, 1, "bonus_points"],
+    [30, 300, 410, 1, "bonus_points"],
+  ]) {
+    bucket.seed(rewardStateKey(), v2RewardState({
+      points: before, current_streak: day - 1, longest_streak: day - 1, last_checkin_date: yesterday,
+      checkins: { [yesterday]: { base_points: 10, bonus_points: 0, streak_after: day - 1 } },
+      first_d7_freeze_issued: day > 7, freeze_cards: day > 7 ? 1 : 0,
+    }));
+    const result = await jsonRequest(env, "/rewards", { method: "POST", headers, body: "{}" });
+    assert.equal(result.response.status, 200);
+    assert.equal(result.data.current_streak, day);
+    assert.equal(result.data.points, after);
+    assert.equal(result.data.freeze_cards, freezeCards);
+    assert.equal(result.data.next_milestone.type, next);
+    assert.equal(result.data.credits_available, 0);
+    assert.deepEqual(result.data.credits, []);
+    assert.equal(result.data.daily_available, false);
+  }
+});
+
+test("reward status resets a stale streak before the next check-in", async () => {
+  const bucket = new MemoryR2();
+  const env = { ...envFor(bucket), PORTAL_CHECKIN_ENABLED: "true" };
+  const token = await register(env);
+  const staleDate = bjtDateOffset(-2);
+  bucket.seed(rewardStateKey(), v2RewardState({
+    points: 50,
+    current_streak: 5,
+    longest_streak: 5,
+    last_checkin_date: staleDate,
+    checkins: { [staleDate]: { base_points: 10, bonus_points: 0, streak_after: 5 } },
+    first_d3_credit_issued: true,
+  }));
+  const status = await jsonRequest(env, "/rewards", { headers: bearer(token) });
+  assert.equal(status.response.status, 200);
+  assert.equal(status.data.current_streak, 0);
+  assert.equal(status.data.longest_streak, 5);
+  assert.equal(status.data.next_milestone.type, "d7_freeze");
+  assert.equal(status.data.next_milestone.days, 7);
+  const checkedIn = await jsonRequest(env, "/rewards", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...bearer(token) },
+    body: "{}",
+  });
+  assert.equal(checkedIn.data.current_streak, 1);
 });
 
 test("course API enforces at least 30 remaining days on the server", async () => {

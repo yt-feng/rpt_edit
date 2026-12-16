@@ -225,16 +225,40 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn('test "$code" = 400', smoke)
         self.assertIn('test "$code" = 503', smoke)
 
-    def test_release_verifies_checkin_and_download_retirement_without_an_account_or_report(self):
+    def test_checkin_flag_defaults_off_and_reaches_worker_and_live_smoke(self):
+        key = 'PORTAL_CHECKIN_ENABLED'
+        self.assertEqual(self.workflow.count(key + ": ${{ vars." + key + " || 'false' }}"), 2)
+        self.assertIn('if os.environ["PORTAL_CHECKIN_ENABLED"] not in ("true", "false"):', self.workflow)
+        self.assertIn(key + ' = "$' + key + '"', self.workflow)
+        self.assertIn('payload.get("daily_checkin_enabled") is not (os.environ["PORTAL_CHECKIN_ENABLED"] == "true")', self.workflow)
+
+    def test_release_verifies_both_checkin_modes_and_permanent_claim_retirement(self):
         smoke = self.workflow.split('- name: Smoke deployed API through the live edge', 1)[1].split('- name: Roll back', 1)[0]
-        probe = smoke.split("python3 - <<'PYSMOKE'", 1)[1].split('PYSMOKE', 1)[0]
+        probe = dedent(smoke.split("python3 - <<'PYSMOKE'", 1)[1].split('PYSMOKE', 1)[0])
         self.assertNotIn('for endpoint in rewards ', smoke)
-        for method in ('GET', 'POST'):
-            self.assertIn(f'("{method}", "/api/rewards", "checkin_retired")', probe)
-        self.assertIn('("POST", "/api/rewards/claim", "checkin_report_download_retired")', probe)
-        self.assertIn('requests.request(method, origin + path, json={} if method == "POST" else None', probe)
-        self.assertIn('response.status_code == 410 and response.json().get("error_code") == code', probe)
-        self.assertNotIn('report_id', probe)
+        def reply(status, code=None):
+            headers = {"Cache-Control": "private, no-store", "Content-Type": "text/javascript" if status == 200 else "application/json"}
+            return Mock(status_code=status, headers=headers, json=lambda: {"error_code": code}, text="window.PortalDailyCheckin")
+        for enabled in ("true", "false"):
+            origin = "https://portal.invalid"
+            config = {"PORTAL_SITE_URL": origin, "PORTAL_CHECKIN_ENABLED": enabled}
+            gone = reply(410, "checkin_retired")
+            status = reply(401) if enabled == "true" else gone
+            script = reply(200) if enabled == "true" else gone
+            claim = reply(410, "checkin_report_download_retired")
+            with self.subTest(enabled=enabled), patch.dict(os.environ, config), patch("requests.request") as request, patch("time.sleep"):
+                request.side_effect = [status, status, script, claim]
+                exec(probe, {})
+                self.assertEqual([call.args for call in request.call_args_list], [
+                    ("GET", origin + "/api/rewards"), ("POST", origin + "/api/rewards"),
+                    ("GET", origin + "/api/daily-checkin.js"), ("POST", origin + "/api/rewards/claim")])
+                for call in request.call_args_list:
+                    self.assertEqual(call.kwargs, {"json": {} if call.args[0] == "POST" else None,
+                                                   "timeout": (5, 10), "allow_redirects": False})
+                for bad in ([reply(401) if enabled == "false" else gone] * 5, [status, status, script] + [reply(200)] * 5):
+                    request.side_effect = bad
+                    with self.assertRaises(SystemExit):
+                        exec(probe, {})
 
     def test_only_expensive_read_smokes_use_bounded_get_helper_and_keep_json_gate(self) -> None:
         sparse = self.workflow.split('sparse-checkout: |', 1)[1].split('\n      - name:', 1)[0]
