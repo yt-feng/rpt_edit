@@ -122,6 +122,8 @@ def verify(origin, receipt, session, *, expect_previous=False):
         route = {"index.html": "/", "charts.html": "/charts", "en/index.html": "/en/"}.get(name, "/" + name)
         if name in locale_paths and name.endswith("/index.html"):
             route = "/" + name.removesuffix("index.html")
+        if name in locale_paths and name.endswith("/charts.html"):
+            route = "/" + name.removesuffix(".html")
         url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or "/assets/" in name else "")
         response = fetch(session, url)
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
