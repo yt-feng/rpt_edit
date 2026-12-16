@@ -213,6 +213,15 @@ class DispatchTests(unittest.TestCase):
         self.assertTrue(any("preview linkedin" in m for m in messages))
         self.assertFalse(any("preview youtube" in m for m in messages))
 
+    def test_failed_short_still_fails_delivery_check_and_is_not_republished(self):
+        failed = post("failed", "youtube", "error", dueAt=bd.stamp(self.now))
+        self.http.return_value = response({"data": snapshot(
+            queue=[post("x"), post("l", "linkedin")], history=[failed])})
+        self.assertFalse(bd.distribute(self.api, self.now, [ARTICLE], apply=True, verify=lambda a: True))
+        self.http.assert_called_once()
+        self.render.assert_not_called()
+        self.log.assert_any_call("- youtube scheduled 0, sent over 24h 0, errors 1")
+
     def test_timeout_after_acceptance_does_not_repeat_mutation_even_on_rerun(self):
         # The other two channels already have this article. The X server commits
         # the write but the client times out, then sees the shortened link on readback.
