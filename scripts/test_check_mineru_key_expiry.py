@@ -281,6 +281,10 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("17 1 * * *", workflow)
         self.assertIn("force_email:", workflow)
+        self.assertIn("check_only:", workflow)
+        for step in ("Materialize private email runtime values", "Send deduplicated expiry email"):
+            section = workflow.split("- name: " + step, 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("if: steps.monitor.outputs.should_alert == 'true' && !inputs.check_only", section)
         self.assertIn("scripts/check_mineru_key_expiry.py", workflow)
         self.assertIn("scripts/test_check_mineru_key_expiry.py", workflow)
         self.assertIn("--dedupe-hours", workflow)
