@@ -27,6 +27,9 @@ ARCHIVE = Path(__file__).resolve().parents[1] / "portal_suite/data/blog_archive"
 ORIGIN = "https://kcdesk.com"
 BRAND = "KC 桌面"
 INSTITUTIONS = frozenset(name for _, name in INSTITUTION_PATTERNS)
+# Only this published revision mixes incremental subscriptions with net surplus.
+# A corrected body has a new fingerprint and can be selected normally.
+REVIEW_SLUGS = frozenset({"20261216-9308eeaa4d0f0809"})
 # The producers commit these sources after successful draft submission and readback.
 SOURCES = {"xhs_notes", "institutions", "consulting", "ark", "institutions_bis_repair", "root"}
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -118,6 +121,13 @@ class Article:
         issuer, topic = _byline(self.title)
         return f"{topic}｜{issuer}研报解读 · {BRAND}"
 
+    def needs_review(self) -> bool:
+        # The isolated first sentence must not put an analyst's or an executive's
+        # first-person forecast in the publisher's voice.
+        opener = END.split(self.paragraphs[0], maxsplit=1)[0]
+        return (self.issuer_conflict or self.slug in REVIEW_SLUGS
+                or "我们" in self.title or "我们" in opener)
+
     def twitter_copy(self) -> str:
         # Account for the single t.co URL separately. If the full headline crowds
         # out the evidence, use a complete opening sentence with the byline.
@@ -133,8 +143,8 @@ class Article:
         return f"{lead}\n\n{credit} " if len(lead) >= 20 else ""
 
     def text(self, service: str) -> str:
-        if self.issuer_conflict:
-            raise ValueError("Conflicting report attribution")
+        if self.needs_review():
+            raise ValueError("Buffer copy requires editorial review")
         if service not in {"twitter", "linkedin", "youtube"}:
             raise ValueError("Unsupported Buffer service")
         link = self.url if service == "youtube" else (

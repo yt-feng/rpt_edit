@@ -242,7 +242,7 @@ def choose(pool, count, checks, verify, *, service=None):
     for article in pool:
         if len(selected) == count:
             break
-        if article.issuer_conflict or (service == "twitter" and not article.twitter_copy()):
+        if article.needs_review() or (service == "twitter" and not article.twitter_copy()):
             continue
         if service == "youtube":
             from buffer_short import can_render_short
@@ -266,6 +266,8 @@ def choose(pool, count, checks, verify, *, service=None):
 
 def distribute(api, now, pool, *, apply=False, verify=is_public):
     allowed, posts = api.snapshot(now)
+    eligible = [a for a in pool if not a.needs_review()]
+    log(f"- Buffer research copy: {len(eligible)} eligible, {len(pool) - len(eligible)} held for review")
     checks, created, failures = {}, {}, []
     for service, channel in api.channels.items():
         rows = [p for p in posts if p["channelId"] == channel]
@@ -274,7 +276,7 @@ def distribute(api, now, pool, *, apply=False, verify=is_public):
             failures.append(service)
             continue
         try:
-            available = [a for a in pool if not used(a, rows)]
+            available = [a for a in eligible if not used(a, rows)]
             due = slots(service, now, rows, stock=len(available))
             if service == "youtube":
                 log(f"- youtube minimum gap {CADENCE[service]} min, open slots in next 24h {len(due)}")

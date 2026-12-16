@@ -128,6 +128,16 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(choose(pool, 1, {}, lambda a: True, service="youtube"), [good])
         self.assertEqual(choose(pool, 1, {}, lambda a: True, service="linkedin"), [invalid])
 
+    def test_unattributed_openers_and_flagged_revision_are_not_amplified(self):
+        title = "高盛：全球资本开支如何变化"
+        first = "展望下一年，我们预计企业资本开支会随设备更新而增加。"
+        named = "高盛预计下一年企业资本开支会随设备更新而增加。"
+        pool = [Article("one", "1", title, [first]), Article("two", "2", "高盛：我们预计开支增长", [named]),
+                Article("20261216-9308eeaa4d0f0809", "3", title, [named]),
+                Article("corrected", "4", title, [named])]
+        for service in CADENCE:
+            self.assertEqual(choose(pool, 1, {}, lambda a: True, service=service), pool[-1:])
+
     def test_late_publication_uses_recent_live_archive_and_caches_probes(self):
         pool = [Article(f"20261213-{i}", str(i), "文章标题", ["中文原文。"]) for i in range(50)]
         older = Article("20261212-1", "01", "较早的文章", ["文章正文。"])
