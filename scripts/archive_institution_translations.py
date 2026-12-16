@@ -12,6 +12,7 @@ import shutil
 import tempfile
 
 from private_workflow_handoff import upload_directory
+from sensitive_content_guard import is_nomura_fixing_translation
 from wechat_jefferies import SKIP_REASON as JEFFERIES_SKIP_REASON
 
 
@@ -42,7 +43,7 @@ def retain_pdfs(source: Path, run_id: str, attempt: str) -> str:
             name = f"portal_translated_report_{index:02d}.pdf"
             pdf = report / name
             fields = ("global_index", "title", "source_title", "pdf", "translated_pdf_sha256")
-            if status.get("wechat_skip_reason") == JEFFERIES_SKIP_REASON:
+            if status.get("wechat_skip_reason") == JEFFERIES_SKIP_REASON or is_nomura_fixing_translation(status):
                 fields += ("wechat_skip_reason", "translated_markdown_sha256")
                 markdown = report / "translated.md"
                 if (markdown.is_symlink() or not markdown.is_file() or (report / "wechat_article.md").exists()

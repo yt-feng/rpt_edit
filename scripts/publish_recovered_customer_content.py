@@ -15,6 +15,7 @@ from build_portal_translated_reports import report_title
 from portal_suite_catalog import DEFAULT_R2_PREFIX, clean_title, r2_key_for_id
 from private_workflow_handoff import build_r2_client, r2_bucket
 from replay_report_translation_shards import validate_result
+from sensitive_content_guard import is_nomura_fixing_translation
 from wechat_editorial_output import translated_wechat_markdown
 from wechat_jefferies import SKIP_REASON
 
@@ -121,7 +122,7 @@ def publish(client, bucket, github, run_id, recovery_id, date, source_sha, catal
                 status = publisher.read_local(directory / 'translation_status.json')
                 if number in seen or source not in articles or status.get('source_title') != titles[source]:
                     raise ValueError('translation_source_changed')
-                if status.get('wechat_skip_reason') == SKIP_REASON:
+                if status.get('wechat_skip_reason') == SKIP_REASON or is_nomura_fixing_translation(status):
                     if ((directory / 'wechat_article.md').exists() or
                             shards.digest(directory / 'translated.md') != status.get('translated_markdown_sha256')):
                         raise ValueError('recovered_markdown_mismatch')
