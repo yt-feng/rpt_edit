@@ -1683,6 +1683,20 @@ def scrape_pdf_candidates(html_text: str, base_url: str, *, publication_url: str
         # The RSS GUID is also the publisher's file directory. The main cover
         # links its original before supplementary files and related reports.
         path = "/sites/default/files/publication/" + publication_guid + "/"
+        # Key Indicators special supplements have their own publication and
+        # GUID. Only accept the exact edition linked on its own titled page.
+        edition = re.fullmatch(
+            r"https://www\.adb\.org/publications/(key-indicators-[0-9]{4}-special-supplement)",
+            publication_url or base_url,
+        )
+        if edition:
+            if base_url != edition[0] or "special supplement" not in _extract_html_title(html_text).lower():
+                return []
+            original = "https://www.adb.org" + path + edition[1] + ".pdf"
+            for match in PDF_HREF_RE.finditer(html_text):
+                if urljoin(base_url, html.unescape(match[1])) == original:
+                    return [original]
+            return []
         for match in PDF_HREF_RE.finditer(html_text):
             url = urljoin(base_url, html.unescape(match[1]))
             parts = urlsplit(url)

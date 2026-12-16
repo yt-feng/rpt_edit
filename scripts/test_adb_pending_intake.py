@@ -17,6 +17,9 @@ from institution_source_health import classify
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/institution_sources/adb_rate_limit_20261130.json").read_text())
 NOW = datetime.fromisoformat(FIXTURE["manifest"]["generated_at"])
 ROWS = FIXTURE["refused_rss_items"]
+SPECIAL_PDF = "https://www.adb.org/sites/default/files/publication/1192461/key-indicators-2026-special-supplement.pdf"
+SPECIAL_TITLE = f'<meta property="og:title" content="{escape(ROWS[0]["title"])}">'
+SPECIAL_PAGE = SPECIAL_TITLE + f'<a href="{SPECIAL_PDF}">Download</a>'
 
 
 def feed(rows):
@@ -100,9 +103,35 @@ class IntakeTests(unittest.TestCase):
                     queue.rate_limit(response)
                 self.assertEqual(queue.retry_at, datetime.fromisoformat(expected))
 
+    def test_adb_key_indicators_special_supplement_is_its_own_publication(self):
+        slug = "key-indicators-2026-special-supplement"
+        page = ROWS[0]["source_url"]
+        link = "/sites/default/files/publication/1192461/" + slug + ".pdf"
+        title = SPECIAL_TITLE
+        body = title + f'<a href="{link}">Download</a>'
+
+        def candidates(markup, *, requested=page, landing=page):
+            return fetcher.scrape_pdf_candidates(markup, landing, publication_url=requested, publication_guid="1192461")
+
+        self.assertEqual(candidates(body), [SPECIAL_PDF])
+        other = f'<a href="{link.replace(slug, "tables")}">Data tables</a>'
+        self.assertEqual(candidates(other + body), [SPECIAL_PDF])
+        for invalid in (title + other,
+                        body.replace("1192461", "1192462"),
+                        body.replace(slug, "key-indicators-2025-special-supplement"),
+                        body.replace(".pdf", "-appendix.pdf"),
+                        body.replace(link, "https://other.example" + link),
+                        body.replace(title, "")):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(candidates(invalid), [])
+        ordinary = page.removesuffix("-special-supplement")
+        self.assertEqual(candidates(body, requested=ordinary, landing=ordinary), [])
+        self.assertEqual(candidates(body, requested=ordinary), [])
+        self.assertEqual(candidates(body, landing=ordinary), [])
+
     def test_429_keeps_all_eligible_items_without_retrying_or_consuming_them(self):
         first = ROWS[0]
-        pdf = "https://www.adb.org/sites/default/files/publication/" + first["guid"] + "/report.pdf"
+        pdf = SPECIAL_PDF
         for refused in (first["source_url"], pdf):
             with self.subTest(refused=refused), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -112,7 +141,7 @@ class IntakeTests(unittest.TestCase):
                     if url == refused:
                         return 429, "Please retry later", {"Retry-After": "Wed, 02 Dec 2026 14:00:00 GMT"}
                     if url == first["source_url"]:
-                        return 200, f'<a href="{pdf}">Download</a>', {}
+                        return 200, SPECIAL_PAGE, {}
                     self.fail(f"unexpected HTTP request {url}")
                 calls, manifest = self.run_fetch(root, NOW, respond)
                 self.assertEqual(calls[-1], refused)
@@ -131,12 +160,12 @@ class IntakeTests(unittest.TestCase):
             for item in ROWS:
                 queue.remember(item, 7)
             first = ROWS[0]
-            pdf = "https://www.adb.org/sites/default/files/publication/" + first["guid"] + "/report.pdf"
+            pdf = SPECIAL_PDF
             def respond(url):
                 if url.endswith("/rss/publications"):
                     return 200, feed([]), {}
                 if url == first["source_url"]:
-                    return 200, f'<a href="{pdf}">Download</a>', {}
+                    return 200, SPECIAL_PAGE, {}
                 if url == pdf:
                     return 200, b"%PDF-1.5\nexact original", {}
                 self.fail(url)
