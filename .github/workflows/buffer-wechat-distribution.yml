@@ -55,8 +55,12 @@ jobs:
           python-version: '3.11'
       - name: Install caption and video tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          # Both packages come from Ubuntu. Unrelated runner feeds can return 403.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$ubuntu_sources" ]]; then ubuntu_sources=/etc/apt/sources.list; fi
+          apt_options=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist="$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_options[@]}" update -qq
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg fonts-noto-cjk
           python -m pip install --disable-pip-version-check 'requests>=2.32,<3' 'Pillow>=11,<13' 'numpy>=1.26,<3' 'edge-tts>=7,<8'
       - name: Test Chinese copy, video and delivery contracts offline
         run: python -B -m unittest discover -s scripts -p 'test_buffer_*.py'
