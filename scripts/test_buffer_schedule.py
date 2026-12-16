@@ -15,7 +15,7 @@ def row(at, status="scheduled"):
 
 class ScheduleTest(unittest.TestCase):
     def test_empty_channels_rolling_plan_and_rerun(self):
-        for service, count in (("twitter", 10), ("linkedin", 5), ("youtube", 2)):
+        for service, count in (("twitter", 10), ("linkedin", 5), ("youtube", 1)):
             planned = slots(service, NOW, [])
             self.assertEqual(len(planned), count)
             self.assertLess(planned[-1], NOW + DAY)
@@ -29,14 +29,43 @@ class ScheduleTest(unittest.TestCase):
         self.assertFalse(slots("twitter", NOW, queued + [row(NOW, "sending")]))
         manual = [row(NOW - timedelta(hours=i), "sent") for i in (16, 15)]
         first = slots("youtube", NOW, manual)[0]
-        self.assertGreater(first, NOW + timedelta(hours=8))
+        self.assertEqual(first, NOW + timedelta(hours=9))
+
+    def test_shorts_preserve_tomorrows_slot_across_midnight(self):
+        tonight = datetime(2026, 12, 16, 18, 0, tzinfo=SHANGHAI)
+        midnight = datetime(2026, 12, 17, 0, 6, tzinfo=SHANGHAI)
+        for state in ("scheduled", "needs_approval", "sending"):
+            with self.subTest(state=state):
+                # Even with no prior history, never fill the short gap before midnight.
+                self.assertEqual(slots("youtube", tonight, [row(midnight, state)]), [])
+        history = [row(tonight.replace(hour=12, minute=1), "sent"), row(midnight)]
+        self.assertEqual(slots("youtube", tonight, history), [])
+
+    def test_shorts_use_actual_delivery_and_keep_a_full_day_between_posts(self):
+        due = NOW.replace(hour=23, minute=59)
+        sent = due + timedelta(minutes=3, seconds=17)
+        history = [dict(row(due, "sent"), sentAt=stamp(sent))]
+        planned = slots("youtube", sent + timedelta(hours=2), history)
+        self.assertEqual(len(planned), 1)
+        self.assertEqual(planned[0], (sent + DAY + timedelta(minutes=1)).replace(second=0))
+
+    def test_shorts_wait_for_late_overnight_delivery_before_refilling(self):
+        due = NOW.replace(hour=23, minute=59)
+        now = due + timedelta(minutes=2)
+        for state in ("scheduled", "sending", "needs_approval"):
+            with self.subTest(state=state):
+                self.assertEqual(slots("youtube", now, [row(due, state)]), [])
+                self.assertEqual(slots("youtube", now, [{"status": state, "dueAt": None}]), [])
+        sent = now + timedelta(minutes=1)
+        resolved = dict(row(due, "sent"), sentAt=stamp(sent))
+        self.assertEqual(slots("youtube", sent + timedelta(hours=1), [resolved]), [sent + DAY])
 
     def test_shorts_refill_respects_failed_attempts(self):
         # A 00:37 failure used to prompt a second attempt at 01:36.
         now = NOW.replace(hour=1, minute=31)
         failed = now.replace(hour=0, minute=37)
         rows = [row(failed, "error")]
-        self.assertEqual(slots("youtube", now, rows)[0], failed + timedelta(minutes=725))
+        self.assertEqual(slots("youtube", now, rows), [failed + DAY])
         for service in ("twitter", "linkedin"):
             self.assertEqual(slots(service, now, rows), slots(service, now, []))
 
@@ -44,7 +73,7 @@ class ScheduleTest(unittest.TestCase):
         sent = NOW - timedelta(hours=16)
         failed = NOW - timedelta(hours=15)
         planned = slots("youtube", NOW, [row(sent, "sent"), row(failed, "error")])
-        self.assertGreater(planned[0], sent + DAY)
+        self.assertEqual(planned, [failed + DAY])
         self.assertEqual(slots("youtube", NOW, [row(NOW - 2 * DAY, "error")]),
                          slots("youtube", NOW, []))
 
@@ -60,7 +89,10 @@ class ScheduleTest(unittest.TestCase):
             for n in range(30):
                 self.assertTrue(any(NOW + n * DAY <= t < NOW + (n + 1) * DAY for t in moments))
             if service == "youtube":
-                self.assertTrue(all(b - a > DAY for a, b in zip(moments, moments[2:])))
+                # The last refill can already reserve tomorrow's slot.
+                self.assertEqual(sum(t < NOW + 30 * DAY for t in moments), 30)
+                self.assertEqual(len({t.date() for t in moments}), len(moments))
+                self.assertTrue(all(b - a >= DAY for a, b in zip(moments, moments[1:])))
             self.assertLessEqual(len(moments), 31 * 10)
 
     def test_reserve_material_for_the_next_day(self):

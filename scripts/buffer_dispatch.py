@@ -21,8 +21,8 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 DAY = timedelta(days=1)
 LOOKBACK = 7
 QUEUE_LIMIT = 10
-# Give Shorts a margin over the rolling two-in-24-hours ceiling.
-CADENCE = {"twitter": 144, "linkedin": 288, "youtube": 725}
+# A full day between Shorts also prevents two attempts across midnight.
+CADENCE = {"twitter": 144, "linkedin": 288, "youtube": 1440}
 ACTIVE = {"scheduled", "sending", "needs_approval"}
 POST_FIELDS = "id channelId status text dueAt sentAt schedulingType"
 SNAPSHOT = """
@@ -190,14 +190,20 @@ def slots(service, now, posts, *, stock=None):
     free = QUEUE_LIMIT - sum(p["status"] in ACTIVE for p in posts)
     if free <= 0:
         return []
+    # An overdue Short may still go out after midnight. Wait for its receipt
+    # before anchoring the next day to a potentially stale due time.
+    if service == "youtube" and any(
+        p["status"] in ACTIVE and (not p.get("dueAt") or instant(p) <= now)
+        for p in posts
+    ):
+        return []
     gap = timedelta(minutes=CADENCE[service])
     if stock is not None:
         # Slow down when there is less than two days of material left.
         gap = max(gap, DAY / max(1, stock // 2))
     lead = timedelta(minutes=5 if service == "youtube" else 3)
     cursor = now.replace(second=0, microsecond=0) + lead
-    # Buffer can accept a Short and reject it at publishing time. Keep that
-    # attempt in the spacing and rolling-window checks on subsequent refills.
+    # A Short rejected at publication still occupies its original time slot.
     occupied = sorted(instant(p) for p in posts
                       if (service == "youtube" or p["status"] != "error")
                       and (p.get("sentAt") or p.get("dueAt")))
@@ -206,14 +212,9 @@ def slots(service, now, posts, *, stock=None):
         overlap = [dt for dt in occupied if abs(cursor - dt) < gap]
         if overlap:
             cursor = max(overlap) + gap
+            if service == "youtube" and (cursor.second or cursor.microsecond):
+                cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=1)
             continue
-        if service == "youtube":
-            # Two manually scheduled Shorts may be closer together than our interval.
-            conflict = next((a for a, b in zip(occupied, occupied[1:])
-                             if max(cursor, b) - min(cursor, a) <= DAY), None)
-            if conflict is not None:
-                cursor = conflict + DAY + timedelta(minutes=1)
-                continue
         result.append(cursor)
         cursor += gap
     return result
@@ -265,6 +266,8 @@ def distribute(api, now, pool, *, apply=False, verify=is_public):
         try:
             available = [a for a in pool if not used(a, rows)]
             due = slots(service, now, rows, stock=len(available))
+            if service == "youtube":
+                log(f"- youtube minimum gap {CADENCE[service]} min, open slots in next 24h {len(due)}")
             selected = choose(available, len(due), checks, verify, service=service)
             if due and not selected and not any(p["status"] in ACTIVE for p in rows):
                 raise DistributionError("no eligible published article")
