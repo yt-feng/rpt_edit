@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "15ab848a63fff2c2fa6ee725770f8bd81505bad8d2a907976dc8d890e6f4a2f7",
+  "slug": "bbg-20261216-15ab848a63fff2c2",
+  "date": "2026-12-16",
+  "title": "澳洲网络攻击频发 AI降低门槛 企业预警每六分钟一次",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-15/opinion-the-cyberattacks-flood-is-just-beginning-video",
+  "start": 0.0,
+  "end": 75.05,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 9.92,
+      "en": "It took me six minutes to make this cup of coffee, in that same amount of time Australia logged another cyber attack. The pace isn't new. What's changed now is AI significantly",
+      "zh": "我泡这杯咖啡用了六分钟，同一时间澳大利亚又记录了一起网络攻击。这种速度并不新鲜，变化在于AI大幅"
+    },
+    {
+      "start": 9.92,
+      "end": 13.68,
+      "en": "lowering the barriers to entry, making them much cheaper and faster.",
+      "zh": "降低了门槛，让攻击更便宜、更迅速。"
+    },
+    {
+      "start": 13.68,
+      "end": 24.72,
+      "en": "Woolworth's Australia's biggest grocery chain said it lost about $118 million in sales after a cyber attack disrupted online services right before the holiday rush. And it's not just Australia.",
+      "zh": "澳大利亚最大杂货连锁Woolworths表示，网络攻击在假日高峰前扰乱在线服务，导致约1.18亿美元销售损失。不止澳大利亚如此。"
+    },
+    {
+      "start": 24.72,
+      "end": 34.0,
+      "en": "The cyber chaos is everywhere. A common thread is this open source AI tool called RTEX, which was originally built by a Chinese cyber security engineer to help find holes in computer",
+      "zh": "网络混乱无处不在。共同点是开源AI工具RTEX，最初由中国网络安全工程师开发，用于帮助发现计算机"
+    },
+    {
+      "start": 34.0,
+      "end": 38.24,
+      "en": "systems. Once he realized it was being used by hackers he took it down, but it was too late.",
+      "zh": "系统的漏洞。他意识到被黑客利用后将其下架，但为时已晚。"
+    },
+    {
+      "start": 38.24,
+      "end": 47.76,
+      "en": "Copies proliferate the internet. US cyber security firm CrowdStrike offered some tips to harden against RTEX, but what shocked me was how basic some of them were. RTEX is essentially",
+      "zh": "副本在互联网上扩散。美国网络安全公司CrowdStrike提供了一些加固建议，但令我震惊的是其中一些非常基础。RTEX本质上"
+    },
+    {
+      "start": 47.76,
+      "end": 56.32,
+      "en": "being used to target the organizations that leave the house keys under the flower pot. There are some bright spots. Recently AI was used to help find some vulnerabilities and code that",
+      "zh": "被用来针对那些把家门钥匙放在花盆下的机构。也有亮点。最近AI被用于帮助发现一些漏洞和代码，"
+    },
+    {
+      "start": 56.32,
+      "end": 61.44,
+      "en": "underpins millions of websites, and the world rallied to patch them before the hackers could get there.",
+      "zh": "这些代码支撑着数百万网站，全球迅速行动在黑客之前打上补丁。"
+    },
+    {
+      "start": 61.44,
+      "end": 70.64,
+      "en": "Next time we might not be so lucky. It always feels like we're waiting for some big incident before we can take action. When the next big attack hits, policymakers and company leaders",
+      "zh": "下次可能没那么幸运。总感觉要等重大事件发生才行动。下一次大攻击来临时，政策制定者和企业领袖"
+    },
+    {
+      "start": 70.64,
+      "end": 75.05,
+      "en": "can't say that they weren't warned. Alarm bells are blaring every six minutes.",
+      "zh": "不能说没被警告过。警报每六分钟就在响。"
+    }
+  ]
+}
