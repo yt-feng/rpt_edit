@@ -32,7 +32,7 @@ test("old member bookmarks and all issuer aliases are discarded without caching 
 test("neither signed-in nor cached applications can request a withdrawn catalog, text or chart list", async () => {
   const {createMemberReports}=await import(new URL("../site_src/assets/member-reports.js",import.meta.url));
   for (const session of [null,{user:{id:"member"},token:"test-only"}]){
-    const api=createMemberReports({loadAuthSession:()=>session,fetchRewardRequest:()=>assert.fail("no request allowed")});
+    const api=createMemberReports({loadAuthSession:()=>session,fetchAccessRequest:()=>assert.fail("no request allowed")});
     for(const args of [["/api"],["/api","old"],["/api","","words"]]) {
       const result=await api.readMemberReports(...args);
       assert.equal(result.status,404);assert.deepEqual(result.items,[]);assert.equal(result.item,undefined);

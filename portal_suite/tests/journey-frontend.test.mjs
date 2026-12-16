@@ -54,11 +54,30 @@ function eventElement(attributes = {}) {
   };
 }
 
+test("the top bar only adds registration and never adds a check-in entry after login", () => {
+  const document = eventElement();
+  const entries = [];
+  let session = null;
+  document.createElement = () => eventElement();
+  document.querySelector = () => ({ querySelector: () => null, append: (button) => entries.push(button) });
+  document.querySelectorAll = (selector) => entries.filter((button) => button.hasAttribute(selector.slice(1, -1)));
+  const init = vm.runInNewContext(`(${functionSource("initJourneyEntrypoints")})`, {
+    document, page: "index", loadAuthSession: () => session,
+  });
+  init("/api");
+  assert.deepEqual(entries.map((button) => button.getAttribute("data-auth-open")), ["register"]);
+  assert.equal(entries[0].hidden, false);
+  session = { token: "member" };
+  document.emit("portal-auth-change");
+  assert.equal(entries[0].hidden, true);
+  assert.equal(entries.length, 1);
+});
+
 test("article research navigation inserted at DOMContentLoaded receives one visible entry impression", () => {
   const document = eventElement();
   const signup = eventElement({ "data-auth-open": "register", "data-auth-placement": "navigation", "data-guest-only": "" });
-  const checkin = eventElement({ "data-auth-open": "checkin", "data-auth-placement": "daily_goal", "data-member-only": "" });
-  const entries = [signup, checkin];
+  const account = eventElement({ "data-auth-open": "login", "data-auth-placement": "navigation", "data-member-only": "" });
+  const entries = [signup, account];
   document.querySelector = () => ({ querySelector: () => signup });
   document.querySelectorAll = (selector) => entries.filter((element) => (
     selector === "[data-guest-only]" ? element.hasAttribute("data-guest-only") :
@@ -81,7 +100,7 @@ test("article research navigation inserted at DOMContentLoaded receives one visi
   assert.equal(observed.has(navigation), false);
   document.emit("DOMContentLoaded");
   assert.equal(observed.has(navigation), true);
-  assert.equal(checkin.hidden, true);
+  assert.equal(account.hidden, true);
   onIntersection([{ target: navigation, isIntersecting: true, intersectionRatio: 0.2 }]);
   assert.equal(events.length, 0, "rendering or partial visibility must not count as exposure");
   onIntersection([{ target: navigation, isIntersecting: true, intersectionRatio: 0.7 }]);

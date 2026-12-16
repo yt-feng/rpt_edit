@@ -4,7 +4,9 @@ from pathlib import Path
 import re
 
 LOCALES = ("ko", "ja", "ar")
-RETIRED_UI = (b"/rewards/claim", b'accountRewardDailyClaim', b'accountRewardPointsClaim')
+RETIRED_UI = (b"/rewards", b"accountReward", b"focusRewards", b"refreshRewards", b"checked_in_today",
+              b"daily-goal-button", b"account-rewards", b"reward_checkin", b"reward_claim", b'"checkin"',
+              "签到".encode())
 REVISION = re.compile(rb'\bdata-policy-revision=["\'](\d{4}-\d{2}-\d{2})["\']')
 
 
@@ -18,10 +20,17 @@ def outdated(read, expected_terms, prefixes):
     if not expected:
         raise ValueError("Source Terms must identify its current policy revision")
     for prefix in prefixes:
-        app = read(prefix + "assets/app.js")
         terms = read(prefix + "terms.html")
-        if not app or any(marker in app for marker in RETIRED_UI) or not terms or revision(terms) != expected:
+        if not terms or revision(terms) != expected or b"check-in" in terms.lower():
             return True
+        for name in ("assets/app.js", "assets/analytics.js", "assets/styles.css"):
+            body = read(prefix + name)
+            if not body or any(marker in body for marker in RETIRED_UI):
+                return True
+        if not prefix:
+            activity = read("activity.html") or b""
+            if any(marker in activity for marker in RETIRED_UI):
+                return True
     return False
 
 
@@ -43,7 +52,7 @@ def verify_candidate(root, expected_terms):
     if (root / "data/i18n/manifest.json").is_file():
         prefixes.extend(locale + "/" for locale in LOCALES)
     if outdated(read, expected_terms, prefixes):
-        raise ValueError("Candidate still offers check-in report downloads or carries outdated Terms; rebuild the catalog and locales")
+        raise ValueError("Candidate still contains check-in UI or carries outdated Terms; rebuild the catalog and locales")
 
 
 if __name__ == "__main__":

@@ -411,23 +411,26 @@ function v2RewardState(overrides = {}) {
   };
 }
 
-test("check-in is idempotent, still earns points and never issues a report voucher", async () => {
+test("old status and check-in requests return 410 without accessing accounts or recording activity", async () => {
   const bucket = new MemoryR2(), env = envFor(bucket), token = await register(env);
-  const options = { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: "{}" };
-  const initial = await jsonRequest(env, "/rewards", { headers: bearer(token) });
-  assert.equal(initial.response.status, 200);
-  assert.equal(initial.data.report_redemption_enabled, false);
-  assert.equal(initial.data.points_report_cost, null);
-  assert.equal(initial.data.next_milestone.type, "d7_freeze");
-  const results = await Promise.all([jsonRequest(env, "/rewards", options), jsonRequest(env, "/rewards", options)]);
-  for (const {response, data} of results) {
-    assert.equal(response.status, 200);
-    assert.equal(data.current_streak, 1); assert.equal(data.points, 10);
-    assert.equal(data.credits_available, 0); assert.deepEqual(data.credits, []);
-    assert.equal(data.daily_available, false);
+  assert.equal(bucket.rows.has(rewardStateKey()), false);
+  bucket.putKeys.length = bucket.getKeys.length = bucket.deleteKeys.length = 0;
+  const context = { waitUntil() { assert.fail("retired endpoint scheduled a write"); } };
+  for (const path of ["/rewards", "/api/rewards"]) {
+    for (const headers of [{}, bearer(token), bearer("stale-token")]) {
+      for (const method of ["GET", "POST"]) {
+        const body = method === "POST" ? "invalid" : undefined;
+        const { response, data } = await jsonRequest(env, path, { method, headers, body }, context);
+        assert.equal(response.status, 410);
+        assert.equal(data.error_code, "checkin_retired");
+        assert.deepEqual(Object.keys(data).sort(), ["detail", "error_code"]);
+        assert.match(response.headers.get("cache-control"), /no-store/);
+      }
+    }
   }
-  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  assert.deepEqual(stored.credits, []); assert.equal(Object.keys(stored.checkins).length, 1);
+  assert.deepEqual(bucket.getKeys, []);
+  assert.deepEqual(bucket.putKeys, []);
+  assert.deepEqual(bucket.deleteKeys, []);
 });
 
 test("old claim URLs always return 410 and never inspect or change an account, balance, or PDF", async () => {
@@ -468,13 +471,13 @@ test("history, unspent vouchers and old grants survive status/check-in without c
     });
     bucket.seedBytes("reports/"+id+".pdf",[37,80,68,70]);
   }
-  const status = await jsonRequest(env, "/rewards", {headers:bearer(token)});
-  assert.equal(status.data.points,95); assert.equal(status.data.credits_available,0);
-  assert.deepEqual(JSON.parse(bucket.rows.get(rewardStateKey()).value),history);
-  const after = await jsonRequest(env,"/rewards",{method:"POST",headers:bearer(token),body:"{}"});
-  assert.equal(after.data.current_streak,3); assert.equal(after.data.points,110);
-  const stored = JSON.parse(bucket.rows.get(rewardStateKey()).value);
-  for (const field of ["claims","grants","credits"]) assert.deepEqual(stored[field],history[field],field);
+  const original = bucket.rows.get(rewardStateKey());
+  for (const options of [{}, { method: "POST", body: "{}" }]) {
+    const result = await jsonRequest(env, "/rewards", { ...options, headers: bearer(token) });
+    assert.equal(result.response.status, 410);
+    assert.equal(result.data.error_code, "checkin_retired");
+  }
+  assert.equal(bucket.rows.get(rewardStateKey()), original);
   const expectPaid = new Set([unrelated,paid]);
   for (const id of ids) {
     const allowed = expectPaid.has(id);
@@ -488,6 +491,7 @@ test("history, unspent vouchers and old grants survive status/check-in without c
     const text=await jsonRequest(env,"/report-text?report_id="+id,{headers:bearer(token)});
     assert.equal(text.response.status,403);
   }
+  assert.equal(bucket.rows.get(rewardStateKey()), original);
   bucket.failNextGetExact=rewardStateKey();
   assert.equal((await jsonRequest(env,"/entitlement?report_id="+unrelated,{headers:bearer(token)})).response.status,503);
   bucket.seed(rewardStateKey(), {...history, grants:"damaged"});
@@ -514,111 +518,6 @@ test("Supabase compatibility mirror cannot reauthorize a retired claim, but a se
   assert.equal((await access()).data.can_download,false);
   receipt = "txn_"+"8".repeat(26);
   assert.equal((await access()).data.can_download,true);
-});
-
-test("D3 earns points without report credit while D7 freeze and D30 bonus remain", async () => {
-  const bucket = new MemoryR2();
-  bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const dayBefore = bjtDateOffset(-2);
-  const yesterday = bjtDateOffset(-1);
-  bucket.seed(rewardStateKey(), v2RewardState({
-    points: 20,
-    current_streak: 2,
-    longest_streak: 2,
-    last_checkin_date: yesterday,
-    checkins: {
-      [dayBefore]: { base_points: 10, bonus_points: 0, streak_after: 1 },
-      [yesterday]: { base_points: 10, bonus_points: 0, streak_after: 2 },
-    },
-  }));
-
-  const d3 = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(d3.response.status, 200);
-  assert.equal(d3.data.current_streak, 3);
-  assert.equal(d3.data.points, 35, "D3 keeps the existing +5 milestone bonus");
-  assert.equal(d3.data.credits_available, 0);
-  assert.deepEqual(d3.data.credits, []);
-  assert.equal(d3.data.next_milestone.type, "d7_freeze");
-  assert.equal(d3.data.next_milestone.days, 4);
-
-  bucket.seed(rewardStateKey(), v2RewardState({
-    points: 70,
-    current_streak: 6,
-    longest_streak: 6,
-    last_checkin_date: yesterday,
-    checkins: {
-      [yesterday]: { base_points: 10, bonus_points: 5, streak_after: 6 },
-    },
-    first_d3_credit_issued: true,
-  }));
-  const d7 = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(d7.response.status, 200);
-  assert.equal(d7.data.current_streak, 7);
-  assert.equal(d7.data.points, 100, "D7 keeps the existing +20 milestone bonus");
-  assert.equal(d7.data.freeze_cards, 1);
-  assert.equal(d7.data.credits_available, 0, "ordinary post-onboarding check-ins do not issue a daily report");
-  assert.equal(d7.data.daily_available, false);
-  assert.equal(d7.data.next_milestone.type, "bonus_points");
-
-  bucket.seed(rewardStateKey(), v2RewardState({
-    points: 300,
-    current_streak: 29,
-    longest_streak: 29,
-    last_checkin_date: yesterday,
-    checkins: {
-      [yesterday]: { base_points: 10, bonus_points: 0, streak_after: 29 },
-    },
-    first_d3_credit_issued: true,
-    first_d7_freeze_issued: true,
-    freeze_cards: 1,
-  }));
-  const d30 = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(d30.response.status, 200);
-  assert.equal(d30.data.current_streak, 30);
-  assert.equal(d30.data.points, 410, "D30 keeps the existing +100 milestone bonus");
-  assert.equal(d30.data.credits_available, 0);
-});
-
-test("reward status resets a stale streak before the next check-in", async () => {
-  const bucket = new MemoryR2();
-  bucket.seed("edge-static/runtime-data/catalog.json", { items: [] });
-  const env = envFor(bucket);
-  const token = await register(env);
-  const staleDate = bjtDateOffset(-2);
-  bucket.seed(rewardStateKey(), v2RewardState({
-    points: 50,
-    current_streak: 5,
-    longest_streak: 5,
-    last_checkin_date: staleDate,
-    checkins: { [staleDate]: { base_points: 10, bonus_points: 0, streak_after: 5 } },
-    first_d3_credit_issued: true,
-  }));
-  const status = await jsonRequest(env, "/rewards", { headers: bearer(token) });
-  assert.equal(status.response.status, 200);
-  assert.equal(status.data.current_streak, 0);
-  assert.equal(status.data.longest_streak, 5);
-  assert.equal(status.data.next_milestone.type, "d7_freeze");
-  assert.equal(status.data.next_milestone.days, 7);
-  const checkedIn = await jsonRequest(env, "/rewards", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: "{}",
-  });
-  assert.equal(checkedIn.data.current_streak, 1);
 });
 
 test("course API enforces at least 30 remaining days on the server", async () => {
@@ -2924,13 +2823,6 @@ test("course frontend renders the complete structured catalog with topic filters
   assert.match(chatSource, /HTTP \$\{response\.status\}/u);
   assert.match(chatSource, /stage_code/u);
   assert.match(chatSource, /请求超过 20 秒/u);
-});
-
-test("the account UI accepts a check-in without presenting report redemption controls", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(path.join(root, "portal_suite/site_src/assets/app.js"), "utf8");
-  assert.match(source, /setRewardStatus\("签到成功。", "ok"\)/u);
-  assert.doesNotMatch(source, /already_claimed_today|accountRewardDailyClaim|portal-reward-change|\/rewards\/claim/u);
 });
 
 test("research title matches cannot ground unrelated, legal, or facet-missing report text", async (t) => {

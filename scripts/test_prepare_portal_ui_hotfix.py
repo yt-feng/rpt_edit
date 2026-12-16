@@ -463,7 +463,7 @@ class HotfixTests(unittest.TestCase):
             page = (code+'/' if code else '') + 'terms.html'
             self.assertIn(page, result['changed_files'])
             body = self.client.objects[self.target_prefix+page]['Body']
-            for text in (b'data-policy-revision="2026-12-09"', b'id="ai-analysis"', b'id="sources-and-access"',
+            for text in (b'data-policy-revision="2026-12-16"', b'id="ai-analysis"', b'id="sources-and-access"',
                          b'id="information-aggregation"', b'<aside>keep', b'<footer>keep'):
                 self.assertIn(text, body)
             if code:
@@ -477,14 +477,92 @@ class HotfixTests(unittest.TestCase):
             for name in ([code] if code else ['pages','sogou','baidu']):
                 filename = f'sitemap-{name}.xml'
                 sitemap = self.client.objects[self.target_prefix+filename]['Body']
-                self.assertEqual(sitemap, rows[filename].replace(b'2026-09-12', b'2026-12-09',1))
+                self.assertEqual(sitemap, rows[filename].replace(b'2026-09-12', b'2026-12-16',1))
+
+    def test_december_terms_keep_translations_when_retiring_checkin(self):
+        source = (Path(__file__).resolve().parents[1]/'portal_suite/site_src/terms.html').read_bytes()
+        previous = (source.replace(b'2026-12-16', b'2026-12-09').replace(b'December 16,', b'December 9,')
+                    .replace(b'additional access conditions.', b'additional access conditions. Check-in credits.')
+                    .replace(b'We use AI', b'Keep existing translation'))
+        for code in ('ko', 'ja', 'ar'):
+            body = hotfix.terms.apply_terms(previous, source, code)
+            self.assertIn(b'data-policy-revision="2026-12-16"', body)
+            self.assertIn(b'Keep existing translation', body)
+            self.assertIn(hotfix.terms.COPY[code][1].encode(), body)
+            self.assertIn(hotfix.terms.COPY[code][11].encode(), body)
+            self.assertNotIn(b'Check-in', body)
+            self.assertEqual(hotfix.terms.apply_terms(body, source, code), body)
+            with self.assertRaisesRegex(ValueError, 'Unexpected December'):
+                hotfix.terms.apply_terms(previous.replace(b'<h1>', b'<p>Unexpected</p><h1>'), source, code)
+
+    def test_locale_checkin_only_release_removes_panel_and_requests_and_keeps_research(self):
+        legacy = """    if (actions && !actions.querySelector("[data-auth-open='checkin']")) {
+      actions.append(checkin);
+    }
+    const seen = new WeakSet();
+    showAccountModal(workerUrl, { placement, focusRewards: mode === "checkin" });
+              <button class="secondary-button" id="accountAiCreditsRefresh" type="button">更新</button>
+            <section class="account-rewards" id="accountRewards" hidden>
+              <a href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">研究</a>
+              <button id="accountRewardCheckin">チェックイン</button>
+            </section>
+    const rewards = document.getElementById("accountRewards");
+    const rewardCheckin = document.getElementById("accountRewardCheckin");
+    let currentRewardState = null;
+    let rewardActionTimer = 0;
+    function setRewardStatus(text, kind) {}
+    function setMembershipRequestStatus(text, kind) {}
+      window.clearInterval(rewardActionTimer);
+      rewardActionTimer = 0;
+      revokeContactQr();
+    function beginRewardAction(button, label) {}
+    async function refreshRewards() { return fetch("/rewards"); }
+    function refreshUi() {
+      if (rewards) rewards.hidden = !signedIn;
+        refreshRewards();
+        refreshVerifiedContactQr();
+    }
+    if (rewardCheckin) {
+      trackEvent(workerUrl, "reward_checkin");
+    }
+    if (adminOpen) {}
+    if (rewards && summary) summary.insertBefore(rewards, passwordForm);
+    refreshUi();
+    if (context.focusRewards && rewards) rewards.scrollIntoView();
+    fetchRewardRequest("/access");
+""".encode()
+        clean = hotfix.retire_locale_report_rewards(legacy, 'ja')
+        for marker in (b'checkin', b'reward', 'チェックイン'.encode()):
+            self.assertNotIn(marker, clean.lower())
+        for marker in (b'accountAiCreditsRefresh', 'account_goal">研究</a>'.encode(), b'refreshVerifiedContactQr();',
+                       b'setMembershipRequestStatus', b'revokeContactQr();', b'if (adminOpen)', b'fetchAccessRequest("/access")'):
+            self.assertIn(marker, clean)
+        self.assertEqual(hotfix.retire_locale_report_rewards(clean, 'ja'), clean)
+        with self.assertRaises(ValueError):
+            hotfix.retire_locale_report_rewards(legacy.replace(b'if (adminOpen)', b'if (unknown)'), 'ja')
+
+    def test_shared_locale_analytics_and_styles_are_updated_even_with_clean_app(self):
+        page = (b'<link rel="stylesheet" href="assets/styles.css?v=old">'
+                b'<script src="/ja/assets/analytics.js?v=old"></script><script src="assets/app.js?v=old"></script>')
+        self.replace_source_bodies({'ja/index.html': page, 'ja/assets/app.js': b'// clean app',
+                                    'ja/assets/analytics.js': b'["reward_checkin"]',
+                                    'ja/assets/styles.css': b'.daily-goal-button {}'})
+        self.run_prepare()
+        updated = self.client.objects[self.target_prefix + 'ja/index.html']['Body']
+        for asset in ('assets/styles.css', 'assets/analytics.js'):
+            body = self.client.objects[self.target_prefix + asset]['Body']
+            self.assertEqual(self.client.objects[self.target_prefix + 'ja/' + asset]['Body'], body)
+            self.assertIn(asset.encode() + b'?v=' + hashlib.sha256(body).hexdigest()[:12].encode(), updated)
+        with self.assertRaisesRegex(RuntimeError, 'localized homepage app reference'):
+            hotfix.root_html_versions(b'<script src="assets/analytics.js"></script>', self.manifest['files'], locale='ja')
 
     def test_partial_account_redemption_migration_is_rejected(self):
         for code in ('ko', 'ja', 'ar'):
-            clean = b'function attendance() {return "/rewards";}'
+            clean = b'function account() {return "/entitlement";}'
             self.assertEqual(hotfix.retire_locale_report_rewards(clean, code), clean)
-            with self.assertRaisesRegex(ValueError, 'Incomplete'):
-                hotfix.retire_locale_report_rewards(clean + b'/rewards/claim', code)
+            for marker in (b'/rewards/claim', b'/rewards', b'accountRewardCheckin'):
+                with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                    hotfix.retire_locale_report_rewards(clean + marker, code)
 
     def test_only_pre_pilot_locale_homepage_retires_its_public_source(self):
         registration = 'runRemoteSearchWithDeadline("fxbaogao", query, generation, runFxbaogaoSearch),'
@@ -694,8 +772,11 @@ class HotfixTests(unittest.TestCase):
         changed = hotfix.root_html_analytics_patch('activity.html', raw)
         self.assertEqual(changed, expected)
         self.assertEqual(hotfix.root_html_analytics_patch('activity.html', changed), changed)
+        previous = (prefix + hotfix.ACTIVITY_OPTIONS_WITH_REWARDS + suffix).encode()
+        self.assertEqual(hotfix.root_html_analytics_patch('activity.html', previous), expected)
+        self.assertNotIn(b'reward_', changed)
         for event in ('report_text_view', 'membership_request', 'report_request', 'newsfeed_interaction',
-                      'newsfeed_topic_request', 'journey_interaction', 'form_confirmation', 'reward_checkin', 'reward_claim'):
+                      'newsfeed_topic_request', 'journey_interaction', 'form_confirmation'):
             self.assertEqual(changed.count(f'<option value="{event}">'.encode()), 1)
 
     def test_analytics_html_patch_rejects_missing_ambiguous_or_unexpected_markup(self):

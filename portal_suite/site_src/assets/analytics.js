@@ -18,8 +18,7 @@
     "delivery_link_generate", "download_attempt", "download_error",
     "download_pending", "download_success", "membership_request", "newsfeed_interaction",
     "newsfeed_topic_request", "page_view", "report_open", "report_request",
-    "report_chat_interaction", "report_text_view", "reward_checkin",
-    "reward_claim", "search",
+    "report_chat_interaction", "report_text_view", "search",
   ]);
   const sentPageViews = new Set();
   let configPromise = null;

@@ -92,7 +92,7 @@ def verify(origin, receipt, session, *, expect_previous=False):
     if not isinstance(changes, dict) or not changes:
         raise ValueError("Missing changed asset inventory")
     samples = {name for name in changes if name.startswith("assets/") or "/" not in name}
-    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:app|download-invitation)\.js)", name)}
+    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:(?:app|analytics|download-invitation)\.js|styles\.css))", name)}
     locale_paths.update({"en/index.html"} & changes.keys())
     samples.update(locale_paths)
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))
@@ -122,6 +122,8 @@ def verify(origin, receipt, session, *, expect_previous=False):
         route = {"index.html": "/", "charts.html": "/charts", "en/index.html": "/en/"}.get(name, "/" + name)
         if name in locale_paths and name.endswith("/index.html"):
             route = "/" + name.removesuffix("index.html")
+        if name in locale_paths and name.endswith("/charts.html"):
+            route = "/" + name.removesuffix(".html")
         url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or "/assets/" in name else "")
         response = fetch(session, url)
         if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:

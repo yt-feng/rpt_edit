@@ -35,7 +35,7 @@ flowchart LR
 | Build scripts | Static artifact generation and storage sync. |
 | Workflows | Main build, emergency frontend deploy, and emergency gateway deploy. |
 
-Daily rewards, attribution fields, per-day analytics aggregation, and the
+Attribution fields, per-day analytics aggregation, and the
 server-enforced Course gate are specified in
 [`engagement-analytics-course-architecture.md`](engagement-analytics-course-architecture.md).
 
@@ -289,8 +289,8 @@ sparse-checkout list and validation commands. The shared concurrency group
 cancels an in-progress emergency deployment when a newer one starts.
 
 The workflow's built-in post-deploy smoke check requires `/api/health` to
-return `ok: true` and verifies that anonymous rewards, course-access, and report
-chat requests remain unauthorized. After that smoke check passes, validate the
+return `ok: true` and verifies that the retired check-in and redemption routes
+return HTTP 410. Anonymous course-access and report chat requests still require authentication. After that smoke check passes, validate the
 search-specific contract through the live portal:
 
 1. Search both the full title `US Economic Viewpoint: K, so what? Implications
