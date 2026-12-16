@@ -6,6 +6,11 @@ on:
     - cron: "17 1 * * *"
   workflow_dispatch:
     inputs:
+      check_only:
+        description: Verify credentials after rotation without sending email
+        required: false
+        default: false
+        type: boolean
       force_email:
         description: Send a test email even when every configured key is healthy
         required: false
@@ -66,7 +71,7 @@ jobs:
           CONFIGURED_COUNT: ${{ steps.monitor.outputs.configured_count }}
           ISSUE_COUNT: ${{ steps.monitor.outputs.issue_count }}
           ALERT_STAGE: ${{ steps.monitor.outputs.alert_stage }}
-          SHOULD_ALERT: ${{ steps.monitor.outputs.should_alert }}
+          SHOULD_ALERT: ${{ steps.monitor.outputs.should_alert == 'true' && !inputs.check_only }}
         run: |
           {
             echo "### MinerU API Key 定期检查"
@@ -86,7 +91,7 @@ jobs:
           retention-days: 30
 
       - name: Materialize private email runtime values
-        if: steps.monitor.outputs.should_alert == 'true'
+        if: steps.monitor.outputs.should_alert == 'true' && !inputs.check_only
         env:
           PORTAL_PRIVATE_CONFIG_B64: ${{ secrets.PORTAL_PRIVATE_CONFIG_B64 }}
         run: |
@@ -96,7 +101,7 @@ jobs:
             --skip-generated-files
 
       - name: Send deduplicated expiry email
-        if: steps.monitor.outputs.should_alert == 'true'
+        if: steps.monitor.outputs.should_alert == 'true' && !inputs.check_only
         env:
           OPS_ALERT_SIGNING_KEY: ${{ secrets.OPS_ALERT_SIGNING_KEY || secrets.PASSWORD_SECRET }}
           PORTAL_WORKER_URL: ${{ secrets.PORTAL_WORKER_URL }}
