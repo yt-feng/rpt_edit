@@ -611,12 +611,12 @@
     } finally { clearTimeout(timer); }
   }
 
-  async function fetchRewardRequest(input, init = {}, timeoutMessage = "请求超时，请重试。", timeoutMs = 18_000) {
+  async function fetchAccessRequest(input, init = {}, timeoutMessage = "请求超时，请重试。", timeoutMs = 18_000) {
     const controller = new AbortController();
     let timeoutId = 0;
     const timeoutError = () => {
       const error = new Error(timeoutMessage);
-      error.name = "RewardTimeoutError";
+      error.name = "AccessTimeoutError";
       return error;
     };
     const timeoutPromise = new Promise((_, reject) => {
@@ -1122,17 +1122,6 @@
       signup.setAttribute("data-guest-only", "");
       actions.append(signup);
     }
-    if (actions && !actions.querySelector("[data-auth-open='checkin']")) {
-      const checkin = document.createElement("button");
-      checkin.type = "button";
-      checkin.className = "topbar-link daily-goal-button";
-      checkin.textContent = "每日签到";
-      checkin.setAttribute("data-auth-open", "checkin");
-      checkin.setAttribute("data-auth-placement", "daily_goal");
-      checkin.setAttribute("data-member-only", "");
-      checkin.hidden = !loadAuthSession();
-      actions.append(checkin);
-    }
     const seen = new WeakSet();
     const trackExposure = (element) => {
       if (seen.has(element) || element.hidden) return;
@@ -1175,7 +1164,7 @@
       const mode = trigger.getAttribute("data-auth-open");
       const placement = trigger.getAttribute("data-auth-placement") || page;
       trackEvent(workerUrl, "account_auth", { action: "cta_click", placement, status: mode });
-      showAccountModal(workerUrl, { mode: mode === "register" ? "register" : "login", placement, focusRewards: mode === "checkin" });
+      showAccountModal(workerUrl, { mode: mode === "register" ? "register" : "login", placement });
     });
   }
 
@@ -1255,6 +1244,7 @@
               <strong id="accountAiCreditsTitle">AI 研究次数</strong>
               <p id="accountAiCreditsSummary" class="account-tool-note"></p>
               <button class="secondary-button" id="accountAiCreditsRefresh" type="button">刷新次数</button>
+              <a class="secondary-button" href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">开始今天的研究 →</a>
               <div id="accountAiCreditsStatus" class="status-line" role="status" aria-live="polite"></div>
             </section>
             <section class="account-ai-credits" aria-labelledby="accountCourseFullTitle">
@@ -1289,22 +1279,6 @@
               <button class="secondary-button" id="accountReminderRefresh" type="button">刷新提醒状态</button>
               <div id="accountReminderStatus" class="status-line" role="status" aria-live="polite"></div>
             </details>
-            <section class="account-rewards" id="accountRewards" hidden>
-              <div class="account-daily-goal"><span>今日小目标</span><strong id="accountRewardGoal">选择一个问题，开始今天的研究。</strong><a href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">开始今天的研究 →</a></div>
-              <div class="account-rewards-heading">
-                <div>
-                  <span>每日签到</span>
-                  <strong><b id="accountRewardStreak">0</b> 天连续</strong>
-                </div>
-                <div>
-                  <span>可用积分</span>
-                  <strong><b id="accountRewardPoints">0</b> 分</strong>
-                </div>
-              </div>
-              <div id="accountRewardJourney" class="reward-journey" aria-label="连续签到进度"></div>
-              <button class="primary" id="accountRewardCheckin" type="button">今日签到</button>
-              <div id="accountRewardStatus" class="status-line" aria-live="polite"></div>
-            </section>
           </div>
           <section class="account-member-contact" id="accountMemberContact" hidden>
             <div>
@@ -1608,24 +1582,12 @@
     const membershipRequestSubmit = document.getElementById("membershipRequestSubmit");
     const membershipRequestStatus = document.getElementById("membershipRequestStatus");
     const status = document.getElementById("accountModalStatus");
-    const rewards = document.getElementById("accountRewards");
-    const rewardPoints = document.getElementById("accountRewardPoints");
-    const rewardStreak = document.getElementById("accountRewardStreak");
-    const rewardCheckin = document.getElementById("accountRewardCheckin");
-    const rewardStatus = document.getElementById("accountRewardStatus");
     let mode = context.mode === "register" ? "register" : "login";
     const startedAuthModes = new Set();
     let authCompleted = false;
     const authPlacement = String(context.placement || (context.item ? "report_detail" : page)).slice(0, 80);
     let authModalOpened = false;
     let captchaToken = "";
-    let currentRewardState = null;
-    let rewardActionTimer = 0;
-    let rewardActionStartedAt = 0;
-    let rewardActionToken = 0;
-    let rewardActionActive = false;
-    let rewardActionRestore = [];
-    let rewardRefreshRequest = 0;
     let contactQrObjectUrl = "";
     let contactQrLoading = false;
     let contactQrRequest = 0;
@@ -1700,12 +1662,6 @@
     function setStatus(text, kind) {
       status.className = kind ? `status-line ${kind}` : "status-line";
       status.textContent = localizedContactText(text);
-    }
-
-    function setRewardStatus(text, kind) {
-      if (!rewardStatus) return;
-      rewardStatus.className = kind ? `status-line ${kind}` : "status-line";
-      rewardStatus.textContent = text || "";
     }
 
     function setMembershipRequestStatus(text, kind) {
@@ -1838,118 +1794,10 @@
         membershipRequestAbandoned = true;
         trackMembershipRequest("form_abandon", { status: "abandoned" });
       }
-      window.clearInterval(rewardActionTimer);
-      rewardActionTimer = 0;
       revokeContactQr();
     }
 
     modal.__portalCleanup = disposeAccountModal;
-
-    function beginRewardAction(button, label) {
-      if (rewardActionActive) return 0;
-      rewardActionActive = true;
-      const token = ++rewardActionToken;
-      rewardRefreshRequest += 1;
-      window.clearInterval(rewardActionTimer);
-      rewardActionStartedAt = Date.now();
-      rewardActionRestore = [rewardCheckin]
-        .filter(Boolean)
-        .map((control) => ({
-          control,
-          disabled: control.disabled,
-          text: control.textContent,
-          loading: control.classList.contains("is-loading"),
-        }));
-      rewardActionRestore.forEach(({ control }) => {
-        if (control) control.disabled = true;
-      });
-      if (button) {
-        button.classList.add("is-loading");
-        button.textContent = label;
-      }
-      rewardStatus.className = "status-line";
-      rewardStatus.innerHTML = `<div class="async-action" role="status">
-        <div class="async-action-meta"><strong>${escapeHtml(label)}</strong><span data-reward-elapsed aria-hidden="true">已用时 0.0 秒</span></div>
-        <div class="async-action-track" aria-hidden="true"><span data-reward-progress style="width:16%"></span></div>
-        <span>账号状态正在安全更新，页面可以继续浏览。</span>
-      </div>`;
-      const elapsedNode = rewardStatus.querySelector("[data-reward-elapsed]");
-      const progressNode = rewardStatus.querySelector("[data-reward-progress]");
-      const update = () => {
-        if (!rewardActionActive || token !== rewardActionToken) return;
-        const seconds = Math.max(0, (Date.now() - rewardActionStartedAt) / 1000);
-        const width = Math.min(92, 16 + Math.floor((seconds / 18) * 76));
-        if (elapsedNode) elapsedNode.textContent = `已用时 ${seconds.toFixed(1)} 秒`;
-        if (progressNode) progressNode.style.width = `${width}%`;
-      };
-      update();
-      rewardActionTimer = window.setInterval(update, 1_000);
-      return token;
-    }
-
-    function restoreRewardControls() {
-      rewardActionRestore.forEach(({ control, disabled, text, loading }) => {
-        control.disabled = disabled;
-        control.textContent = text;
-        control.classList.toggle("is-loading", loading);
-      });
-    }
-
-    function finishRewardAction(token) {
-      if (!rewardActionActive || token !== rewardActionToken) return;
-      window.clearInterval(rewardActionTimer);
-      rewardActionTimer = 0;
-      rewardActionActive = false;
-      restoreRewardControls();
-      if (currentRewardState) renderRewards(currentRewardState, { forceControls: true });
-      rewardActionRestore = [];
-    }
-
-    function renderRewards(data, options = {}) {
-      currentRewardState = data || {};
-      if (rewardPoints) rewardPoints.textContent = String(Math.max(0, Number(data && data.points || 0)));
-      if (rewardStreak) rewardStreak.textContent = String(Math.max(0, Number(data && data.current_streak || 0)));
-      const streak = Math.max(0, Number(data && data.current_streak || 0));
-      const goal = document.getElementById("accountRewardGoal");
-      const journey = document.getElementById("accountRewardJourney");
-      if (goal) goal.textContent = data && data.checked_in_today ? "今日签到已完成。" : "选择一个问题，开始今天的研究。";
-      if (journey) {
-        const completed = streak > 0 && streak % 7 === 0 && data && data.checked_in_today ? 7 : streak % 7;
-        const start = Math.max(0, streak - completed);
-        journey.innerHTML = Array.from({ length: 7 }, (_, index) => `<span class="reward-journey-day${index < completed ? " is-complete" : ""}${index === completed && !(data && data.checked_in_today) ? " is-next" : ""}"><b aria-hidden="true">${index < completed ? "✓" : index + start + 1}</b><span>第 ${index + start + 1} 天</span></span>`).join("");
-        journey.setAttribute("aria-label", `当前连续签到 ${streak} 天；${data && data.checked_in_today ? "今日已完成" : "今日待签到"}`);
-      }
-      if (!rewardActionActive || options.forceControls) {
-        if (rewardCheckin) {
-          rewardCheckin.disabled = Boolean(data && data.checked_in_today);
-          rewardCheckin.textContent = data && data.checked_in_today ? "今日已签到" : "今日签到";
-        }
-      }
-    }
-
-    async function refreshRewards() {
-      if (!rewards || !loadAuthSession()) return null;
-      if (rewardActionActive) return currentRewardState;
-      const request = ++rewardRefreshRequest;
-      setRewardStatus("正在读取签到状态…");
-      try {
-        const response = await fetchRewardRequest(
-          `${workerUrl}/rewards`,
-          { cache: "no-store", headers: authHeaders() },
-          "签到状态读取超时，请重试。"
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || "签到状态读取失败。");
-        if (request !== rewardRefreshRequest || rewardActionActive) return currentRewardState;
-        renderRewards(data);
-        setRewardStatus("");
-        return data;
-      } catch (error) {
-        if (request !== rewardRefreshRequest || rewardActionActive) return currentRewardState;
-        setRewardStatus(error.message || "签到状态读取失败。", "error");
-        return null;
-      }
-    }
 
     function refreshUi(options = {}) {
       const statusOverride = String(options.statusOverride || "");
@@ -1957,7 +1805,6 @@
       const signedIn = Boolean(session);
       form.hidden = signedIn;
       summary.hidden = !signedIn;
-      if (rewards) rewards.hidden = !signedIn;
       if (contactCard) contactCard.hidden = false;
       if (memberContact) memberContact.hidden = true;
       if (membershipRequesterEmail && !membershipRequestCompleted) {
@@ -2001,7 +1848,6 @@
             if (summary && !statusOverride) setStatus(`账号${summary}。`, "ok");
           })
           .catch(() => {});
-        refreshRewards();
         if (!options.skipContactVerification) refreshVerifiedContactQr();
       } else {
         revokeContactQr();
@@ -2239,36 +2085,6 @@
         refreshUi();
       });
     }
-    if (rewardCheckin) {
-      rewardCheckin.addEventListener("click", async () => {
-        const actionToken = beginRewardAction(rewardCheckin, "正在签到…");
-        if (!actionToken) return;
-        try {
-          const response = await fetchRewardRequest(
-            `${workerUrl}/rewards`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", ...authHeaders() },
-              body: "{}",
-            },
-            "签到请求超时，请重试。"
-          );
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(data.detail || "签到失败。");
-          renderRewards(data);
-          trackEvent(workerUrl, "reward_checkin", { action: "daily", status: "success", current_streak: data.current_streak });
-          setRewardStatus("签到成功。", "ok");
-          rewards.classList.remove("reward-success-pop");
-          void rewards.offsetWidth;
-          rewards.classList.add("reward-success-pop");
-        } catch (error) {
-          setRewardStatus(error.message || "签到失败。", "error");
-          if (currentRewardState) renderRewards(currentRewardState);
-        } finally {
-          finishRewardAction(actionToken);
-        }
-      });
-    }
     if (adminOpen) {
       adminOpen.addEventListener("click", () => showAccountAdminModal(workerUrl));
     }
@@ -2404,9 +2220,7 @@
     password.autocomplete = mode === "register" ? "new-password" : "current-password";
     submit.textContent = mode === "register" ? "注册并登录" : "登录";
     toggle.textContent = mode === "register" ? "已有账号，去登录" : "注册新账号";
-    if (rewards && summary) summary.insertBefore(rewards, passwordForm);
     refreshUi();
-    if (context.focusRewards && rewards) rewards.scrollIntoView?.({ behavior: "smooth", block: "center" });
     if (requestView) {
       recordMembershipOpen();
       focusMembershipRequest();
@@ -11173,7 +10987,7 @@
     const endpoint = source === HOT_REPORT_SOURCE
       ? `${workerUrl}/hot-reports/access?report_id=${encodeURIComponent(item.id)}`
       : `${workerUrl}/entitlement?report_id=${encodeURIComponent(item.id)}&source=${encodeURIComponent(source)}`;
-    const response = await fetchRewardRequest(
+    const response = await fetchAccessRequest(
       endpoint,
       { cache: "no-store", headers: { "Authorization": `Bearer ${session.token}` } },
       "下载权限核验超时，请重试。", 12000,
@@ -11343,7 +11157,7 @@
         }
         if (passwordForm) passwordForm.hidden = false;
         statusTarget(error.message || "账号状态读取失败。", "error");
-        trackEvent(workerUrl, "report_open", { report_id: item.id, source, action: "access_check_error", status: error.name === "RewardTimeoutError" ? "timeout" : "error" });
+        trackEvent(workerUrl, "report_open", { report_id: item.id, source, action: "access_check_error", status: error.name === "AccessTimeoutError" ? "timeout" : "error" });
         const retry = document.createElement("button");
         retry.type = "button"; retry.textContent = "重新检查下载权限";
         retry.addEventListener("click", refresh, { once: true }); status.append(retry);

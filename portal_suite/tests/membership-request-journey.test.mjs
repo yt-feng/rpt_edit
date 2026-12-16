@@ -112,7 +112,6 @@ function createHarness({ session = null, fetchResponse, authRefresh, pathname = 
     canOpenOperationsPanel: () => false, accountRightSummary: () => "",
     loadAccountCaptcha: async () => { captchaLoads.push(true); return "captcha-token"; },
     refreshAuthSession: async () => authRefresh ? authRefresh() : session,
-    fetchRewardRequest: async () => ({ ok: true, json: async () => ({}) }),
     trackEvent: (_worker, type, payload) => events.push({ type, ...JSON.parse(JSON.stringify(payload)) }),
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
@@ -481,6 +480,22 @@ test("temporary account verification failures retain the session; explicit authe
     assert.equal(clears, outcome === 401 || outcome === 403 ? 1 : 0, String(outcome));
     assert.equal(session?.token || null, outcome === 401 || outcome === 403 ? null : outcome === 200 ? "new" : "old", String(outcome));
   }
+});
+
+test("a signed-in account has working services and no check-in requests or controls", async () => {
+  const session = { token: "member", user: { id: "1", email: "member@example.com" } };
+  const h = createHarness({ session });
+  await h.open({ placement: "navigation" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.get("accountSummary").hidden, false);
+  assert.ok(h.get("accountAiCreditsRefresh"));
+  assert.ok(h.get("accountPasswordForm"));
+  assert.ok(h.get("accountApiPanel"));
+  assert.equal(h.get("accountRewards"), undefined);
+  assert.equal(h.get("accountRewardCheckin"), undefined);
+  assert.ok(h.requests.some(({ url }) => url === "/api/entitlement"));
+  assert.equal(h.requests.some(({ url }) => url.includes("/rewards")), false);
+  await h.get("accountClose").emit("click");
 });
 
 test("the account contact verification path does not undo transient-session preservation", async () => {

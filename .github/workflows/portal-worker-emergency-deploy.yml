@@ -560,18 +560,24 @@ jobs:
           import time
           import requests
 
-          endpoint = os.environ["PORTAL_SITE_URL"].rstrip("/") + "/api/rewards/claim"
-          for attempt in range(5):
-              try:
-                  response = requests.post(endpoint, json={}, timeout=(5, 10), allow_redirects=False)
-                  if response.status_code == 410 and response.json().get("error_code") == "checkin_report_download_retired":
-                      break
-              except (requests.RequestException, ValueError):
-                  pass
-              if attempt == 4:
-                  raise SystemExit("Retired report redemption route is still available or did not respond")
-              time.sleep(3)
-          print("Verified report redemption is retired")
+          origin = os.environ["PORTAL_SITE_URL"].rstrip("/")
+          for method, path, code in (
+              ("GET", "/api/rewards", "checkin_retired"),
+              ("POST", "/api/rewards", "checkin_retired"),
+              ("POST", "/api/rewards/claim", "checkin_report_download_retired"),
+          ):
+              for attempt in range(5):
+                  try:
+                      response = requests.request(method, origin + path, json={} if method == "POST" else None,
+                                                  timeout=(5, 10), allow_redirects=False)
+                      if response.status_code == 410 and response.json().get("error_code") == code:
+                          break
+                  except (requests.RequestException, ValueError):
+                      pass
+                  if attempt == 4:
+                      raise SystemExit(f"Retirement check failed for {method} {path}")
+                  time.sleep(3)
+          print("Verified retirement of daily check-in and report redemption")
           PYSMOKE
 
           # Omit username, password and captcha so this cannot complete a registration.
@@ -641,7 +647,7 @@ jobs:
           fi
           python3 -m json.tool "$RUNNER_TEMP/api-locale-invalid.json" >/dev/null
 
-          for endpoint in rewards course/access course/full/access course/full/directory \
+          for endpoint in course/access course/full/access course/full/directory \
             account/ai-research-credits account/content-api account/expiry-reminders content/v1/reports; do
             code="$(curl --silent --show-error --max-time 20 \
               --output "$RUNNER_TEMP/api-anonymous.json" \

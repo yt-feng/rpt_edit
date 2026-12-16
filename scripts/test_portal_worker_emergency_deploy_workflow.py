@@ -225,13 +225,15 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn('test "$code" = 400', smoke)
         self.assertIn('test "$code" = 503', smoke)
 
-    def test_release_verifies_checkin_download_retirement_without_an_account_or_report(self):
+    def test_release_verifies_checkin_and_download_retirement_without_an_account_or_report(self):
         smoke = self.workflow.split('- name: Smoke deployed API through the live edge', 1)[1].split('- name: Roll back', 1)[0]
         probe = smoke.split("python3 - <<'PYSMOKE'", 1)[1].split('PYSMOKE', 1)[0]
-        self.assertIn('/api/rewards/claim', probe)
-        self.assertIn('requests.post(endpoint, json={}', probe)
-        self.assertIn('response.status_code == 410', probe)
-        self.assertIn('checkin_report_download_retired', probe)
+        self.assertNotIn('for endpoint in rewards ', smoke)
+        for method in ('GET', 'POST'):
+            self.assertIn(f'("{method}", "/api/rewards", "checkin_retired")', probe)
+        self.assertIn('("POST", "/api/rewards/claim", "checkin_report_download_retired")', probe)
+        self.assertIn('requests.request(method, origin + path, json={} if method == "POST" else None', probe)
+        self.assertIn('response.status_code == 410 and response.json().get("error_code") == code', probe)
         self.assertNotIn('report_id', probe)
 
     def test_only_expensive_read_smokes_use_bounded_get_helper_and_keep_json_gate(self) -> None:

@@ -127,10 +127,10 @@ responses expose only neutral labels and contact-only detail pages.
 
 ## Engagement And Publication Extensions
 
-- Daily rewards, the 30-day Course gate, and privacy-preserving attribution are
+- The 30-day Course gate and privacy-preserving attribution are
   defined in [Engagement, Analytics, and Course Access](engagement-analytics-course-architecture.md).
-- The active first-day/third-day credit state machine is defined in
-  [Reward Engagement v2](reward-engagement-v2-architecture.md).
+- For historical reward records, see
+  [Retired check-in service and report access](reward-engagement-v2-architecture.md).
 - Blog persistence, title SEO, cover handling, and private hostname
   materialization are defined in [Blog SEO and WeChat Output Contract](blog-seo-wechat-output.md).
 - Chart descriptions and image-hash checkpoints are defined in
@@ -253,8 +253,8 @@ date, and both live payloads must exactly match their locally built summaries.
 
 The API Worker deploy is completed before any static client release that
 depends on a new API contract. Its deployment workflow polls the live
-`/api/health` route and verifies anonymous reward, Course, and Chat requests
-return structured authentication responses. Only after that smoke succeeds is
+`/api/health` route and verifies that the check-in and redemption routes
+return HTTP 410. Anonymous Course and Chat requests still require authentication. Only after that smoke succeeds is
 the neutral static release migrated and its preview/full catalog parity checked.
 
 ## Admin And Operator Tools

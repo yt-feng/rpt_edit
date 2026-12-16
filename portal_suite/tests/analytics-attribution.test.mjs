@@ -205,9 +205,11 @@ test("research diagnostics survive ingestion and export without storing the ques
     assert.equal(event.chart_count, 0, "zero charts is a measured absence, not missing instrumentation");
     assert.equal(event.question_length, 34);
     assert.equal(event.remaining, 1);
-    assert.equal(event.current_streak, 3);
+    assert.equal(event.current_streak ?? null, null);
     assert.doesNotMatch(JSON.stringify(event), /private research question/);
   }
+  assert.equal(Object.hasOwn(stored, "current_streak"), false);
+  assert.equal(__analyticsTest.publicAnalyticsEvent({ type: "reward_checkin", current_streak: 3 }).current_streak, 3);
   const legacy = __analyticsTest.publicAnalyticsEvent({ type: "report_chat_interaction" });
   assert.equal(legacy.chart_count, null, "historical missing chart counts must remain unknown");
   const invalid = __analyticsTest.publicAnalyticsEvent({
@@ -235,12 +237,14 @@ test("analytics endpoint rejects foreign origins and unsupported public event ty
   }), env);
   assert.equal(foreign.status, 403);
 
-  const unsupported = await worker.fetch(new Request("https://worker.test/analytics", {
-    method: "POST",
-    headers: { "content-type": "application/json", "Origin": "https://portal.example.invalid" },
-    body: JSON.stringify({ type: "invented_event" }),
-  }), env);
-  assert.equal(unsupported.status, 400);
+  for (const type of ["invented_event", "reward_checkin", "reward_claim"]) {
+    const unsupported = await worker.fetch(new Request("https://worker.test/analytics", {
+      method: "POST",
+      headers: { "content-type": "application/json", "Origin": "https://portal.example.invalid" },
+      body: JSON.stringify({ type }),
+    }), env);
+    assert.equal(unsupported.status, 400, type);
+  }
 });
 
 test("daily summary contract returns aggregate dimensions without visitor hashes", async () => {
@@ -497,7 +501,8 @@ test("Newsfeed diagnostics survive storage and export only as bounded values", a
 test("Activity filters expose the already collected journey and subscription events", async () => {
   const html = await readFile(path.join(root, "portal_suite/site_src/activity.html"), "utf8");
   const options = new Set([...html.matchAll(/<option value="([^"]+)"/gu)].map((match) => match[1]));
-  for (const type of ["membership_request", "report_request", "newsfeed_interaction", "newsfeed_topic_request", "journey_interaction", "form_confirmation", "report_text_view", "reward_checkin", "reward_claim"]) assert.ok(options.has(type), type);
+  for (const type of ["membership_request", "report_request", "newsfeed_interaction", "newsfeed_topic_request", "journey_interaction", "form_confirmation", "report_text_view"]) assert.ok(options.has(type), type);
+  for (const type of ["reward_checkin", "reward_claim"]) assert.equal(options.has(type), false);
 });
 
 test("stored analytics labels are sanitized at every admin response boundary", () => {

@@ -18,7 +18,7 @@ from deploy_publisher_privacy_gate import ORIGIN_SERVICE, Stop, gate_settings, r
 from portal_terms_hotfix import apply_terms
 
 OWNER = "portal-legal-publication-v1"
-REVISION = "2026-12-09"
+REVISION = "2026-12-16"
 LOCALES = {"": "en", "ko": "ko", "ja": "ja", "ar": "ar"}
 TERM_PATHS = {f"/{loc + '/' if loc else ''}terms.html": loc for loc in LOCALES}
 DISCOVERY_PATHS = ("/llms.txt", "/llms-full.txt")

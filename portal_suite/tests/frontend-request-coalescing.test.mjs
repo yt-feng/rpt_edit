@@ -54,7 +54,7 @@ function setup() {
   });
   vm.runInContext([
     "loadAuthSession", "saveAuthSession", "clearAuthSession", "authHeaders", "authSessionRequestKey",
-    "waitForAuthSessionRefresh", "refreshAuthSession", "fetchRewardRequest", "fetchReportAccess", "initReportAccessControls",
+    "waitForAuthSessionRefresh", "refreshAuthSession", "fetchAccessRequest", "fetchReportAccess", "initReportAccessControls",
   ].map(extractFunction).join("\n"), context);
   function respond(index, payload, status = 200) {
     requests[index].resolve(new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } }));

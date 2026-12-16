@@ -62,14 +62,15 @@ class Acceptance(unittest.TestCase):
 
     def test_retired_locale_home_and_versioned_app_are_verified(self):
         receipt, session = self.fixture()
-        for name in ('ko/index.html', 'ko/assets/app.js'):
+        for name in ('ko/index.html', 'ko/assets/app.js', 'ko/assets/styles.css', 'ko/assets/analytics.js'):
             body = ('safe bytes: ' + name).encode()
             session.pages[name] = body
             receipt['changed_files'][name] = {'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
         verify(ORIGIN, receipt, session)
         self.assertIn(ORIGIN + '/ko/', session.calls)
-        digest = receipt['changed_files']['ko/assets/app.js']['sha256'][:12]
-        self.assertIn(ORIGIN + '/ko/assets/app.js?v=' + digest, session.calls)
+        for name in ('ko/assets/app.js', 'ko/assets/styles.css', 'ko/assets/analytics.js'):
+            digest = receipt['changed_files'][name]['sha256'][:12]
+            self.assertIn(f'{ORIGIN}/{name}?v={digest}', session.calls)
 
     def test_contributor_archive_sample_checks_client_and_stable_profile(self):
         receipt, session = self.fixture()

@@ -92,7 +92,7 @@ def verify(origin, receipt, session, *, expect_previous=False):
     if not isinstance(changes, dict) or not changes:
         raise ValueError("Missing changed asset inventory")
     samples = {name for name in changes if name.startswith("assets/") or "/" not in name}
-    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:app|download-invitation)\.js)", name)}
+    locale_paths = {name for name in changes if re.fullmatch(r"(?:ko|ja|ar)/(?:[A-Za-z0-9_-]+\.html|assets/(?:(?:app|analytics|download-invitation)\.js|styles\.css))", name)}
     locale_paths.update({"en/index.html"} & changes.keys())
     samples.update(locale_paths)
     english = sorted(name for name in changes if re.fullmatch(r"en/blog/\d{8}-[0-9a-f]{16}\.html", name))

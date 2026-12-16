@@ -387,13 +387,8 @@ const PUBLIC_ANALYTICS_EVENT_TYPES = new Set([
   "report_request",
   "report_chat_interaction",
   "report_text_view",
-  "reward_checkin",
-  "reward_claim",
   "search",
 ]);
-const REWARD_BASE_POINTS = 10;
-const REWARD_R2_WRITE_RETRIES = 8;
-const REWARD_POLICY_VERSION = 3;
 const COURSE_MIN_REMAINING_DAYS = 30;
 const COURSE_DIRECTORY_R2_KEY = "_course-directory/v1/directory.json";
 const COURSE_MATERIAL_R2_PREFIX = "_course-materials/v1";
@@ -3153,7 +3148,7 @@ async function independentlyOwnedPurchase(env, row) {
   if (!row || row.source !== "catalog" || !ACTIVE_STATUSES.has(row.status)) return row;
   if (/^txn_[a-z0-9]{26}$/u.test(String(row.paddle_transaction_id || ""))) return row;
   if (["daily", "points"].includes(row.reward_kind) || ["checkin", "reward", "checkin_reward"].includes(row.grant_source)) return null;
-  const { state } = await rewardStateSnapshotR2(env, row.email);
+  const state = await legacyRedemptionHistory(env, row.email);
   const id = row.report_id;
   if (Object.hasOwn(state.grants, id)
     || Object.values(state.claims).some(claims => claims?.daily?.report_id === id || claims?.points?.report_id === id)
@@ -3161,250 +3156,23 @@ async function independentlyOwnedPurchase(env, row) {
   return row;
 }
 
-function emptyRewardState(email) {
-  return {
-    schema_version: 2,
-    policy_version: 0,
-    email: normalizeEmail(email),
-    points: 0,
-    current_streak: 0,
-    longest_streak: 0,
-    last_checkin_date: "",
-    checkins: {},
-    claims: {},
-    grants: {},
-    credits: [],
-    welcome_credit_issued: false,
-    first_d3_credit_issued: false,
-    first_d7_freeze_issued: false,
-    freeze_cards: 0,
-    policy_migrated_at: "",
-    updated_at: "",
-  };
-}
-
-function validateRewardState(row, email) {
+// Only the redemption history is needed to distinguish old mirrored grants
+// from purchases. Never initialize, migrate or write the retired ledger.
+async function legacyRedemptionHistory(env, email) {
   const expectedEmail = normalizeEmail(email);
-  if (!row || typeof row !== "object" || Array.isArray(row)
+  const snapshot = await r2GetJsonObjectStrict(env, accountKey("rewards", expectedEmail));
+  if (!snapshot) return { claims: {}, grants: {}, credits: [] };
+  const row = snapshot.value;
+  if (!snapshot.object.etag || !expectedEmail || !row || typeof row !== "object" || Array.isArray(row)
+    || normalizeEmail(row.email) !== expectedEmail
     || ["claims", "grants"].some(key => row[key] !== undefined && (!row[key] || typeof row[key] !== "object" || Array.isArray(row[key])))
     || (row.credits !== undefined && !Array.isArray(row.credits))) throw new Error("Reward state verification failed.");
-  const normalized = {
-    ...emptyRewardState(expectedEmail),
-    ...row,
-    schema_version: Math.max(1, Math.floor(Number(row.schema_version) || 1)),
-    policy_version: Math.max(0, Math.floor(Number(row.policy_version) || 0)),
-    email: normalizeEmail(row.email),
-    points: Math.max(0, Math.floor(Number(row.points) || 0)),
-    current_streak: Math.max(0, Math.floor(Number(row.current_streak) || 0)),
-    longest_streak: Math.max(0, Math.floor(Number(row.longest_streak) || 0)),
-    last_checkin_date: cleanAnalyticsHistoryDate(row.last_checkin_date),
-    checkins: row.checkins && typeof row.checkins === "object" && !Array.isArray(row.checkins) ? row.checkins : {},
-    claims: row.claims && typeof row.claims === "object" && !Array.isArray(row.claims) ? row.claims : {},
-    grants: row.grants && typeof row.grants === "object" && !Array.isArray(row.grants) ? row.grants : {},
-    credits: Array.isArray(row.credits) ? row.credits : [],
-    welcome_credit_issued: Boolean(row.welcome_credit_issued),
-    first_d3_credit_issued: Boolean(row.first_d3_credit_issued),
-    first_d7_freeze_issued: Boolean(row.first_d7_freeze_issued),
-    freeze_cards: Math.min(1, Math.max(0, Math.floor(Number(row.freeze_cards) || 0))),
-    policy_migrated_at: String(row.policy_migrated_at || ""),
-  };
-  if (!expectedEmail || normalized.email !== expectedEmail) throw new Error("Reward state verification failed.");
-  return normalized;
+  return { claims: row.claims || {}, grants: row.grants || {}, credits: row.credits || [] };
 }
 
-function rewardStateKey(email) {
-  return accountKey("rewards", normalizeEmail(email));
-}
-
-function rewardBonusForStreak(streak) {
-  const value = Math.max(0, Math.floor(Number(streak) || 0));
-  if (value > 0 && value % 30 === 0) return 100;
-  if (value > 0 && value % 7 === 0) return 20;
-  if (value > 0 && value % 3 === 0) return 5;
-  return 0;
-}
-
-function rewardNextBonus(currentStreak) {
-  const streak = Math.max(0, Math.floor(Number(currentStreak) || 0));
-  for (let offset = 1; offset <= 30; offset += 1) {
-    const bonus = rewardBonusForStreak(streak + offset);
-    if (bonus) return { days: offset, streak: streak + offset, points: bonus };
-  }
-  return { days: 30, streak: streak + 30, points: 100 };
-}
-
-function pruneRewardDateMap(value, keep = 90) {
-  const rows = Object.entries(value && typeof value === "object" ? value : {})
-    .filter(([date]) => /^\d{4}-\d{2}-\d{2}$/.test(date))
-    .sort(([left], [right]) => right.localeCompare(left))
-    .slice(0, keep);
-  return Object.fromEntries(rows);
-}
-
-async function rewardStateSnapshotR2(env, email) {
-  const snapshot = await r2GetJsonObjectStrict(env, rewardStateKey(email));
-  if (!snapshot) return { state: emptyRewardState(email), etag: "" };
-  const etag = String(snapshot.object && snapshot.object.etag || "");
-  if (!etag) throw new Error("Reward state version verification failed.");
-  return { state: validateRewardState(snapshot.value, email), etag };
-}
-
-async function mutateRewardStateR2(env, email, mutate) {
-  const normalized = normalizeEmail(email);
-  for (let attempt = 0; attempt < REWARD_R2_WRITE_RETRIES; attempt += 1) {
-    const snapshot = await rewardStateSnapshotR2(env, normalized);
-    const result = await mutate({
-      ...snapshot.state,
-      checkins: { ...snapshot.state.checkins },
-    }, { exists: Boolean(snapshot.etag), etag: snapshot.etag });
-    if (result && result.skip_write) return { state: snapshot.state, result };
-    const next = validateRewardState({
-      ...(result && result.state || snapshot.state),
-      email: normalized,
-      checkins: pruneRewardDateMap(result && result.state && result.state.checkins || snapshot.state.checkins),
-      updated_at: new Date().toISOString(),
-    }, normalized);
-    const written = await accountBucket(env).put(rewardStateKey(normalized), JSON.stringify(next), {
-      onlyIf: snapshot.etag ? { etagMatches: snapshot.etag } : { etagDoesNotMatch: "*" },
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "no-store" },
-    });
-    if (written !== null) return { state: next, result: result || {} };
-  }
-  throw new Error("Reward state changed concurrently. Please retry.");
-}
-
-function rewardNextMilestone(state) {
-  const streak = Math.max(0, Math.floor(Number(state.current_streak) || 0));
-  if (!state.first_d7_freeze_issued) {
-    return { type: "d7_freeze", streak: 7, days: Math.max(1, 7 - streak), freeze_cards: 1 };
-  }
-  const bonus = rewardNextBonus(streak);
-  return { type: "bonus_points", streak: bonus.streak, days: bonus.days, bonus_points: bonus.points };
-}
-
-function publicRewardStatus(state, date, nowMs = Date.now()) {
-  const nextBonus = rewardNextBonus(state.current_streak);
-  return {
-    policy_version: REWARD_POLICY_VERSION,
-    server_date: date,
-    points: Math.max(0, Math.floor(Number(state.points) || 0)),
-    report_redemption_enabled: false,
-    points_report_cost: null,
-    current_streak: Math.max(0, Math.floor(Number(state.current_streak) || 0)),
-    longest_streak: Math.max(0, Math.floor(Number(state.longest_streak) || 0)),
-    checked_in_today: Boolean(state.checked_in_today),
-    credits: [],
-    credits_available: 0,
-    next_credit_expiry: "",
-    daily_available: false,
-    daily_claimed: Boolean(state.daily_claim),
-    daily_report_id: String(state.daily_claim && state.daily_claim.report_id || ""),
-    points_claimed_today: Boolean(state.points_claim),
-    points_report_id: String(state.points_claim && state.points_claim.report_id || ""),
-    freeze_cards: Math.min(1, Math.max(0, Math.floor(Number(state.freeze_cards) || 0))),
-    next_bonus: nextBonus,
-    next_milestone: rewardNextMilestone(state),
-  };
-}
-
-function rewardPublicStatusFromState(state, date, nowMs = Date.now()) {
-  const claims = state.claims[date] && typeof state.claims[date] === "object" ? state.claims[date] : {};
-  const previousDate = new Date(`${date}T00:00:00+08:00`);
-  previousDate.setUTCDate(previousDate.getUTCDate() - 1);
-  const previousKey = analyticsBjtDateKey(previousDate.getTime());
-  const lastCheckinDate = String(state.last_checkin_date || "");
-  const effectiveStreak = lastCheckinDate === date || lastCheckinDate === previousKey
-    ? Math.max(0, Math.floor(Number(state.current_streak) || 0))
-    : 0;
-  return publicRewardStatus({
-    ...state,
-    current_streak: effectiveStreak,
-    checked_in_today: Boolean(state.checkins[date]),
-    daily_claim: claims.daily || null,
-    points_claim: claims.points || null,
-  }, date, nowMs);
-}
-
-async function rewardStatusForUser(env, user) {
-  const email = normalizeEmail(user && user.email);
-  const nowMs = Date.now();
-  const date = analyticsBjtDateKey(nowMs);
-  const { state } = await rewardStateSnapshotR2(env, email);
-  return rewardPublicStatusFromState(state, date, nowMs);
-}
-
-async function rewardCheckinForUser(env, user) {
-  const email = normalizeEmail(user && user.email);
-  const nowMs = Date.now();
-  const date = analyticsBjtDateKey(nowMs);
-  const mutation = await mutateRewardStateR2(env, email, (state) => {
-    if (state.checkins[date]) return { skip_write: true, duplicate: true };
-    if (state.policy_version < 2 && state.longest_streak >= 7) {
-      state.first_d7_freeze_issued = true;
-      if (state.current_streak >= 7) state.freeze_cards = 1;
-    }
-    state.policy_version = REWARD_POLICY_VERSION;
-    const previousDate = new Date(`${date}T00:00:00+08:00`);
-    previousDate.setUTCDate(previousDate.getUTCDate() - 1);
-    const previousKey = analyticsBjtDateKey(previousDate.getTime());
-    const streak = state.last_checkin_date === previousKey ? state.current_streak + 1 : 1;
-    const bonus = rewardBonusForStreak(streak);
-    state.points += REWARD_BASE_POINTS + bonus;
-    state.current_streak = streak;
-    state.longest_streak = Math.max(state.longest_streak, streak);
-    state.last_checkin_date = date;
-    state.checkins[date] = { base_points: REWARD_BASE_POINTS, bonus_points: bonus, streak_after: streak };
-
-    if (streak === 7 && !state.first_d7_freeze_issued) {
-      state.freeze_cards = Math.min(1, state.freeze_cards + 1);
-      state.first_d7_freeze_issued = true;
-    }
-    return { state, duplicate: false };
-  });
-  // Build the response from the state that won the conditional write. A
-  // successful check-in must not pay for a second R2 read before responding.
-  return rewardPublicStatusFromState(mutation.state, date, nowMs);
-}
-
-function rewardRequestErrorStatus(error) {
-  const text = String(error && error.message || "");
-  if (/concurrently|changed concurrently/i.test(text)) return 409;
-  return 503;
-}
-
-function rewardWaitUntil(ctx, promise) {
+function scheduleEventWrite(ctx, promise) {
   const guarded = Promise.resolve(promise).catch(() => null);
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(guarded);
-}
-
-async function handleRewards(request, env, ctx) {
-  let user;
-  try {
-    user = await currentUserFromRequest(env, request);
-  } catch (error) {
-    return jsonResponse(request, env, 401, { detail: error.message || "Please log in." });
-  }
-  try {
-    if (request.method === "GET") return jsonResponse(request, env, 200, await rewardStatusForUser(env, user));
-    const status = await rewardCheckinForUser(env, user);
-    rewardWaitUntil(ctx, insertUsageEvent(env, normalizeEmail(user.email), "reward_checkin", {
-      date: status.server_date,
-      current_streak: status.current_streak,
-      points: status.points,
-    }));
-    return jsonResponse(request, env, 200, status);
-  } catch (error) {
-    return jsonResponse(request, env, rewardRequestErrorStatus(error), { detail: error.message || "签到暂时不可用。" });
-  }
-}
-
-function handleRewardClaim(request, env) {
-  // Authenticated and stale clients get the same terminal response. Neither
-  // the request body nor any account, balance, report or purchase is touched.
-  return privateJsonResponse(request, env, 410, {
-    error_code: "checkin_report_download_retired",
-    detail: "签到奖励已不再提供报告下载。",
-  });
 }
 
 async function insertUsageEventInR2(env, email, eventType, metadata = {}) {
@@ -5753,7 +5521,7 @@ async function handleCourseMaterialRequest(request, env, ctx) {
     };
     await r2PutJson(env, key, completed);
     await sendFormAcknowledgement(env, key, completed);
-    rewardWaitUntil(ctx, persistAnalyticsEvent(request, env, {
+    scheduleEventWrite(ctx, persistAnalyticsEvent(request, env, {
       type: "course_material_request",
       path: "/course/material-request",
       data: {
@@ -5983,7 +5751,7 @@ async function handleCourseDirectoryRequest(request, env, ctx, full = false) {
     };
     await r2PutJson(env, key, completed);
     await sendFormAcknowledgement(env, key, completed);
-    rewardWaitUntil(ctx, persistAnalyticsEvent(request, env, {
+    scheduleEventWrite(ctx, persistAnalyticsEvent(request, env, {
       type: "course_material_request",
       path: full ? "/course/full/directory-request" : "/course/directory-request",
       data: {
@@ -8253,7 +8021,6 @@ function analyticsEventFromPayload(request, payload, user, ipHash) {
     chart_count: analyticsOptionalCount(data.chart_count),
     question_length: analyticsOptionalCount(data.question_length),
     remaining: analyticsOptionalCount(data.remaining),
-    current_streak: analyticsOptionalCount(data.current_streak),
     bank: cleanAnalyticsText(data.bank || payload.bank, 160),
     industry: cleanAnalyticsText(data.industry || payload.industry, 160),
     start_date: cleanAnalyticsText(data.start_date || payload.start_date, 32),
@@ -16682,7 +16449,7 @@ function reportChatPublicSnapshotResponse(snapshot) {
 }
 
 function scheduleReportChatAnalytics(request, env, ctx, user, details) {
-  rewardWaitUntil(ctx, persistAnalyticsEvent(request, env, {
+  scheduleEventWrite(ctx, persistAnalyticsEvent(request, env, {
     type: "report_chat",
     path: "/report-chat",
     data: {
@@ -17685,7 +17452,7 @@ async function handleReportChat(request, env, ctx) {
         ? generated.follow_up_questions.map(reportChatQuestion).map((item) => publicBrandText(item)).filter(Boolean).slice(0, 3)
         : [];
       const usage = await reserveReportChatTurn(env, user);
-      rewardWaitUntil(ctx, insertUsageEvent(env, normalizeEmail(user.email), "report_chat", {
+      scheduleEventWrite(ctx, insertUsageEvent(env, normalizeEmail(user.email), "report_chat", {
         candidate_count: candidates.length,
         context,
         mode: "discovery",
@@ -17812,7 +17579,7 @@ async function handleReportChat(request, env, ctx) {
     });
     turnCommitted = true;
     if (user) {
-      rewardWaitUntil(ctx, insertUsageEvent(env, normalizeEmail(user.email), "report_chat", {
+      scheduleEventWrite(ctx, insertUsageEvent(env, normalizeEmail(user.email), "report_chat", {
         candidate_count: Array.isArray(publicResponse.sources) ? publicResponse.sources.length : 0,
         chart_count: Array.isArray(publicResponse.charts) ? publicResponse.charts.length : 0,
         context,
@@ -18662,7 +18429,7 @@ async function handleNewsfeedTopicRequest(request, env, ctx) {
     };
     await r2PutJson(env, key, completed);
     await sendFormAcknowledgement(env, key, completed);
-    rewardWaitUntil(ctx, persistAnalyticsEvent(request, env, {
+    scheduleEventWrite(ctx, persistAnalyticsEvent(request, env, {
       type: "newsfeed_topic_request",
       path: "/newsfeed/topics/request",
       data: {
@@ -28212,11 +27979,18 @@ export default {
     }
 
     if (pathname === "/rewards" && (request.method === "GET" || request.method === "POST")) {
-      return handleRewards(request, env, ctx);
+      // Retire old clients before any authentication, body parsing or storage access.
+      return privateJsonResponse(request, env, 410, {
+        error_code: "checkin_retired",
+        detail: "签到功能已下架。",
+      });
     }
 
     if (pathname === "/rewards/claim" && request.method === "POST") {
-      return handleRewardClaim(request, env);
+      return privateJsonResponse(request, env, 410, {
+        error_code: "checkin_report_download_retired",
+        detail: "签到奖励已不再提供报告下载。",
+      });
     }
 
     if (pathname === "/course/access" && request.method === "GET") {

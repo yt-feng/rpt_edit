@@ -1,10 +1,10 @@
-# Check-in rewards and report access
+# Retired check-in service and report access
 
 ## Daily check-in
 
-The portal records one check-in per account per UTC+8 calendar date. A successful check-in awards 10 points. The highest applicable streak bonus is 5 extra points every third day, 20 every seventh day or 100 every thirtieth day. The account retains its points, check-in history and longest streak. The first seven-day streak records a protection-card milestone.
+The portal no longer offers daily check-ins. Account pages do not request balances or display streaks. The Worker has stopped awarding points, bonuses and protection cards. It rejects new check-in and redemption events at the public analytics endpoint. Historical events remain available for reporting.
 
-The Worker handles the calendar, balances and milestones. `GET /rewards` reads the signed-in account’s status. `POST /rewards` records its check-in. Repeating the request on the same day leaves the balance unchanged.
+Both `GET /rewards` and `POST /rewards` return HTTP 410 with `checkin_retired`. The public URLs use the `/api` prefix. Signed-in, anonymous and expired sessions receive the same response before the Worker reads request data or account storage.
 
 ## Report downloads
 
@@ -16,4 +16,4 @@ A reader who also purchased the report or has an independent valid subscription 
 
 ## Verification
 
-Test the first check-in, a repeated check-in, a milestone and a pre-existing balance. Check that the retired endpoint cannot issue access, that a reward record alone cannot authorize a download, and that independent paid or manual access still works. Registration and account screens should describe the benefits that remain available.
+Check the retired routes with anonymous and authenticated requests. Verify that the stored balance and history stay unchanged and that no new ledger appears for a new account. Test an old redemption and a separate paid purchase of the same report. The purchase must still work. Verify that all published account bundles omit the controls and calls, including bundles retained from an earlier translation.

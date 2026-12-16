@@ -1,14 +1,12 @@
 # Engagement, Analytics, and Course Access
 
-This document defines the production contract for daily engagement rewards,
-attribution analytics, and the gated Course page. Public source must keep using
+This document defines the production contract for attribution analytics
+and the gated Course page. Public source must keep using
 the neutral Portal Suite identity and the existing contact placeholders.
 
-## Daily rewards
+## Retired check-in routes
 
-The [check-in policy](reward-engagement-v2-architecture.md) explains how the Worker records points and streaks. The Worker determines the UTC+8 date. A signed-in reader can view their balance with `GET /rewards` and check in once per day with `POST /rewards`.
-
-The report redemption endpoint `POST /rewards/claim` returns HTTP 410. Report access previously obtained through a check-in voucher or points redemption has ended. Independently purchased reports, valid subscriptions and manual access grants remain subject to their existing terms.
+The [retirement policy](reward-engagement-v2-architecture.md) covers historical balances and report access. The Worker responds with HTTP 410 for `GET /rewards`, `POST /rewards` and `POST /rewards/claim`. Previously redeemed vouchers and points cannot grant report access. Independently purchased reports, valid subscriptions and manual access grants retain their existing terms.
 
 ## Course gate
 

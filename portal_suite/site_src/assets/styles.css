@@ -37,7 +37,6 @@
 .topbar-actions .research-nav, .topbar-actions a[href$="research.html"] { color: var(--accent-strong); font-weight: 700; }
 .topbar-actions .signup-button { background: var(--accent); border-color: var(--accent); color: #fff; white-space: nowrap; }
 .topbar-actions .signup-button:hover { background: var(--accent-strong); }
-.daily-goal-button { white-space: nowrap; }
 .report-journey { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 24px; margin-bottom: 20px; background: #edf7f3; border: 1px solid #cce5dc; border-radius: 14px; }
 .report-journey strong, .report-journey span { display: block; }
 .report-journey span { color: var(--muted); font-size: 13px; margin-top: 8px; line-height: 1.7; }
@@ -70,15 +69,6 @@
 .research-signup-prompt button { margin-inline-end: 10px; margin-top: 8px; }
 .research-coverage-note { padding: 14px 18px; border: 1px dashed var(--line); border-radius: 10px; }
 .account-welcome { color: var(--muted); font-size: 13px; line-height: 1.7; margin-top: -4px; }
-.account-daily-goal { display: grid; gap: 7px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid #cce3da; }
-.account-daily-goal > span { font-size: 12px; color: var(--accent); font-weight: 700; }
-.account-daily-goal strong { font-size: 15px; line-height: 1.65; }
-.account-daily-goal a { justify-self: start; font-size: 13px; color: var(--accent); }
-.reward-journey { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 22px 0 16px; }
-.reward-journey-day { display: grid; justify-items: center; gap: 7px; color: #62766f; font-size: 10px; white-space: nowrap; }
-.reward-journey-day b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 1px solid #d3e2dc; color: #748b81; font-size: 12px; }
-.reward-journey-day.is-complete b { background: var(--accent); border-color: var(--accent); color: #fff; }
-.reward-journey-day.is-next b { border: 2px solid var(--accent); color: var(--accent); }
 @media (max-width: 760px) {
   .journey-hero { grid-template-columns: 1fr; gap: 22px; }
   .journey-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; }
@@ -961,14 +951,6 @@ button.primary.is-loading {
   min-height: 30px;
   padding: 5px 10px;
   font-size: 12px;
-}
-
-.reward-success-pop {
-  animation: portal-reward-pop 380ms ease-out;
-}
-
-@keyframes portal-reward-pop {
-  45% { transform: scale(1.035); }
 }
 
 .status-line {
@@ -5314,51 +5296,6 @@ a.secondary-button {
   }
 }
 
-/* Engagement rewards */
-.account-rewards {
-  display: grid;
-  gap: 12px;
-  margin-top: 18px;
-  padding: 16px;
-  border: 1px solid #b7e4dc;
-  border-radius: 16px;
-  background: linear-gradient(145deg, #f0fdfa, #ffffff 72%);
-}
-
-.account-rewards-heading {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.account-rewards-heading > div {
-  display: grid;
-  gap: 3px;
-  padding: 12px;
-  border: 1px solid #d6eee9;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.86);
-}
-
-.account-rewards-heading span {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.account-rewards-heading strong {
-  color: var(--accent-strong);
-  font-size: 16px;
-}
-
-.account-rewards > p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 /* Member courses */
 .course-shell {
   display: grid;
@@ -6589,7 +6526,6 @@ a.secondary-button {
     flex-direction: column;
   }
 
-  .account-rewards-heading,
   .analytics-day-summary-metrics {
     grid-template-columns: 1fr;
   }
@@ -8724,16 +8660,6 @@ body.chart-lightbox-open {
     background: #273541;
   }
 
-  .admin-dialog .account-rewards {
-    border-color: #315d58;
-    background: linear-gradient(145deg, #142926, var(--panel) 72%);
-  }
-
-  .admin-dialog .account-rewards-heading > div {
-    border-color: #315d58;
-    background: rgba(24, 35, 46, 0.86);
-  }
-
   .admin-dialog :is(.account-member-contact, .membership-request-card) {
     border-color: #315d58;
     background: #142926;
@@ -8772,16 +8698,6 @@ body.chart-lightbox-open {
       radial-gradient(circle at 8% 50%, rgba(53, 198, 180, 0.13), transparent 32%),
       linear-gradient(135deg, #111c24, #131923);
     box-shadow: var(--shadow);
-  }
-
-  body:not(.newsfeed-page) .account-rewards {
-    border-color: #315d58;
-    background: linear-gradient(145deg, #142926, var(--panel) 72%);
-  }
-
-  body:not(.newsfeed-page) .account-rewards-heading > div {
-    border-color: #315d58;
-    background: rgba(24, 35, 46, 0.86);
   }
 
   body:not(.newsfeed-page) :is(.course-gate.is-unlocked, .course-browser, .course-directory) {

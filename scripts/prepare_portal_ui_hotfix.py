@@ -80,7 +80,11 @@ ACTIVITY_OPTIONS_AFTER = ACTIVITY_OPTIONS_BEFORE.replace(
     '            <option value="newsfeed_interaction">Newsfeed 交互</option>\n'
     '            <option value="newsfeed_topic_request">Newsfeed 话题申请</option>\n'
     '            <option value="journey_interaction">阅读与表单交互</option>\n'
-    '            <option value="form_confirmation">表单邮件确认</option>\n'
+    '            <option value="form_confirmation">表单邮件确认</option>',
+)
+ACTIVITY_OPTIONS_WITH_REWARDS = ACTIVITY_OPTIONS_AFTER.replace(
+    '<option value="form_confirmation">表单邮件确认</option>',
+    '<option value="form_confirmation">表单邮件确认</option>\n'
     '            <option value="reward_checkin">签到奖励</option>\n'
     '            <option value="reward_claim">领取奖励</option>',
 )
@@ -173,6 +177,7 @@ def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale:
     source = body.decode('utf-8'); offsets = [0]
     for line in source.splitlines(keepends=True): offsets.append(offsets[-1] + len(line))
     replacements = []
+    locale_apps = []
     attribute = re.compile(r"\s+([A-Za-z_:][-\w:.]*)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+)))?")
     class Scripts(HTMLParser):
         def handle_starttag(self, tag, attrs):
@@ -187,7 +192,10 @@ def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale:
                 value = match[group]
                 path = re.fullmatch(r'(?:/|\./)?assets/([a-z0-9_.-]+\.(?:js|css))(?:\?v=[a-zA-Z0-9_.-]+)?', value)
                 if locale:
-                    path = re.fullmatch(rf'(?:/{locale}/|(?:\./)?)assets/(app\.js)(?:\?v=[a-zA-Z0-9_.-]+)?', value) if tag == 'script' else None
+                    names = r'(?:app|analytics)\.js' if tag == 'script' else r'styles\.css'
+                    path = re.fullmatch(rf'(?:/{locale}/|(?:\./)?)assets/({names})(?:\?v=[a-zA-Z0-9_.-]+)?', value)
+                    if path and path[1] == 'app.js':
+                        locale_apps.append(value)
                 if path and path[1] in ASSETS:
                     relative = (locale + '/' if locale else '') + 'assets/' + path[1]
                     replacement = value.split('?', 1)[0] + '?v=' + files[relative]['sha256'][:12]
@@ -195,7 +203,7 @@ def root_html_versions(body: bytes, files: dict[str, dict[str, Any]], *, locale:
         handle_startendtag = handle_starttag
     parser = Scripts(convert_charrefs=False); parser.feed(source); parser.close()
     if locale and require_locale_app:
-        require(len(replacements) == 1, 'Expected one localized homepage app reference')
+        require(len(locale_apps) == 1, 'Expected one localized homepage app reference')
     for start, end, replacement in reversed(replacements): source = source[:start] + replacement + source[end:]
     return source.encode('utf-8')
 
@@ -253,7 +261,7 @@ def root_html_analytics_patch(relative: str, body: bytes) -> bytes:
     require(active_select is None and len(selects) == 1, 'Expected one complete analytics event select')
     start, end = selects[0]
     options = source[start:end]
-    require(options in {ACTIVITY_OPTIONS_BEFORE, ACTIVITY_OPTIONS_AFTER}, 'Unexpected analytics event options; live HTML retained')
+    require(options in {ACTIVITY_OPTIONS_BEFORE, ACTIVITY_OPTIONS_WITH_REWARDS, ACTIVITY_OPTIONS_AFTER}, 'Unexpected analytics event options; live HTML retained')
     if options == ACTIVITY_OPTIONS_AFTER: return body
     return (source[:start] + ACTIVITY_OPTIONS_AFTER + source[end:]).encode('utf-8')
 
@@ -308,7 +316,7 @@ def patch_locale_asset_descriptors(client: Any, bucket: str, active: dict[str, s
     # mismatched old descriptor into apparently verified candidate metadata.
     checked(raw, old)
     manifest = json.loads(raw.decode('utf-8'))
-    changed_assets = {path for path, row in files.items() if (path.startswith('assets/') or re.fullmatch(r'(?:ko|ja|ar)/(?:assets/(?:app|download-invitation)\.js|[A-Za-z0-9_-]+\.html)', path))
+    changed_assets = {path for path, row in files.items() if (path.startswith('assets/') or re.fullmatch(r'(?:ko|ja|ar)/(?:assets/(?:(?:app|analytics|download-invitation)\.js|styles\.css)|[A-Za-z0-9_-]+\.html)', path))
                       and any(row[field] != old.get(path, {}).get(field) for field in ('size', 'sha256'))}
     changed = False
 
@@ -408,25 +416,29 @@ def build_patch(client: Any, bucket: str, active: dict[str, str], manifest: dict
         invite_path = 'assets/download-invitation.js'
         invite_url = (b'/' + invite_path.encode() + b'?v=' + files[invite_path]['sha256'][:12].encode())
         updated = re.sub(rb'/assets/download-invitation\.js\?v=[A-Za-z0-9_-]+', invite_url, updated)
-        locale_invite = f'{locale}/{invite_path}'
-        if locale_invite in old and old[locale_invite]['sha256'] != files[invite_path]['sha256']:
-            bodies[locale_invite] = bodies[invite_path]
-            files[locale_invite] = descriptor_with_body(old[locale_invite], bodies[locale_invite])
-        app_changed = updated != raw
-        if app_changed:
+        # The locale builder copies these assets verbatim. Keep event types
+        # and account styles aligned even when app.js is already up to date.
+        versions_changed = updated != raw
+        for shared in (invite_path, 'assets/analytics.js', 'assets/styles.css'):
+            localized = f'{locale}/{shared}'
+            if localized in old and old[localized]['sha256'] != files[shared]['sha256']:
+                bodies[localized] = bodies[shared]
+                files[localized] = descriptor_with_body(old[localized], bodies[localized])
+                versions_changed = True
+        if updated != raw:
             bodies[relative] = updated
             files[relative] = descriptor_with_body(old[relative], updated)
         # Report detail, login, and tool pages may be readers' first entry.
         for page in sorted(path for path in old if re.fullmatch(rf'{locale}/[A-Za-z0-9_-]+\.html', path)):
             is_terms = page == f'{locale}/terms.html'
             is_research_home = research_home and page == f'{locale}/index.html'
-            if not (app_changed or is_terms or is_research_home):
+            if not (versions_changed or is_terms or is_research_home):
                 continue
             raw_page = read_verified_candidate_body(client, bucket, prefix + page, old[page], maximum=MAX_HTML_BYTES)
             versioned = current_terms(page, raw_page, locale) if is_terms else raw_page
             if is_research_home:
                 versioned = restore_locale_home_metadata(versioned.decode('utf-8'), locale).encode('utf-8')
-            if app_changed:
+            if versions_changed:
                 versioned = root_html_versions(versioned, files, locale=locale, require_locale_app=page == f'{locale}/index.html')
             if versioned != raw_page:
                 bodies[page] = versioned
