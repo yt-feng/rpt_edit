@@ -89,7 +89,7 @@ class BacklogPipelineTests(unittest.TestCase):
             self.sources.append((path.resolve(), path.name))
         self.provider = Provider(items); self.ledger.provider = self.provider
 
-    def run_primary(self, *extra_args, figure_producer=None):
+    def run_primary(self, *extra_args, figure_producer=None, download_effect=None):
         argv = ['primary', '--input-dir', str(self.inputs), '--output-dir', str(self.output),
                 '--chart-source-only', '--provider-outcome-path', str(self.outcome), *extra_args]
         institution = self.ledger.scope == 'institution'
@@ -98,7 +98,7 @@ class BacklogPipelineTests(unittest.TestCase):
                                       'INSTITUTION_DEPENDENCY_BACKLOG': '1' if institution else '0'}),
               patch.object(backlog, 'ALLOWED', frozenset({failure_message_hash(ERROR)})),
               patch.object(primary, 'from_environment', return_value=self.ledger),
-              patch.object(primary, 'download_once', return_value=result_zip()) as download,
+              patch.object(primary, 'download_once', return_value=result_zip(), side_effect=download_effect) as download,
               patch.object(primary, 'download_and_unzip', side_effect=AssertionError('Use source-bound result cache')),
               patch.object(primary, 'create_chart_source_assets', side_effect=figure_producer or (lambda *a, **k: [])),
               patch.object(primary, 'safe_generate_text', side_effect=AssertionError('No paid copy in source extraction')),
@@ -192,6 +192,91 @@ class BacklogPipelineTests(unittest.TestCase):
         return [{'data_id': self.provider.items[batch_id]['id'], 'state': 'done',
                  'full_zip_url': 'https://results.invalid/' + batch_id}]
 
+    def recover_ocr(self, inventory):
+        import institution_ocr_fallback as ocr
+        from test_institution_ocr_fallback import pages
+        from types import SimpleNamespace
+        def worker(command, **_kwargs):
+            request = json.loads(Path(command[-1]).read_bytes())
+            ocr.extract_source(Path(request['pdf']), Path(request['output']), request['binding'], reader=pages)
+            return SimpleNamespace(returncode=0)
+        bindings = {name: {key: self.ledger.bind(path, name)[key] for key in ('source', 'sha256', 'size')}
+                    for path, name in self.sources}
+        result = ocr.recover_batch(json.loads(inventory.read_bytes()), bindings,
+                                   self.inputs, self.output, runner=worker)
+        return result, bindings
+
+    def test_expired_institution_result_uses_bound_original_ocr(self):
+        self.check_expired_result()
+
+    def test_expired_consulting_result_uses_bound_original_ocr(self):
+        self.seed_sources('consulting')
+        self.check_expired_result()
+
+    def check_expired_result(self):
+        import ssl
+        import urllib.error
+        import institution_ocr_fallback as ocr
+        from consume_legacy_mineru import download_once
+        from report_extraction_source import resolve_extraction_source
+
+        def completed(*args):
+            rows = self.completed_originals(*args)
+            rows[0]['full_zip_url'] = 'https://cdn-mineru.openxlab.org.cn/pdf/' + args[0] + '.zip'
+            return rows
+
+        inventory = self.root / 'ocr-inventory.json'
+        expired = ssl.SSLCertVerificationError()
+        expired.verify_code = 10
+        with (patch.object(self.provider, 'poll', side_effect=completed),
+              patch('urllib.request.build_opener') as opener,
+              patch('mineru_daily_result_transport._prepare_daily_authentication') as preflight):
+            opener.return_value.open.side_effect = urllib.error.URLError(expired)
+            code, downloads, holds = self.run_primary('--institution-ocr-fallback',
+                '--ocr-fallback-inventory-path', str(inventory), download_effect=download_once)
+        self.assertEqual((code, downloads, holds), (2, 1, {}))
+        opener.return_value.open.assert_called_once()
+        preflight.assert_not_called()
+        self.assertEqual(json.loads(self.outcome.read_bytes()), {'schema': 1, 'category': 'mineru_unavailable'})
+        self.assertEqual((self.provider.posts, self.provider.uploads), (0, 0))
+        self.assertFalse(list(self.output.rglob('source_mineru.md')))
+        result, bindings = self.recover_ocr(inventory)
+        self.assertEqual((result['ocr_reports'], result['failed_reports']), (2, 0))
+        for name, binding in bindings.items():
+            directory = self.output / wrapper.slug(name)
+            self.assertTrue(ocr.existing_source(directory, name, binding))
+            self.assertEqual(resolve_extraction_source(directory).method, 'ocr')
+
+    def test_other_consulting_download_failures_cannot_enable_ocr(self):
+        from consume_legacy_mineru import NetworkStop, ResultHTTPError
+        self.seed_sources('consulting')
+        inventory = self.root / 'ocr-inventory.json'
+        # The final expiry is on a different host, outside the official result origin.
+        for error in (NetworkStop('network_stop'), NetworkStop('daily_cloud_context_required'),
+                      ResultHTTPError(403), NetworkStop('tls_certificate_expired')):
+            with self.subTest(error=error), patch.object(self.provider, 'poll', side_effect=self.completed_originals):
+                code, downloads, _ = self.run_primary('--institution-ocr-fallback',
+                    '--ocr-fallback-inventory-path', str(inventory), download_effect=error)
+                self.assertEqual((code, downloads), (2, 1))
+                self.assertFalse(inventory.exists())
+                self.assertFalse(self.outcome.exists())
+
+    def test_expired_segment_needs_opt_in_and_uses_whole_original_inventory(self):
+        self.seed_sources('consulting')
+        inventory = self.root / 'ocr-inventory.json'
+        expired = primary.ResultCertificateExpired('tls_certificate_expired')
+        for opted_in in (True, False):
+            args = ('--institution-ocr-fallback', '--ocr-fallback-inventory-path', str(inventory)) if opted_in else ()
+            with self.subTest(opted_in=opted_in), patch.object(primary, 'run_source_batch', side_effect=expired):
+                code, downloads, _ = self.run_primary(*args)
+                self.assertEqual((code, downloads), (2, 0))
+                if opted_in:
+                    self.assertEqual({item['source'] for item in json.loads(inventory.read_bytes())['sources']},
+                                     {'good.pdf', 'bad.pdf'})
+                    inventory.unlink()
+                else:
+                    self.assertFalse(inventory.exists())
+
     def test_metadata_only_rejection_mints_exact_opted_in_ocr_inventory(self):
         self.check_metadata_ocr('figure_metadata_invalid')
 
@@ -220,18 +305,8 @@ class BacklogPipelineTests(unittest.TestCase):
         self.assertFalse(wrapper.is_already_converted(bad, chart_source_only=True))
         self.assertTrue((self.output / 'good' / 'source_mineru.md').is_file())
         self.assertEqual((self.provider.posts, self.provider.uploads), (0, 0))
-        import institution_ocr_fallback as ocr
         from report_extraction_source import resolve_extraction_source
-        from test_institution_ocr_fallback import pages
-        from types import SimpleNamespace
-        def worker(command, **_kwargs):
-            request = json.loads(Path(command[-1]).read_bytes())
-            ocr.extract_source(Path(request['pdf']), Path(request['output']), request['binding'], reader=pages)
-            return SimpleNamespace(returncode=0)
-        bindings = {name: {key: self.ledger.bind(path, name)[key] for key in ('source', 'sha256', 'size')}
-                    for path, name in self.sources}
-        result = ocr.recover_batch(json.loads(inventory.read_bytes()), bindings,
-                                   self.inputs, self.output, runner=worker)
+        result, _ = self.recover_ocr(inventory)
         self.assertEqual((result['ocr_reports'], result['reused_reports'], result['failed_reports']), (1, 1, 0))
         self.assertEqual(resolve_extraction_source(bad).method, 'ocr')
         self.assertFalse((bad / 'source_mineru.md').exists())
