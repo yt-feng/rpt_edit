@@ -31,6 +31,23 @@ class ScheduleTest(unittest.TestCase):
         first = slots("youtube", NOW, manual)[0]
         self.assertGreater(first, NOW + timedelta(hours=8))
 
+    def test_shorts_refill_respects_failed_attempts(self):
+        # A 00:37 failure used to prompt a second attempt at 01:36.
+        now = NOW.replace(hour=1, minute=31)
+        failed = now.replace(hour=0, minute=37)
+        rows = [row(failed, "error")]
+        self.assertEqual(slots("youtube", now, rows)[0], failed + timedelta(minutes=725))
+        for service in ("twitter", "linkedin"):
+            self.assertEqual(slots(service, now, rows), slots(service, now, []))
+
+    def test_shorts_rolling_window_counts_mixed_attempts(self):
+        sent = NOW - timedelta(hours=16)
+        failed = NOW - timedelta(hours=15)
+        planned = slots("youtube", NOW, [row(sent, "sent"), row(failed, "error")])
+        self.assertGreater(planned[0], sent + DAY)
+        self.assertEqual(slots("youtube", NOW, [row(NOW - 2 * DAY, "error")]),
+                         slots("youtube", NOW, []))
+
     def test_continuous_30_days_with_six_hourly_refills(self):
         for service in CADENCE:
             moments = []

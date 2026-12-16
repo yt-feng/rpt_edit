@@ -196,7 +196,10 @@ def slots(service, now, posts, *, stock=None):
         gap = max(gap, DAY / max(1, stock // 2))
     lead = timedelta(minutes=5 if service == "youtube" else 3)
     cursor = now.replace(second=0, microsecond=0) + lead
-    occupied = sorted(instant(p) for p in posts if p["status"] != "error"
+    # Buffer can accept a Short and reject it at publishing time. Keep that
+    # attempt in the spacing and rolling-window checks on subsequent refills.
+    occupied = sorted(instant(p) for p in posts
+                      if (service == "youtube" or p["status"] != "error")
                       and (p.get("sentAt") or p.get("dueAt")))
     result = []
     while cursor < now + DAY and len(result) < free:
