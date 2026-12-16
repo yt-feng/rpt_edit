@@ -18,6 +18,9 @@ from portal_extended_r2 import (HEX64, MAX_CHECKPOINT_BYTES, MAX_CANDIDATE_MANIF
 MAX_PENDING_GENERATIONS = 64
 MAX_CONTINUATIONS = 3
 MAX_SOURCE_SCAN_WORKERS = 4
+# Full history checks for 33 locales can exhaust the 50-minute source step
+# at four workers. Only the per-locale evidence scan uses this larger pool.
+MAX_EVIDENCE_SCAN_WORKERS = 8
 
 
 def producer_identity(value):
@@ -336,7 +339,7 @@ def partition_stopped_locales(store, locales, *, progress=None, unstarted=None):
 
     if not locales:
         return (), []
-    with ThreadPoolExecutor(max_workers=min(MAX_SOURCE_SCAN_WORKERS, len(locales))) as executor:
+    with ThreadPoolExecutor(max_workers=min(MAX_EVIDENCE_SCAN_WORKERS, len(locales))) as executor:
         results = list(executor.map(inspect_locale, locales))
     # map retains the requested locale order; worker completion timing cannot
     # change source selection or diagnostic ordering.
