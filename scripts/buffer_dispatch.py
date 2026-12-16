@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from buffer_articles import candidates, is_public
+from buffer_articles import candidates, is_public, social_headline
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 DAY = timedelta(days=1)
@@ -168,7 +168,7 @@ class Buffer:
                 asset = self.upload(path)
             payload["assets"] = [{"video": {"id": asset}}]
             payload["metadata"] = {"youtube": {
-                "title": article.title, "type": "short", "categoryId": "27",
+                "title": article.video_title, "type": "short", "categoryId": "27",
                 "privacy": "public", "madeForKids": False, "embeddable": True,
                 "isAiGenerated": True, "license": "youtube", "notifySubscribers": True,
             }}
@@ -221,12 +221,19 @@ def slots(service, now, posts, *, stock=None):
 
 
 def used(article, posts):
-    # Buffer may shorten links, but preserves the opening headline.
+    # Keep matching old posts and rewritten headlines even after link shortening.
     slugs = {article.slug, *article.related_slugs}
     titles = {article.title, *article.related_titles}
-    return any(p["text"].strip().partition("\n")[0].strip() in titles
-               or any(slug in p["text"] for slug in slugs)
-               for p in posts if p.get("text"))
+    titles |= {social_headline(t) for t in titles}
+    for p in posts:
+        text = p.get("text") or ""
+        first = text.strip().partition("\n")[0].strip()
+        if first in titles or any(slug in text for slug in slugs):
+            return True
+        # Shorts descriptions and compact X posts start with the evidence.
+        if len(first) >= 20 and article.paragraphs[0].startswith(first):
+            return True
+    return False
 
 
 def choose(pool, count, checks, verify, *, service=None):
@@ -235,10 +242,13 @@ def choose(pool, count, checks, verify, *, service=None):
     for article in pool:
         if len(selected) == count:
             break
+        if article.issuer_conflict or (service == "twitter" and not article.twitter_copy()):
+            continue
         if service == "youtube":
             from buffer_short import can_render_short
             description = article.text(service)
-            if "<" in description or ">" in description or not can_render_short(article.title, article.paragraphs):
+            if (len(article.video_title) > 100 or any(c in description + article.video_title for c in "<>")
+                    or not can_render_short(article.title, article.paragraphs)):
                 continue
         # A fresh day can be archived hours before the website deploys.
         # Sample that day, then look for live pages from previous editions.

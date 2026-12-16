@@ -56,16 +56,54 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(item.paragraphs.count(LEAD + "调查" * 90 + "。"), 1)
         for channel in ("twitter", "linkedin", "youtube"):
             value = item.text(channel)
-            self.assertTrue(value.startswith(TITLE))
-            self.assertTrue(value.endswith(item.url))
+            if channel == "youtube":
+                self.assertTrue(value.startswith(LEAD))
+                self.assertTrue(value.endswith(item.url))
+            else:
+                self.assertTrue(value.startswith(TITLE))
+                self.assertTrue(value.endswith(item.url + f"?utm_source={channel}&utm_medium=social&utm_campaign=buffer"))
+            self.assertEqual(value.count("KC 桌面"), 1)
             self.assertEqual(value.count(item.url), 1)
             self.assertNotRegex(value, r"导语|扫码|本期研报|外资精译|列表摘要|更新信息|…")
-        self.assertLessEqual(articles._weight(item.text("twitter").removesuffix(item.url)) + 23, 280)
+        self.assertLessEqual(articles._weight(item.text("twitter").partition(item.url)[0]) + 23, 280)
         self.assertEqual(articles._weight("甲乙AI1.5%"), 10)
         self.assertIn(SECOND, item.text("linkedin"))
         self.assertGreater(len(item.text("linkedin")), len(item.text("youtube")))
         with self.assertRaises(ValueError):
             item.text("other")
+
+    def test_issuer_is_a_byline_not_the_company_being_studied(self):
+        for source, expected in (("高盛", "高盛"), ("Bernstein Research", "伯恩斯坦"),
+                                 ("J.P. Morgan", "摩根大通"), ("美银证券", "美银"),
+                                 ("世界银行", "世界银行"), ("波士顿咨询", "波士顿咨询")):
+            topic = "花旗在加拿大的设备投资预计增长14%"
+            item = articles.Article("ref", "id", f"{source}：{topic}", [LEAD, SECOND])
+            self.assertEqual(item.video_title, f"{topic}｜{expected}研报解读 · KC 桌面")
+            self.assertLessEqual(len(item.video_title), 100)
+            for channel in ("twitter", "linkedin", "youtube"):
+                text = item.text(channel)
+                self.assertEqual(text.count(expected + "研报解读"), 1)
+                self.assertNotIn("花旗研报解读", text)
+                self.assertIn(LEAD, text)
+                self.assertEqual(text.count("KC 桌面"), 1)
+        for title in ("高盛集团股价：加拿大投资回升", "专题：高盛和伯恩斯坦的不同看法",
+                      "Goldman Sachs Group Inc：季度业绩", "利率展望与企业投资"):
+            self.assertEqual(articles.social_headline(title), title)
+
+    def test_contradictory_report_is_not_promoted(self):
+        self.archive(title="高盛：加拿大企业正在增加设备投资", report="18-Bernstein-Canada")
+        item, = articles.candidates(DAY)
+        self.assertTrue(item.issuer_conflict)
+        with self.assertRaises(ValueError):
+            item.text("linkedin")
+
+    def test_compact_x_preserves_complete_evidence_credit_and_link(self):
+        lead = "加拿大企业去年采购设备的预算有所增加，" * 5 + "同比增长14%。"
+        item = articles.Article("ref", "id", "伯恩斯坦：加拿大运输企业为何在今年增加设备采购预算", [lead, SECOND])
+        text = item.text("twitter")
+        self.assertTrue(text.startswith(lead))
+        self.assertIn("KC 桌面 · 伯恩斯坦研报解读", text)
+        self.assertLessEqual(articles._weight(text.partition(item.url)[0]) + 23, 280)
 
     def test_dedup_preserves_newest_report_and_rotates_publishers(self):
         self.archive()

@@ -161,7 +161,8 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(payload["text"], ARTICLE.text("youtube"))
             self.assertEqual(payload["dueAt"], bd.stamp(self.due))
             meta = payload["metadata"]["youtube"]
-            self.assertEqual((meta["title"], meta["privacy"], meta["type"]), (ARTICLE.title, "public", "short"))
+            self.assertEqual((meta["title"], meta["privacy"], meta["type"]), (ARTICLE.video_title, "public", "short"))
+            self.assertIn("研报解读 · KC 桌面", meta["title"])
             self.assertTrue(meta["isAiGenerated"])
             self.assertFalse(meta["madeForKids"])
             receipt = post("new", "youtube", dueAt=payload["dueAt"])
