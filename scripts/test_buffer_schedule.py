@@ -47,8 +47,18 @@ class ScheduleTest(unittest.TestCase):
         history = [dict(row(due, "sent"), sentAt=stamp(sent))]
         planned = slots("youtube", sent + timedelta(hours=2), history)
         self.assertEqual(len(planned), 1)
-        self.assertGreaterEqual(planned[0], sent + DAY)
-        self.assertEqual(planned[0].date(), (sent + DAY).date())
+        self.assertEqual(planned[0], (sent + DAY + timedelta(minutes=1)).replace(second=0))
+
+    def test_shorts_wait_for_late_overnight_delivery_before_refilling(self):
+        due = NOW.replace(hour=23, minute=59)
+        now = due + timedelta(minutes=2)
+        for state in ("scheduled", "sending", "needs_approval"):
+            with self.subTest(state=state):
+                self.assertEqual(slots("youtube", now, [row(due, state)]), [])
+                self.assertEqual(slots("youtube", now, [{"status": state, "dueAt": None}]), [])
+        sent = now + timedelta(minutes=1)
+        resolved = dict(row(due, "sent"), sentAt=stamp(sent))
+        self.assertEqual(slots("youtube", sent + timedelta(hours=1), [resolved]), [sent + DAY])
 
     def test_shorts_refill_respects_failed_attempts(self):
         # A 00:37 failure used to prompt a second attempt at 01:36.

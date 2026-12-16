@@ -190,6 +190,13 @@ def slots(service, now, posts, *, stock=None):
     free = QUEUE_LIMIT - sum(p["status"] in ACTIVE for p in posts)
     if free <= 0:
         return []
+    # An overdue Short may still go out after midnight. Wait for its receipt
+    # before anchoring the next day to a potentially stale due time.
+    if service == "youtube" and any(
+        p["status"] in ACTIVE and (not p.get("dueAt") or instant(p) <= now)
+        for p in posts
+    ):
+        return []
     gap = timedelta(minutes=CADENCE[service])
     if stock is not None:
         # Slow down when there is less than two days of material left.
@@ -205,6 +212,8 @@ def slots(service, now, posts, *, stock=None):
         overlap = [dt for dt in occupied if abs(cursor - dt) < gap]
         if overlap:
             cursor = max(overlap) + gap
+            if service == "youtube" and (cursor.second or cursor.microsecond):
+                cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=1)
             continue
         result.append(cursor)
         cursor += gap
