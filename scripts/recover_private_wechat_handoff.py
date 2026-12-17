@@ -45,12 +45,13 @@ def coordinates(source: str, run_id: str, date: str) -> tuple[str, str]:
 
 def validate_run(run: dict, jobs: dict, *, source: str, run_id: str, repository: str) -> None:
     attempt = run.get('run_attempt')
+    quiet = run.get("event") == "schedule" and run.get("conclusion") == "success"
     if type(attempt) is not int or not 1 <= attempt <= 100:
         raise ValueError('Source attempt history is unknown or exceeds the bounded audit')
     if (str(run.get("id")) != run_id or run.get("path") != SOURCES[source][1]
             or run.get("head_branch") != "main"
             or (run.get("head_repository") or {}).get("full_name") != repository
-            or run.get("status") != "completed" or run.get("conclusion") != "failure"):
+            or run.get("status") != "completed" or (run.get("conclusion") != "failure" and not quiet)):
         raise ValueError("Source must be the specified failed main-branch producer in this repository")
     history = jobs.get('attempts')
     if history is None and attempt == 1:
@@ -68,6 +69,17 @@ def validate_run(run: dict, jobs: dict, *, source: str, run_id: str, repository:
                 if sum(other.get('name') == 'fetch-and-build' for other in records) != 1:
                     raise ValueError('Original producer job identity is ambiguous')
                 latest['fetch-and-build'] = job
+    if quiet:
+        def recorded(job):
+            steps = job.get("steps", [])
+            return (job.get("name") in {"fetch-and-build", "upload-wechat-drafts"}
+                    and job.get("conclusion") == "failure"
+                    and any(s.get("conclusion") == "failure" for s in steps)
+                    and [s.get("conclusion") for s in steps
+                         if s.get("name") == "Record incomplete scheduled work"] == ["success"])
+
+        if not any(recorded(job) for job in history[-1]["jobs"]):
+            raise ValueError("No recorded pre-submission failure in the final scheduled attempt")
     records = list(latest.values())
     if not observed_uploader:
         raise ValueError('Original uploader job identity was never observed')

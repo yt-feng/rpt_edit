@@ -94,11 +94,15 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
+# Scheduled runs are best effort. A failed step still stops its job and leaves
+# diagnostics. Only explicit completion and delivery receipts unlock later work.
 jobs:
   prepare-institution:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.failed_source_replay != '' && 180 || 120 }}
     outputs:
+      ready: ${{ steps.completed.outputs.ready }}
       indices: ${{ steps.plan.outputs.indices }}
       code_sha: ${{ steps.revision.outputs.sha }}
       date_folder: ${{ steps.fetch.outputs.date_folder }}
@@ -504,9 +508,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Confirm all required steps completed
+        id: completed
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+
   translate-institution-report:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: prepare-institution
-    if: ${{ needs.prepare-institution.outputs.pdf_count != '0' }}
+    if: >-
+      needs.prepare-institution.outputs.ready == 'true' &&
+      needs.prepare-institution.outputs.indices != '' &&
+      needs.prepare-institution.outputs.pdf_count > 0
+    outputs:
+      # Only failed workers set this output. Assembly independently verifies every PDF.
+      blocked: ${{ steps.stopped.outputs.blocked }}
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -621,15 +642,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "blocked=true" >> "$GITHUB_OUTPUT"
+
   fetch-and-build:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: [prepare-institution, translate-institution-report]
     if: >-
       ${{ !cancelled() && needs.prepare-institution.result == 'success' &&
+          needs.prepare-institution.outputs.ready == 'true' &&
+          needs.translate-institution-report.outputs.blocked != 'true' &&
           (needs.translate-institution-report.result == 'success' ||
            (needs.prepare-institution.outputs.pdf_count == '0' && needs.translate-institution-report.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
+      ready: ${{ steps.completed.outputs.ready }}
       date_folder: ${{ needs.prepare-institution.outputs.date_folder }}
       pdf_count: ${{ needs.prepare-institution.outputs.pdf_count }}
       deferred_source_count: ${{ needs.prepare-institution.outputs.deferred_source_count }}
@@ -718,8 +750,19 @@ jobs:
           fi
           bash scripts/commit_output_dir.sh "institution_feeds" "Update institution PDF link archive" 8 true
 
-  # Intake retries continue independently. Assess repeat alerts after live draft verification.
+      - name: Confirm all required steps completed
+        id: completed
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+
+  # Keep retries independent of verified delivery and email notifications.
   source-health:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: [prepare-institution, upload-wechat-drafts]
     if: ${{ always() && !cancelled() && needs.prepare-institution.outputs.source_health == 'degraded' }}
     runs-on: ubuntu-latest
@@ -733,6 +776,10 @@ jobs:
         run: |
           echo "Required sources with incomplete intake: $FAILED_SOURCES" >> "$GITHUB_STEP_SUMMARY"
           echo "The next daily fetch will retry these sources." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "Scheduled intake will retain the source gap in the retry ledger." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ -n "$ALERT_SOURCES" ]; then
             if [ "$DELIVERY_VERIFIED" = true ]; then
               echo "WeChat verified at least three drafts on each account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
@@ -744,11 +791,13 @@ jobs:
           fi
 
   upload-wechat-drafts:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: fetch-and-build
-    if: ${{ needs.fetch-and-build.outputs.pdf_count != '0' }}
+    if: ${{ needs.fetch-and-build.outputs.ready == 'true' && needs.fetch-and-build.outputs.pdf_count > 0 }}
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 120
     outputs:
+      ready: ${{ steps.completed.outputs.ready }}
       account_draft_target_met: ${{ steps.delivery.outputs.account_draft_target_met }}
       delivery_complete: ${{ steps.delivery.outputs.delivery_complete }}
       wechat_verified: ${{ steps.delivery.outputs.wechat_verified }}
@@ -920,9 +969,23 @@ jobs:
           git commit -m "Archive institution Blog articles $DATE_FOLDER"
           bash scripts/push_main_with_rebase_retry.sh 5
 
+      - name: Confirm all required steps completed
+        id: completed
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+
   cleanup-private-handoff:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: [fetch-and-build, upload-wechat-drafts]
-    if: ${{ always() && needs.fetch-and-build.result == 'success' && needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.delivery_complete == 'true' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.fetch-and-build.result == 'success' &&
+          needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.ready == 'true' &&
+          needs.upload-wechat-drafts.outputs.delivery_complete == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -944,21 +1007,8 @@ jobs:
           python scripts/private_workflow_handoff.py delete-prefix \
             --prefix "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.fetch-and-build.outputs.date_folder }}"
 
-  notify-failure:
-    needs: [prepare-institution, translate-institution-report, fetch-and-build, source-health, upload-wechat-drafts, cleanup-private-handoff]
-    if: ${{ always() && !cancelled() && contains(needs.*.result, 'failure') }}
-    uses: ./.github/workflows/portal-ops-alert.yml
-    with:
-      source_workflow: Institution latest PDF to WeChat
-      source_results: >-
-        intake=${{ needs.prepare-institution.result }},
-        translation=${{ needs.translate-institution-report.result }},
-        build=${{ needs.fetch-and-build.result }},
-        source_health=${{ needs.source-health.result }},
-        wechat=${{ needs.upload-wechat-drafts.result }},
-        dry_run=${{ github.event.inputs.dry_run || 'false' }},
-        wechat_verified=${{ needs.upload-wechat-drafts.outputs.wechat_verified }},
-        verified_article_count=${{ needs.upload-wechat-drafts.outputs.verified_article_count }},
-        verified_draft_count=${{ needs.upload-wechat-drafts.outputs.verified_draft_count }},
-        handoff_cleanup=${{ needs.cleanup-private-handoff.result }}
-    secrets: inherit
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"

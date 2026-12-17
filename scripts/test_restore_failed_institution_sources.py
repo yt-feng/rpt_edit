@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import restore_failed_institution_sources as recovery
 
@@ -120,6 +120,37 @@ class RestoreFailedIntakeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'handoff'):
                     recovery.verify_failed_run(repo, '42', '261201', read)
                 handoff['conclusion'] = 'skipped'
+
+    def test_scheduled_failure_must_be_recorded_by_the_interrupted_job_before_handoff(self):
+        repo, name = 'owner/repo', 'institution-pdf-run-261201-42'
+        run = dict(id=42, path=recovery.WORKFLOW, head_branch='main', status='completed',
+                   event='schedule', conclusion='success', run_attempt=1, head_repository=dict(full_name=repo))
+        marker = dict(name='Record incomplete scheduled work', conclusion='success')
+        extract = dict(name='Extract MinerU source and original images without paid copy', conclusion='failure')
+        prepare = dict(name='prepare-institution', conclusion='failure', steps=[extract, marker])
+        build = dict(name='fetch-and-build', conclusion='skipped')
+        upload = dict(name='upload-wechat-drafts', conclusion='skipped')
+        jobs = [prepare, build, upload]
+        read = {'actions/runs/42': run, 'actions/runs/42/attempts/1/jobs?per_page=100': dict(total_count=3, jobs=jobs),
+                f'actions/runs/42/artifacts?name={name}': dict(total_count=1, artifacts=[
+                    dict(name=name, expired=False, size_in_bytes=1000)])}
+
+        def verify():
+            return recovery.verify_failed_run(repo, '42', '261201', read.__getitem__)
+
+        self.assertEqual(verify(), name)
+        with patch.dict(marker, conclusion='skipped'), self.assertRaises(ValueError):
+            verify()
+        prepare.update(conclusion='success', steps=[dict(extract, conclusion='success')])
+        render = dict(name='Translate and render the selected report', conclusion='failure')
+        jobs.append(dict(name='translate-institution-report (0)', conclusion='failure', steps=[render, marker]))
+        read['actions/runs/42/attempts/1/jobs?per_page=100']['total_count'] = len(jobs)
+        self.assertEqual(verify(), name)
+        for obj, change in ((run, dict(event='workflow_dispatch')), (marker, dict(conclusion='skipped')),
+                            (render, dict(conclusion='success')), (upload, dict(conclusion='success')),
+                            (build, dict(conclusion='success'))):
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                verify()
 
 
 if __name__ == '__main__':

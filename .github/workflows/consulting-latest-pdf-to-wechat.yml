@@ -69,11 +69,15 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
+# Scheduled runs are best effort. A failed step still stops its job and leaves
+# diagnostics. Only explicit completion and delivery receipts unlock later work.
 jobs:
   fetch-and-build:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 330
     outputs:
+      ready: ${{ steps.completed.outputs.ready }}
       date_folder: ${{ steps.fetch.outputs.date_folder }}
       pdf_count: ${{ steps.fetch.outputs.pdf_count }}
     steps:
@@ -340,12 +344,24 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Confirm all required steps completed
+        id: completed
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+
   upload-wechat-drafts:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: fetch-and-build
-    if: ${{ needs.fetch-and-build.outputs.pdf_count != '0' }}
+    if: ${{ needs.fetch-and-build.outputs.ready == 'true' && needs.fetch-and-build.outputs.pdf_count > 0 }}
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 120
     outputs:
+      ready: ${{ steps.completed.outputs.ready }}
       delivery_complete: ${{ steps.delivery.outputs.delivery_complete }}
       wechat_verified: ${{ steps.delivery.outputs.wechat_verified }}
       verified_article_count: ${{ steps.delivery.outputs.verified_article_count }}
@@ -506,9 +522,23 @@ jobs:
           git commit -m "Archive consulting Blog articles $DATE_FOLDER"
           bash scripts/push_main_with_rebase_retry.sh 5
 
+      - name: Confirm all required steps completed
+        id: completed
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+
   cleanup-private-handoff:
+    continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: [fetch-and-build, upload-wechat-drafts]
-    if: ${{ always() && needs.fetch-and-build.result == 'success' && needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.delivery_complete == 'true' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.fetch-and-build.result == 'success' &&
+          needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.ready == 'true' &&
+          needs.upload-wechat-drafts.outputs.delivery_complete == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -530,14 +560,8 @@ jobs:
           python scripts/private_workflow_handoff.py delete-prefix \
             --prefix "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.fetch-and-build.outputs.date_folder }}"
 
-  notify-failure:
-    needs: [fetch-and-build, upload-wechat-drafts, cleanup-private-handoff]
-    if: ${{ always() && !cancelled() && contains(needs.*.result, 'failure') }}
-    uses: ./.github/workflows/portal-ops-alert.yml
-    with:
-      source_workflow: Consulting latest PDF to WeChat
-      source_results: >-
-        build=${{ needs.fetch-and-build.result }},
-        wechat=${{ needs.upload-wechat-drafts.result }},
-        handoff_cleanup=${{ needs.cleanup-private-handoff.result }}
-    secrets: inherit
+      - name: Record incomplete scheduled work
+        id: stopped
+        if: ${{ failure() && github.event_name == 'schedule' }}
+        run: |
+          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"

@@ -133,6 +133,11 @@ class ResumeTests(unittest.TestCase):
         resume.recover(self.github, self.event)
         self.assertFalse(self.posts)
 
+    def test_success_does_not_expand_daily_replay_or_manual_recovery(self):
+        for path in (resume.DAILY, resume.REPLAY, resume.INSTITUTION, resume.CONSULTING):
+            resume.recover(self.github, dict(self.event, path=path, conclusion="success"))
+        self.github.api.assert_not_called()
+
     def test_prefill_runner_loss_and_timeout_only_retry_twice(self):
         self.jobs[0].update(name="prefill-pdf (23, 0, 16)", steps=[])
         self.jobs.append(dict(self.jobs[0], id=9, name="translate-report-shard", conclusion="skipped"))
@@ -235,6 +240,22 @@ class ResumeTests(unittest.TestCase):
         self.assertIn("attempt 2", resume.recover(self.github, self.event))
         self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
 
+    def test_quiet_institution_requires_actual_interruption_before_assembly(self):
+        initial, stopped, saved = self.institution_fixture()
+        self.live["conclusion"] = self.event["conclusion"] = "success"
+        worker, build, _, _, upload = self.jobs
+        for job in (worker, build, upload, worker["steps"][2]):
+            with patch.dict(job, conclusion="success"):
+                resume.recover(self.github, self.event)
+        with patch.dict(build, conclusion="failure"):
+            resume.recover(self.github, self.event)
+        self.log = initial + stopped + saved
+        resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        self.log = stopped + saved
+        self.assertIn("attempt 2", resume.recover(self.github, self.event))
+        self.assertEqual(self.posts, ["actions/jobs/8/rerun"])
+
     @patch("institution_translation_prefill.merge")
     def test_merge_only_after_verified_stop_and_recheck_producer_before_retry(self, merge):
         self.institution_fixture()
@@ -285,6 +306,25 @@ class ResumeTests(unittest.TestCase):
         self.log = self.timeout + self.saved
         self.assertIn("attempt 2", resume.recover(self.github, self.event))
         self.assertEqual(self.posts, ["actions/runs/42/rerun-failed-jobs"])
+
+    @patch.object(resume, "datetime")
+    def test_quiet_consulting_requires_skipped_handoff_and_only_retries_its_worker(self, clock):
+        self.consulting_fixture()
+        clock.now.return_value.strftime.return_value = "261204"
+        self.live["conclusion"] = self.event["conclusion"] = "success"
+        self.log = self.timeout + self.saved
+        worker, upload = self.jobs
+        for job in (worker, upload, worker["steps"][0], worker["steps"][2]):
+            with patch.dict(job, conclusion="success"):
+                resume.recover(self.github, self.event)
+        with patch.dict(worker["steps"][2], conclusion=None):
+            resume.recover(self.github, self.event)
+        self.log = self.saved
+        resume.recover(self.github, self.event)
+        self.assertFalse(self.posts)
+        self.log = self.timeout + self.saved
+        self.assertIn("attempt 2", resume.recover(self.github, self.event))
+        self.assertEqual(self.posts, ["actions/jobs/8/rerun"])
 
     @patch.object(resume, "datetime")
     def test_consulting_recovery_requires_post_timeout_checkpoint_and_skipped_upload(self, clock):

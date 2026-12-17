@@ -43,6 +43,13 @@ class LedgerError(RuntimeError):
     pass
 
 
+class OriginalCredentialUnavailable(LedgerError):
+    """A valid accepted original cannot be polled with the configured credentials."""
+    def __init__(self, batch):
+        super().__init__('Stored task scope, source, options or token identity mismatch')
+        self.batch = batch
+
+
 class DefinitiveAuthRejection(LedgerError):
     """The provider explicitly refused authentication before accepting a task."""
     def __init__(self, code, http_status):
@@ -375,8 +382,8 @@ class Ledger:
         if (not schema_v1(row) or row.get('scope') != self.scope
                 or row.get('endpoint') != self.endpoint or not exact_json(row.get('options'), self.options)
                 or row.get('key') != key
-                or not re.fullmatch(r'[a-f0-9]{64}', str(row.get('token_identity') or ''))
-                or (row.get('state') not in REJECTED_STATES and row.get('token_identity') not in self.tokens)
+                or not isinstance(row.get('token_identity'), str)
+                or not re.fullmatch(r'[a-f0-9]{64}', row['token_identity'])
                 or not isinstance(row.get('files'), list) or not 1 <= len(row['files']) <= 5):
             raise LedgerError('Stored task scope, source, options or token identity mismatch')
         rejections = row.get('auth_rejections', [])
@@ -431,7 +438,48 @@ class Ledger:
                 raise LedgerError('Stored source binding is malformed')
         if len({item['id'] for item in row['files']}) != len(row['files']):
             raise LedgerError('Stored task has duplicate source identities')
+        # Distinguish a retired key only after validating the entire stored task.
+        # All ordinary callers, including polling and replay, still fail closed.
+        if row.get('state') not in REJECTED_STATES and row['token_identity'] not in self.tokens:
+            if (row.get('state') in {'accepted', 'uploaded', 'terminal'}
+                    and isinstance(row.get('batch_id'), str)
+                    and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', row['batch_id'])
+                    and 'recovery_parent' not in row and 'key_failover_parent' not in row):
+                raise OriginalCredentialUnavailable(row)
+            raise LedgerError('Stored task scope, source, options or token identity mismatch')
         return row, version
+
+    def extraction_original(self, key, *, allow_ocr=False):
+        """Inspect a source root without authorizing another MinerU request."""
+        try:
+            row, _ = self._read_batch(key)
+            return row, False
+        except OriginalCredentialUnavailable as error:
+            from mineru_result_cache import OPTIONS
+            if (not allow_ocr or self.forbid_new_submissions or not isinstance(self.store, R2Store)
+                    or self.scope not in {'institution', 'consulting'} or not exact_json(self.options, OPTIONS)):
+                raise
+            row = error.batch
+            for item in row['files']:
+                claim, _ = self.store.get('sources/' + item['id'])
+                if (not schema_v1(claim) or not exact_json(claim.get('binding'), item)
+                        or claim.get('batch_key') != key):
+                    raise LedgerError('Original OCR source claim mismatch') from None
+            return row, True
+
+    def extraction_claim(self, binding, roots, *, allow_ocr=False):
+        claim, _ = self.store.get('sources/' + binding['id'])
+        if claim is None:
+            return None, False
+        if not schema_v1(claim) or not exact_json(claim.get('binding'), binding):
+            raise LedgerError('Source claim binding mismatch')
+        key = claim.get('batch_key')
+        if key not in roots:
+            roots[key] = self.extraction_original(key, allow_ocr=allow_ocr)
+        root, needs_ocr = roots[key]
+        if not any(exact_json(item, binding) for item in root['files']):
+            raise LedgerError('Original extraction task does not contain selected source')
+        return root, needs_ocr
 
     def _remaining(self, deadline):
         remaining = deadline - self.clock()

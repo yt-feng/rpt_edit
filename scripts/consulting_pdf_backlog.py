@@ -118,14 +118,20 @@ def restore(root, queue, archive, seen_path, fetch=download_pdf, discovery_exit=
 
 def failed_artifact(github, run_id, date):
     run = github.api(f"actions/runs/{run_id}")
+    quiet = run.get("event") == "schedule" and run.get("conclusion") == "success"
     if (run.get("id") != int(run_id) or run.get("path") != ".github/workflows/consulting-latest-pdf-to-wechat.yml"
-            or run.get("head_branch") != "main" or run.get("conclusion") != "failure"
+            or run.get("head_branch") != "main" or (run.get("conclusion") != "failure" and not quiet)
+            or type(run.get("run_attempt")) is not int or run["run_attempt"] < 1
             or run.get("status") != "completed" or run["head_repository"]["full_name"] != github.repository):
         raise ValueError("Expected a failed main consulting producer")
     for attempt in range(1, run["run_attempt"] + 1):
         data = github.api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
         jobs = {job["name"]: job for job in data["jobs"]}
-        steps = {step["name"]: step["conclusion"] for step in jobs["fetch-and-build"]["steps"]}
+        build = jobs["fetch-and-build"]
+        steps = {step["name"]: step["conclusion"] for step in build["steps"]}
+        markers = [s["conclusion"] for s in build["steps"] if s["name"] == "Record incomplete scheduled work"]
+        if quiet and (build.get("conclusion") != "failure" or markers != ["success"]):
+            raise ValueError("Scheduled consulting failure was not recorded")
         if (len(jobs) != data["total_count"] or jobs["upload-wechat-drafts"]["conclusion"] != "skipped"
                 or steps.get("Upload translated reports to private R2 handoff") != "skipped"
                 or steps.get("Build Portal translated report PDFs") != "failure"

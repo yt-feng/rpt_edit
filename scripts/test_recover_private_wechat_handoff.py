@@ -87,6 +87,24 @@ class RecoveryTests(unittest.TestCase):
         jobs['attempts'][1]['jobs'] = [jobs['attempts'][1]['jobs'][1]]
         self.validate_run(run, jobs)  # A producer need not rerun with its blocked uploader.
 
+    def test_quiet_run_requires_recorded_failure_in_last_attempt_and_no_prior_submission(self):
+        run, jobs = self.multiattempt()
+        run.update(event='schedule', conclusion='success')
+        previous, current = [row['jobs'][1] for row in jobs['attempts']]
+        marker = dict(name='Record incomplete scheduled work', status='completed', conclusion='success')
+        current['steps'].append(marker)
+        self.validate_run(run, jobs)
+        for obj, change in ((run, dict(event='workflow_dispatch')), (current, dict(conclusion='success')),
+                            (current['steps'][0], dict(conclusion='success')), (marker, dict(conclusion='skipped')),
+                            (current['steps'][1], dict(conclusion='failure')), (previous, dict(conclusion='success'))):
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                self.validate_run(run, jobs)
+        jobs['attempts'].reverse()
+        for i, row in enumerate(jobs['attempts'], 1):
+            row['attempt'] = i
+        with self.assertRaisesRegex(ValueError, 'final scheduled attempt'):
+            self.validate_run(run, jobs)
+
     def test_one_started_submission_in_any_attempt_or_missing_history_blocks_recovery(self):
         for attempt in (0, 1):
             for state in ('success', 'failure', 'cancelled', None):

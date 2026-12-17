@@ -103,13 +103,12 @@ def candidate(github, run_id):
     latest = github.api("actions/workflows/institution-latest-pdf-to-wechat.yml/runs?branch=main&per_page=1")
     if [r["id"] for r in latest["workflow_runs"]] != [run["id"]]:
         return None
-    if not ((run["run_attempt"] == 1 and run["conclusion"] == "failure")
+    if not ((run["run_attempt"] == 1 and run["status"] == "completed"
+             and run["conclusion"] in {"failure", "success"})
             or (run["run_attempt"] == 2 and run["status"] in ("queued", "in_progress"))):
         return None
     jobs = latest_jobs(github.api, path + "/attempts/1")["jobs"]
-    results = {j["name"]: j["conclusion"] for j in jobs}
-    if (results.get("prepare-institution") != "success" or results.get("fetch-and-build") != "skipped"
-            or results.get("upload-wechat-drafts") != "skipped"):
+    if not recovery.before_institution_handoff(jobs):
         return None
     workers = [j for j in jobs if j["conclusion"] == "failure" and j["run_attempt"] == 1
                and recovery.interrupted_institution(github, j)]
@@ -211,7 +210,12 @@ def merge(github, run, job, current, temp):
 if __name__ == "__main__":
     with TemporaryDirectory() as temporary:
         env = os.environ
-        if sys.argv[1] == "plan":
+        if sys.argv[1] == "check":
+            # No third-party packages or storage credentials needed for normal completions.
+            if candidate(GitHub(env["GITHUB_REPOSITORY"]), env["SOURCE_RUN_ID"]):
+                with open(env["GITHUB_OUTPUT"], "a") as output:
+                    print("eligible=true", file=output)
+        elif sys.argv[1] == "plan":
             prepare(GitHub(env["GITHUB_REPOSITORY"]), env["SOURCE_RUN_ID"], Path(temporary))
         elif sys.argv[1] == "part":
             prefill(Path(temporary), env["SOURCE_RUN_ID"], env["PLAN"], int(env["REPORT"]), int(env["PART"]))
