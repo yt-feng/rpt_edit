@@ -1671,6 +1671,7 @@ def main() -> int:
                                             or not args.chart_source_only or not args.ocr_fallback_inventory_path):
             raise LedgerError('Original PDF OCR fallback requires source-only extraction and exact source inventory')
         deferred_sources = 0
+        ocr_paths = set()
         def record_deferred(count):
             if args.provider_outcome_path:
                 Path(args.provider_outcome_path).write_text(json.dumps({'schema': 1,
@@ -1678,19 +1679,39 @@ def main() -> int:
         if dependencies_enabled:
             from institution_dependency_backlog import filter_sources, hold_terminal_failure, preserve_manifest_versions
             preserve_manifest_versions(ledger, sources)
-            sources, deferred_sources = filter_sources(ledger, sources)
+            sources, deferred_sources = filter_sources(
+                ledger, sources, ocr_paths=ocr_paths if institution_ocr_fallback else None)
             if not sources:
                 record_deferred(deferred_sources)
                 log(f'Institution dependency hold: {deferred_sources} source(s); no provider requests or publication.')
                 return 0
             eligible_paths = {Path(path) for path, _ in sources}
             pdfs = [path for path in pdfs if path in eligible_paths]
+            ocr_paths.intersection_update(eligible_paths)
+        elif consulting_ocr_fallback:
+            roots = {}
+            for path, name in sources:
+                _, needs_ocr = ledger.extraction_claim(ledger.bind(path, name), roots, allow_ocr=True)
+                if needs_ocr:
+                    ocr_paths.add(Path(path))
+
+        # Keep the entire eligible inventory for the wrapper. It rechecks each
+        # frozen PDF and reuses healthy MinerU output alongside independent OCR.
+        eligible_sources = sources
         def ocr_inventory():
             return {'schema': 1, 'sources': [
                 {key: binding[key] for key in ('source', 'sha256', 'size')}
-                for binding in (ledger.bind(path, name) for path, name in sources)
+                for binding in (ledger.bind(path, name) for path, name in eligible_sources)
             ], 'deferred_sources': deferred_sources}
 
+        if ocr_paths:
+            log(f'Original MinerU credential unavailable for {len(ocr_paths)} PDF(s); retaining tasks and using original PDF OCR.')
+            sources = [(path, name) for path, name in sources if path not in ocr_paths]
+            pdfs = [path for path in pdfs if path not in ocr_paths]
+            if not sources:
+                args._ocr_fallback_inventory = ocr_inventory()
+                record_provider_outcome(args, 'mineru_unavailable')
+                return 2
         if institution_ocr_fallback:
             args._ocr_fallback_inventory = ocr_inventory()
         try:
@@ -1799,11 +1820,12 @@ def main() -> int:
         (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         log(f"Done. Results written to {output_dir}; successful_reports={successful_reports}.")
         failures = [item for item in summary if item.get('error')]
-        if (args.institution_ocr_fallback and failures
+        if (args.institution_ocr_fallback and (failures or ocr_paths)
                 and all(item.get('mineru_figure_failure_category') for item in failures)):
             # The exact original bytes remain independently eligible for OCR;
             # rejected metadata and every other integrity failure stay rejected.
             record_provider_outcome(args, "mineru_unavailable")
+            return 2
         if deferred_sources and not failures:
             record_deferred(deferred_sources)
         return 0 if successful_reports == len(pdfs) else 2

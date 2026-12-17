@@ -234,18 +234,23 @@ def known_hold(ledger, root, cache, observed=None):
             'counts': {key: counts[key] for key in ('admitted', 'completed', 'failed', 'pending')}}
 
 
-def filter_sources(ledger, sources):
+def filter_sources(ledger, sources, *, ocr_paths=None):
     """Separate held roots before they can block unrelated new provider work."""
     cache, backlog = configured(ledger); held = backlog.entries(); roots, bindings = {}, {}
     for path, source in sources:
         binding = ledger.bind(path, source); bindings[Path(path)] = binding
-        claim, _ = ledger.store.get('sources/'+binding['id'])
-        if claim is None: continue
-        require(schema_v1(claim) and exact_json(claim.get('binding'), binding), 'Institution source claim mismatch')
-        root, _ = ledger._read_batch(claim['batch_key']); roots[root['key']] = root
+        _, needs_ocr = ledger.extraction_claim(binding, roots, allow_ocr=ocr_paths is not None)
+        if needs_ocr:
+            ocr_paths.add(Path(path))
     blocked = set()
-    for key, root in roots.items():
+    for key, (root, needs_ocr) in roots.items():
         previous = held.get(key)
+        if needs_ocr:
+            # A credential change cannot release a previously held root.
+            if previous:
+                require(exact_json(previous['files'], root['files']), 'Institution held inventory changed')
+                blocked.update(item['id'] for item in root['files'])
+            continue
         if unsubmitted_institution_batch(root) and previous is None:
             # There is no provider result to inspect before the submission.
             # Ledger.run validates the complete reserved inventory and owns the POST.
@@ -261,7 +266,7 @@ def filter_sources(ledger, sources):
     return eligible, len(sources)-len(eligible)
 
 
-def group_unsubmitted_sources(ledger, records, input_dir, original_names, batch_size):
+def group_unsubmitted_sources(ledger, records, input_dir, original_names, batch_size, *, allow_ocr=False):
     """Keep each previously reserved batch intact when the intake order changes."""
     input_dir = input_dir.resolve()
     roots, reserved, ordinary = {}, {}, []
@@ -271,17 +276,9 @@ def group_unsubmitted_sources(ledger, records, input_dir, original_names, batch_
         require(not path.is_symlink() and input_dir in resolved.parents, 'PDF escapes frozen input directory')
         name = original_names.get(str(resolved), resolved.relative_to(input_dir).as_posix())
         binding = ledger.bind(resolved, name)
-        claim, _ = ledger.store.get('sources/'+binding['id'])
-        if claim is None:
-            ordinary.append(record)
-            continue
-        require(schema_v1(claim) and exact_json(claim.get('binding'), binding), 'Institution source claim mismatch')
-        key = claim.get('batch_key')
-        if key not in roots:
-            roots[key], _ = ledger._read_batch(key)
-        root = roots[key]
-        if unsubmitted_institution_batch(root):
-            reserved.setdefault(key, []).append(record)
+        root, _ = ledger.extraction_claim(binding, roots, allow_ocr=allow_ocr)
+        if root is not None and unsubmitted_institution_batch(root):
+            reserved.setdefault(root['key'], []).append(record)
         else:
             ordinary.append(record)
     batches = []
@@ -309,12 +306,15 @@ def hold_terminal_failure(ledger, sources):
     return True
 
 
-def resume(ledger, directory):
+def resume(ledger, directory, *, allow_ocr=False):
     cache, backlog = configured(ledger); rows = backlog.entries(); names = {}; acknowledged = {}; total = 0; selected = 0
     deferred = 0
     for key, record in rows.items():
-        root, _ = ledger._read_batch(key)
+        root, needs_ocr = ledger.extraction_original(key, allow_ocr=allow_ocr)
         require(exact_json(root['files'], record['files']), 'Institution resume inventory changed')
+        if needs_ocr:
+            deferred += len(root['files'])
+            continue
         checksum, available = dependency(ledger, root, cache)
         if record['status'] == 'dependency_hold' and record['dependency_sha256'] == checksum:
             deferred += len(root['files']); continue

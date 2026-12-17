@@ -360,7 +360,7 @@ set -e
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/institution-latest-pdf-to-wechat.yml").read_text()
         source_job = workflow.split("\n  source-health:\n", 1)[1].split("\n  upload-wechat-drafts:\n", 1)[0]
         upload_job = workflow.split("\n  upload-wechat-drafts:\n", 1)[1].split("\n  cleanup-private-handoff:\n", 1)[0]
-        notification = workflow.split("\n  notify-failure:\n", 1)[1]
+        self.assertNotIn("\n  notify-failure:\n", workflow)
         self.assertIn("needs: [prepare-institution, upload-wechat-drafts]", source_job)
         self.assertIn("always() && !cancelled()", source_job)
         self.assertIn("needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.account_draft_target_met == 'true'", source_job)
@@ -368,13 +368,14 @@ set -e
         script = dedent(source_job.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
-            for alerts, verified, expected, annotation in (
-                    ("", "false", 0, ""), ("oecd", "true", 0, "::warning::"),
-                    ("oecd", "false", 1, "::error::"), ("oecd", "", 1, "::error::")):
-                with self.subTest(alerts=alerts, verified=verified):
+            for event, alerts, verified, expected, annotation in (
+                    ("schedule", "oecd", "false", 0, ""), ("schedule", "oecd", "true", 0, ""),
+                    ("workflow_dispatch", "", "false", 0, ""), ("workflow_dispatch", "oecd", "true", 0, "::warning::"),
+                    ("workflow_dispatch", "oecd", "false", 1, "::error::"), ("workflow_dispatch", "oecd", "", 1, "::error::")):
+                with self.subTest(event=event, alerts=alerts, verified=verified):
                     summary.write_text("")
                     result = subprocess.run(["bash", "-euc", script], capture_output=True, text=True,
-                        env={**os.environ, "FAILED_SOURCES": "oecd,adb", "ALERT_SOURCES": alerts,
+                        env={**os.environ, "GITHUB_EVENT_NAME": event, "FAILED_SOURCES": "oecd,adb", "ALERT_SOURCES": alerts,
                              "DELIVERY_VERIFIED": verified, "GITHUB_STEP_SUMMARY": str(summary)})
                     self.assertEqual(result.returncode, expected, result.stderr)
                     if annotation:
@@ -389,7 +390,6 @@ set -e
         self.assertIn('retry_args+=(--retry-state institution_feeds/source_retry_state.json)', workflow)
         self.assertIn("needs: fetch-and-build\n", upload_job)
         self.assertNotIn("source-health", upload_job)
-        self.assertIn("needs: [prepare-institution, translate-institution-report, fetch-and-build, source-health, upload-wechat-drafts, cleanup-private-handoff]", notification)
         self.assertIn('institution_fetch_status=("${PIPESTATUS[@]}")\n          set -e', workflow)
         self.assertNotIn("continue-on-error", workflow.split("      - name: Fetch latest institution PDFs\n", 1)[1].split("      - name: Extract MinerU", 1)[0])
 

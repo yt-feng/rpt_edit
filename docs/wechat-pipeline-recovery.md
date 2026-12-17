@@ -246,6 +246,20 @@ Open `index.json` for the edition date, original and Chinese report titles, rela
 
 ## Institution source health and accepted backlog recovery
 
+Scheduled Institution and Consulting runs retain failed steps and diagnostics
+without sending a separate operations email or failing the entire scheduled run.
+Read the delivery receipt to confirm a draft. The workflow conclusion alone
+does not establish delivery. A missing preparation or build receipt blocks the
+next stage. Cleanup requires both complete delivery and a finished archive.
+Manual runs retain strict failure status. Interrupted translation workers can
+resume only with the original timeout and checkpoint evidence before handoff.
+
+When a previously accepted original refers to a retired MinerU credential,
+these two intake paths can use OCR on the matching original PDF after checking
+the task, options and all source bindings. Existing holds remain deferred.
+Neither polling under another credential nor a duplicate provider submission
+is required. Investigate any other identity mismatch separately.
+
 The Institution fetcher reserves exit `2` for a completed discovery run that
 downloaded zero PDFs while a required source was unhealthy. The workflow passes
 both the fetcher's exit status and `tee`'s exit status to
@@ -259,7 +273,7 @@ requests and changes no seen-state, source cache or dependency holds.
 During ordinary production intake, the first unhealthy observation for a required
 source appears in the run summary. The workflow records its Beijing date in
 `institution_feeds/source_retry_state.json`. A later day's fetch that still finds
-the same source unhealthy fails the independent `source-health` job. A healthy
+the same source unhealthy records it in the scheduled run summary. A healthy
 check clears that source's entry. A run limited to other institutions leaves its
 entry pending. Dry runs, forced reprocessing, reviewed cache recovery and custom
 intake windows or download limits retain immediate source diagnostics. WeChat

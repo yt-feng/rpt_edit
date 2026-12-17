@@ -49,6 +49,13 @@ class PrefillTests(unittest.TestCase):
         self.gh.api.side_effect = api
         with patch.object(prefill.recovery, "interrupted_institution", return_value=True):
             self.assertEqual(prefill.candidate(self.gh, "42"), (self.run, self.job))
+            with patch.dict(self.run, run_attempt=1, status="completed", conclusion="success"):
+                self.assertEqual(prefill.candidate(self.gh, "42"), (self.run, self.job))
+                for job in (self.job, jobs[2], jobs[3]):
+                    with patch.dict(job, conclusion="success"):
+                        self.assertIsNone(prefill.candidate(self.gh, "42"))
+                with patch.dict(jobs[2], conclusion="failure"):
+                    self.assertIsNone(prefill.candidate(self.gh, "42"))
             with patch.dict(self.run, event="workflow_dispatch"):
                 with self.assertRaises(RecoveryError):
                     prefill.candidate(self.gh, "42")
@@ -113,7 +120,17 @@ class PrefillTests(unittest.TestCase):
         self.assertGreaterEqual(job["timeout-minutes"] - sum(step["timeout-minutes"]
                                 for step in job["steps"] if step.get("continue-on-error")), 10)
         setup = (workflows/"institution-translation-prefill.yml").read_text()
-        self.assertEqual(set(yaml.safe_load(setup)["permissions"].values()), {"read"})
+        config = yaml.safe_load(setup)
+        self.assertEqual(set(config["permissions"].values()), {"read"})
+        for check in (config["jobs"]["plan"], job):
+            self.assertIn("workflow_run.conclusion == 'success'", check["if"])
+            self.assertIn("workflow_run.event == 'schedule'", check["if"])
+            self.assertIn("workflow_run.conclusion == 'success'", check["continue-on-error"])
+        plan = config["jobs"]["plan"]["steps"]
+        gate = next(s for s in plan if s.get("id") == "check")
+        self.assertEqual(set(gate["env"]), {"GH_TOKEN"})
+        for step in plan[plan.index(gate)+1:]:
+            self.assertEqual(step["if"], "steps.check.outputs.eligible == 'true'")
         for field in ("DEEPSEEK", "WECHAT", "rerun-failed-jobs"):
             self.assertNotIn(field, setup)
 

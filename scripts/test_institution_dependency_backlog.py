@@ -77,6 +77,28 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(b.filter_sources(self.ledger, self.inputs+[(path, 'fresh.pdf')]), ([(path, 'fresh.pdf')], 3))
         self.assertEqual(self.provider.polls, [])
 
+    def test_retired_credential_keeps_hold_and_does_not_block_new_sources(self):
+        self.originals()
+        held = self.hold()
+        self.ledger.tokens = {m.token_fingerprint('replacement'): 'replacement'}
+        self.provider.polls.clear()
+        before = len(self.provider.posts)
+        with self.assertRaises(m.LedgerError):
+            b.resume(self.ledger, self.folder/'restored')
+        self.assertEqual(b.resume(self.ledger, self.folder/'restored', allow_ocr=True), ({}, {}, 3))
+        fresh = self.folder/'fresh.pdf'
+        fresh.write_bytes(b'%PDF-fresh')
+        self.assertEqual(b.filter_sources(self.ledger, self.inputs + [(fresh, fresh.name)], ocr_paths=set()),
+                         ([(fresh, fresh.name)], 3))
+        self.assertEqual(self.backlog.entries(), {self.root_key: held})
+        self.assertEqual((self.provider.polls, len(self.provider.posts)), ([], before))
+        binding = self.ledger.bind(*self.inputs[0])
+        key = 'sources/' + binding['id']
+        claim, version = self.store.get(key)
+        self.store.put(key, dict(claim, batch_key='batches/' + 'a'*32), version)
+        with self.assertRaisesRegex(m.LedgerError, 'claim mismatch'):
+            b.resume(self.ledger, self.folder/'restored', allow_ocr=True)
+
     def test_unsubmitted_root_is_kept_together_without_provider_reads(self):
         root, version = self.ledger._read_batch(self.root_key)
         root = {field: root[field] for field in (

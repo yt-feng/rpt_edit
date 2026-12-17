@@ -44,9 +44,10 @@ def step_conclusion(steps, name):
 
 def verify_failed_run(repo, run_id, date, api):
     run = api(f'actions/runs/{run_id}')
+    quiet = run.get('event') == 'schedule' and run.get('conclusion') == 'success'
     require(run.get('id') == int(run_id) and run.get('path') == WORKFLOW
             and run.get('head_branch') == 'main' and run.get('status') == 'completed'
-            and run.get('conclusion') == 'failure'
+            and (run.get('conclusion') == 'failure' or quiet)
             and (run.get('head_repository') or {}).get('full_name') == repo,
             'expected a failed main Institution producer')
     attempt = run.get('run_attempt')
@@ -72,6 +73,18 @@ def verify_failed_run(repo, run_id, date, api):
                  or split_before_handoff)
             and jobs.get('upload-wechat-drafts', {}).get('conclusion') == 'skipped',
             'source run did not fail before the translated handoff')
+    if quiet:
+        # Only the split producer records scheduled failures. An unrelated source
+        # health warning must never authorize replay of a completed intake.
+        def recorded(job):
+            details = job.get('steps', [])
+            return (job.get('conclusion') == 'failure'
+                    and step_conclusion(details, 'Record incomplete scheduled work') == 'success'
+                    and any(s.get('conclusion') == 'failure' for s in details))
+
+        require(split_before_handoff and (recorded(prepare) if extraction == 'failure' else any(
+            re.fullmatch(r'translate-institution-report \(\d+\)', name) and recorded(job)
+            for name, job in jobs.items())), 'scheduled intake failure was not recorded')
     if failed_translation or split_before_handoff:
         for earlier in range(1, attempt):
             data = api(f'actions/runs/{run_id}/attempts/{earlier}/jobs?per_page=100')

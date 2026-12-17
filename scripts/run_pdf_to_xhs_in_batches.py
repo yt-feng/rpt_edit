@@ -424,7 +424,8 @@ def main() -> int:
         ledger = cli_ledger(output_dir)
         args._institution_source_names, acknowledgements = {}, {}
         if not args.exact_institution_inputs:
-            args._institution_source_names, acknowledgements, backlog_deferred = resume(ledger, input_dir)
+            args._institution_source_names, acknowledgements, backlog_deferred = resume(
+                ledger, input_dir, allow_ocr=args.institution_ocr_fallback)
         (output_dir/'institution-resume-context.json').write_text(json.dumps(acknowledgements))
     all_pdfs = find_pdfs(input_dir, output_dir)
     if not all_pdfs:
@@ -468,7 +469,8 @@ def main() -> int:
     failures = 0
     if dependencies_enabled:
         from institution_dependency_backlog import group_unsubmitted_sources
-        batches = group_unsubmitted_sources(ledger, records, input_dir, args._institution_source_names, batch_size)
+        batches = group_unsubmitted_sources(ledger, records, input_dir, args._institution_source_names, batch_size,
+                                            allow_ocr=args.institution_ocr_fallback)
     else:
         batches = [records[start:start+batch_size] for start in range(0, len(records), batch_size)]
     for batch_index, batch in enumerate(batches, 1):

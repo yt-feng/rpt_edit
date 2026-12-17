@@ -213,6 +213,64 @@ class BacklogPipelineTests(unittest.TestCase):
         self.seed_sources('consulting')
         self.check_expired_result()
 
+    def test_retired_consulting_credential_uses_ocr_without_polling_or_resubmitting(self):
+        self.seed_sources('consulting')
+        self.ledger.tokens = {m.token_fingerprint('replacement'): 'replacement'}
+        inventory = self.root / 'ocr-inventory.json'
+        before = copy.deepcopy(self.r2.objects)
+        code, downloads, _ = self.run_primary('--institution-ocr-fallback',
+            '--ocr-fallback-inventory-path', str(inventory))
+        self.assertEqual((code, downloads, self.provider.polls, self.provider.posts, self.provider.uploads),
+                         (2, 0, {}, 0, 0))
+        self.assertEqual(self.r2.objects, before)
+        self.assertEqual(json.loads(self.outcome.read_bytes()), {'schema': 1, 'category': 'mineru_unavailable'})
+        result, _ = self.recover_ocr(inventory)
+        self.assertEqual((result['ocr_reports'], result['failed_reports']), (2, 0))
+
+    def test_retired_institution_credential_preserves_other_mineru_results(self):
+        key = 'batches/' + 'b' * 32
+        batch, version = self.store.get(key)
+        self.store.put(key, dict(batch, token_identity=m.token_fingerprint('retired')), version)
+        inventory = self.root / 'ocr-inventory.json'
+        records = [(i, path) for i, (path, _) in enumerate(self.sources, 1)]
+        self.assertEqual(backlog.group_unsubmitted_sources(
+            self.ledger, records, self.inputs, {}, 5, allow_ocr=True), [records])
+        code, downloads, holds = self.run_primary('--institution-ocr-fallback',
+            '--ocr-fallback-inventory-path', str(inventory))
+        self.assertEqual((code, downloads, holds), (2, 1, {}))
+        self.assertEqual(set(self.provider.polls), {'good'})
+        self.assertEqual((self.provider.posts, self.provider.uploads), (0, 0))
+        result, _ = self.recover_ocr(inventory)
+        self.assertEqual((result['ocr_reports'], result['reused_reports'], result['failed_reports']), (1, 1, 0))
+        self.assertTrue((self.output/'good/source_mineru.md').is_file())
+        self.assertTrue((self.output/'bad/source_ocr.md').is_file())
+
+    def test_retired_key_never_overrides_bad_binding_ambiguous_task_replay_or_missing_opt_in(self):
+        self.seed_sources('consulting')
+        self.ledger.tokens = {m.token_fingerprint('replacement'): 'replacement'}
+        inventory = self.root / 'ocr-inventory.json'
+        key = 'batches/' + 'b' * 32
+        batch, _ = self.store.get(key)
+        other, _ = self.store.get('batches/' + 'a' * 32)
+        for changes in ({'scope': 'institution'}, {'options': dict(batch['options'], ocr=False)},
+                        {'token_identity': 'malformed'}, {'state': 'submitting'}, {'batch_id': ''},
+                        {'recovery_parent': 'other'}, {'key_failover_parent': 'other'},
+                        {'files': other['files']}, {'files': [dict(batch['files'][0], size=1)]},
+                        {'auth_rejections': [{}]}, {}):
+            with self.subTest(changes=changes):
+                _, version = self.store.get(key)
+                self.store.put(key, dict(batch, **changes), version)
+                self.ledger.forbid_new_submissions = not changes
+                code, downloads, _ = self.run_primary('--institution-ocr-fallback',
+                    '--ocr-fallback-inventory-path', str(inventory))
+                self.assertEqual((code, downloads), (2, 0))
+                self.assertFalse(self.outcome.exists() or inventory.exists())
+        self.ledger.forbid_new_submissions = False
+        code, downloads, _ = self.run_primary('--ocr-fallback-inventory-path', str(inventory))
+        self.assertEqual((code, downloads), (2, 0))
+        self.assertFalse(self.outcome.exists() or inventory.exists())
+        self.assertEqual((self.provider.polls, self.provider.posts, self.provider.uploads), ({}, 0, 0))
+
     def check_expired_result(self):
         import ssl
         import urllib.error

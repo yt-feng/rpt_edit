@@ -30,9 +30,11 @@ jobs:
   plan:
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 &&
+      ((github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success') &&
+       github.event.workflow_run.run_attempt == 1 &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.event == 'schedule'))
+    continue-on-error: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -46,12 +48,20 @@ jobs:
           sparse-checkout: |
             scripts
             requirements.txt
+      - name: Check for an interrupted report before installing translation tools
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/institution_translation_prefill.py check
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.eligible == 'true'
         with:
           python-version: "3.11"
-      - run: python -m pip install -r requirements.txt reportlab 'boto3>=1.37.32,<2'
+      - if: steps.check.outputs.eligible == 'true'
+        run: python -m pip install -r requirements.txt reportlab 'boto3>=1.37.32,<2'
       - name: Verify the exact failed source and pinned translation policy
         id: plan
+        if: steps.check.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -63,6 +73,7 @@ jobs:
   prefill:
     needs: plan
     if: needs.plan.outputs.parts != ''
+    continue-on-error: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:

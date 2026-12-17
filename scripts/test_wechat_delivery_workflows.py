@@ -24,6 +24,37 @@ def workflow(name):
 
 
 class DeliveryWorkflowTests(unittest.TestCase):
+    def test_best_effort_pdf_jobs_preserve_delivery_and_recovery_gates(self):
+        for scope in ("institution", "consulting"):
+            jobs = workflow(scope + "-latest-pdf-to-wechat.yml")["jobs"]
+            self.assertNotIn("notify-failure", jobs)
+            for name, job in jobs.items():
+                with self.subTest(scope=scope, stage=name):
+                    self.assertEqual(job["continue-on-error"], "${{ github.event_name == 'schedule' }}")
+                    self.assertNotIn("portal-ops-alert", str(job))
+                    if name == "source-health":
+                        continue
+                    stopped = job["steps"][-1]
+                    self.assertEqual(stopped["name"], "Record incomplete scheduled work")
+                    self.assertIn("failure() && github.event_name == 'schedule'", stopped["if"])
+                    self.assertIn("GITHUB_STEP_SUMMARY", stopped["run"])
+                    if name in {"prepare-institution", "fetch-and-build", "upload-wechat-drafts"}:
+                        marker = job["steps"][-2]
+                        self.assertEqual(marker["id"], "completed")
+                        self.assertNotIn("if", marker)  # Implicit success() gate
+                        self.assertIn("ready=true", marker["run"])
+                        self.assertEqual(job["outputs"]["ready"], "${{ steps.completed.outputs.ready }}")
+            self.assertIn("needs.fetch-and-build.outputs.ready == 'true'", jobs["upload-wechat-drafts"]["if"])
+            self.assertIn("outputs.pdf_count > 0", jobs["upload-wechat-drafts"]["if"])
+            self.assertIn("needs.upload-wechat-drafts.outputs.ready == 'true'", jobs["cleanup-private-handoff"]["if"])
+            if scope == "institution":
+                worker = jobs["translate-institution-report"]
+                self.assertIn("needs.prepare-institution.outputs.ready == 'true'", worker["if"])
+                self.assertIn("outputs.indices != ''", worker["if"])
+                self.assertIn("blocked=true", worker["steps"][-1]["run"])
+                self.assertIn("outputs.blocked != 'true'", jobs["fetch-and-build"]["if"])
+                self.assertIn("needs.prepare-institution.outputs.ready == 'true'", jobs["fetch-and-build"]["if"])
+
     def test_every_restore_consumer_binds_history_to_actual_mutation_steps_and_immutable_archive(self):
         consumers = 0
         for path in (ROOT / '.github/workflows').glob('*.yml'):

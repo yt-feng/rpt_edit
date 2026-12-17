@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import consulting_pdf_backlog as backlog
 
@@ -149,6 +149,20 @@ class PendingOriginals(unittest.TestCase):
                    head_repository={"full_name": gh.repository})
         gh.api.side_effect = [run, prior, jobs]
         self.assertEqual(backlog.failed_artifact(gh, "42", "261211"), "consulting-pdf-run-261211-42-attempt-2")
+        with patch.dict(prior["jobs"][1], conclusion="success"), self.assertRaisesRegex(ValueError, "delivery"):
+            gh.api.side_effect = [run, prior]
+            backlog.failed_artifact(gh, "42", "261211")
+        run.update(event="schedule", conclusion="success")
+        for page in (prior, jobs):
+            page["jobs"][0]["conclusion"] = "failure"
+        steps.append({"name": "Record incomplete scheduled work", "conclusion": "success"})
+        gh.api.side_effect = [run, prior, jobs]
+        self.assertEqual(backlog.failed_artifact(gh, "42", "261211"), "consulting-pdf-run-261211-42-attempt-2")
+        for obj, change in ((run, dict(event="workflow_dispatch")), (steps[-1], dict(conclusion="skipped")),
+                            (steps[0], dict(conclusion="success")), (prior["jobs"][0], dict(conclusion="success"))):
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                gh.api.side_effect = [run, prior, jobs]
+                backlog.failed_artifact(gh, "42", "261211")
         prior["jobs"][1]["conclusion"] = "success"
         gh.api.side_effect = [run, prior]
         with self.assertRaisesRegex(ValueError, "delivery"):

@@ -101,6 +101,15 @@ def interrupted(github, run, job):
     return advanced
 
 
+def before_institution_handoff(jobs):
+    # A scheduled producer can finish green even when a report was interrupted.
+    # Both controllers need the same explicit proof that assembly never ran.
+    expected = {"prepare-institution": "success", "fetch-and-build": "skipped",
+                "upload-wechat-drafts": "skipped"}
+    return all([job["conclusion"] for job in jobs if job["name"] == name] == [result]
+               for name, result in expected.items())
+
+
 def interrupted_institution(github, job):
     if not re.fullmatch(r"translate-institution-report \(\d+\)", job["name"]):
         return False
@@ -134,7 +143,7 @@ def interrupted_institution(github, job):
 def interrupted_consulting(github, job):
     steps = {step["name"]: step.get("conclusion") for step in job["steps"]}
     if (steps.get(CONSULTING_RENDER) != "failure" or steps.get(SAVE_TRANSLATIONS) != "success"
-            or steps.get("Upload translated reports to private R2 handoff") == "success"):
+            or steps.get("Upload translated reports to private R2 handoff") != "skipped"):
         return False
     log = github.api(f"actions/jobs/{job['id']}/logs", raw=True)
     timeout = CONSULTING_TIMEOUT.search(log)
@@ -155,6 +164,8 @@ def recover(github, event, *, prefill_only=False):
     attempt_limit = 2 if consulting else MAX_ATTEMPTS
     prefill_allowed = event["path"] in WORKERS and 1 <= event.get("run_attempt", 0) <= 2
     conclusions = {"failure", "timed_out"} if prefill_allowed else {"failure"}
+    if consulting or institution:
+        conclusions.add("success")  # Job-level tolerance still exposes failed jobs and steps.
     if (event["path"] not in {*WORKERS, CONSULTING, INSTITUTION} or event["head_branch"] != "main"
             or event["event"] != event_kind or event["conclusion"] not in conclusions
             or not 1 <= event["run_attempt"] < attempt_limit
@@ -193,10 +204,7 @@ def recover(github, event, *, prefill_only=False):
         workers = [job for job in failed if job["name"] == CONSULTING_JOB and job["conclusion"] == "failure"
                    and interrupted_consulting(github, job)]
     elif institution:
-        completed = {job["name"]: job["conclusion"] for job in jobs}
-        if (completed.get("prepare-institution") != "success"
-                or completed.get("fetch-and-build") != "skipped"
-                or completed.get("upload-wechat-drafts") != "skipped"):
+        if not before_institution_handoff(jobs):
             return "Institution source or delivery state changed"
         workers = [job for job in failed if job["conclusion"] == "failure" and interrupted_institution(github, job)]
     else:
@@ -214,7 +222,7 @@ def recover(github, event, *, prefill_only=False):
     # Never replay unrelated extraction, publishing or delivery failures.
     allowed = {job["id"] for job in workers}
     downstream = {"source-health"} if institution else {"validate-report-delivery"}
-    if all(job["id"] in allowed or job["name"] in downstream for job in failed):
+    if event["conclusion"] != "success" and all(job["id"] in allowed or job["name"] in downstream for job in failed):
         endpoint = path + "/rerun-failed-jobs"
     else:
         endpoint = f"actions/jobs/{workers[0]['id']}/rerun"
