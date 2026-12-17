@@ -14,5 +14,55 @@
     "sha256": "3025728340308827108a550d1c2ad5c1e5a3d7896f88cb92e5a93db8b64a20ea",
     "feed_pdf_candidates": [],
     "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-17T02:42:02.491298+00:00",
+    "date": "261217",
+    "institution": "mckinsey",
+    "institution_en": "McKinsey",
+    "institution_cn": "麦肯锡",
+    "title": "PDF McKinsey Value Intelligence Perspectives on value creation in ...",
+    "published": "",
+    "source_page_url": "https://pages.mckinsey.com/rs/473-ZYE-522/images/2026-Q4_Semicon-CaaS.pdf",
+    "pdf_url": "https://pages.mckinsey.com/rs/473-ZYE-522/images/2026-Q4_Semicon-CaaS.pdf",
+    "local_filename": "McKinsey_PDF-McKinsey-Value-Intelligence-Perspectives-on-value-creati_e44faf04.pdf",
+    "bytes": 1756347,
+    "sha256": "bfcf48fe05cfac277605746c40b60582420b2b59bd5c39521d4c62ed32aa1c29",
+    "feed_pdf_candidates": [
+      "https://pages.mckinsey.com/rs/473-ZYE-522/images/2026-Q4_Semicon-CaaS.pdf"
+    ],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-17T02:42:05.484339+00:00",
+    "date": "261217",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Shaping Nigeria’s Energy Future",
+    "published": "2026-12-16T09:26:36-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/nigeria-shaping-energy-future",
+    "pdf_url": "https://web-assets.bcg.com/61/02/47c955fd4a8494b51002f31985c9/shaping-nigerias-energy-futures.pdf",
+    "local_filename": "BCG_Shaping-Nigeria-s-Energy-Future_75c3fad9.pdf",
+    "bytes": 4723213,
+    "sha256": "b0991d5611b1d29ea82193345ebc1a1d55a22f100b584450ba806e415089b9d2",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-17T02:42:08.402537+00:00",
+    "date": "261217",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Malaysia Maritime Week 2026 | From Ambition to Action: Powering Maritime Excellence",
+    "published": "2026-12-16T01:11:22-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/malaysia-maritime-week-from-ambition-to-action",
+    "pdf_url": "https://web-assets.bcg.com/de/05/776ef6694253a3f6a90e7f1b2645/malaysia-maritime-week-2026-from-ambition-to-action-powering-maritime-excellence.pdf",
+    "local_filename": "BCG_Malaysia-Maritime-Week-2026-From-Ambition-to-Action-Powering_eb1c184e.pdf",
+    "bytes": 2974181,
+    "sha256": "93190e78ff56a31bb70da29977029355ef307a41c6556ef8651add08687c296e",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
   }
 ]
