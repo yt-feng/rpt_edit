@@ -6,6 +6,7 @@ import argparse
 import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -264,7 +265,42 @@ def choose(pool, count, checks, verify, *, service=None):
     return selected
 
 
-def distribute(api, now, pool, *, apply=False, verify=is_public):
+def delivery_alerts(errors, *, ledger=None, apply=False, acknowledge=None):
+    """Deduplicate delayed delivery errors only. Never clear an operational failure."""
+    if not errors:
+        return False
+    seen = set()
+    if ledger and ledger.exists():
+        try:
+            seen = set(ledger.read_text(encoding="ascii").splitlines())
+        except (OSError, UnicodeError):
+            log("- Buffer delivery history unreadable, treating failures as new")
+    # A manual retry of the same post at a different time is a new attempt.
+    current, reviewed = set(), set()
+    for service, post in errors:
+        at = instant(post)
+        identity = f"{post['channelId']}:{post['id']}:{stamp(at)}"
+        key = hashlib.sha256(identity.encode()).hexdigest()
+        current.add(key)
+        if acknowledge == f"{service}@{at:%Y-%m-%dT%H:%M}":
+            reviewed.add(key)
+        status = "previously reported" if key in seen else "unreported"
+        log(f"- {service} delivery failed {at:%Y-%m-%d %H:%M} Beijing ({status})")
+    if acknowledge and len(reviewed) != 1:
+        raise DistributionError("expected exactly one matching delivery error")
+    new = (current if apply else reviewed) - seen
+    if new and ledger and (apply or acknowledge):
+        # Cache only digests, bounded by the current 24-hour snapshot.
+        ledger.write_text("\n".join(sorted((current & seen) | new)) + "\n", encoding="ascii")
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("save_alerts=true", file=output)
+        if acknowledge:
+            log(f"- Acknowledged {len(new)} previously reviewed delivery failure(s)")
+    return bool(new and apply)
+
+
+def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, acknowledge=None):
     allowed, posts = api.snapshot(now)
     eligible = [a for a in pool if not a.needs_review()]
     log(f"- Buffer research copy: {len(eligible)} eligible, {len(pool) - len(eligible)} held for review")
@@ -303,25 +339,34 @@ def distribute(api, now, pool, *, apply=False, verify=is_public):
             if (not item or item["channelId"] != api.channels[service] or not used(article, [item])
                     or item["status"] not in {"scheduled", "sending", "sent"}
                     or item["schedulingType"] != "automatic"):
+                log(f"- {service} could not verify the new scheduling receipt")
                 failures.append(service)
+    errors = []
     for service, channel in api.channels.items():
-        counts = Counter(p["status"] for p in posts if p["channelId"] == channel and
-                         (p["status"] in ACTIVE or instant(p) >= now - DAY))
+        recent = [p for p in posts if p["channelId"] == channel and
+                  (p["status"] in ACTIVE or instant(p) >= now - DAY)]
+        counts = Counter(p["status"] for p in recent)
         log(f"- {service} scheduled {counts['scheduled']}, sent over 24h {counts['sent']}, errors {counts['error']}")
-        if counts["error"]:
-            failures.append(service)
+        errors.extend((service, p) for p in recent if p["status"] == "error")
+    new_errors = delivery_alerts(errors, ledger=ledger, apply=apply, acknowledge=acknowledge)
     log(f"- Buffer API remaining {api.remaining}, verified public pages {sum(checks.values())}")
-    return not failures
+    return not failures and not new_errors
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="actually submit posts")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="actually submit posts")
+    mode.add_argument("--acknowledge", help="mark one reviewed delivery error in preview")
+    parser.add_argument("--alert-ledger", type=Path)
     args = parser.parse_args()
+    if args.acknowledge and not args.alert_ledger:
+        parser.error("--acknowledge requires --alert-ledger")
     now = datetime.now(SHANGHAI)
     log("### Buffer · 北京时间 " + now.strftime("%Y-%m-%d %H:%M"))
     api = Buffer(os.environ.pop("BUFFER_API_KEY"), json.loads(os.environ.pop("BUFFER_CHANNELS_JSON")))
-    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply) else 1
+    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply,
+                           ledger=args.alert_ledger, acknowledge=args.acknowledge) else 1
 
 
 if __name__ == "__main__":
