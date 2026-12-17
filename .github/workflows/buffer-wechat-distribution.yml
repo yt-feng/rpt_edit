@@ -21,6 +21,10 @@ on:
         description: Schedule real posts to the three configured channels
         type: boolean
         default: false
+      acknowledge:
+        description: Mark a reviewed delivery error in preview only (service@YYYY-MM-DDTHH:MM Beijing)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -64,12 +68,27 @@ jobs:
           python -m pip install --disable-pip-version-check 'requests>=2.32,<3' 'Pillow>=11,<13' 'numpy>=1.26,<3' 'edge-tts>=7,<8'
       - name: Test Chinese copy, video and delivery contracts offline
         run: python -B -m unittest discover -s scripts -p 'test_buffer_*.py'
+      - name: Restore previously reported delivery errors
+        uses: actions/cache/restore@v4
+        with:
+          path: buffer-delivery-alerts.txt
+          key: buffer-delivery-alerts-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: buffer-delivery-alerts-v1-
       - name: Check live pages and fill open slots
+        id: refill
         env:
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           BUFFER_CHANNELS_JSON: ${{ secrets.BUFFER_CHANNELS_JSON }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+          ACKNOWLEDGE: ${{ inputs.acknowledge }}
         run: |
-          args=()
+          args=(--alert-ledger buffer-delivery-alerts.txt)
           if [[ "$PUBLISH" == "true" ]]; then args+=(--apply); fi
+          if [[ -n "$ACKNOWLEDGE" ]]; then args+=(--acknowledge "$ACKNOWLEDGE"); fi
           python -B scripts/buffer_dispatch.py "${args[@]}"
+      - name: Remember reported errors even when a new delivery failure triggered the alert
+        if: ${{ !cancelled() && steps.refill.outputs.save_alerts == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: buffer-delivery-alerts.txt
+          key: buffer-delivery-alerts-v1-${{ github.run_id }}-${{ github.run_attempt }}

@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta
+import os
+from pathlib import Path
 import re
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -222,6 +225,57 @@ class DispatchTests(unittest.TestCase):
         self.http.assert_called_once()
         self.render.assert_not_called()
         self.log.assert_any_call("- youtube scheduled 0, sent over 24h 0, errors 1")
+
+    def test_one_alert_per_failed_attempt_without_suppressing_operational_errors(self):
+        queue = [post("x"), post("l", "linkedin"), post("y", "youtube", dueAt=bd.stamp(self.now + bd.DAY))]
+        failed = post("private-post-id", "youtube", "error", dueAt=bd.stamp(self.now))
+        self.http.return_value = response({"data": snapshot(queue=queue, history=[failed])})
+        with tempfile.TemporaryDirectory() as folder:
+            ledger, output = Path(folder) / "ledger", Path(folder) / "output"
+            self.enterContext(patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}))
+
+            def refill():
+                return bd.distribute(self.api, self.now, [ARTICLE], ledger=ledger, apply=True)
+
+            self.assertFalse(refill())
+            self.assertEqual(output.read_text(), "save_alerts=true\n")
+            self.assertRegex(ledger.read_text(), r"^[a-f0-9]{64}\n$")
+            self.assertTrue(refill())
+            self.assertEqual(output.read_text(), "save_alerts=true\n")
+            self.assertNotIn("private-post-id", str(self.log.call_args_list))
+            failed["dueAt"] = bd.stamp(self.now - timedelta(hours=1))
+            self.assertFalse(refill())
+            page = snapshot(queue=queue, history=[failed])
+            page["channels"][0]["isDisconnected"] = True
+            self.http.return_value = response({"data": page})
+            self.assertFalse(refill())
+            self.assertTrue(all(c.kwargs["json"]["query"] == bd.SNAPSHOT for c in self.http.call_args_list))
+
+    def test_preview_does_not_consume_alerts_and_explicit_review_targets_one_attempt(self):
+        errors = [(s, post(s, s, "error", dueAt=bd.stamp(self.now))) for s in ("youtube", "twitter")]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
+            ledger = Path(folder) / "ledger"
+            review = f"youtube@{self.now:%Y-%m-%dT%H:%M}"
+            self.assertFalse(bd.delivery_alerts(errors, ledger=ledger))
+            self.assertFalse(ledger.exists())
+            with self.assertRaises(bd.DistributionError):
+                bd.delivery_alerts(errors, ledger=ledger, acknowledge="unmatched")
+            self.assertFalse(bd.delivery_alerts(errors, ledger=ledger, acknowledge=review))
+            self.assertFalse(bd.delivery_alerts(errors[:1], ledger=ledger, apply=True))
+            self.assertTrue(bd.delivery_alerts(errors, ledger=ledger, apply=True))
+            self.assertFalse(bd.delivery_alerts(errors, ledger=ledger, apply=True))
+
+    def test_previous_alert_cannot_mask_bad_readback(self):
+        failed = post("failed", "youtube", "error", dueAt=bd.stamp(self.now))
+        rows = [failed, post("l", "linkedin")]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"GITHUB_OUTPUT": ""}):
+            ledger = Path(folder) / "ledger"
+            bd.delivery_alerts([("youtube", failed)], ledger=ledger, apply=True)
+            with patch.object(self.api, "snapshot", return_value=(set(bd.CADENCE), rows)), \
+                    patch.object(self.api, "create", return_value=post("missing")) as create:
+                self.assertFalse(bd.distribute(self.api, self.now, [ARTICLE], apply=True,
+                                               ledger=ledger, verify=lambda a: True))
+                create.assert_called_once()
 
     def test_timeout_after_acceptance_does_not_repeat_mutation_even_on_rerun(self):
         # The other two channels already have this article. The X server commits
