@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "",
+  "retry_at": "2026-12-19T00:00:00+08:00",
   "items": {
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
@@ -10,6 +10,14 @@
       "observed_at": "2026-11-30T03:27:26.381065+00:00",
       "since_days": 7,
       "run_id": "46346923380"
+    },
+    "1199981": {
+      "source_url": "https://www.adb.org/publications/climate-impacts-oceans-coastal-economies-asia-pacific",
+      "published": "2026-12-16",
+      "title": "Climate Impacts on Oceans and Coastal Economies in Asia and the Pacific",
+      "observed_at": "2026-12-18T01:10:05.686778+00:00",
+      "since_days": 7,
+      "run_id": "50198330788"
     }
   }
 }
