@@ -1,14 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2026/germany-emerging-affluents-2026": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/new-zealand-a-destination-for-data": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
     "mckinsey:https://pages.mckinsey.com/rs/473-ZYE-522/images/2026-Q1_Semicon%20CaaS.pdf": {
       "first_seen": "2026-08-20",
       "status": "downloaded"
@@ -1483,6 +1475,34 @@
     },
     "bcg:https://www.bcg.com/publications/2026/advancing-africas-digital-and-ai-future-through-investment": {
       "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "mckinsey:https://pages.mckinsey.com/rs/473-ZYE-522/images/2026-Q4_Semicon-CaaS.pdf": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "mckinsey:https://www.mckinsey.com/~/media/mckinsey/featured%20insights/2026%20year%20in%20review/pdfs/for%20ctos%20compendium.pdf": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/australia-leading-in-the-age-of-messaging": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/nigeria-shaping-energy-future": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/ai-accelerates-post-quantum-cryptography-migration": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/malaysia-maritime-week-from-ambition-to-action": {
+      "first_seen": "2026-12-18",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/rich-messaging-customer-engagement": {
+      "first_seen": "2026-12-18",
       "status": "downloaded"
     }
   }
