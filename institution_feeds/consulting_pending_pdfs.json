@@ -64,5 +64,71 @@
     "sha256": "93190e78ff56a31bb70da29977029355ef307a41c6556ef8651add08687c296e",
     "feed_pdf_candidates": [],
     "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-18T01:45:38.326845+00:00",
+    "date": "261218",
+    "institution": "mckinsey",
+    "institution_en": "McKinsey",
+    "institution_cn": "麦肯锡",
+    "title": "PDF Your road map for growth For CTOs and CIOs - McKinsey & Company",
+    "published": "",
+    "source_page_url": "https://www.mckinsey.com/~/media/mckinsey/featured%20insights/2026%20year%20in%20review/pdfs/for%20ctos%20compendium.pdf",
+    "pdf_url": "https://www.mckinsey.com/~/media/mckinsey/featured%20insights/2026%20year%20in%20review/pdfs/for%20ctos%20compendium.pdf",
+    "local_filename": "McKinsey_PDF-Your-road-map-for-growth-For-CTOs-and-CIOs---McKinsey-Co_4aa40dfe.pdf",
+    "bytes": 4023496,
+    "sha256": "fcae059b13964b02107ea4a2204c5e84b155ee8ed45c64b0c0510aa4189bea74",
+    "feed_pdf_candidates": [
+      "https://www.mckinsey.com/~/media/mckinsey/featured%20insights/2026%20year%20in%20review/pdfs/for%20ctos%20compendium.pdf"
+    ],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-18T01:45:40.776646+00:00",
+    "date": "261218",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Leading in the Age of Messaging",
+    "published": "2026-12-17T00:49:15-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/australia-leading-in-the-age-of-messaging",
+    "pdf_url": "https://web-assets.bcg.com/28/db/c9dbd6ab490c8487eb02e5547d9c/meta-2026-anz-report-final.pdf",
+    "local_filename": "BCG_Leading-in-the-Age-of-Messaging_19a21cad.pdf",
+    "bytes": 6174455,
+    "sha256": "7160ec0edf07d58852c384c6917a0bb4f2dcc17ddc639dd56a9f192fe28db08d",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-18T01:45:44.511413+00:00",
+    "date": "261218",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "AI Has Accelerated the Race to Post-Quantum Cryptography",
+    "published": "2026-12-16T04:52:17-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/ai-accelerates-post-quantum-cryptography-migration",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/ai-accelerates-post-quantum-cryptography-migration.pdf",
+    "local_filename": "BCG_AI-Has-Accelerated-the-Race-to-Post-Quantum-Cryptography_7756d92d.pdf",
+    "bytes": 2386745,
+    "sha256": "b174d5d778216256bc015bace706b9edf5cfe9fcadeb54006789aef6d56fb2d7",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-18T01:45:47.707893+00:00",
+    "date": "261218",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Leading in the Age of Messaging",
+    "published": "2026-12-15T15:05:32-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/rich-messaging-customer-engagement",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/rich-messaging-customer-engagement.pdf",
+    "local_filename": "BCG_Leading-in-the-Age-of-Messaging_d3b231db.pdf",
+    "bytes": 1222073,
+    "sha256": "5517def64bd8ef78f34444cca7b41e5fb85dbd5742e5ae095ba0d7ed1a4cbda3",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
   }
 ]
