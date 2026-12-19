@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-19T00:00:00+08:00",
+  "retry_at": "2026-12-20T00:00:00+08:00",
   "items": {
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
@@ -18,6 +18,30 @@
       "observed_at": "2026-12-18T01:10:05.686778+00:00",
       "since_days": 7,
       "run_id": "50198330788"
+    },
+    "1200511": {
+      "source_url": "https://www.adb.org/publications/climate-resilience-border-health-systems",
+      "published": "2026-12-17",
+      "title": "Bringing Climate Resilience into Border Health Systems",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200266": {
+      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
+      "published": "2026-12-17",
+      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200246": {
+      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
+      "published": "2026-12-17",
+      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
     }
   }
 }
