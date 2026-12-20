@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "f6dcdf5fcd2046fe50a1b47644a597e1dda28b6e40d37604922a5c518d3d6ccc",
+  "slug": "bbg-20261220-f6dcdf5fcd2046fe",
+  "date": "2026-12-20",
+  "title": "英伟达拟向云厂商提出收入分成新条款",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-17/nvidia-proposes-revenue-sharing-terms-to-cloud-providers-video",
+  "start": 0.0,
+  "end": 88.04,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 5.32,
+      "en": "Speaking of NVIDIA and ships, let's go to the host of Bloomberg Tech at Lalo, who joins us out in San Francisco.",
+      "zh": "说到英伟达和芯片，我们连线在旧金山的彭博科技主持人埃德·拉德洛。"
+    },
+    {
+      "start": 5.32,
+      "end": 17.92,
+      "en": "With some news that just crossed the Bloomberg terminal moments ago, NVIDIA proposes a new revenue-sharing terms to cloud providers, Ed, what did you, Brody, and Mackenzie find about a potential new business model for this company?",
+      "zh": "彭博终端刚传出消息，英伟达向云服务商提出新的收入分成条款。埃德，你和布罗迪、麦肯齐发现了什么潜在的新商业模式？"
+    },
+    {
+      "start": 17.92,
+      "end": 24.92,
+      "en": "Yes, so this is NVIDIA fleshing out what it's committed to, which is to retain legal ownership of a server over its lifetime.",
+      "zh": "是的，英伟达正在细化其承诺，即在服务器整个生命周期内保留法定所有权。"
+    },
+    {
+      "start": 24.92,
+      "end": 37.64,
+      "en": "They've not done business that way before. And so our understanding from sources is NVIDIA has gone to the cloud computing companies, particular focus on those cloud computing companies outside of the United States, and said,",
+      "zh": "他们以前没这么做过。据消息人士了解，英伟达已接触云计算公司，尤其关注美国以外的云服务商，并提出："
+    },
+    {
+      "start": 37.64,
+      "end": 47.68,
+      "en": "if you want access to the VeraRubin 200 platform, that's the latest generation platform, you have to commit to a multi-year agreement with us where we do revenue-sharing,",
+      "zh": "如果想获得最新一代 Vera Rubin 200 平台的使用权，就必须与我们签订多年协议并进行收入分成，"
+    },
+    {
+      "start": 47.68,
+      "end": 52.36,
+      "en": "and it's all based on the hourly price of renting a GPU, the underlying GPU, right?",
+      "zh": "而且全部基于底层 GPU 的每小时租赁价格，对吧？"
+    },
+    {
+      "start": 52.36,
+      "end": 62.16,
+      "en": "And so our understanding, this is very pre-limp, it's a proposal, but NVIDIA would take basically the first $5 per hour of renting that GPU,",
+      "zh": "据我们了解，这还只是初步提案，但英伟达基本上会拿走该 GPU 每小时租赁收入的前 5 美元，"
+    },
+    {
+      "start": 62.16,
+      "end": 67.36,
+      "en": "and the cloud computing provider would take slightly more, like up to $8 per hour.",
+      "zh": "而云计算提供商拿得稍多，比如每小时最多 8 美元。"
+    },
+    {
+      "start": 67.36,
+      "end": 76.88,
+      "en": "But it is them trying to work out how they're going to do this in a world where they used to sell the GPUs to a server maker.",
+      "zh": "但他们正在摸索，在以往把 GPU 卖给服务器厂商的模式下，如何开展这种业务。"
+    },
+    {
+      "start": 76.88,
+      "end": 85.6,
+      "en": "The server maker sold it to a data center builder or a cloud computing company, and then a software company or an AI lab would rent the use of those GPUs in the end.",
+      "zh": "服务器厂商再卖给数据中心建设商或云计算公司，最终由软件公司或 AI 实验室租用这些 GPU。"
+    },
+    {
+      "start": 85.6,
+      "end": 88.04,
+      "en": "Now we're trying to work out how this is going to look.",
+      "zh": "现在我们正试图弄清楚这会是什么样子。"
+    }
+  ]
+}
