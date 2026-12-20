@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-20T00:00:00+08:00",
+  "retry_at": "2026-12-21T00:00:00+08:00",
   "items": {
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
@@ -42,6 +42,22 @@
       "observed_at": "2026-12-19T01:00:39.778021+00:00",
       "since_days": 7,
       "run_id": "50421895180"
+    },
+    "1200756": {
+      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
+      "published": "2026-12-18",
+      "title": "Nonperforming Loans Watch in Asia 2026",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
     }
   }
 }
