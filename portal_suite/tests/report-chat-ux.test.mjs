@@ -65,6 +65,8 @@ class FakeElement {
     this.attributes.set(name, String(value));
   }
 
+  removeAttribute(name) { this.attributes.delete(name); }
+
   getAttribute(name) {
     return this.attributes.get(name) || null;
   }
@@ -108,7 +110,7 @@ function createScheduler() {
   };
 }
 
-function createHarness({ authenticated = true, includePopular = false, contentLocale = "", journey = "", homeMode = "", pathname = "/", search = "", page = "index" } = {}) {
+async function createHarness({ authenticated = true, accessStatus = 200, includePopular = false, contentLocale = "", journey = "", homeMode = "", pathname = "/", search = "", page = "index" } = {}) {
   const form = new FakeElement("homeChatForm");
   if (journey) form.setAttribute("data-research-result-journey", journey);
   const button = new FakeElement("homeChatSubmit");
@@ -134,8 +136,14 @@ function createHarness({ authenticated = true, includePopular = false, contentLo
     ...(popular ? { homeChatPopular: popular, homeChatPopularList: popularList } : {}),
   };
   const scheduler = createScheduler();
+  const accessChecks = [];
   const fetches = [];
   const fetch = (url, options = {}) => new Promise((resolve, reject) => {
+    if (url === "/api/report-chat/access") {
+      accessChecks.push(options);
+      const ok = accessStatus === 200;
+      return resolve({ ok, status: accessStatus, json: async () => ({ ok, stage_code: accessStatus === 403 ? "RESEARCH_MEMBERSHIP_REQUIRED" : undefined }) });
+    }
     const request = {
       url,
       options,
@@ -205,7 +213,9 @@ function createHarness({ authenticated = true, includePopular = false, contentLo
     localStorage,
     window,
   }, { filename: "report-chat.js" });
-  return { analyticsEvents, button, document, exportCalls, fetches, form, input, messages, popular, popularList, recommendations, scheduler, status, window, authenticate() { authenticated = true; } };
+  await new Promise(setImmediate);
+  return { accessChecks, analyticsEvents, button, document, exportCalls, fetches, form, input, messages, popular, popularList, recommendations, scheduler, status, window, authenticate(code = 200) { accessStatus = code; authenticated = true; document.dispatchEvent(new CustomEvent("portal-auth-change")); },
+    logout() { authenticated = false; document.dispatchEvent(new CustomEvent("portal-auth-change")); } };
 }
 
 function analyticsActions(harness) {
@@ -221,7 +231,7 @@ function assertAnalyticsHasNoQuestionText(harness, question) {
 }
 
 test("report chat shows immediate staged feedback and atomically replaces old results on success", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
 
   assert.equal(harness.fetches.length, 1);
@@ -269,7 +279,7 @@ test("report chat shows immediate staged feedback and atomically replaces old re
 });
 
 test("report chat cancellation aborts the request and preserves old results", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
   const cancel = harness.form.insertedElement.querySelector("[data-chat-cancel]");
 
@@ -286,7 +296,7 @@ test("report chat cancellation aborts the request and preserves old results", as
 });
 
 test("report research allows a 60 second synthesis window and then allows retry", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
 
   harness.scheduler.runTimeout(60_000);
@@ -302,7 +312,7 @@ test("report research allows a 60 second synthesis window and then allows retry"
 });
 
 test("news evidence opens its original article and labels an observed date instead of a publication date", async () => {
-  const harness = createHarness(), id = `news:${"8".repeat(64)}`;
+  const harness = await createHarness(), id = `news:${"8".repeat(64)}`;
   const submit = harness.form.dispatch("submit");
   harness.fetches[0].resolve({ mode: "research", executive_summary: "有来源的新闻补充。", summary_source_ids: [id], sources: [{ id, title: "News update", institution: "Publisher", source_url: "https://publisher.example/article", evidence_kind: "news_description", observed_at: "2026-09-08T01:00:00Z" }] });
   await submit;
@@ -314,7 +324,7 @@ test("news evidence opens its original article and labels an observed date inste
 });
 
 test("report research renders grounded findings, data, charts, and escaped source content", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
   const validImageId = "a".repeat(64);
   const crossReportImageId = "b".repeat(64);
@@ -369,7 +379,7 @@ test("report research renders grounded findings, data, charts, and escaped sourc
 });
 
 test("successful research directly downloads Word and PDF from the same response without another RAG request", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const question = harness.input.value;
   const submit = harness.form.dispatch("submit");
   const response = {
@@ -404,7 +414,7 @@ test("successful research directly downloads Word and PDF from the same response
 });
 
 test("export failure restores the button and emits only privacy-safe error analytics", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
   harness.fetches[0].resolve({ mode: "research", question_hash: "export-error-hash", executive_summary: "研究结果" });
   await submit;
@@ -422,7 +432,7 @@ test("export failure restores the button and emits only privacy-safe error analy
 });
 
 test("report chat shows server diagnostics without discarding the previous result", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
   harness.fetches[0].resolve({ detail: "上游服务暂时不可用", stage_code: "MODEL", request_hint: "ABC123" }, { ok: false, status: 503 });
   await submit;
@@ -437,46 +447,56 @@ test("report chat shows server diagnostics without discarding the previous resul
   assertAnalyticsHasNoQuestionText(harness, harness.input.value);
 });
 
-test("anonymous homepage research sends visitor_id without Authorization and reports the one-use tier", async () => {
-  const harness = createHarness({ authenticated: false });
-  const submit = harness.form.dispatch("submit");
-
-  assert.equal(harness.fetches.length, 1);
-  assert.equal(harness.fetches[0].options.method, "POST");
-  assert.equal(Object.hasOwn(harness.fetches[0].options.headers, "Authorization"), false);
-  const body = JSON.parse(harness.fetches[0].options.body);
-  assert.equal(body.visitor_id, "visitor-test-123");
-  assert.equal(body.question, harness.input.value);
-
-  harness.fetches[0].resolve({
-    answer: "游客研究结果",
-    question_hash: "guest-hash-01",
-    usage: { tier: "anonymous", limit: 1, remaining: 0, period: "once" },
-  });
-  await submit;
-
-  assert.match(harness.messages.innerHTML, /游客研究结果/u);
-  assert.match(harness.status.textContent, /游客/u);
-  assert.match(harness.status.textContent, /当前设备限 1 次，剩余 0 次/u);
-  assert.deepEqual(analyticsActions(harness), ["submit", "success"]);
-  assert.equal(harness.analyticsEvents.at(-1).data.question_hash, "guest-hash-01");
+test("visitors can sign in but cannot submit research or read cached answers", async () => {
+  const harness = await createHarness({ authenticated: false, includePopular: true });
+  let login;
+  harness.document.addEventListener("portal-open-auth", (event) => { login = event.detail; });
+  assert.equal(harness.button.textContent, "会员登录");
+  assert.equal(harness.input.readOnly, true);
+  await harness.form.dispatch("submit");
+  assert.equal(login.mode, "login");
+  assert.equal(harness.fetches.length, 0);
+  assert.equal(harness.accessChecks.length, 0);
+  assert.equal(harness.popular.hidden, true);
   assertAnalyticsHasNoQuestionText(harness, harness.input.value);
 });
 
+test("free and expired accounts see a membership application, without a generation or a credit request", async () => {
+  for (const language of ["zh", "en"]) {
+    const h = await createHarness({ accessStatus: 403, journey: language, homeMode: "research", includePopular: true });
+    assert.equal(h.accessChecks[0].headers.Authorization, "Bearer session-token");
+    assert.equal(h.button.textContent, language === "en" ? "Apply for membership" : "申请会员");
+    assert.equal(h.button.getAttribute("data-membership-request-open"), "membership");
+    assert.equal(h.input.readOnly, true);
+    assert.equal(h.popular.hidden, true);
+    await h.form.dispatch("submit");
+    assert.equal(h.fetches.length, 0);
+  }
+});
+
+test("a failed membership check offers a retry and never triggers research", async () => {
+  const h = await createHarness({ accessStatus: 503 });
+  assert.equal(h.input.readOnly, true);
+  assert.equal(h.button.textContent, "重新核验权限");
+  await h.form.dispatch("submit");
+  assert.equal(h.accessChecks.length, 2);
+  assert.equal(h.fetches.length, 0);
+});
+
 test("usage copy shows daily member limits, administrator unlimited access, and public cache semantics", async () => {
-  const member = createHarness();
+  const member = await createHarness();
   const memberSubmit = member.form.dispatch("submit");
   member.fetches[0].resolve({ answer: "会员结果", usage: { tier: "standard", limit: 2, remaining: 1, period: "daily" } });
   await memberSubmit;
   assert.match(member.status.textContent, /普通会员 · 今日限 2 次，剩余 1 次/u);
 
-  const admin = createHarness();
+  const admin = await createHarness();
   const adminSubmit = admin.form.dispatch("submit");
   admin.fetches[0].resolve({ answer: "管理员结果", usage: { tier: "admin", limit: null, remaining: null, period: "daily" } });
   await adminSubmit;
   assert.match(admin.status.textContent, /管理员 · 不限次使用/u);
 
-  const cache = createHarness();
+  const cache = await createHarness();
   const cacheSubmit = cache.form.dispatch("submit");
   cache.fetches[0].resolve({ answer: "精选结果", usage: { tier: "public_cache", limit: null, remaining: null, period: "cache" } });
   await cacheSubmit;
@@ -485,7 +505,7 @@ test("usage copy shows daily member limits, administrator unlimited access, and 
 
 test("research charged to added credits displays the extra balance instead of a misleading total zero", async () => {
   for (const remaining of [3, 0]) {
-    const harness = createHarness();
+    const harness = await createHarness();
     const submitted = harness.form.dispatch("submit");
     harness.fetches[0].resolve({ answer: "额外研究结果", usage: { tier: "standard", limit: 2, remaining: 0, period: "daily", debit_source: "credits", extra_credits_remaining: remaining } });
     await submitted;
@@ -495,7 +515,7 @@ test("research charged to added credits displays the extra balance instead of a 
 });
 
 test("popular questions load on startup and render cached research through GET only", async () => {
-  const harness = createHarness({ authenticated: false, includePopular: true });
+  const harness = await createHarness({ includePopular: true });
   assert.equal(harness.fetches.length, 1);
   assert.equal(harness.fetches[0].url, "/api/report-chat/popular");
   assert.equal(harness.fetches[0].options.method, "GET");
@@ -553,20 +573,20 @@ test("popular questions load on startup and render cached research through GET o
   assertAnalyticsHasNoQuestionText(harness, question);
 });
 
-test("localized popular questions wait for an idle fallback while zh-Hans startup stays immediate", () => {
-  const localized = createHarness({ authenticated: false, includePopular: true, contentLocale: "ar" });
+test("localized popular questions wait for an idle fallback while zh-Hans startup stays immediate", async () => {
+  const localized = await createHarness({ includePopular: true, contentLocale: "ar" });
   assert.equal(localized.fetches.length, 0, "localized first paint must not request popular research immediately");
   localized.scheduler.runTimeout(3_000);
   assert.equal(localized.fetches.length, 1);
   assert.equal(localized.fetches[0].url, "/api/report-chat/popular");
 
-  const chinese = createHarness({ authenticated: false, includePopular: true });
+  const chinese = await createHarness({ includePopular: true });
   assert.equal(chinese.fetches.length, 1, "the Chinese root keeps its established immediate popular request");
   assert.equal(chinese.fetches[0].url, "/api/report-chat/popular");
 });
 
 test("429 renders a readonly member request form and submits archive-bound email request", async () => {
-  const harness = createHarness();
+  const harness = await createHarness();
   const submit = harness.form.dispatch("submit");
   harness.fetches[0].resolve({
     detail: "今日研究次数已用完",
@@ -621,19 +641,19 @@ test("429 renders a readonly member request form and submits archive-bound email
   assertAnalyticsHasNoQuestionText(harness, harness.input.value);
 });
 
-test("429 gives visitors an editable email field", async () => {
-  const harness = createHarness({ authenticated: false });
-  const submit = harness.form.dispatch("submit");
-  harness.fetches[0].resolve({
-    archive_id: "archive-guest",
-    question_hash: "guest-limit-hash",
-    request_available: true,
-    usage: { tier: "anonymous", limit: 1, remaining: 0, period: "once" },
-  }, { ok: false, status: 429 });
-  await submit;
-
-  assert.match(harness.messages.innerHTML, /placeholder="name@example\.com"/u);
-  assert.doesNotMatch(harness.messages.innerHTML, /type="email"[^>]*readonly/u);
+test("membership expiry on submit clears sensitive results and gives the right action", async () => {
+  for (const status of [401, 403]) {
+    const h = await createHarness();
+    const submit = h.form.dispatch("submit");
+    h.fetches[0].resolve({ stage_code: "RESEARCH_MEMBERSHIP_REQUIRED" }, { status, ok: false });
+    await submit;
+    assert.equal(h.button.textContent, status === 401 ? "会员登录" : "申请会员");
+    assert.equal(h.input.readOnly, true);
+    assert.equal(h.messages.innerHTML, "");
+    assert.equal(h.recommendations.innerHTML, "");
+    await h.form.dispatch("submit");
+    assert.equal(h.fetches.length, 1);
+  }
 });
 
 test("research workspace markup and CSS expose the popular and over-limit UX", () => {
@@ -658,37 +678,33 @@ test("report chat source contains all three visible progress stages and no wait 
   assert.doesNotMatch(source, /cursor\s*:\s*wait/u);
 });
 
-test("registration from a research limit resumes the same question only after authenticated completion", async () => {
-  const harness = createHarness({ authenticated: false });
-  const question = harness.input.value;
-  const submitted = harness.form.dispatch("submit");
-  harness.fetches[0].resolve({ usage: { tier: "anonymous", limit: 1, remaining: 0 } }, { status: 429, ok: false });
-  await submitted;
-  assert.match(harness.messages.innerHTML, /注册并继续研究/u);
-  const button = new FakeElement("researchRegister");
-  button.setAttribute("data-research-auth", "register");
-  let openDetail = null;
-  harness.document.addEventListener("portal-open-auth", (event) => { openDetail = event.detail; });
-  await harness.messages.dispatch("click", { target: button });
-  assert.equal(openDetail.resumeIntent, true);
-  assert.equal(openDetail.mode, "register");
-  harness.document.dispatchEvent(new CustomEvent("portal-auth-complete", { detail: { resumeIntent: true } }));
-  assert.equal(harness.fetches.length, 1, "an unverified auth event must not submit");
-  harness.authenticate();
-  harness.document.dispatchEvent(new CustomEvent("portal-auth-complete", { detail: { resumeIntent: true } }));
-  assert.equal(harness.fetches.length, 2);
-  assert.equal(JSON.parse(harness.fetches[1].options.body).question, question);
-  assert.equal(harness.fetches[1].options.headers.Authorization, "Bearer session-token");
-  harness.fetches[1].resolve({ mode: "research", executive_summary: "继续研究完成", charts: [] });
+test("signing in rechecks membership without auto-submitting a saved draft, and logout discards late answers", async () => {
+  const h = await createHarness({ authenticated: false });
+  const question = h.input.value;
+  h.authenticate(403);
   await new Promise(setImmediate);
-  assert.match(harness.messages.innerHTML, /没有匹配到可引用图表/u);
-  assert.ok(analyticsActions(harness).includes("auth_resume"));
-  assertAnalyticsHasNoQuestionText(harness, question);
+  assert.equal(h.button.getAttribute("data-membership-request-open"), "membership");
+  assert.equal(h.input.value, question);
+  assert.equal(h.fetches.length, 0);
+  h.logout();
+  h.authenticate();
+  await new Promise(setImmediate);
+  assert.equal(h.input.readOnly, false);
+  assert.equal(h.button.getAttribute("data-membership-request-open"), null);
+  assert.equal(h.fetches.length, 0);
+  h.input.value = question;
+  const submit = h.form.dispatch("submit");
+  assert.equal(h.fetches.length, 1);
+  h.logout();
+  h.fetches[0].resolve({ answer: "private" });
+  await submit;
+  assert.equal(h.messages.innerHTML, "");
+  assert.equal(h.button.textContent, "会员登录");
 });
 
 test("a localized workspace prefills the question and keeps report evidence in the locale", async () => {
   const question = "AI 电力需求";
-  const harness = createHarness({ pathname: "/ja/research.html", search: `?q=${encodeURIComponent(question)}`, page: "research" });
+  const harness = await createHarness({ pathname: "/ja/research.html", search: `?q=${encodeURIComponent(question)}`, page: "research" });
   assert.equal(harness.input.value, question);
   assert.equal(harness.fetches.length, 0, "opening a deep link does not consume research quota");
   const submitted = harness.form.dispatch("submit");
@@ -699,7 +715,7 @@ test("a localized workspace prefills the question and keeps report evidence in t
 });
 
 test("a chart-only source opens the exact chart and joins its cited finding without inventing a report ID", async () => {
-  const harness = createHarness({ pathname: "/ar/research.html", page: "research" });
+  const harness = await createHarness({ pathname: "/ar/research.html", page: "research" });
   const imageId = "b".repeat(64);
   const sourceId = `chart:${imageId}`;
   const submitted = harness.form.dispatch("submit");
@@ -719,7 +735,7 @@ test("a chart-only source opens the exact chart and joins its cited finding with
 });
 
 test("historical excerpts are identified in source cards and research coverage without implying complete text", async () => {
-  const harness = createHarness({ pathname: "/research.html", page: "research" });
+  const harness = await createHarness({ pathname: "/research.html", page: "research" });
   const submitted = harness.form.dispatch("submit");
   harness.fetches[0].resolve({
     mode: "research", executive_summary: "依据历史节选的结论", research_scope: "正文与图表检索。",
@@ -737,38 +753,23 @@ test("historical excerpts are identified in source cards and research coverage w
   assert.match(harness.recommendations.innerHTML, /research-evidence-label">正文来源<\/span>/u);
 });
 
-test("new home results open the localized membership and registration journey without replaying research", async () => {
-  for (const [language, registerText, applyText] of [
-    ["zh", "免费注册", "填写会员申请表单"],
-    ["en", "Create a free account", "Apply for membership"],
-  ]) {
-    const home = createHarness({ journey: language, homeMode: "research", authenticated: false, pathname: language === "zh" ? "/" : `/${language}/` });
+test("member results preserve the language and report links without prompting members to register", async () => {
+  for (const language of ["zh", "en"]) {
+    const home = await createHarness({ journey: language, homeMode: "research", pathname: language === "zh" ? "/" : "/en/" });
     const pending = home.form.dispatch("submit");
     const body = JSON.parse(home.fetches[0].options.body);
     assert.equal(body.output_language, language === "zh" ? undefined : language);
     home.fetches[0].resolve({ mode: "research", question_hash: "testhash", executive_summary: "Research result", sources: [{ id: "source-report", title: "Report title" }] });
     await pending;
-    assert.ok(home.messages.innerHTML.includes(registerText));
-    assert.ok(home.messages.innerHTML.includes(applyText));
-    assert.match(home.messages.innerHTML, /data-auth-placement="research_result"/u);
-    assert.match(home.messages.innerHTML, /data-membership-request-open="membership" data-membership-request-placement="research_result"/u);
+    assert.doesNotMatch(home.messages.innerHTML, /data-auth-open|data-membership-request-open/u);
     assert.match(home.recommendations.innerHTML, /href="\/report\.html\?id=source-report/u);
     if (language === "en") assert.match(home.messages.innerHTML, /Research summary[\s\S]*Download Word/u);
-    const apply = new FakeElement();
-    apply.setAttribute("data-result-action", "membership");
-    await home.messages.dispatch("click", { target: apply });
-    assert.deepEqual(home.analyticsEvents.map(event => event.data.action).filter(action => action.startsWith("result_")), ["result_cta_shown", "result_cta_click"]);
-    assert.equal(home.analyticsEvents.at(-1).data.question_hash, "testhash");
-    home.authenticate();
-    home.document.dispatchEvent(new CustomEvent("portal-auth-complete", { detail: { resumeIntent: false } }));
-    assert.equal(home.fetches.length, 1);
-    assert.ok(home.messages.innerHTML.includes("Research result"));
   }
 });
 
 test("paid catalog, pending entitlement, legacy pages and discovery results retain their original result controls", async () => {
   for (const [journey, homeMode, mode] of [["en", "catalog", "research"], ["en", "pending", "research"], ["", "research", "research"], ["en", "research", "discovery"]]) {
-    const home = createHarness({ journey, homeMode, pathname: "/en/" });
+    const home = await createHarness({ journey, homeMode, pathname: "/en/" });
     const pending = home.form.dispatch("submit");
     if (homeMode !== "research" || !journey) assert.equal(JSON.parse(home.fetches[0].options.body).output_language, undefined);
     home.fetches[0].resolve({ mode, answer: "Results", charts: [], sources: [] });
@@ -777,33 +778,30 @@ test("paid catalog, pending entitlement, legacy pages and discovery results reta
   }
 });
 
-test("curated English research is requested in English and signed-in ordinary accounts see only the application", async () => {
-  const home = createHarness({ journey: "en", homeMode: "research", includePopular: true, pathname: "/en/" });
+test("curated English research uses the member session and English output", async () => {
+  const home = await createHarness({ journey: "en", homeMode: "research", includePopular: true, pathname: "/en/" });
   assert.equal(home.fetches[0].url, "/api/report-chat/popular?output_language=en");
   home.fetches[0].resolve({ items: [] });
   const submitted = home.form.dispatch("submit");
   home.fetches[1].resolve({ mode: "research", executive_summary: "Example", sources: [{ id: "source", title: "A source" }] });
   await submitted;
-  assert.match(home.messages.innerHTML, /data-result-action="register" hidden/u);
-  assert.match(home.messages.innerHTML, /Apply for membership/u);
+  assert.equal(home.fetches[0].options.headers.Authorization, "Bearer session-token");
+  assert.doesNotMatch(home.messages.innerHTML, /Apply for membership/u);
 });
 
-test("a discovery match links to the application after source cards without labeling the list a draft", async () => {
-  const home = createHarness({ journey: "en", homeMode: "research", authenticated: false });
+test("member discovery matches provide source cards without labeling the list a draft", async () => {
+  const home = await createHarness({ journey: "en", homeMode: "research" });
   const submitting = home.form.dispatch("submit");
   home.fetches[0].resolve({ mode: "discovery", question_hash: "candidatehash", answer: "Related reading", charts: [], sources: [{ id: "source", title: "A report" }] });
   await submitting;
   assert.doesNotMatch(home.messages.innerHTML, /draft|data-report-research-export/u);
-  assert.match(home.recommendations.innerHTML, /A report[\s\S]*Explore the reports listed above[\s\S]*Apply for membership/u);
-  const trigger = new FakeElement();
-  trigger.setAttribute("data-result-action", "membership");
-  await home.recommendations.dispatch("click", { target: trigger });
-  assert.equal(home.analyticsEvents.at(-1).data.question_hash, "candidatehash");
+  assert.match(home.recommendations.innerHTML, /A report/u);
+  assert.doesNotMatch(home.recommendations.innerHTML, /Apply for membership/u);
 });
 
 test("Taiwan's existing workspace keeps its localized source URLs and legacy Chinese request, cache and controls", async () => {
   for (const journey of ["", "zh-Hant"]) {
-    const home = createHarness({ pathname: "/zh-Hant/research.html", contentLocale: "zh-Hant", journey, homeMode: "research", authenticated: false, includePopular: true });
+    const home = await createHarness({ pathname: "/zh-Hant/research.html", contentLocale: "zh-Hant", journey, homeMode: "research", includePopular: true });
     assert.equal(home.fetches[0].url, "/api/report-chat/popular");
     home.fetches[0].resolve({ items: [] });
     const pending = home.form.dispatch("submit");

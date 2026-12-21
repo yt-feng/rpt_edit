@@ -332,6 +332,45 @@ async function register(env) {
   return (await passwordSession(env, "register")).token;
 }
 
+function seedResearchMembership(bucket) {
+  const now = new Date().toISOString();
+  bucket.seed(`_account/access/${encodeURIComponent("reward-reader@example.com")}`, {
+    id: "short-member-access",
+    email: "reward-reader@example.com",
+    access_mode: "all",
+    status: "active",
+    lifetime: false,
+    current_period_end: new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString(),
+    duration_value: "1",
+    download_limit: 0,
+    download_count: 0,
+    download_items: [],
+    institutions: [],
+    industries: [],
+    page_ranges: [],
+    note: "",
+    change_id: "short-member-change",
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+function researchUsageKey() {
+  return `_account/report-chat-v3/daily/account/${encodeURIComponent("reward-reader@example.com")}/${bjtDateOffset()}`;
+}
+
+async function registerResearchMember(env, used = 0) {
+  const token = await register(env);
+  seedResearchMembership(env.REPORT_BUCKET);
+  if (used) {
+    env.REPORT_BUCKET.seed(researchUsageKey(), {
+      version: 3, identity_kind: "account", identity: "reward-reader@example.com", tier: "member",
+      period: "day", date: bjtDateOffset(), count: used, updated_at: new Date().toISOString(),
+    });
+  }
+  return token;
+}
+
 function signedUserToken(user, secret = "test-password-secret") {
   const now = Math.floor(Date.now() / 1000);
   const body = Buffer.from(JSON.stringify({
@@ -1246,7 +1285,7 @@ test("course decks never stream from the site and eligible members request each 
   }
 });
 
-test("report chat gives anonymous devices and registered free accounts one lifetime answer each", async () => {
+test("report chat blocks guests and free accounts, then accepts the same session after membership activation", async () => {
   const bucket = new MemoryR2();
   const reportId = "aaaaaaaaaaaaaaaaaaaaaaaa";
   await seedReportChatLookup(bucket, [{
@@ -1260,48 +1299,23 @@ test("report chat gives anonymous devices and registered free accounts one lifet
       attraction_score: 5,
     }], { ai: [reportId], 数据中心: [reportId], 电力: [reportId] });
   const env = envFor(bucket);
-  const missingDevice = await jsonRequest(env, "/report-chat", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "AI 数据中心电力瓶颈" }),
-  });
-  assert.equal(missingDevice.response.status, 400);
-  assert.equal(missingDevice.data.stage_code, "DEVICE_ID_REQUIRED");
-  assert.equal(
-    [...bucket.rows.keys()].some((key) => key.startsWith("_report-chat-archive/v1/items/")),
-    false,
-    "an invalid request without a device id is not a usage record",
-  );
   const visitorId = "visitor-anon-0001";
-  const anonymous = await jsonRequest(env, "/report-chat", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "AI 数据中心电力瓶颈", visitor_id: visitorId }),
-  });
-  assert.equal(anonymous.response.status, 200, JSON.stringify(anonymous.data));
-  assert.deepEqual(anonymous.data.usage, {
-    tier: "guest",
-    limit: 1,
-    count: 1,
-    remaining: 0,
-    period: "lifetime",
-  });
-  assert.match(anonymous.data.archive_id, /^[a-f0-9]{32}$/u);
-  assert.match(anonymous.data.question_hash, /^[a-f0-9]{64}$/u);
-  const anonymousLimited = await jsonRequest(env, "/report-chat", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "AI 数据中心电力瓶颈", visitor_id: visitorId }),
-  });
-  assert.equal(anonymousLimited.response.status, 429);
-  assert.equal(anonymousLimited.data.stage_code, "USAGE_LIMIT");
-  assert.equal(anonymousLimited.data.request_available, true);
-  assert.match(anonymousLimited.data.question_hash, /^[a-f0-9]{64}$/u);
-  assert.equal(
-    [...bucket.rows.values()].some((row) => !row.binary && String(row.value).includes(visitorId)),
-    false,
-    "raw visitor ids must never be persisted",
-  );
+  for (const [path, body] of [
+    ["/report-chat", { question: "AI 数据中心电力瓶颈" }],
+    ["/report-chat", { question: "AI 数据中心电力瓶颈", visitor_id: visitorId }],
+    ["/report-chat/popular"],
+    ["/report-chat/popular?id=" + "a".repeat(32)],
+    ["/report-chat/popular?q=AI"],
+    ["/report-chat/request", { archive_id: "a".repeat(32), visitor_id: visitorId }],
+  ]) {
+    const denied = await jsonRequest(env, path, {
+      headers: { "content-type": "application/json", Origin: env.ALLOWED_ORIGIN },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(denied.response.status, 401, path);
+    assert.equal(denied.data.stage_code, "RESEARCH_LOGIN_REQUIRED", path);
+    assert.match(denied.response.headers.get("cache-control"), /no-store/);
+  }
   const token = await register(env);
   const oversized = await jsonRequest(env, "/report-chat", {
     method: "POST",
@@ -1309,19 +1323,31 @@ test("report chat gives anonymous devices and registered free accounts one lifet
     body: JSON.stringify({ question: "AI".repeat(9000) }),
   });
   assert.equal(oversized.response.status, 413);
-  const result = await jsonRequest(env, "/report-chat", {
+  const ask = () => jsonRequest(env, "/report-chat", {
     method: "POST",
     headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ question: "找最近半年AI数据中心电力瓶颈相关的顶级投行报告" }),
+    body: JSON.stringify({ question: "找最近半年AI数据中心电力瓶颈相关的顶级投行报告", visitor_id: visitorId }),
   });
+  const free = await ask();
+  assert.equal(free.response.status, 403);
+  assert.equal(free.data.stage_code, "RESEARCH_MEMBERSHIP_REQUIRED");
+  assert.equal(bucket.rangeReadKeys.length, 0);
+  assert.equal(bucket.getKeys.some(key => /^_report-(?:chat|research)/.test(key)), false);
+  assert.equal(bucket.putKeys.some(key => /^_report-chat|^_account\/report-chat-v3/.test(key)), false);
+
+  seedResearchMembership(bucket);
+  const result = await ask();
   assert.equal(result.response.status, 200, JSON.stringify(result.data));
   assert.deepEqual(result.data.usage, {
-    tier: "registered",
-    limit: 1,
+    tier: "member",
+    limit: 2,
     count: 1,
-    remaining: 0,
-    period: "lifetime",
+    remaining: 1,
+    period: "day",
   });
+  assert.match(result.data.archive_id, /^[a-f0-9]{32}$/u);
+  assert.match(result.data.question_hash, /^[a-f0-9]{64}$/u);
+  assert.equal([...bucket.rows.values()].some(row => !row.binary && row.value.includes(visitorId)), false);
   assert.equal(result.data.recommendations[0].id, reportId);
   assert.equal(result.data.recommendations[0].attraction_score, 5);
   assert.equal(result.data.recommendations[0].available, true);
@@ -1334,14 +1360,9 @@ test("report chat gives anonymous devices and registered free accounts one lifet
   assert.equal(bucket.textReadKeys.includes("edge-static/runtime-data/search_index.json"), false);
   assert.equal(Object.hasOwn(result.data.recommendations[0], "excerpt"), false);
   assert.equal(result.response.headers.get("cache-control"), "private, no-store, max-age=0");
-  const registeredLimited = await jsonRequest(env, "/report-chat", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...bearer(token) },
-    body: JSON.stringify({ question: "再问一次 AI 数据中心" }),
-  });
-  assert.equal(registeredLimited.response.status, 429);
-  assert.equal(registeredLimited.data.usage.tier, "registered");
-  assert.equal(registeredLimited.data.usage.period, "lifetime");
+  bucket.rows.delete(`_account/access/${encodeURIComponent("reward-reader@example.com")}`);
+  assert.equal((await ask()).response.status, 403, "membership must be rechecked on the same session");
+  assert.equal(JSON.parse(bucket.rows.get(researchUsageKey()).value).count, 1);
 });
 
 test("report chat enforces 2 daily turns for short members and 5 for advanced members", async () => {
@@ -1350,27 +1371,7 @@ test("report chat enforces 2 daily turns for short members and 5 for advanced me
   const shortBucket = new MemoryR2();
   await seedReportChatLookup(shortBucket, [report], { ai: [report.id] });
   const shortEnv = envFor(shortBucket);
-  const shortToken = await register(shortEnv);
-  const now = new Date().toISOString();
-  shortBucket.seed(`_account/access/${encodeURIComponent("reward-reader@example.com")}`, {
-    id: "short-member-access",
-    email: "reward-reader@example.com",
-    access_mode: "all",
-    status: "active",
-    lifetime: false,
-    current_period_end: new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString(),
-    duration_value: "1",
-    download_limit: 0,
-    download_count: 0,
-    download_items: [],
-    institutions: [],
-    industries: [],
-    page_ranges: [],
-    note: "",
-    change_id: "short-member-change",
-    created_at: now,
-    updated_at: now,
-  });
+  const shortToken = await registerResearchMember(shortEnv);
   for (let turn = 1; turn <= 2; turn += 1) {
     const result = await jsonRequest(shortEnv, "/report-chat", {
       method: "POST",
@@ -1397,6 +1398,7 @@ test("report chat enforces 2 daily turns for short members and 5 for advanced me
   await seedReportChatLookup(advancedBucket, [report], { ai: [report.id] });
   const advancedEnv = envFor(advancedBucket);
   const advancedToken = await register(advancedEnv);
+  const now = new Date().toISOString();
   advancedBucket.seed(`_account/entitlements/${encodeURIComponent("reward-reader@example.com")}`, {
     id: "advanced-member-entitlement",
     email: "reward-reader@example.com",
@@ -1453,22 +1455,23 @@ test("the super account has unlimited report chat", async () => {
   assert.equal([...bucket.rows.keys()].some((key) => key.startsWith("_account/report-chat-v3/") && key.includes("admin-a")), false);
 });
 
-test("report chat archives privately, supports admin curation and public cache reads, and emails the configured owner", async () => {
+test("report chat archives privately, supports admin curation and member cache reads, and emails the configured owner", async () => {
   const bucket = new MemoryR2();
   const report = { id: "archive-public-report", title: "AI infrastructure archive research", attraction_score: 5 };
   await seedReportChatLookup(bucket, [report], { ai: [report.id], 基础设施: [report.id] });
   const ownerEmail = "request-owner@example.invalid";
   const env = { ...envFor(bucket), BREVO_API_KEY: "brevo-test-key", OWNER_NOTIFICATION_EMAIL: ownerEmail };
+  const member = bearer(await registerResearchMember(env, 1));
   const visitorId = "visitor-archive-0001";
   const success = await jsonRequest(env, "/report-chat", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...member },
     body: JSON.stringify({ question: "AI 基础设施归档研究", visitor_id: visitorId }),
   });
   assert.equal(success.response.status, 200, JSON.stringify(success.data));
   const limited = await jsonRequest(env, "/report-chat", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...member },
     body: JSON.stringify({ question: "AI 基础设施继续研究", visitor_id: visitorId }),
   });
   assert.equal(limited.response.status, 429, JSON.stringify(limited.data));
@@ -1501,26 +1504,30 @@ test("report chat archives privately, supports admin curation and public cache r
   assert.equal(publishedArchive.published, true);
   assert.equal(publishedArchive.public_id, success.data.archive_id);
 
-  const quotaKeysBeforePopular = [...bucket.rows.keys()].filter((key) => key.startsWith("_account/report-chat-v3/")).sort();
+  const usageBeforePopular = bucket.rows.get(researchUsageKey()).value;
   const rangeReadsBeforePopular = bucket.rangeReadKeys.length;
-  const popular = await jsonRequest(env, "/report-chat/popular");
+  for (const path of [
+    "/report-chat/popular", `/report-chat/popular?id=${success.data.archive_id}`,
+    `/report-chat/popular?q=${encodeURIComponent("AI 基础设施归档研究")}`,
+  ]) {
+    const denied = await jsonRequest(env, path);
+    assert.equal(denied.response.status, 401);
+    assert.equal(denied.data.answer, undefined);
+  }
+  const popular = await jsonRequest(env, "/report-chat/popular", { headers: member });
   assert.equal(popular.response.status, 200);
   assert.equal(popular.data.total, 1);
   assert.equal(popular.data.items[0].id, success.data.archive_id);
-  const detail = await jsonRequest(env, `/report-chat/popular?id=${success.data.archive_id}`);
+  const detail = await jsonRequest(env, `/report-chat/popular?id=${success.data.archive_id}`, { headers: member });
   assert.equal(detail.response.status, 200, JSON.stringify(detail.data));
   assert.equal(detail.data.cached, true);
   assert.equal(detail.data.usage.tier, "public_cache");
   assert.match(detail.data.answer, /AI infrastructure archive research/u);
-  const exact = await jsonRequest(env, `/report-chat/popular?q=${encodeURIComponent("AI 基础设施归档研究")}`);
+  const exact = await jsonRequest(env, `/report-chat/popular?q=${encodeURIComponent("AI 基础设施归档研究")}`, { headers: member });
   assert.equal(exact.response.status, 200);
   assert.equal(exact.data.id, success.data.archive_id);
-  assert.deepEqual(
-    [...bucket.rows.keys()].filter((key) => key.startsWith("_account/report-chat-v3/")).sort(),
-    quotaKeysBeforePopular,
-    "public cache reads must not consume quota",
-  );
-  assert.equal(bucket.rangeReadKeys.length, rangeReadsBeforePopular, "public cache reads must not perform model lookup reads");
+  assert.equal(bucket.rows.get(researchUsageKey()).value, usageBeforePopular, "curated studies must not consume quota");
+  assert.equal(bucket.rangeReadKeys.length, rangeReadsBeforePopular, "curated studies must not perform model lookup reads");
   const publicPayload = JSON.stringify({ list: popular.data, detail: detail.data, exact: exact.data });
   assert.doesNotMatch(publicPayload, /actor|device_hash|curated_by|item_key|requester_email|@users\.portal/iu);
 
@@ -1534,9 +1541,17 @@ test("report chat archives privately, supports admin curation and public cache r
     });
   };
   try {
+    const wrongAccount = await jsonRequest(env, "/report-chat/request", {
+      method: "POST",
+      headers: { ...bearer(adminToken), "content-type": "application/json", Origin: env.ALLOWED_ORIGIN },
+      body: JSON.stringify({ archive_id: limited.data.archive_id, visitor_id: visitorId }),
+    });
+    assert.equal(wrongAccount.response.status, 403);
+    assert.equal(sent.length, 0);
+
     const invalidRequest = await jsonRequest(env, "/report-chat/request", {
       method: "POST",
-      headers: { "content-type": "application/json", Origin: "https://portal.example.invalid" },
+      headers: { ...member, "content-type": "application/json", Origin: "https://portal.example.invalid" },
       body: JSON.stringify({
         archive_id: success.data.archive_id,
         visitor_id: visitorId,
@@ -1548,6 +1563,7 @@ test("report chat archives privately, supports admin curation and public cache r
     const requestResult = await jsonRequest(env, "/report-chat/request", {
       method: "POST",
       headers: {
+        ...member,
         "content-type": "application/json",
         Origin: "https://portal.example.invalid",
         "CF-Connecting-IP": "203.0.113.8",
@@ -1565,7 +1581,7 @@ test("report chat archives privately, supports admin curation and public cache r
     assert.equal(JSON.stringify(requestResult.data).includes(ownerEmail), false);
     assert.equal(Object.hasOwn(requestResult.data, "notification_recipient"), false);
     assert.equal(sent.length, 2);
-    assertAcknowledgement(sent[1].body, "guest@example.com");
+    assertAcknowledgement(sent[1].body, "reward-reader@example.com");
     assert.equal(sent[0].url, "https://api.brevo.com/v3/smtp/email");
     assert.deepEqual(sent[0].body.to, [{ email: ownerEmail }]);
     assert.equal(JSON.stringify(sent[0].body).includes("attacker@example.net"), false);
@@ -1576,7 +1592,7 @@ test("report chat archives privately, supports admin curation and public cache r
 
     const duplicate = await jsonRequest(env, "/report-chat/request", {
       method: "POST",
-      headers: { "content-type": "application/json", Origin: "https://portal.example.invalid" },
+      headers: { ...member, "content-type": "application/json", Origin: "https://portal.example.invalid" },
       body: JSON.stringify({
         archive_id: limited.data.archive_id,
         visitor_id: visitorId,
@@ -1596,22 +1612,23 @@ test("report chat archives privately, supports admin curation and public cache r
     body: JSON.stringify({ archive_id: success.data.archive_id, published: false }),
   });
   assert.equal(unpublished.response.status, 200);
-  const removed = await jsonRequest(env, `/report-chat/popular?id=${success.data.archive_id}`);
+  const removed = await jsonRequest(env, `/report-chat/popular?id=${success.data.archive_id}`, { headers: member });
   assert.equal(removed.response.status, 404);
 });
 
-test("curated research, archive hashes and fallback answers use the requested language while the device allowance is shared", async () => {
+test("curated research, archive hashes and fallback answers use the requested language while the daily account allowance is shared", async () => {
   const bucket = new MemoryR2();
   const env = envFor(bucket);
   const report = { id: "locale-report", title: "A public AI report", attraction_score: 5 };
   await seedReportChatLookup(bucket, [report], { ai: [report.id] });
   const { token } = seedSuperAccount(bucket);
+  const member = bearer(await registerResearchMember(env));
   const question = "AI report";
   const hashes = new Set();
   const answers = {};
   for (const language of ["zh", "en"]) {
     const ask = await jsonRequest(env, "/report-chat", {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json", ...member },
       body: JSON.stringify({ question, output_language: language, visitor_id: `locale-study-device-${language}` }),
     });
     assert.equal(ask.response.status, 200, JSON.stringify(ask.data));
@@ -1627,27 +1644,27 @@ test("curated research, archive hashes and fallback answers use the requested la
   }
   assert.match(answers.en.answer, /Related sources|No reports|The following excerpts|The index matched/u);
   for (const language of ["zh", "en"]) {
-    const list = await jsonRequest(env, `/report-chat/popular?output_language=${language}`);
+    const list = await jsonRequest(env, `/report-chat/popular?output_language=${language}`, { headers: member });
     assert.deepEqual(list.data.items.map(item => item.id), [answers[language].archive_id]);
-    const detail = await jsonRequest(env, `/report-chat/popular?output_language=${language}&q=${encodeURIComponent(question)}`);
+    const detail = await jsonRequest(env, `/report-chat/popular?output_language=${language}&q=${encodeURIComponent(question)}`, { headers: member });
     assert.equal(detail.data.question_hash, answers[language].question_hash);
     assert.equal(detail.data.output_language, language === "en" ? "en" : undefined);
   }
   const taiwan = await jsonRequest(env, "/report-chat", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, visitor_id: "locale-study-device-taiwan", output_language: "zh-Hant" }),
+    method: "POST", headers: { "content-type": "application/json", ...bearer(token) },
+    body: JSON.stringify({ question, output_language: "zh-Hant" }),
   });
   assert.equal(taiwan.response.status, 200);
   assert.equal(taiwan.data.output_language, undefined);
   assert.equal(taiwan.data.question_hash, answers.zh.question_hash);
   assert.equal(taiwan.data.answer, answers.zh.answer);
-  const taiwanCache = await jsonRequest(env, `/report-chat/popular?output_language=zh-Hant&q=${encodeURIComponent(question)}`);
+  const taiwanCache = await jsonRequest(env, `/report-chat/popular?output_language=zh-Hant&q=${encodeURIComponent(question)}`, { headers: member });
   assert.equal(taiwanCache.data.id, answers.zh.archive_id);
-  const crossed = await jsonRequest(env, `/report-chat/popular?id=${answers.en.archive_id}`);
+  const crossed = await jsonRequest(env, `/report-chat/popular?id=${answers.en.archive_id}`, { headers: member });
   assert.equal(crossed.response.status, 404);
   const switched = await jsonRequest(env, "/report-chat", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, output_language: "zh", visitor_id: "locale-study-device-en" }),
+    method: "POST", headers: { "content-type": "application/json", ...member },
+    body: JSON.stringify({ question, output_language: "zh", visitor_id: "another-device-id" }),
   });
   assert.equal(switched.response.status, 429);
 });
@@ -1830,7 +1847,7 @@ test("report chat mixes same-source and topic-matched Charts without unrelated c
     ],
   });
   const env = envFor(bucket);
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   const result = await jsonRequest(env, "/report-chat", {
     method: "POST",
     headers: { "content-type": "application/json", ...bearer(token) },
@@ -1953,7 +1970,7 @@ test("report research real multi-facet question rejects generic AI, year, import
     ],
   });
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
   globalThis.fetch = async (_input, init) => {
@@ -2056,7 +2073,7 @@ test("report research deterministic fallback preserves real concepts and require
     }],
   });
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
   globalThis.fetch = async (_input, init) => {
@@ -2162,7 +2179,7 @@ test("report research ranks exact ASCII chart terms and honors the model chart w
     ],
   });
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     assert.match(String(input), /^https:\/\/api\.deepseek\.com\/chat\/completions$/u);
@@ -2223,7 +2240,7 @@ test("report research rejects invented source ids and numeric claims absent from
     text: "AI infrastructure capital expenditure increased 25% in 2026 according to the report evidence. Capacity is 53 GW. Scenario values are 20 and 180. Cost estimates are 1,234.5 and 18.",
   }]]);
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
   globalThis.fetch = async (input, init) => {
@@ -2314,7 +2331,7 @@ test("research numeric grounding requires complete values and preserves negative
       ai: [{ id: reportId, tf: 5, chunks: ["c0"] }],
       capex: [{ id: reportId, tf: 4, chunks: ["c0"] }],
     }, [[`${reportId}:c0`, { id: "c0", report_id: reportId, text: `AI infrastructure capital expenditure depends on equipment availability. ${item.evidence}` }]]);
-    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await register(env);
+    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await registerResearchMember(env);
     const original = globalThis.fetch;
     globalThis.fetch = async (_url, init) => {
       const request = JSON.parse(init.body);
@@ -2381,7 +2398,7 @@ test("research grounding checks local metric units and definite numeric comparis
     await seedReportResearchLookup(bucket, [{ id: reportId, title: "AI infrastructure capital expenditure" }], {
       ai: [{ id: reportId, tf: 5, chunks: ["c0"] }], capex: [{ id: reportId, tf: 4, chunks: ["c0"] }],
     }, [[`${reportId}:c0`, { id: "c0", report_id: reportId, text: `AI infrastructure capital expenditure depends on equipment availability. ${item.evidence || evidence}` }]]);
-    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await register(env);
+    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await registerResearchMember(env);
     const original = globalThis.fetch, anchor = "设备供给影响资本开支。";
     globalThis.fetch = async (_url, init) => {
       const request = JSON.parse(init.body);
@@ -2446,12 +2463,12 @@ test(`report research cold-cache worst case stays below the 50-subrequest bounda
   ]);
   await seedReportResearchLookup(bucket, items, postings, evidence);
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   if (extraCredits) {
     const identity = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
     const user = { id: identity.sub, username: identity.username, email: identity.email };
-    const policy = await worker.__aiResearchCreditTest.policy(env, user, "");
-    await worker.__aiResearchCreditTest.reserve(env, policy);
+    const policy = await worker.__aiResearchCreditTest.policy(env, user);
+    for (let i = 0; i < policy.limit; i++) await worker.__aiResearchCreditTest.reserve(env, policy);
     bucket.seed(`_account/ai-research-credits-v1/${encodeURIComponent(user.id)}`, { version: 1, user_id: user.id, balance: 2, total_granted: 2, total_consumed: 0, updated_at: "", operations: {} });
   }
   bucket.getKeys.length = 0;
@@ -2534,7 +2551,7 @@ test("report research early miss uses only three discovery terms and four items 
     power: discoveryItems.map((item) => item.id),
   });
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   bucket.getKeys.length = 0;
   bucket.putKeys.length = 0;
   bucket.rangeReadKeys.length = 0;
@@ -2593,7 +2610,7 @@ test("report research partial evidence miss does not cascade into discovery", as
     capex: [{ id: reportId, tf: 7, chunks: ["c000001", "c000002"] }],
   }, []);
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   bucket.getKeys.length = 0;
   bucket.putKeys.length = 0;
   const originalFetch = globalThis.fetch;
@@ -2646,7 +2663,7 @@ test("report research item and evidence read failures stay partial instead of ca
         text: "AI data-center capital expenditure is discussed in the report evidence.",
       }]]);
       const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-      const token = await register(env);
+      const token = await registerResearchMember(env);
       bucket.getKeys.length = 0;
       bucket.putKeys.length = 0;
       const originalFetch = globalThis.fetch;
@@ -2685,20 +2702,11 @@ test("report research item and evidence read failures stay partial instead of ca
   }
 });
 
-test("report chat rejects an exhausted registered lifetime limit before lookup or model work", async () => {
+test("report chat rejects an exhausted member daily limit before lookup or model work", async () => {
   const bucket = new MemoryR2();
   await seedReportChatLookup(bucket, [{ id: "limit-test-report", title: "Limit Test", attraction_score: 2 }], { ai: ["limit-test-report"] });
   const env = envFor(bucket);
-  const token = await register(env);
-  bucket.seed(`_account/report-chat-v3/lifetime/account/${encodeURIComponent("reward-reader@example.com")}`, {
-    version: 3,
-    identity_kind: "account",
-    identity: "reward-reader@example.com",
-    tier: "registered",
-    period: "lifetime",
-    count: 1,
-    updated_at: new Date().toISOString(),
-  });
+  const token = await registerResearchMember(env, 2);
   bucket.textReadKeys.length = 0;
   const limited = await jsonRequest(env, "/report-chat", {
     method: "POST",
@@ -2707,8 +2715,8 @@ test("report chat rejects an exhausted registered lifetime limit before lookup o
   });
   assert.equal(limited.response.status, 429);
   assert.equal(limited.data.stage_code, "USAGE_LIMIT");
-  assert.equal(limited.data.usage.tier, "registered");
-  assert.equal(limited.data.usage.period, "lifetime");
+  assert.equal(limited.data.usage.tier, "member");
+  assert.equal(limited.data.usage.period, "day");
   assert.match(limited.data.request_hint, /^[A-Z0-9]{10}$/u);
   assert.equal(bucket.rangeReadKeys.some((key) => key.endsWith("tokens.tbl")), false);
   assert.equal(bucket.rangeReadKeys.some((key) => key.endsWith("tokens.dat")), false);
@@ -2718,8 +2726,8 @@ test("report chat rejects an exhausted registered lifetime limit before lookup o
 test("report chat lookup failures return actionable private JSON and do not consume a turn", async () => {
   const bucket = new MemoryR2();
   const env = envFor(bucket);
-  const token = await register(env);
-  const usageKey = `_account/report-chat-v3/lifetime/account/${encodeURIComponent("reward-reader@example.com")}`;
+  const token = await registerResearchMember(env);
+  const usageKey = researchUsageKey();
   const failed = await jsonRequest(env, "/report-chat", {
     method: "POST",
     headers: { "content-type": "application/json", ...bearer(token) },
@@ -2732,14 +2740,14 @@ test("report chat lookup failures return actionable private JSON and do not cons
   assert.equal(failed.response.headers.get("cache-control"), "private, no-store, max-age=0");
 });
 
-test("report chat reserves before model work so concurrent free requests call the model once", async () => {
+test("report chat reserves before model work so concurrent requests for the last member turn call the model once", async () => {
   const bucket = new MemoryR2();
   const reportId = "concurrent-model-report";
   await seedReportChatLookup(bucket, [{ id: reportId, title: "AI concurrent model report", attraction_score: 4 }], {
     ai: [reportId],
   });
   const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-  const token = await register(env);
+  const token = await registerResearchMember(env, 1);
   let modelCalls = 0;
   let markModelStarted;
   let finishModel;
@@ -2771,7 +2779,7 @@ test("report chat reserves before model work so concurrent free requests call th
     finishModel();
     const first = await firstPromise;
     assert.equal(first.response.status, 200, JSON.stringify(first.data));
-    assert.equal(first.data.usage.count, 1);
+    assert.equal(first.data.usage.count, 2);
   } finally {
     finishModel();
     globalThis.fetch = originalFetch;
@@ -2798,7 +2806,7 @@ test("report chat random-access retrieval stays within the Worker subrequest bud
     开支: ids,
   });
   const env = envFor(bucket);
-  const token = await register(env);
+  const token = await registerResearchMember(env);
   bucket.rangeReadKeys.length = 0;
   const result = await jsonRequest(env, "/report-chat", {
     method: "POST",
@@ -3025,7 +3033,7 @@ test("research title matches cannot ground unrelated, legal, or facet-missing re
       data: [{ id, tf: 100, title_hit: true, chunks: ["c0"] }],
       power: [{ id, tf: 100, title_hit: true, chunks: ["c0"] }],
     }, [[`${id}:c0`, { id: "c0", report_id: id, text }]]);
-    const env = envFor(bucket), token = await register(env);
+    const env = envFor(bucket), token = await registerResearchMember(env);
     const result = await jsonRequest(env, "/report-chat", { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: JSON.stringify({ question: "AI data center power" }) });
     assert.equal(result.response.status, 200);
     assert.equal(result.data.findings.length, 0);
@@ -3036,7 +3044,7 @@ test("research title matches cannot ground unrelated, legal, or facet-missing re
 test("generic clinical data cannot stand in for a data-center and power question", async () => {
   const bucket = new MemoryR2(), id = "bc".repeat(12);
   await seedReportResearchLookup(bucket, [{ id, title: "AI clinical data improves diagnostic accuracy" }], { ai: [{ id, tf: 100, chunks: ["c0"] }], data: [{ id, tf: 100, chunks: ["c0"] }] }, [[`${id}:c0`, { id: "c0", report_id: id, text: "AI clinical data helps physicians evaluate patient history and diagnostic results to choose a treatment. This concerns medical diagnosis." }]]);
-  const env = envFor(bucket), token = await register(env);
+  const env = envFor(bucket), token = await registerResearchMember(env);
   const result = await jsonRequest(env, "/report-chat", { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: JSON.stringify({ question: "AI data center power" }) });
   assert.equal(result.response.status, 200);
   assert.equal(result.data.findings.length, 0);
@@ -3051,7 +3059,7 @@ test("concept-aware indexes look up data center as a phrase and keep its evidenc
   ]);
   const key = "_report-research/v1/manifest.json";
   bucket.seed(key, { ...JSON.parse(bucket.rows.get(key).value), concept_tokens: ["datacenter"] });
-  const env = envFor(bucket), token = await register(env);
+  const env = envFor(bucket), token = await registerResearchMember(env);
   const result = await jsonRequest(env, "/report-chat", { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: JSON.stringify({ question: "AI data center power" }) });
   assert.equal(result.response.status, 200);
   assert.equal(result.data.sources.length, 1);
@@ -3066,7 +3074,7 @@ test("research retrieves beyond the former posting cap and verifies union backfi
       ai: mode === "beyond_cap" ? [...decoys, { id, tf: 10, chunks: ["c0"] }] : [],
       data: [{ id, tf: 10, chunks: ["c0"] }], power: [{ id, tf: 10, chunks: ["c0"] }],
     }, [[`${id}:c0`, { id: "c0", report_id: id, text: "AI data center electricity demand requires generation capacity and timely grid connections before facilities can become operational." }]]);
-    const env = envFor(bucket), token = await register(env);
+    const env = envFor(bucket), token = await registerResearchMember(env);
     const result = await jsonRequest(env, "/report-chat", { method: "POST", headers: { "content-type": "application/json", ...bearer(token) }, body: JSON.stringify({ question: "AI data center power" }) });
     assert.equal(result.response.status, 200, JSON.stringify(result.data));
     assert.equal(result.data.mode, "research");
@@ -3082,7 +3090,7 @@ test("research combines body and GDELT descriptions without counting news as rep
   await seedReportResearchLookup(bucket, reportIds.map((id) => ({ id, title: "AI data center power investment" })), Object.fromEntries(terms.map((term) => [term, reportIds.map((id) => ({ id, tf: 8, chunks: ["c0", "c1"] }))])), reportIds.flatMap((id) => ["c0", "c1"].map((chunk) => [`${id}:${chunk}`, { id: chunk, report_id: id, text: "AI data center power demand is constrained by electricity grid connections and capital expenditure. Capacity plans depend on equipment delivery." }])));
   const current = new Date().toISOString();
   bucket.seed("_research-news/v1/snapshot.json", { schema_version: 1, updated_at: current, items: ["news-one.com", "news-two.com", "news-three.com", "news-four.com"].map((domain) => ({ id: `news:${"1".repeat(64)}`, title: "AI data center power update", source_url: `https://${domain}/article`, institution: domain, observed_at: current, summary: "Developers of AI data centers report that electricity access and utility connection schedules constrain construction, despite their planned capital investment." + (domain === "news-four.com" ? " The reported capacity is 3817." : "") })) });
-  const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await register(env);
+  const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await registerResearchMember(env);
   bucket.getKeys.length = 0; bucket.putKeys.length = 0;
   const original = globalThis.fetch; let modelCalls = 0;
   globalThis.fetch = async (_url, init) => {
@@ -3132,7 +3140,7 @@ test("research retains Chinese dates grounded in ISO publication and observation
   try {
     const bucket = new MemoryR2(), id = "e7".repeat(12);
     await seedReportResearchLookup(bucket, [{ id, title: "AI capital expenditure" }], { ai: [{ id, tf: 5, chunks: ["c0"] }], capex: [{ id, tf: 4, chunks: ["c0"] }] }, [[`${id}:c0`, { id: "c0", report_id: id, text: "AI capital expenditure depends on equipment delivery and the availability of electricity connections." }]]);
-    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await register(env);
+    const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" }, token = await registerResearchMember(env);
     globalThis.fetch = async (url, init) => {
       if (!String(url).startsWith("https://api.deepseek.com/")) {
         const origin = new URL(url).origin;
@@ -3172,7 +3180,7 @@ test("research links chart-only reports into the evidence whitelist when full te
     }] });
     const sourceId = mode === "unlinked_image" ? `chart:${imageId}` : reportId;
     const env = { ...envFor(bucket), DEEPSEEK_API_KEY: "configured-test-key" };
-    const token = await register(env);
+    const token = await registerResearchMember(env);
     const originalFetch = globalThis.fetch;
     let calls = 0;
     globalThis.fetch = async (_input, init) => {

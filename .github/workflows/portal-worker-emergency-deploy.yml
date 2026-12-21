@@ -719,15 +719,15 @@ jobs:
             --data '{"question":"AI research"}' \
             --output "$RUNNER_TEMP/api-anonymous-chat.json" \
             --write-out '%{http_code}' "$origin/api/report-chat")"
-          test "$code" = 400
+          test "$code" = 401
           python3 - "$RUNNER_TEMP/api-anonymous-chat.json" <<'PY'
           import json
           import sys
           from pathlib import Path
 
           payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if payload.get("stage_code") != "DEVICE_ID_REQUIRED":
-              raise SystemExit("Anonymous report chat did not require a stable device id")
+          if payload.get("stage_code") != "RESEARCH_LOGIN_REQUIRED":
+              raise SystemExit("Anonymous AI research did not require member login")
           PY
 
           # Deployment smoke is intentionally read-only. Durable Hot Reports

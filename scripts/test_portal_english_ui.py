@@ -81,6 +81,7 @@ class EnglishUITests(unittest.TestCase):
         self.assertIn('href="/assets/guest-research-home.css?v=', rendered)
         self.assertIn('src="/assets/home-mode.js?v=', rendered)
         self.assertIn('<h1>AI Research</h1>', rendered)
+        self.assertIn('data-research-access-note>AI Research is available only to members with active sitewide report access.</p>', rendered)
         self.assertIn('<h1>English commentary</h1>', rendered)
         self.assertIn('/en/blog/' + item()['id'] + '.html', rendered)
         self.assertNotIn('SECRET', rendered)

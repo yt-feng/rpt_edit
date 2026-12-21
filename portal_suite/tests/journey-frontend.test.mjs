@@ -252,3 +252,21 @@ test("catalog navigation is preserved and only the guest homepage contains its n
   assert.match(research, /data-research-prompt=/u);
   assert.doesNotMatch(research, /id="results"|catalog\.json/u);
 });
+
+test("research pages and account prompts distinguish free signup from active sitewide report access", async () => {
+  for (const page of [home, research]) {
+    assert.match(page, /data-research-access-note>[^<]*有效全站报告权限/u);
+    assert.doesNotMatch(page, /可以先试用|使用账号研究额度/u);
+  }
+  const guest = await readFile(new URL("../site_src/assets/guest-research-home.js", import.meta.url), "utf8");
+  const labels = vm.runInNewContext(guest.replace("export function startGuestResearch", "function startGuestResearch")
+    + "\nguestAccountLabels");
+  const notice = vm.runInNewContext(`(${functionSource("registrationNoticeText")})`);
+  for (const mode of ["login", "register"]) {
+    assert.match(notice(mode), /有效全站报告权限/u);
+    assert.match(labels.get(notice(mode)), /active sitewide report access/u);
+  }
+  const success = vm.runInNewContext(`(${functionSource("registrationCompleteText")})()`);
+  assert.match(success, /申请加入会员/u);
+  assert.match(labels.get(success), /apply for membership/u);
+});

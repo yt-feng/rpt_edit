@@ -363,6 +363,8 @@
   }
 
   function initAccountCreditControls(workerUrl, modal) {
+    const materials = modal.querySelector("#accountMaterials");
+    const research = modal.querySelector("#accountAiResearch");
     const summary = modal.querySelector("#accountAiCreditsSummary");
     const refresh = modal.querySelector("#accountAiCreditsRefresh");
     const status = modal.querySelector("#accountAiCreditsStatus");
@@ -379,6 +381,19 @@
         const data = await accountToolRequest(workerUrl, "/account/ai-research-credits");
         if (!valid()) return;
         const usage = data.usage || {};
+        const locked = usage.period === "none" || ["guest", "registered"].includes(usage.tier);
+        if (materials) {
+          const eligible = data.can_submit_materials || data.can_review_materials;
+          materials.hidden = !(eligible || data.has_material_history);
+          materials.textContent = eligible ? "优质资料投稿与回赠" : "我的投稿记录与回赠";
+        }
+        if (research) research.hidden = locked;
+        if (locked) {
+          const balance = Math.max(0, Number(data.credits?.balance || 0));
+          summary.textContent = "AI 研究仅向拥有有效全站报告权限的会员开放。" + (balance ? `保留的 ${balance} 次额外研究可在开通或续费后使用。` : "");
+          status.textContent = "";
+          return;
+        }
         const included = usage.tier === "admin" || usage.limit === null || usage.unlimited === true
           ? "当前账号不限次使用。"
           : Number.isFinite(usage.remaining) ? `${["daily", "day"].includes(usage.period) ? "今日" : "原有"}额度剩余 ${Math.max(0, usage.remaining)} 次。` : "原有额度以研究请求返回为准。";
@@ -389,6 +404,8 @@
     }
     function onAuthChange() {
       if (owner() === currentOwner) return;
+      if (materials) materials.hidden = true;
+      if (research) research.hidden = true;
       currentOwner = owner(); revision += 1; busy = false; summary.textContent = ""; status.textContent = ""; refresh.disabled = false;
       if (currentOwner) load();
     }
@@ -438,7 +455,8 @@
       byId("accountAdminResearchClose").disabled = busy;
     }
     function showCredits(data) {
-      creditBalance.textContent = `当前额外可用 ${Number(data.credits?.balance || 0)} 次 · 累计添加 ${Number(data.credits?.total_granted || 0)} 次 · 已使用 ${Number(data.credits?.total_consumed || 0)} 次。先用账号原有额度，再使用添加的次数。`;
+      const locked = data.usage?.period === "none";
+      creditBalance.textContent = `${locked ? "保留额外次数" : "当前额外可用"} ${Number(data.credits?.balance || 0)} 次 · 累计添加 ${Number(data.credits?.total_granted || 0)} 次 · 已使用 ${Number(data.credits?.total_consumed || 0)} 次。${locked ? "仅在全站报告权限有效时可使用额外次数。" : "先用账号原有额度，再使用添加的次数。"}`;
       creditLoaded = true;
     }
     function showGrant(data) {
