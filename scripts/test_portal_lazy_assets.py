@@ -18,6 +18,22 @@ READER_ASSETS = {
 
 
 class LazyAssetTests(unittest.TestCase):
+    def test_research_module_hash_reaches_the_guest_loader_and_app(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "app.js").write_text('import("/assets/guest-research-home.js?v=home-v1")')
+            home = assets / "guest-research-home.js"
+            home.write_bytes((SOURCE_ASSETS / home.name).read_bytes())
+            chat = assets / "report-chat.js"
+            for value in ("first version", "revised version"):
+                chat.write_text(value)
+                fingerprint_reader_loaders(root)
+                self.assertIn("report-chat.js?v=" + hashlib.sha256(chat.read_bytes()).hexdigest()[:12], home.read_text())
+                self.assertIn("guest-research-home.js?v=" + hashlib.sha256(home.read_bytes()).hexdigest()[:12],
+                              (assets / "app.js").read_text())
+
     def test_module_only_change_updates_loader_and_its_hash(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -42,7 +58,7 @@ class LazyAssetTests(unittest.TestCase):
             module = root / "assets/newsfeed-app.js"
             page = root / "newsfeed.html"
             app.write_bytes((SOURCE_ASSETS / "app.js").read_bytes())
-            for asset in READER_ASSETS["app.js"]:
+            for asset in (*READER_ASSETS["app.js"], "report-chat.js"):
                 (root / "assets" / asset).write_bytes((SOURCE_ASSETS / asset).read_bytes())
             module.write_bytes((SOURCE_ASSETS / "newsfeed-app.js").read_bytes())
             page.write_text('<html><body><script src="assets/app.js?v=old"></script></body></html>')

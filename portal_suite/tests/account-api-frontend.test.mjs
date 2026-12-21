@@ -35,7 +35,7 @@ function setup(admin = false, reminder = false, credit = false) {
     ? ["accountAdminResearchAccess", "accountAdminAiCreditForm", "accountAdminAiCreditCount", "accountAdminAiCreditReason", "accountAdminAiCreditBalance", "accountAdminAiCreditStatus", "accountAdminApiGrantForm", "accountAdminApiGrantStatus", "accountAdminApiGrantState", "accountAdminApiMode", "accountAdminApiExpiry", "accountAdminApiReportIds", "accountAdminApiGrantRevoke", "accountAdminResearchRefresh", "accountAdminResearchClose", "accountAdminApiReportIdsField", "accountAdminResearchUser", "accountAdminApiReportIdsHint"]
     : ["accountApiPanel", "accountApiGrant", "accountApiKeys", "accountApiCreate", "accountApiKeyName", "accountApiCreateButton", "accountApiRefresh", "accountApiStatus", "accountApiSecretPanel", "accountApiSecret", "accountApiCopy", "accountApiDismiss"];
   ids.push(...(admin ? ["accountAdminReminderSummary", "accountAdminReminderSubject", "accountAdminReminderText", "accountAdminReminderStatus"] : ["accountReminderPanel", "accountReminderEnabled", "accountReminderRefresh", "accountReminderStatus", "accountReminderSummary", "accountReminderSubject", "accountReminderText"]));
-  ids.push("accountAiCreditsSummary", "accountAiCreditsRefresh", "accountAiCreditsStatus");
+  ids.push("accountMaterials", "accountAiResearch", "accountAiCreditsSummary", "accountAiCreditsRefresh", "accountAiCreditsStatus");
   ids.forEach((id) => nodes.set(id, new Node()));
   const node = (id) => nodes.get(id);
   if (admin) {
@@ -252,6 +252,26 @@ test("own research balance shows original and added allowances separately and re
   assert.equal(ctx.node("accountAiCreditsSummary").textContent, "");
   assert.ok(ctx.requests.every((request) => !request.url.includes("report-chat")));
   ctx.controller.close();
+});
+
+test("material submission and research entries follow verified membership, including logout", async () => {
+  for (const [tier, eligible, admin] of [["registered", false, false], ["member", false, false], ["advanced", true, false], ["admin", true, true]]) {
+    const ctx = setup(false, false, true);
+    ctx.respond(0, { ok: true, credits: { balance: 4 }, usage: { tier, period: tier === "registered" ? "none" : "day" },
+      can_submit_materials: eligible, can_review_materials: admin });
+    await flush();
+    assert.equal(ctx.node("accountMaterials").hidden, !eligible);
+    assert.equal(ctx.node("accountAiResearch").hidden, tier === "registered");
+    if (tier === "registered") {
+      assert.match(ctx.node("accountAiCreditsSummary").textContent, /全站报告权限.*保留的 4 次/u);
+      assert.doesNotMatch(ctx.node("accountAiCreditsSummary").textContent, /额外可用/u);
+    }
+    ctx.login(null);
+    assert.equal(ctx.node("accountMaterials").hidden, true);
+    assert.equal(ctx.node("accountAiResearch").hidden, true);
+    ctx.controller.close();
+  }
+  assert.match(app, /id="accountMaterials" href="\/api\/member-materials" hidden/u);
 });
 
 test("account service module loads without side effects and app only requests it from account tools", () => {

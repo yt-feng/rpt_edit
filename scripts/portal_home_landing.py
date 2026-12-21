@@ -131,6 +131,7 @@ def patch_institution_footer(html, slugs, locale='zh'):
 ENGLISH = dict(title='AI Research', brand='KC桌面', heading='AI Research', menu='Menu',
                home='/en/', catalog='/en/?view=commentary', collection='English commentary',
                description='Ask about a company, industry or market. Compare the evidence and follow the sources.',
+               access='AI Research is available only to members with active sitewide report access.',
                label='Research question', placeholder='What would you like to research?', limit='Up to 600 characters',
                submit='Start research', example='Data center electricity demand',
                prompt='How is electricity demand from AI data centers changing, and what evidence supports different forecasts?',
@@ -150,7 +151,8 @@ def localized_guest_markup(locale, slugs):
 <button type="button" class="guest-account-primary" data-auth-open="register" data-auth-placement="navigation" data-guest-only>{c['register']}</button>
 <button type="button" class="guest-account-primary" data-auth-open="login" data-auth-placement="navigation" data-member-only hidden>{c['account']}</button></div></header>
 <div class="guest-research-main" role="main" aria-label="{c['heading']}"><div class="guest-research-heading"><h1>{c['heading']}</h1><p>{c['description']}</p></div>
-<section aria-label="{c['label']}"><form class="guest-composer" id="homeChatForm" data-research-result-journey="{locale}" action="/research.html" method="get">
+<section aria-label="{c['label']}"><p class="research-access-note" data-research-access-note>{c['access']}</p>
+<form class="guest-composer" id="homeChatForm" data-research-result-journey="{locale}" action="/research.html" method="get">
 <label for="homeChatInput">{c['label']}</label><textarea id="homeChatInput" name="q" required minlength="2" maxlength="600" rows="3" placeholder="{c['placeholder']}"></textarea>
 <div class="guest-composer-actions"><span>{c['limit']}</span><button type="submit">{c['submit']}</button></div></form>
 <div id="homeChatStatus" class="status-line" role="status" aria-live="polite"></div>

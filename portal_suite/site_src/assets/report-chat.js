@@ -456,25 +456,9 @@
     const answerHtml = researchHtml || `<article class="report-chat-answer"><span>${journeyText("AI 推荐", "Suggested sources")}</span><p>${escapeHtml(data.answer || "")}</p></article>`;
     const rows = surface.context === "report" && Array.isArray(data.sources) ? data.sources : data.recommendations;
     const sources = (Array.isArray(rows) ? rows : []).filter((item) => item && !window.PortalReportRetired?.(item));
-    const showJourney = Boolean(journey && sources.length && (discovery || researchHtml));
-    messages.innerHTML = answerHtml + (showJourney && !discovery ? resultJourneyHtml(false) : "");
-    recommendations.innerHTML = sources.map(recommendationHtml).join("") + (showJourney && discovery ? resultJourneyHtml(true) : "");
-    if (showJourney) trackInteraction("result_cta_shown", { context: surface.context, placement: "research_result", question_hash: responseQuestionHash(data), status: discovery ? "discovery" : "research" });
+    messages.innerHTML = answerHtml;
+    recommendations.innerHTML = sources.map(recommendationHtml).join("");
     return researchHtml;
-  }
-
-  function resultJourneyHtml(discovery) {
-    const title = discovery
-      ? journeyText("查阅上方列出的报告", "Explore the reports listed above")
-      : journeyText("继续查阅研究来源", "Explore the sources behind this draft");
-    const register = `<button type="button" class="primary" data-guest-only data-auth-open="register" data-auth-placement="research_result" data-result-action="register"${session() ? " hidden" : ""}>${journeyText("免费注册", "Create a free account")}</button>`;
-    return `<section class="research-signup-prompt" data-research-result-next>
-      <strong>${title}</strong>
-      <p>${journeyText("如需查阅更多报告，可提交会员申请表单。我们会通过你留下的联系方式回复。", "For access to more reports, submit the membership application. Our team will reply using the contact details you provide.")}</p>
-      <div class="report-research-export-actions">${register}
-        <button type="button" class="secondary-button" data-membership-request-open="membership" data-membership-request-placement="research_result" data-result-action="membership">${journeyText("填写会员申请表单", "Apply for membership")}</button>
-      </div>
-    </section>`;
   }
 
   function popularRows(data) {
@@ -515,7 +499,6 @@
     const emailHelp = accountEmail ? journeyText("将发送至当前登录账号邮箱", "Replies will go to your account email address.") : journeyText("请填写接收后续回复的邮箱", "Enter an email address for replies.");
     return `<article class="report-chat-limit-card">
       <div class="report-chat-limit-copy"><span>${journeyText("本次额度已用完", "Research allowance used")}</span><h3>${journeyText("申请继续研究", "Request further research")}</h3><p>${escapeHtml(usageStatusText(usage) || journeyText("提交后，研究问题会通过邮件转交人工继续处理。", "Your inquiry will be sent to the research team."))}</p></div>
-      ${!auth ? `<div class="research-signup-prompt"><strong>${journeyText("免费注册，使用账号研究额度", "Register for a free account research allowance")}</strong><p>${journeyText("刚才的问题会保留，登录后继续提交。已有账号也可直接登录。", "Your question will be submitted after you register or sign in.")}</p><button type="button" class="primary" data-research-auth="register">${journeyText("注册并继续研究", "Register and continue")}</button><button type="button" class="secondary-button" data-research-auth="login">${journeyText("登录并继续", "Sign in and continue")}</button></div>` : ""}
       <form class="report-chat-limit-form" data-report-chat-request>
         <label><span>${journeyText("接收回复的邮箱", "Reply email address")}</span><input type="email" name="requester_email" value="${escapeHtml(accountEmail)}" placeholder="name@example.com" autocomplete="email" required${accountEmail ? " readonly" : ""}></label>
         <label class="report-chat-honeypot" aria-hidden="true">${journeyText("请勿填写", "Leave blank")}<input type="text" name="honeypot" tabindex="-1" autocomplete="off"></label>
@@ -602,7 +585,6 @@
     let activeLimitRequest = null;
     let activeExport = null;
     let exportPayload = null;
-    let displayedQuestionHash = "";
     let limitedQuestion = "";
     let limitedQuestionHash = "";
     let limitedArchiveId = "";
@@ -612,6 +594,96 @@
     let waitingForAuth = false;
     let composerStarted = false;
     const placement = document.body && document.body.dataset && document.body.dataset.page === "research" ? "research_workspace" : surface.context === "course" ? "course_composer" : "home_composer";
+    const isResearch = surface.context === "report";
+    const accessNote = isResearch ? document.querySelector?.(".research-access-note") : null;
+    const account = () => {
+      const user = session()?.user;
+      return user?.id || user?.email || "";
+    };
+    let owner = account();
+    let access = "";
+    let revision = 0;
+    const questionHint = input.placeholder;
+    const accessLabels = {
+      login: journeyText("会员登录", "Member sign in"),
+      membership: journeyText("申请会员", "Apply for membership"),
+      checking: journeyText("正在核验权限…", "Checking access…"),
+      retry: journeyText("重新核验权限", "Check access again"),
+      member: idleButtonText,
+    };
+    function renderAccess() {
+      if (!isResearch) return;
+      input.readOnly = access !== "member";
+      input.placeholder = input.readOnly
+        ? journeyText("可点击下方示例预览问题。开通全站报告权限后即可提问。", "Select an example below to preview a question. Active sitewide report access is required to ask.")
+        : questionHint;
+      button.disabled = access === "checking";
+      button.textContent = accessLabels[access];
+      form.noValidate = access !== "member";
+      if (access === "membership") button.setAttribute("data-membership-request-open", "membership");
+      else button.removeAttribute?.("data-membership-request-open");
+      if (accessNote) {
+        accessNote.hidden = access === "member";
+        accessNote.textContent = journeyText("AI 研究仅向拥有有效全站报告权限的会员开放。", "AI Research is available only to members with active sitewide report access.");
+      }
+    }
+    function clearResearch() {
+      history.length = 0;
+      messages.innerHTML = recommendations.innerHTML = "";
+      exportPayload = null;
+      limitedQuestion = limitedQuestionHash = limitedArchiveId = "";
+      if (popular) popular.hidden = true;
+      if (popularList) popularList.innerHTML = "";
+      popularItems.clear();
+      closeChartLightbox();
+    }
+    function lockResearch(state) {
+      access = state;
+      clearResearch();
+      renderAccess();
+      status.textContent = state === "retry" ? journeyText("暂时无法核验权限，请重试。", "Could not verify access. Please retry.") : "";
+    }
+    function accessDenied(response, data) {
+      if (!isResearch) return false;
+      if (response.status === 401) lockResearch("login");
+      else if (response.status === 403 && data.stage_code === "RESEARCH_MEMBERSHIP_REQUIRED") lockResearch("membership");
+      else return false;
+      return true;
+    }
+    async function verifyResearchAccess() {
+      const ticket = ++revision;
+      owner = account();
+      if (!owner) return lockResearch("login");
+      access = "checking";
+      renderAccess();
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch("/api/report-chat/access", { cache: "no-store", headers: optionalAuthHeaders(session()), signal: controller.signal });
+        const data = await response.json();
+        if (ticket !== revision || owner !== account() || accessDenied(response, data)) return;
+        if (!response.ok || data.ok !== true) return lockResearch("retry");
+        access = "member";
+        renderAccess();
+        status.textContent = "";
+        loadPopular(ticket);
+      } catch {
+        if (ticket === revision) lockResearch("retry");
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+    function syncResearchAccount() {
+      if (owner === account()) return;
+      activeRequest?.controller.abort();
+      activeLimitRequest?.controller.abort();
+      if (owner) {
+        input.value = "";
+        try { sessionStorage.removeItem(draftKey); } catch { /* Optional session draft. */ }
+      }
+      clearResearch();
+      void verifyResearchAccess();
+    }
     const draftKey = `portal_research_draft:${surface.context}`;
     const persistDraft = () => {
       try { sessionStorage.setItem(draftKey, String(input.value || "").slice(0, 600)); } catch (_error) { /* The current input remains available. */ }
@@ -644,6 +716,7 @@
       trackInteraction("prompt_selected", { context: surface.context, placement, question_length: input.value.length });
     }));
     document.addEventListener("portal-auth-complete", (event) => {
+      if (isResearch) return syncResearchAccount();
       if (!waitingForAuth || !event.detail || !event.detail.resumeIntent || !session()) return;
       waitingForAuth = false;
       trackInteraction("auth_resume", { context: surface.context, placement });
@@ -660,28 +733,11 @@
       directorySearch.dispatchEvent(new Event("input", { bubbles: true }));
       document.getElementById("courseResourceDirectory")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
-    function trackResultAction(event) {
-      const button = event.target.closest("[data-result-action]");
-      if (!button) return;
-      persistDraft();
-      trackInteraction("result_cta_click", { context: surface.context, placement: "research_result", question_hash: displayedQuestionHash, status: button.getAttribute("data-result-action") });
-    }
-    messages.addEventListener("click", trackResultAction);
-    recommendations.addEventListener("click", trackResultAction);
     messages.addEventListener("click", async (event) => {
-      const authButton = event.target.closest("[data-research-auth]");
-      if (authButton) {
-        event.preventDefault();
-        waitingForAuth = true;
-        persistDraft();
-        trackInteraction("auth_prompt", { context: surface.context, placement: "research_limit" });
-        document.dispatchEvent(new CustomEvent("portal-open-auth", { detail: { mode: authButton.getAttribute("data-research-auth"), placement: "research_limit", resumeIntent: true } }));
-        return;
-      }
       const exportButton = event.target.closest("[data-report-research-export]");
       if (exportButton) {
         event.preventDefault();
-        if (activeExport || !exportPayload) return;
+        if (activeExport || !exportPayload || owner !== account() || access !== "member") return;
         const kind = String(exportButton.getAttribute("data-report-research-export") || "");
         const exportApi = window.PortalReportResearchExport;
         if (!exportApi || !["docx", "pdf"].includes(kind)) return;
@@ -739,7 +795,7 @@
       const requestForm = event.target.closest("[data-report-chat-request]");
       if (!requestForm) return;
       event.preventDefault();
-      if (activeLimitRequest || !limitedQuestion) return;
+      if (activeLimitRequest || !limitedQuestion || owner !== account() || access !== "member") return;
       const emailInput = requestForm.querySelector("[name=requester_email]");
       const honeypotInput = requestForm.querySelector("[name=honeypot]");
       const requestStatus = requestForm.querySelector("[data-report-chat-request-status]");
@@ -782,6 +838,7 @@
         });
         const data = await response.json().catch(() => ({}));
         if (request.abortReason) throw new DOMException("Aborted", "AbortError");
+        if (accessDenied(response, data)) return;
         if (!response.ok) throw new Error(String(data.detail || "申请暂时未能发送，请稍后重试。"));
         const duplicate = String(data.status || "").toLowerCase() === "duplicate";
         requestStatus.textContent = duplicate
@@ -819,7 +876,8 @@
     if (popular && popularList) {
       popularList.addEventListener("click", async (event) => {
         const popularButton = event.target.closest("[data-popular-id]");
-        if (!popularButton || activeRequest || activePopularRequest) return;
+        if (!popularButton || activeRequest || activePopularRequest || owner !== account() || access !== "member") return;
+        const ticket = revision;
         const popularId = String(popularButton.getAttribute("data-popular-id") || "").trim();
         const popularItem = popularItems.get(popularId);
         if (!popularId || !popularItem) return;
@@ -843,9 +901,9 @@
             headers: optionalAuthHeaders(session()),
           });
           const data = await response.json().catch(() => ({}));
+          if (ticket !== revision || owner !== account() || accessDenied(response, data)) return;
           if (!response.ok) throw new Error(String(data.detail || "热门研究暂时无法载入。"));
           const cachedResearch = popularResponse(data);
-          displayedQuestionHash = responseQuestionHash(data) || knownQuestionHash;
           const researchHtml = paintResponse(cachedResearch, surface, messages, recommendations);
           exportPayload = researchHtml ? {
             question,
@@ -866,6 +924,7 @@
           });
           messages.scrollIntoView?.({ behavior: "smooth", block: "start" });
         } catch (_error) {
+          if (ticket !== revision) return;
           status.textContent = journeyText("热门研究暂时无法载入，请稍后重试。", "Curated research is temporarily unavailable. Please retry.");
           trackInteraction("popular_error", {
             context: surface.context,
@@ -888,6 +947,17 @@
           : journeyText("热门研究仍在载入，请稍候。", "A saved study is loading.");
         return;
       }
+      if (isResearch) {
+        if (owner !== account()) return syncResearchAccount();
+        if (access === "retry") return verifyResearchAccess();
+        if (access === "login") {
+          persistDraft();
+          trackInteraction("auth_prompt", { context: surface.context, placement });
+          document.dispatchEvent(new CustomEvent("portal-open-auth", { detail: { mode: "login", placement } }));
+        }
+        if (access !== "member") return;
+      }
+      const ticket = revision;
       const question = String(input.value || "").trim();
       if (question.length < 2) {
         status.textContent = journeyText("请输入公司、行业、主题、岗位或指标。", "Enter a company, industry, topic, role or metric.");
@@ -947,6 +1017,10 @@
           ...usageAnalyticsData(data.usage),
         };
         if (request.abortReason) throw new DOMException("Aborted", "AbortError");
+        if (ticket !== revision || (isResearch && owner !== account()) || accessDenied(response, data)) {
+          request.progress.card.remove();
+          return;
+        }
         if (response.status === 429 && surface.context === "report") {
           limitedQuestion = question;
           limitedQuestionHash = responseQuestionHash(data);
@@ -978,7 +1052,6 @@
         history.push({ role: "user", content: question }, { role: "assistant", content: data.answer || data.executive_summary || "" });
         while (history.length > 6) history.shift();
         // Keep the previous answer visible until every part of the new response is ready.
-        displayedQuestionHash = responseQuestionHash(data);
         const researchHtml = paintResponse(data, surface, messages, recommendations);
         exportPayload = researchHtml ? {
           question,
@@ -998,6 +1071,10 @@
           }
         }, 1200);
       } catch (error) {
+        if (ticket !== revision) {
+          request.progress.card.remove();
+          return;
+        }
         if (request.abortReason === "cancelled") {
           status.textContent = journeyText("已取消本次查找，上一次结果仍保留。", "Research cancelled. Your previous result is still here.");
           trackInteraction("cancel", { context: surface.context, ...responseMeta });
@@ -1021,17 +1098,21 @@
         button.textContent = idleButtonText;
         button.disabled = false;
         if (activeRequest === request) activeRequest = null;
+        renderAccess();
       }
     });
 
-    if (popular && popularList) {
+    function loadPopular(ticket) {
+      if (!popular || !popularList) return;
       startNoncriticalRequest(() => {
+        if (ticket !== revision || owner !== account() || access !== "member") return;
         fetch("/api/report-chat/popular" + (languageParams().output_language ? `?output_language=${languageParams().output_language}` : ""), {
           method: "GET",
           cache: "no-store",
           headers: optionalAuthHeaders(session()),
         }).then(async (response) => {
           const data = await response.json().catch(() => ({}));
+          if (ticket !== revision || owner !== account() || access !== "member" || accessDenied(response, data)) return;
           if (!response.ok) throw new Error("popular_unavailable");
           const rows = popularRows(data);
           if (!rows.length) return;
@@ -1045,10 +1126,22 @@
             item_count: rows.length,
           }));
         }).catch(() => {
+          if (ticket !== revision) return;
           popular.hidden = true;
           trackInteraction("popular_error", { context: surface.context, status: "list_unavailable" });
         });
       });
+    }
+    if (isResearch) {
+      document.addEventListener("portal-auth-change", syncResearchAccount);
+      window.addEventListener?.("storage", syncResearchAccount);
+      window.addEventListener?.("pageshow", (event) => {
+        if (event.persisted) {
+          clearResearch();
+          void verifyResearchAccess();
+        }
+      });
+      void verifyResearchAccess();
     }
   }
 

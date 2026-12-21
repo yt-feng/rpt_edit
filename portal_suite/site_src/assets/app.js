@@ -540,11 +540,11 @@
   }
 
   function registrationNoticeText(mode = "login") {
-    return mode === "register" ? "免费创建账号，使用账号 AI 研究额度。全文下载以账号权益为准。" : "登录后可继续研究并查看账号权益。";
+    return mode === "register" ? "免费注册后可参与报告讨论。AI 研究仅向拥有有效全站报告权限的会员开放。" : "登录后可查看账号权益。AI 研究仅向拥有有效全站报告权限的会员开放。";
   }
 
   function registrationCompleteText() {
-    return "注册成功。现在可以开始 AI 研究。";
+    return "注册成功。你可以在账号中申请加入会员。";
   }
 
   function localizedContactText(value) {
@@ -1245,7 +1245,7 @@
       <div class="admin-modal account-modal" id="accountModal" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
         <div class="admin-dialog account-dialog${requestExpanded ? " is-request-view" : ""}" id="accountDialog">
           <button class="admin-close" id="accountClose" type="button" aria-label="Close">&times;</button>
-          <h3 id="accountModalTitle">${requestExpanded ? escapeHtml(requestCopy.title) : signedIn ? "我的研究账号" : context.mode === "register" ? "免费创建研究账号" : "登录 KC桌面"}</h3>
+          <h3 id="accountModalTitle">${requestExpanded ? escapeHtml(requestCopy.title) : signedIn ? "我的研究账号" : context.mode === "register" ? "免费创建账号" : "登录 KC桌面"}</h3>
           <p class="account-welcome" id="accountWelcome" ${signedIn || requestExpanded ? "hidden" : ""}>使用账号管理研究和订阅。</p>
           <button class="membership-view-switch" id="membershipRequestBack" type="button" hidden>← 返回申请表</button>
           <form id="accountAuthForm" class="auth-form" ${signedIn || requestExpanded ? "hidden" : ""}>
@@ -1276,6 +1276,7 @@
             <span id="accountEmailText">${escapeHtml(session && session.user ? session.user.email : "")}</span>
             <div class="account-modal-actions">
               <button class="secondary-button quiet-admin-button" id="accountAdminOpen" type="button" hidden>管理后台</button>
+              <a class="secondary-button" id="accountMaterials" href="/api/member-materials" hidden>优质资料投稿与回赠</a>
               <button class="secondary-button" id="accountLogout" type="button">退出登录</button>
             </div>
             <form id="accountPasswordForm" class="account-password-form">
@@ -1291,7 +1292,7 @@
               <strong id="accountAiCreditsTitle">AI 研究次数</strong>
               <p id="accountAiCreditsSummary" class="account-tool-note"></p>
               <button class="secondary-button" id="accountAiCreditsRefresh" type="button">刷新次数</button>
-              <a class="secondary-button" href="${journeyPageUrl("research.html")}" data-research-entry="account_goal">开始今天的研究 →</a>
+              <a class="secondary-button" id="accountAiResearch" href="${journeyPageUrl("research.html")}" data-research-entry="account_goal" hidden>进入 AI 研究 →</a>
               <div id="accountAiCreditsStatus" class="status-line" role="status" aria-live="polite"></div>
             </section>
             <section class="account-ai-credits" aria-labelledby="accountCourseFullTitle">
@@ -1703,7 +1704,7 @@
       if (membershipRequestCard) membershipRequestCard.hidden = !requestView && hasRequestView;
       document.getElementById("accountModalTitle").textContent = requestView
         ? membershipRequestCopy(membershipRequestKindInput && membershipRequestKindInput.value).title
-        : signedIn ? "我的研究账号" : mode === "register" ? "免费创建研究账号" : "登录 KC桌面";
+        : signedIn ? "我的研究账号" : mode === "register" ? "免费创建账号" : "登录 KC桌面";
     }
 
     function setStatus(text, kind) {
@@ -1914,7 +1915,7 @@
       password.autocomplete = mode === "register" ? "new-password" : "current-password";
       submit.textContent = mode === "register" ? "注册并登录" : "登录";
       toggle.textContent = mode === "register" ? "已有账号，去登录" : "注册新账号";
-      document.getElementById("accountModalTitle").textContent = mode === "register" ? "免费创建研究账号" : "登录 KC桌面";
+      document.getElementById("accountModalTitle").textContent = mode === "register" ? "免费创建账号" : "登录 KC桌面";
       updateUsernameHint();
       answer.value = "";
       loadAccountCaptcha(workerUrl, status).then((token) => { captchaToken = token; });
@@ -2926,9 +2927,9 @@
   }
 
   function adminReportChatArchiveRow(item) {
-    const state = item.published ? "已公开" : "未公开";
+    const state = item.published ? "会员可见" : "未发布";
     const action = item.published ? "unpublish" : "publish";
-    const actionLabel = item.published ? "撤下公开展示" : "公开展示";
+    const actionLabel = item.published ? "撤下精选" : "加入会员精选";
     const meta = [
       formatAdminDateTime(item.createdAt) || item.createdAt,
       item.identityTier,
@@ -3048,6 +3049,7 @@
           <div class="account-admin-content">
           <div id="accountAdminOverview"${showUsers ? " hidden" : ""}>
             <div class="account-admin-overview-tools">
+              ${showReportChatArchives ? '<a class="secondary-button" href="/api/member-materials?review=all">审核会员资料</a>' : ""}
               <button class="secondary-button" id="accountAdminRefresh" type="button">刷新总览</button>
             </div>
             <div id="accountAdminStatus" class="status-line" role="status">正在读取后台信息…</div>
@@ -3206,7 +3208,7 @@
           <section class="account-admin-section" id="accountAdminReportChatArchiveSection" ${showReportChatArchives ? "" : "hidden"}>
             <div class="account-admin-heading">
               <strong>研究问答档案</strong>
-              <span>查看历史问答并选择首页公开内容</span>
+              <span>精选问答仅向拥有有效全站报告权限的会员展示。</span>
               <button class="secondary-button" id="accountAdminReportChatArchiveRefresh" type="button">刷新问答档案</button>
             </div>
             <div id="accountAdminReportChatArchiveStatus" class="status-line" aria-live="polite"></div>
@@ -6957,11 +6959,11 @@
         const action = String(button.dataset.reportChatCuration || "").trim();
         button.disabled = true;
         reportChatArchiveStatus.className = "status-line";
-        reportChatArchiveStatus.textContent = action === "unpublish" ? "正在撤下公开问答…" : "正在公开精选问答…";
+        reportChatArchiveStatus.textContent = action === "unpublish" ? "正在撤下精选问答…" : "正在加入会员精选…";
         try {
           await curateAdminReportChatArchive(workerUrl, archiveId, action);
           reportChatArchiveStatus.className = "status-line ok";
-          reportChatArchiveStatus.textContent = action === "unpublish" ? "问答已撤下，正在刷新…" : "问答已公开，正在刷新…";
+          reportChatArchiveStatus.textContent = action === "unpublish" ? "问答已撤下，正在刷新…" : "已加入会员精选，正在刷新…";
           await loadAdminReportChatHistory(workerUrl, targets);
         } catch (error) {
           button.disabled = false;

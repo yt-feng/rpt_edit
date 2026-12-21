@@ -79,6 +79,7 @@ test("RAG archive section is rendered only for the super-admin management view",
   const operatorSection = operatorMarkup.match(sectionPattern)?.[0] || "";
 
   assert.match(superMarkup, /研究问答档案/u);
+  assert.match(superMarkup, /精选问答仅向拥有有效全站报告权限的会员展示/u);
   assert.doesNotMatch(superSection, /\bhidden\b/u);
   assert.match(operatorSection, /\bhidden\b/u);
   assert.match(app, /showReportChatArchives:\s*canManageUsers/u);
@@ -157,11 +158,11 @@ test("RAG history loader accepts legacy and current API shapes and renders count
   assert.equal(calls[0].options.cache, "no-store");
   assert.equal(calls[0].options.headers.Authorization, "Bearer super");
   assert.match(targets.reportChatArchiveList.innerHTML, /Legacy &lt;question&gt;/u);
-  assert.match(targets.reportChatArchiveList.innerHTML, /time:2026-08-29T12:00:00Z · guest · completed · 来源 2 · 图表 1 · 已公开/u);
+  assert.match(targets.reportChatArchiveList.innerHTML, /time:2026-08-29T12:00:00Z · guest · completed · 来源 2 · 图表 1 · 会员可见/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /data-report-chat-curation="unpublish"/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /data-archive-id="legacy-1"/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /Current question/u);
-  assert.match(targets.reportChatArchiveList.innerHTML, /advanced · failed · 来源 3 · 图表 2 · 未公开/u);
+  assert.match(targets.reportChatArchiveList.innerHTML, /advanced · failed · 来源 3 · 图表 2 · 未发布/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /data-report-chat-curation="publish"/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /data-archive-id="current-2"/u);
   assert.match(targets.reportChatArchiveList.innerHTML, /<details class="account-admin-report-chat-details"><summary>查看回答内容<\/summary>/u);

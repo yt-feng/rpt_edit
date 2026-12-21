@@ -51,6 +51,7 @@ vm.runInNewContext(`
   function isPrivilegedAccount(user) { return Boolean(user && user.privileged); }
   ${extractFunction(worker, "hotReportPlanMonths")}
   ${extractFunction(worker, "hotReportAccessMonths")}
+  ${extractFunction(worker, "fullSiteReportGrant")}
   ${extractFunction(worker, "hotReportAccessQualifies")}
 
   const activeAccess = (overrides = {}) => ({ active: true, lifetime: false, ...overrides });

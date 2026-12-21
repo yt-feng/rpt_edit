@@ -31,6 +31,7 @@
       </section>
       <section class="report-chat-panel research-workspace" id="homeReportChat" aria-labelledby="homeReportChatTitle">
         <div class="report-chat-heading"><div><h2 id="homeReportChatTitle">你想研究什么？</h2><span>建议写明主题、时间范围和想比较的指标。</span></div></div>
+        <p class="research-access-note" data-research-access-note>AI 研究仅向拥有有效全站报告权限的会员开放。</p>
         <form class="report-chat-form" id="homeChatForm">
           <label class="sr-only" for="homeChatInput">研究问题</label>
           <textarea id="homeChatInput" rows="4" maxlength="600" placeholder="例如：比较最近半年 AI 数据中心的电力需求、资本开支和机构观点分歧，引用数据与图表。"></textarea>
@@ -42,7 +43,6 @@
           <button type="button" data-research-prompt="综合近期研究，比较美联储降息对美元、黄金和美债的影响，指出不同机构的分歧与依据。">降息如何影响资产价格</button>
           <button type="button" data-research-prompt="研究中国消费行业的复苏进展，对比不同细分行业的需求、盈利与估值，引用报告数据。">中国消费复苏进展</button>
         </div>
-        <p class="research-access-note" data-guest-only>可以先试用。<button type="button" class="inline-request-button" data-auth-open="register" data-auth-placement="research_intro">免费注册</button>后使用账号研究额度；剩余次数以本次返回的权益为准。</p>
         <div id="homeChatStatus" class="status-line" role="status" aria-live="polite"></div>
         <div id="homeChatMessages" class="report-chat-messages"></div>
         <div id="homeChatRecommendations" class="report-chat-recommendations"></div>

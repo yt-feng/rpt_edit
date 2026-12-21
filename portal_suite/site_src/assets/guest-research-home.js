@@ -4,7 +4,7 @@ let chatReady;
 // Only the English guest landing uses these labels. Keep the established form,
 // validation, account values, entry points and submission handlers intact.
 const guestAccountLabels = new Map([
-  ["免费创建研究账号", "Create a free research account"],
+  ["免费创建账号", "Create a free account"],
   ["登录 KC桌面", "Sign in"],
   ["我的研究账号", "My research account"],
   ["使用账号管理研究和订阅。", "Manage your research and subscriptions with your account."],
@@ -19,10 +19,10 @@ const guestAccountLabels = new Map([
   ["登录", "Sign in"], ["注册并登录", "Create account and sign in"],
   ["已有账号，去登录", "Already registered? Sign in"],
   ["注册新账号", "Create an account"],
-  ["登录后可继续研究并查看账号权益。", "Sign in to continue your research and see your account access."],
-  ["免费创建账号，使用账号 AI 研究额度。全文下载以账号权益为准。", "Create a free account to use your AI research allowance. Full-text access depends on your account."],
+  ["登录后可查看账号权益。AI 研究仅向拥有有效全站报告权限的会员开放。", "Sign in to see your account benefits. AI Research is available only to members with active sitewide report access."],
+  ["免费注册后可参与报告讨论。AI 研究仅向拥有有效全站报告权限的会员开放。", "Create a free account to join report discussions. AI Research is available only to members with active sitewide report access."],
   ["正在登录…", "Signing in…"], ["正在注册…", "Creating your account…"],
-  ["注册成功。现在可以开始 AI 研究。", "Your account is ready. You can start researching."],
+  ["注册成功。你可以在账号中申请加入会员。", "Your account is ready. You can apply for membership from your account."],
   ["注册必须填写有效的常用邮箱。", "Enter a valid email address to register."],
   ["验证码暂时无法加载，请重试。", "The verification challenge could not load. Please try again."],
   ["验证码错误或已过期。", "The verification answer is incorrect or expired."],
@@ -158,7 +158,7 @@ export function startGuestResearch() {
   if (!chatReady) {
     chatReady = Promise.all([
       import("./report-research-export.js"),
-      import("./report-chat.js"),
+      import("./report-chat.js?v=members-v1"),
     ]).catch(() => {
       chatReady = null;
       const status = home.querySelector("#homeChatStatus");

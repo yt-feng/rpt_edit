@@ -335,7 +335,7 @@ class SeoOutputTests(unittest.TestCase):
             )
             self.assertIn(
                 "<loc>https://portal.example.invalid/privacy.html</loc>\n"
-                "    <lastmod>2026-08-30</lastmod>",
+                "    <lastmod>2026-12-22</lastmod>",
                 sitemap_pages,
             )
 

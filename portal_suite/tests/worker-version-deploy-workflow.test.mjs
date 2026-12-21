@@ -22,11 +22,10 @@ test("Worker emergency release preserves Cron triggers through versioned deploym
   assert.match(workflow, /HOT_REPORT_CLEANUP_ENABLED = "\$HOT_REPORT_CLEANUP_ENABLED"/gu);
 });
 
-test("Worker smoke accepts anonymous Report Chat and fails before model work without a device id", () => {
+test("Worker smoke requires member login before report research", () => {
   assert.match(workflow, /--data '\{"question":"AI research"\}'/gu);
-  assert.match(workflow, /test "\$code" = 400/gu);
-  assert.match(workflow, /payload\.get\("stage_code"\) != "DEVICE_ID_REQUIRED"/gu);
-  assert.doesNotMatch(workflow, /api-anonymous-chat\.json[\s\S]{0,180}test "\$code" = 401/gu);
+  assert.match(workflow, /api-anonymous-chat\.json[\s\S]{0,180}test "\$code" = 401/gu);
+  assert.match(workflow, /payload\.get\("stage_code"\) != "RESEARCH_LOGIN_REQUIRED"/gu);
 });
 
 test("owner notification recipient ships as a Worker secret and never as a public variable", () => {

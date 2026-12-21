@@ -63,7 +63,8 @@ test("invitation mounts only after explicit show with honest receipt and registr
   h.show(); const card = h.container.children[0];
   assert.match(card.innerHTML, /PDF已接收并交给浏览器保存/u);
   assert.match(card.innerHTML, /免费注册，继续探索/u);
-  assert.match(card.innerHTML, /AI 研究额度/u);
+  assert.match(card.innerHTML, /AI 研究仅向拥有有效全站报告权限的会员开放。/u);
+  assert.doesNotMatch(card.innerHTML, /AI 研究额度/u);
   assert.doesNotMatch(card.innerHTML, /报告券|签到|积分兑/u);
   assert.match(card.innerHTML, /全文下载以账号权益为准/u);
   assert.doesNotMatch(card.innerHTML, /3天|三天|自动开通|无限下载|<dialog|role="dialog"/u);
@@ -104,7 +105,8 @@ test("dismissal and repeated report downloads do not repeat the invitation in a 
 test("signed-in reader sees continuation actions without a registration prompt", () => {
   const h = harness({ signedIn: true }); h.show(); const html = h.container.children[0].innerHTML;
   assert.doesNotMatch(html, /data-invitation-register|免费注册/u);
-  assert.match(html, /继续阅读/u); assert.match(html, /参与讨论/u); assert.match(html, /继续 AI 研究/u);
+  assert.match(html, /继续阅读/u); assert.match(html, /参与讨论/u); assert.match(html, /查看 AI 研究/u);
+  assert.match(html, /AI 研究仅向拥有有效全站报告权限的会员开放。/u);
   assert.match(html, /href="\/en\/research.html"/u);
 });
 

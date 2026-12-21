@@ -413,8 +413,6 @@ const COURSE_DIRECTORY_MAX_BYTES = 16 * 1024 * 1024;
 const COURSE_DIRECTORY_MAX_ITEMS = 45000;
 const COURSE_DIRECTORY_MAX_PAGE_SIZE = 100;
 const REPORT_CHAT_MAX_DAILY_TURNS = 30;
-const REPORT_CHAT_GUEST_LIFETIME_TURNS = 1;
-const REPORT_CHAT_FREE_LIFETIME_TURNS = 1;
 const REPORT_CHAT_MEMBER_DAILY_TURNS = 2;
 const REPORT_CHAT_ADVANCED_DAILY_TURNS = 5;
 const REPORT_CHAT_ADVANCED_MIN_MONTHS = 2;
@@ -1014,7 +1012,7 @@ function corsHeaders(request, env) {
   return {
     "Access-Control-Allow-Origin": allowedOrigin(request, env),
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Portal-Timestamp, X-Portal-Signature, X-Upload-ID, X-Upload-Fingerprint",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, X-Portal-Timestamp, X-Portal-Signature, X-Upload-ID, X-Upload-Fingerprint, X-Material-Metadata",
     "Access-Control-Expose-Headers": "Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Portal-Preview-Pages",
     "Vary": "Origin",
   };
@@ -4499,18 +4497,48 @@ function hotReportAccessMonths(accessResult) {
   return months;
 }
 
+// Evaluate each admitted grant separately so a concurrent trial or narrower
+// grant can neither confer full membership nor mask a valid subscription.
+function fullSiteReportGrant({ kind, access }) {
+  return (kind === "admin" || kind === "entitlement")
+    && access.active && access.access_mode === "all"
+    && access.duration_value !== TRIAL_3D_DURATION_VALUE
+    && String(access.source_plan_code || "").toUpperCase() !== "NOVA-3D";
+}
+
+// Evaluate the term of each current full-site grant, never the age of the
+// account, time remaining, or the sum of unrelated/overlapping grants.
+async function activeReportMembership(env, user) {
+  if (!user || accountDisabled(user)) return { active: false, months: 0 };
+  if (isPrivilegedAccount(user)) return { active: true, months: Infinity };
+  const access = await reportAccessForUser(env, user, "", "catalog");
+  if (access.effective_access_kind === "error") throw new Error("Report access verification failed.");
+  // For downloads, annual subscriptions in trialing status are normalized to
+  // active. Check the original status before qualifying for member features.
+  const grants = (access.effective_access_components || []).filter((grant) =>
+    fullSiteReportGrant(grant) && (grant.kind === "entitlement" ? access.entitlement.status : grant.access.status) === "active"
+  );
+  if (!access.can_download || !grants.length) return { active: false, months: 0 };
+  const months = Math.max(...grants.map((grant) => {
+    if (grant.access.lifetime) return Infinity;
+    if (grant.kind === "admin") {
+      const duration = Number(grant.access.duration_value);
+      return Number.isFinite(duration) && duration > 0 ? duration : 0;
+    }
+    return hotReportPlanMonths(grant.access.source_plan_code) || (access.entitlement.plan === "annual" ? 12 : 0);
+  }));
+  return { active: true, months };
+}
+
+function canSubmitMaterials(membership) {
+  return membership.active && membership.months >= 6;
+}
+
 function hotReportAccessQualifies(user, accessResult) {
   if (!user || accountDisabled(user)) return false;
   if (isPrivilegedAccount(user)) return true;
-  // Evaluate each active grant separately. A concurrent trial or narrower grant
-  // must neither unlock the archive on its own nor mask full-site membership.
   return accessResult?.can_download === true
-    && (accessResult.effective_access_components || []).some(({ kind, access }) =>
-      (kind === "admin" || kind === "entitlement")
-      && access.active && access.access_mode === "all"
-      && access.duration_value !== TRIAL_3D_DURATION_VALUE
-      && String(access.source_plan_code || "").toUpperCase() !== "NOVA-3D"
-    );
+    && (accessResult.effective_access_components || []).some(fullSiteReportGrant);
 }
 
 function reportTextAccessQualifies(user, accessResult) {
@@ -15862,14 +15890,6 @@ async function reportChatQuestionHash(value, language = "zh") {
   return sha256Hex(language === "zh" ? question : `report-chat:\0${language}\0${question}`);
 }
 
-function cleanReportChatVisitorId(value) {
-  const id = String(value || "")
-    .normalize("NFKC")
-    .replace(/[\u0000-\u001f\u007f]+/gu, "")
-    .trim();
-  return id.length >= 8 && id.length <= 96 && /^[A-Za-z0-9._:-]+$/u.test(id) ? id : "";
-}
-
 async function reportChatDeviceHash(env, visitorId) {
   return hmacSha256Hex(accountSecret(env), `report-chat-device:v1:${visitorId}`);
 }
@@ -16089,16 +16109,74 @@ async function handleExpiryReminderUnsubscribe(request, env) {
   });
 }
 
+async function notifyMaterialOwner(env, record) {
+  const origin = String(env.ALLOWED_ORIGIN || "").split(",")[0].trim() || "https://portal.example.invalid";
+  const review = new URL("/api/member-materials", origin);
+  review.searchParams.set("review", record.id);
+  const text = [
+    "收到了新的会员资料，请登录站长账号审阅。",
+    "",
+    record.title,
+    record.description,
+    "",
+    record.link || [record.filename, (record.bytes / 1000000).toFixed(2) + " MB"].join(" · "),
+    [record.username, record.email].filter(Boolean).join(" · "),
+    record.created_at,
+  ].join("\n");
+  const result = await sendNewsfeedEmail(env, {
+    to: ownerNotificationEmail(env),
+    subject: cleanReportRequestText(`会员资料待审核 · ${record.title}`, 150),
+    text: text + "\n\n查看投稿与回赠资料\n" + review.href,
+    html: `<div style="font:16px/1.7 sans-serif;max-width:680px;margin:auto">
+      <p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeNewsfeedHtml(text)}</p>
+      <p><a href="${escapeNewsfeedHtml(review.href)}">查看投稿与回赠资料</a></p></div>`,
+    tags: ["portal-member-materials"],
+  });
+  if (!result?.sent) throw new Error("Material review notification failed.");
+}
+
+async function serveMemberMaterials(request, env, pathname) {
+  if (pathname === "/member-materials" && ["GET", "HEAD"].includes(request.method)) {
+    const { memberMaterialsPage } = await import("./member-materials-page.js");
+    return memberMaterialsPage(request);
+  }
+  const respond = (status, body) => privateJsonResponse(request, env, status, body);
+  if (request.method === "POST" && request.headers.has("Origin") && !reportRequestOriginAllowed(request, env)) {
+    return respond(403, { ok: false, detail: "请求来源不允许。" });
+  }
+  let user;
+  try { user = await currentUserFromRequest(env, request); }
+  catch { return respond(401, { ok: false, detail: "请先登录会员账号。" }); }
+  try {
+    const { handleMemberMaterials } = await import("./member-materials.js");
+    const checkMembership = ["/member-materials/mine", "/member-materials/submit"].includes(pathname);
+    const eligible = checkMembership && canSubmitMaterials(await activeReportMembership(env, user));
+    return await handleMemberMaterials(request, env, {
+      user, eligible, admin: isSuperAccount(user), bucket: accountBucket(env),
+      notify: (record) => notifyMaterialOwner(env, record), respond,
+    });
+  } catch {
+    return respond(503, { ok: false, detail: "会员资料服务暂时不可用，请稍后重试。" });
+  }
+}
+
 async function handleAccountAiResearchCredits(request, env) {
   let user;
   try { user = await currentUserFromRequest(env, request); }
   catch (_error) { return privateJsonResponse(request, env, 401, { ok: false, code: "CREDIT_AUTH", detail: "请先登录后查看 AI 研究次数。" }); }
   try {
-    const policy = await reportChatPolicyForUser(env, user, "");
-    const [included, ledger] = await Promise.all([
+    const membership = await activeReportMembership(env, user);
+    const policy = await reportChatPolicyForUser(env, user, membership);
+    const allowed = canSubmitMaterials(membership);
+    const [included, ledger, history] = await Promise.all([
       reportChatPolicyUsageSnapshot(env, policy), aiResearchCreditSnapshot(env, user.id),
+      allowed ? false : import("./member-materials.js").then(({ hasMaterialHistory }) =>
+        hasMaterialHistory(accountBucket(env), user)).catch(() => false),
     ]);
-    return privateJsonResponse(request, env, 200, { ok: true, credits: publicAiResearchCredits(ledger.state), usage: publicReportChatUsage(policy, included.count) });
+    return privateJsonResponse(request, env, 200, {
+      ok: true, credits: publicAiResearchCredits(ledger.state), usage: publicReportChatUsage(policy, included.count),
+      can_submit_materials: allowed, can_review_materials: isSuperAccount(user), has_material_history: history,
+    });
   } catch (_error) {
     return privateJsonResponse(request, env, 503, { ok: false, code: "CREDIT_STORAGE", detail: "AI 研究次数暂时无法读取，请稍后重试。" });
   }
@@ -16128,7 +16206,7 @@ async function handleAccountAdminAiResearchCredits(request, env) {
     if (accountDisabled(user)) return privateJsonResponse(request, env, 409, { ok: false, code: "CREDIT_USER_DISABLED", detail: "该用户已停用。" });
     // Read the included policy before granting so a membership lookup failure
     // cannot turn an unacknowledged mutation into a second manual grant.
-    const policy = await reportChatPolicyForUser(env, user, "");
+    const policy = await reportChatPolicyForUser(env, user);
     const included = await reportChatPolicyUsageSnapshot(env, policy);
     const result = request.method === "POST"
       ? await grantAiResearchCredits(env, user, adminUser, payload)
@@ -16179,82 +16257,63 @@ function publicReportChatUsage(policy, count = 0) {
   };
 }
 
-async function reportChatPolicyForUser(env, user, visitorIdValue) {
-  if (user && isSuperAccount(user)) {
-    return {
-      version: REPORT_CHAT_POLICY_VERSION,
-      tier: "admin",
-      limit: null,
-      period: "unlimited",
-      identity_kind: "account",
-      identity: normalizeEmail(user.email),
-      qualifying_months: null,
-    };
-  }
-  if (!user) {
-    const visitorId = cleanReportChatVisitorId(visitorIdValue);
-    if (!visitorId) {
-      const error = new TypeError("A valid visitor id is required.");
-      error.stageCode = "DEVICE_ID_REQUIRED";
-      throw error;
-    }
-    return {
-      version: REPORT_CHAT_POLICY_VERSION,
-      tier: "guest",
-      limit: REPORT_CHAT_GUEST_LIFETIME_TURNS,
-      period: "lifetime",
-      identity_kind: "device",
-      identity: await reportChatDeviceHash(env, visitorId),
-      qualifying_months: 0,
-    };
-  }
-  const access = await reportAccessForUser(env, user, "", "catalog");
-  const qualifyingMonths = hotReportAccessMonths(access);
-  if (access.can_download && qualifyingMonths >= REPORT_CHAT_ADVANCED_MIN_MONTHS) {
-    return {
-      version: REPORT_CHAT_POLICY_VERSION,
-      tier: "advanced",
-      account_id: String(user.id),
-      limit: REPORT_CHAT_ADVANCED_DAILY_TURNS,
-      period: "day",
-      identity_kind: "account",
-      identity: normalizeEmail(user.email),
-      qualifying_months: qualifyingMonths,
-    };
-  }
-  if (access.can_download) {
-    return {
-      version: REPORT_CHAT_POLICY_VERSION,
-      tier: "member",
-      account_id: String(user.id),
-      limit: REPORT_CHAT_MEMBER_DAILY_TURNS,
-      period: "day",
-      identity_kind: "account",
-      identity: normalizeEmail(user.email),
-      qualifying_months: Number.isFinite(qualifyingMonths) ? qualifyingMonths : 0,
-    };
-  }
-  return {
+async function reportChatPolicyForUser(env, user, membership) {
+  const account = {
     version: REPORT_CHAT_POLICY_VERSION,
-    tier: "registered",
-    account_id: String(user.id),
-    limit: REPORT_CHAT_FREE_LIFETIME_TURNS,
-    period: "lifetime",
     identity_kind: "account",
-    identity: normalizeEmail(user.email),
-    qualifying_months: 0,
+    identity: normalizeEmail(user?.email),
+    account_id: String(user?.id || ""),
+  };
+  if (user && isSuperAccount(user) && !accountDisabled(user)) {
+    return { ...account, tier: "admin", limit: null, period: "unlimited", qualifying_months: null };
+  }
+  const denied = { ...account, tier: user ? "registered" : "guest", limit: 0, period: "none", qualifying_months: 0 };
+  if (!user || accountDisabled(user)) return denied;
+  const { active, months } = membership || await activeReportMembership(env, user);
+  if (!active) return denied;
+  const advanced = months >= REPORT_CHAT_ADVANCED_MIN_MONTHS;
+  return {
+    ...account,
+    tier: advanced ? "advanced" : "member",
+    limit: advanced ? REPORT_CHAT_ADVANCED_DAILY_TURNS : REPORT_CHAT_MEMBER_DAILY_TURNS,
+    period: "day",
+    qualifying_months: Number.isFinite(months) ? months : null,
   };
 }
 
+function reportChatAllowed(policy) {
+  return policy?.tier === "member" || policy?.tier === "advanced" || policy?.tier === "admin";
+}
+
+async function requireResearchMembership(request, env) {
+  let user;
+  try {
+    user = await currentUserFromRequest(env, request);
+  } catch {
+    return { denial: privateJsonResponse(request, env, 401, {
+      ok: false, stage_code: "RESEARCH_LOGIN_REQUIRED", detail: "请登录已开通全站报告权限的会员账号。",
+    }) };
+  }
+  try {
+    const policy = await reportChatPolicyForUser(env, user);
+    if (reportChatAllowed(policy)) return { user, policy };
+    return { denial: privateJsonResponse(request, env, 403, {
+      ok: false, stage_code: "RESEARCH_MEMBERSHIP_REQUIRED", detail: "AI 研究仅向拥有有效全站报告权限的会员开放。",
+    }) };
+  } catch {
+    return { denial: privateJsonResponse(request, env, 503, {
+      ok: false, stage_code: "RESEARCH_ACCESS_UNAVAILABLE", detail: "暂时无法核验全站报告权限，请稍后重试。",
+    }) };
+  }
+}
+
 function reportChatPolicyUsageKey(policy, date = reportChatUsageDate()) {
-  if (!policy || policy.limit === null || !policy.identity) return "";
-  return policy.period === "day"
-    ? accountKey("report-chat-v3", "daily", policy.identity_kind, policy.identity, date)
-    : accountKey("report-chat-v3", "lifetime", policy.identity_kind, policy.identity);
+  if (!reportChatAllowed(policy) || policy.limit === null || !policy.identity) return "";
+  return accountKey("report-chat-v3", "daily", policy.identity_kind, policy.identity, date);
 }
 
 async function reportChatPolicyUsageSnapshot(env, policy, reservationDate) {
-  if (!policy || policy.limit === null) return { key: "", date: "", snapshot: null, count: 0 };
+  if (!reportChatAllowed(policy) || policy.limit === null) return { key: "", date: "", snapshot: null, count: 0 };
   const date = policy.period === "day" ? (reservationDate || reportChatUsageDate()) : "";
   const key = reportChatPolicyUsageKey(policy, date);
   const snapshot = await r2GetJsonObjectStrict(env, key);
@@ -16262,15 +16321,10 @@ async function reportChatPolicyUsageSnapshot(env, policy, reservationDate) {
   return { key, date, snapshot, count };
 }
 
-async function assertReportChatPolicyTurnAvailable(env, policy) {
-  const state = await reportChatPolicyUsageSnapshot(env, policy);
-  const usage = publicReportChatUsage(policy, state.count);
-  if (policy.limit !== null && state.count >= policy.limit) throw new ReportChatLimitError(usage);
-  return usage;
-}
-
 async function reserveReportChatPolicyTurn(env, policy) {
-  if (!policy || policy.limit === null) return { usage: publicReportChatUsage(policy, 0), reservation: null };
+  // Extra credits extend a member's allowance. They never grant access.
+  if (!reportChatAllowed(policy)) throw new ReportChatLimitError(publicReportChatUsage(policy, 0));
+  if (policy.limit === null) return { usage: publicReportChatUsage(policy, 0), reservation: null };
   const reservationId = crypto.randomUUID();
   const date = policy.period === "day" ? reportChatUsageDate() : "";
   const creditAccount = policy.identity_kind === "account" ? policy.account_id : "";
@@ -16759,6 +16813,8 @@ function reportChatPublicIndexEntry(snapshot) {
 }
 
 async function handleReportChatPopular(request, env, ctx) {
+  const { denial } = await requireResearchMembership(request, env);
+  if (denial) return denial;
   const url = new URL(request.url);
   const id = String(url.searchParams.get("id") || "").trim().toLowerCase();
   const exactQuestion = reportChatQuestion(url.searchParams.get("q"));
@@ -17017,14 +17073,8 @@ async function handleReportChatRequest(request, env, ctx) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return privateJsonResponse(request, env, 400, { ok: false, detail: "申请格式无效。" });
   }
-  let user = null;
-  if (bearerToken(request)) {
-    try {
-      user = await currentUserFromRequest(env, request);
-    } catch (error) {
-      return privateJsonResponse(request, env, 401, { ok: false, detail: error.message || "请重新登录后提交。" });
-    }
-  }
+  const { user, denial } = await requireResearchMembership(request, env);
+  if (denial) return denial;
   const archiveId = String(payload.archive_id || "").trim().toLowerCase();
   const archive = await loadReportChatArchiveById(env, archiveId).catch(() => null);
   if (!archive) return privateJsonResponse(request, env, 404, { ok: false, detail: "额度记录不存在，请重新发起查询。" });
@@ -17032,16 +17082,8 @@ async function handleReportChatRequest(request, env, ctx) {
   if (archive.context !== "report" || archive.status !== "limit" || !archive.usage || archive.usage.remaining !== 0) {
     return privateJsonResponse(request, env, 409, { ok: false, detail: "仅次数用尽后可以提交研究需求。" });
   }
-  if (archive.actor && archive.actor.kind === "account") {
-    if (!user || normalizeEmail(user.email) !== normalizeEmail(archive.actor.email)) {
-      return privateJsonResponse(request, env, 403, { ok: false, detail: "该额度记录不属于当前账号。" });
-    }
-  } else {
-    const visitorId = cleanReportChatVisitorId(payload.visitor_id);
-    const deviceHash = visitorId ? await reportChatDeviceHash(env, visitorId) : "";
-    if (!deviceHash || !constantTimeEqual(deviceHash, String(archive.actor && archive.actor.device_hash || ""))) {
-      return privateJsonResponse(request, env, 403, { ok: false, detail: "该额度记录不属于当前设备。" });
-    }
+  if (archive.actor?.kind !== "account" || normalizeEmail(user.email) !== normalizeEmail(archive.actor.email)) {
+    return privateJsonResponse(request, env, 403, { ok: false, detail: "该额度记录不属于当前账号。" });
   }
   const accountEmail = normalizeEmail(user && user.email);
   const requesterEmail = accountEmail && !isGeneratedEmail(accountEmail)
@@ -17624,18 +17666,13 @@ async function handleReportChat(request, env, ctx) {
   const question = reportChatQuestion(payload.question);
   if (question.length < 2) return privateJsonResponse(request, env, 400, { detail: "请输入要查找的公司、行业、主题或指标。" });
   const context = payload.context === "course" ? "course" : "report";
-  let user = null;
-  if (bearerToken(request)) {
+  if (context === "course") {
+    let user;
     try {
       user = await currentUserFromRequest(env, request);
     } catch (error) {
       return privateJsonResponse(request, env, 401, { detail: error.message || "Please log in." });
     }
-  } else if (context === "course") {
-    return privateJsonResponse(request, env, 401, { detail: "Please log in." });
-  }
-
-  if (context === "course") {
     try {
       const access = await courseAccessForUser(env, user);
       if (!access.can_access) {
@@ -17710,8 +17747,9 @@ async function handleReportChat(request, env, ctx) {
     }
   }
 
+  const { user, policy, denial } = await requireResearchMembership(request, env);
+  if (denial) return denial;
   const language = reportChatLanguage(payload.output_language);
-  let policy = null;
   let questionHash = "";
   let usage = null;
   let turnReserved = false;
@@ -17719,9 +17757,8 @@ async function handleReportChat(request, env, ctx) {
   let turnCommitted = false;
   try {
     questionHash = await reportChatQuestionHash(question, language);
-    policy = await reportChatPolicyForUser(env, user, payload.visitor_id);
     // Reserve atomically before evidence retrieval or a paid model call so a
-    // concurrent burst cannot fan out beyond the account/device allowance.
+    // concurrent burst cannot fan out beyond the account allowance.
     // A downstream failure releases the reservation before returning.
     const reserved = await reserveReportChatPolicyTurn(env, policy);
     usage = reserved.usage;
@@ -17835,23 +17872,14 @@ async function handleReportChat(request, env, ctx) {
   } catch (error) {
     const message = String(error && error.message || "");
     const isLimit = error instanceof ReportChatLimitError || /daily report chat limit/i.test(message);
-    const status = isLimit ? 429 : error && error.stageCode === "DEVICE_ID_REQUIRED" ? 400 : 503;
+    const status = isLimit ? 429 : 503;
     const stageCode = isLimit
       ? "USAGE_LIMIT"
       : error instanceof ChatLookupError
         ? error.stageCode
-        : error && error.stageCode === "DEVICE_ID_REQUIRED"
-          ? "DEVICE_ID_REQUIRED"
-          : /changed concurrently/i.test(message)
-            ? "USAGE_BUSY"
-            : "CHAT_SERVICE";
-    if (stageCode === "DEVICE_ID_REQUIRED") {
-      return privateJsonResponse(request, env, 400, {
-        detail: "请刷新页面后重试。",
-        stage_code: stageCode,
-        request_hint: requestHint,
-      });
-    }
+        : /changed concurrently/i.test(message)
+          ? "USAGE_BUSY"
+          : "CHAT_SERVICE";
     // A storage response can be lost after its conditional debit committed.
     // Its operation receipt makes refunding that uncertain debit safe too.
     if (!turnReservation && error && error.researchReservation) {
@@ -28071,6 +28099,15 @@ export default {
     if (pathname === "/account/content-api" || pathname.startsWith("/account/content-api/")
       || pathname === "/admin/content-api/grant" || pathname.startsWith("/content/v1/")) {
       return handleCustomerContentApi(request, env, ctx);
+    }
+
+    if (pathname === "/member-materials" || pathname.startsWith("/member-materials/")) {
+      return serveMemberMaterials(request, env, pathname);
+    }
+
+    if (pathname === "/report-chat/access" && request.method === "GET") {
+      const { denial } = await requireResearchMembership(request, env);
+      return denial || privateJsonResponse(request, env, 200, { ok: true });
     }
 
     if (pathname === "/research-examples") {

@@ -66,7 +66,12 @@ function setup() {
   const grant = (amount, operationId = randomUUID(), extra = {}) => request("POST", {
     email: user.email, amount, reason: "Manual research support", operation_id: operationId, ...extra,
   });
-  return { bucket, env, admin, user, request, grant };
+  const access = (values = {}, kind = "access") => bucket.seed(`_account/${kind}/${encodeURIComponent(user.email)}`, {
+    id: "member-grant", email: user.email, plan: "annual", status: "active", access_mode: "all", lifetime: false,
+    current_period_end: new Date(Date.now() + 30 * 86400000).toISOString(), duration_value: "1",
+    download_limit: 0, download_count: 0, download_items: [], institutions: [], industries: [], page_ranges: [], ...values,
+  });
+  return { bucket, env, admin, user, request, grant, access };
 }
 
 test("super can add credits to an existing account with an atomic audit and retry idempotency", async () => {
@@ -75,8 +80,7 @@ test("super can add credits to an existing account with an atomic audit and retr
   const first = await h.grant(7, operation);
   assert.equal(first.response.status, 200, JSON.stringify(first.data));
   assert.equal(first.data.credits.balance, 7);
-  assert.equal(first.data.usage.limit, 1);
-  assert.equal(first.data.usage.period, "lifetime");
+  assert.deepEqual(first.data.usage, { tier: "registered", limit: 0, count: 0, remaining: 0, period: "none" });
   assert.equal(first.data.deduplicated, false);
   const retry = await h.grant(7, operation);
   assert.equal(retry.data.deduplicated, true);
@@ -132,31 +136,104 @@ test("a grant with a lost success response is recovered by the same operation ID
   assert.equal(retry.data.credits.balance, 4);
 });
 
-test("included allowance is consumed first and extra credits persist independently of daily periods", async () => {
+test("credits cannot unlock AI research without active full-site report access", async (t) => {
+  const expired = "2020-01-01T00:00:00.000Z";
+  const trial = { duration_value: "trial_3d", download_limit: 10 };
+  const outgoing = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  for (const [name, values, kind] of [
+    ["free"],
+    ["expired grant", { current_period_end: expired }],
+    ["expired subscription", { current_period_end: expired }, "entitlements"],
+    ["revoked", { access_mode: "none", status: "inactive" }],
+    ["filtered", { access_mode: "filters", institutions: ["Example"] }],
+    ["three-day grant", trial],
+    ["trial", trial, "vid2ppt_trial"],
+    ["trial subscription", { status: "trialing" }, "entitlements"],
+    ["trial plan", { source_plan_code: "NOVA-3D" }, "entitlements"],
+  ]) {
+    const h = setup();
+    await h.grant(2);
+    if (values) h.access(values, kind);
+    const headers = { "Content-Type": "application/json", Origin: h.env.ALLOWED_ORIGIN, Authorization: `Bearer ${token(h.user)}` };
+    const before = h.bucket.writes.length;
+    const policy = await quota.policy(h.env, h.user);
+    assert.equal(policy.tier, "registered", name);
+    assert.equal(policy.limit, 0, name);
+    await assert.rejects(quota.reserve(h.env, policy), { name: "ReportChatLimitError" });
+    for (const [path, payload] of [
+      ["report-chat", { question: "AI research fixtures", visitor_id: "guest-device-123456" }],
+      ["report-chat/access"],
+      ["report-chat/popular"],
+      ["report-chat/popular?id=" + "a".repeat(32)],
+      ["report-chat/popular?q=research"],
+      ["report-chat/request", { archive_id: "b".repeat(32) }],
+    ]) {
+      const response = await worker.fetch(new Request(`${h.env.ALLOWED_ORIGIN}/api/${path}`, {
+        headers, ...(payload ? { method: "POST", body: JSON.stringify(payload) } : {}),
+      }), h.env, { waitUntil() {} });
+      assert.equal(response.status, 403, `${name} / ${path}`);
+      assert.match(response.headers.get("cache-control"), /no-store/);
+      assert.equal((await response.json()).stage_code, "RESEARCH_MEMBERSHIP_REQUIRED", `${name} / ${path}`);
+    }
+    assert.equal(h.bucket.writes.length, before, name);
+    assert.equal(h.bucket.value(keyFor(h.user.id)).balance, 2, name);
+  }
+  assert.equal(outgoing.mock.callCount(), 0);
+});
+
+test("an invalid trialing administrator grant cannot authorize a research request", async () => {
+  const h = setup();
+  h.access({ status: "trialing" });
+  const response = await worker.fetch(new Request("https://portal.example.invalid/api/report-chat", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token(h.user)}` },
+    body: JSON.stringify({ question: "AI research fixtures" }),
+  }), h.env, { waitUntil() {} });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).stage_code, "RESEARCH_ACCESS_UNAVAILABLE");
+  assert.equal(h.bucket.writes.length, 0);
+});
+
+test("activation unlocks existing credits after the daily allowance and expiry locks them again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const h = setup();
   await h.grant(2);
-  const policy = await quota.policy(h.env, h.user, "");
+  h.access();
+  h.access({ duration_value: "trial_3d", download_limit: 10 }, "vid2ppt_trial");
+  h.access({ status: "trialing" }, "entitlements");
+  const check = () => worker.fetch(new Request("https://portal.example.invalid/api/report-chat/access", {
+    headers: { Authorization: `Bearer ${token(h.user)}` },
+  }), h.env, { waitUntil() {} });
+  const anonymous = await worker.fetch(new Request("https://portal.example.invalid/api/report-chat/access"), h.env, { waitUntil() {} });
+  assert.equal(anonymous.status, 401);
+  assert.equal((await check()).status, 200);
+  const policy = await quota.policy(h.env, h.user);
   const first = await quota.reserve(h.env, policy);
   assert.equal(first.reservation.source, "included");
-  assert.deepEqual(first.usage, { tier: "registered", limit: 1, count: 1, remaining: 0, period: "lifetime" });
+  assert.deepEqual(first.usage, { tier: "member", limit: 2, count: 1, remaining: 1, period: "day" });
+  assert.equal((await quota.reserve(h.env, policy)).reservation.source, "included");
   assert.equal(h.bucket.value(keyFor(h.user.id)).balance, 2);
-  const second = await quota.reserve(h.env, policy);
-  assert.equal(second.usage.debit_source, "credits");
-  assert.equal(second.usage.count, 1, "extra consumption must not rewrite the included counter");
-  assert.equal(second.usage.extra_credits_remaining, 1);
-  const daily = { ...policy, tier: "member", period: "day", limit: 2 };
-  assert.equal((await quota.reserve(h.env, daily)).reservation.source, "included");
+  const extra = await quota.reserve(h.env, policy);
+  assert.equal(extra.usage.debit_source, "credits");
+  assert.equal(extra.usage.count, 2, "extra consumption must not rewrite the included counter");
+  assert.equal(extra.usage.extra_credits_remaining, 1);
+  t.mock.timers.tick(86400000);
+  assert.equal((await quota.reserve(h.env, policy)).reservation.source, "included");
+  t.mock.timers.tick(30 * 86400000);
+  assert.equal((await check()).status, 403);
+  const expired = await quota.policy(h.env, h.user);
+  await assert.rejects(quota.reserve(h.env, expired), { name: "ReportChatLimitError" });
   assert.equal(h.bucket.value(keyFor(h.user.id)).balance, 1);
 });
 
 test("concurrent consumption never exceeds included plus granted credits", async () => {
   const h = setup();
   await h.grant(2);
-  const policy = await quota.policy(h.env, h.user, "");
+  h.access();
+  const policy = await quota.policy(h.env, h.user);
   const results = await Promise.allSettled(Array.from({ length: 8 }, () => quota.reserve(h.env, policy)));
   const successful = results.filter((row) => row.status === "fulfilled").map((row) => row.value);
-  assert.equal(successful.length, 3);
-  assert.equal(successful.filter((row) => row.reservation.source === "included").length, 1);
+  assert.equal(successful.length, 4);
+  assert.equal(successful.filter((row) => row.reservation.source === "included").length, 2);
   assert.equal(successful.filter((row) => row.usage.debit_source === "credits").length, 2);
   assert.ok(results.filter((row) => row.status === "rejected").every((row) => row.reason.name === "ReportChatLimitError"));
   assert.equal(h.bucket.value(keyFor(h.user.id)).balance, 0);
@@ -166,8 +243,10 @@ test("concurrent consumption never exceeds included plus granted credits", async
 test("concurrent duplicate refunds and grants return exactly one credit to its source", async () => {
   const h = setup();
   await h.grant(1);
-  const policy = await quota.policy(h.env, h.user, "");
+  h.access();
+  const policy = await quota.policy(h.env, h.user);
   const included = await quota.reserve(h.env, policy);
+  await quota.reserve(h.env, policy);
   const extra = await quota.reserve(h.env, policy);
   await Promise.all([quota.release(h.env, policy, extra.reservation), quota.release(h.env, policy, extra.reservation), h.grant(3)]);
   let stored = h.bucket.value(keyFor(h.user.id));
@@ -183,7 +262,8 @@ test("concurrent duplicate refunds and grants return exactly one credit to its s
 
 test("included refunds use the original dated bucket, not the next day's allowance", async () => {
   const h = setup();
-  const policy = { ...(await quota.policy(h.env, h.user, "")), period: "day", tier: "member", limit: 2 };
+  h.access();
+  const policy = await quota.policy(h.env, h.user);
   const day = "2020-01-01";
   const key = `_account/report-chat-v3/daily/account/${encodeURIComponent(h.user.email)}/${day}`;
   const id = randomUUID();
@@ -194,13 +274,15 @@ test("included refunds use the original dated bucket, not the next day's allowan
   assert.equal(h.bucket.value(current.reservation.key).count, 1);
 });
 
-test("guest included quota and unlimited super remain separate from manual credits", async () => {
+test("guests lack access while super remains unlimited", async () => {
   const h = setup();
   await h.grant(10);
-  const guest = await quota.policy(h.env, null, "guest-device-123456");
-  await quota.reserve(h.env, guest);
+  const guest = await quota.policy(h.env, null);
+  assert.equal(guest.tier, "guest");
+  assert.equal(guest.limit, 0);
+  assert.equal(guest.period, "none");
   await assert.rejects(quota.reserve(h.env, guest), { name: "ReportChatLimitError" });
-  const superPolicy = await quota.policy(h.env, h.admin, "");
+  const superPolicy = await quota.policy(h.env, h.admin);
   assert.deepEqual((await quota.reserve(h.env, superPolicy)).usage,
     { tier: "admin", limit: null, count: 0, remaining: null, period: "unlimited" });
   assert.equal(h.bucket.value(keyFor(h.user.id)).balance, 10);
@@ -211,8 +293,11 @@ test("real report request failures refund included and credit debits, including 
     for (const uncertain of [false, true]) {
       const h = setup();
       await h.grant(1);
-      const policy = await quota.policy(h.env, h.user, "");
-      if (credit) await quota.reserve(h.env, policy);
+      h.access();
+      const policy = await quota.policy(h.env, h.user);
+      if (credit) {
+        for (let i = 0; i < policy.limit; i++) await quota.reserve(h.env, policy);
+      }
       if (uncertain) h.bucket.throwAfterPutPrefix = credit ? keyFor(h.user.id) : "_account/report-chat-v3/";
       const response = await worker.fetch(new Request("https://portal.example.invalid/api/report-chat", {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token(h.user)}` },
@@ -248,7 +333,7 @@ test("a signed-in reader sees only their own balance and included allowance", as
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.credits.balance, 4);
-  assert.equal(data.usage.remaining, 1);
+  assert.deepEqual(data.usage, { tier: "registered", limit: 0, count: 0, remaining: 0, period: "none" });
   assert.equal(JSON.stringify(data).includes("operations"), false);
   const anonymous = await worker.fetch(new Request(url), h.env, { waitUntil() {} });
   assert.equal(anonymous.status, 401);

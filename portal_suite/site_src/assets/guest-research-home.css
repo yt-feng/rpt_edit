@@ -81,6 +81,7 @@ html[data-home-mode="research"] #guestResearchHome {
   line-height: 1.12; font-weight: 660; color: var(--guest-ink);
 }
 .guest-research-heading p { margin: 17px 0 0; line-height: 1.7; font-size: clamp(15px, 1.45vw, 18px); color: var(--guest-body); }
+.guest-research-main .research-access-note { margin: 0 0 12px; font-size: 14px; color: var(--guest-body); }
 .guest-composer {
   display: grid; padding: clamp(16px, 2.5vw, 26px); gap: 14px; border: 1px solid var(--guest-line);
   border-radius: 18px; background: var(--guest-surface); box-shadow: 0 10px 34px rgb(23 66 45 / 5%);
