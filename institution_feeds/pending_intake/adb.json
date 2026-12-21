@@ -1,8 +1,24 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-21T00:00:00+08:00",
+  "retry_at": "2026-12-22T00:00:00+08:00",
   "items": {
+    "1200756": {
+      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
+      "published": "2026-12-18",
+      "title": "Nonperforming Loans Watch in Asia 2026",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
       "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
@@ -43,21 +59,13 @@
       "since_days": 7,
       "run_id": "50421895180"
     },
-    "1200756": {
-      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
-      "published": "2026-12-18",
-      "title": "Nonperforming Loans Watch in Asia 2026",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+    "1200576": {
+      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
+      "published": "2026-12-21",
+      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
+      "observed_at": "2026-12-21T00:53:58.589517+00:00",
       "since_days": 7,
-      "run_id": "50558595355"
-    },
-    "1200741": {
-      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
-      "published": "2026-12-18",
-      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
+      "run_id": "50703608286"
     }
   }
 }
