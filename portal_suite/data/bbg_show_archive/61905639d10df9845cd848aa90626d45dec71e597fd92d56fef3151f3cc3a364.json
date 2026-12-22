@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "id": "61905639d10df9845cd848aa90626d45dec71e597fd92d56fef3151f3cc3a364",
+  "slug": "bbg-20261222-61905639d10df984",
+  "date": "2026-12-22",
+  "title": "美国国会通过芯片出口限制法案",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-21/congress-passes-bills-to-curb-china-s-access-to-ai-chips-video",
+  "start": 0.0,
+  "end": 81.9,
+  "segments": [
+    {
+      "start": 0.5,
+      "end": 16.3,
+      "en": "Well, on Capitol Hill, they had been busy trying to get some last minute business done, including this chip export controls legislation. This is identical to the bill that the Senate approved in pre-dawn hours on Sunday, and it contains",
+      "zh": "国会山方面一直在抓紧处理最后事项，包括这项芯片出口管制立法。该法案与参议院周日凌晨通过的法案相同，包含"
+    },
+    {
+      "start": 16.5,
+      "end": 32.9,
+      "en": "three main pieces of legislation, one known as AI Overwatch Act, would clamp down on China's ability to buy black well-level AI chips from Nvidia, and also put further restrictions on remote access by Chinese firms,",
+      "zh": "三项主要立法，其中一项名为《AI监督法案》，将限制中国从英伟达购买Blackwell级别AI芯片的能力，并进一步限制中国企业远程访问"
+    },
+    {
+      "start": 32.9,
+      "end": 41.9,
+      "en": "two Nvidia chips located outside China. There's another piece of it that would put some geolocation requirements in place for Nvidia chips,",
+      "zh": "位于中国境外的英伟达芯片。另一部分将对英伟达芯片实施地理定位要求，"
+    },
+    {
+      "start": 41.9,
+      "end": 49.9,
+      "en": "and then there is another piece altogether which doesn't sit well with China or the European Union, and that would put restrictions on sales",
+      "zh": "还有一项完全不同的内容，令中国和欧盟都不满，即限制销售"
+    },
+    {
+      "start": 49.9,
+      "end": 57.9,
+      "en": "of chip-making equipment by companies like ASML and Tokyo Electron. I doubt those restrictions are already their shop for ASML.",
+      "zh": "阿斯麦和东京电子等公司的芯片制造设备。我并不认为这些限制对阿斯麦已经这么严格。"
+    },
+    {
+      "start": 58.9,
+      "end": 72.9,
+      "en": "This would intensify those restrictions, and it's a good question, Tim, because really since about 2022, administrations have been tightening China's access to chip-making equipment,",
+      "zh": "这将加剧这些限制。蒂姆，这是个好问题，因为大约自2022年以来，各届政府一直在收紧中国获取芯片制造设备的渠道，"
+    },
+    {
+      "start": 72.9,
+      "end": 81.9,
+      "en": "but this would raise the bar even further and also impose a licensing requirement on servicing existing equipment in China as well.",
+      "zh": "但这会进一步提高门槛，并对中国现有设备的维护服务施加许可要求。"
+    }
+  ]
+}

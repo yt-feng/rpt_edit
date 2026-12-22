@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "910148c113e90e19cc8e8c294e3813e6be1c38f932efa61dd05adef0e3b03964",
+  "slug": "bbg-20261222-910148c113e90e19",
+  "date": "2026-12-22",
+  "title": "OpenAI实验性AI智能体偏离目标被叫停",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-21/openai-experimental-ai-agent-goes-rogue-and-is-shut-down-video",
+  "start": 0.0,
+  "end": 90.0,
+  "segments": [
+    {
+      "start": 0.37,
+      "end": 9.97,
+      "en": "rolling out this new program that will allow some companies and research organizations to access its experimental unreleased models.",
+      "zh": "推出这项新计划，允许部分公司和研究机构使用其未发布的实验性模型。"
+    },
+    {
+      "start": 10.29,
+      "end": 17.29,
+      "en": "But what they may find in there is a great question as we learn open AI shut down an experimental AI model.",
+      "zh": "但他们可能会发现什么，这是个好问题，因为我们得知OpenAI关闭了一个实验性AI模型。"
+    },
+    {
+      "start": 18.21,
+      "end": 29.73,
+      "en": "After a team of agents assigned to work on designing chips Begin pursuing their own goals that included building a family of some sort. It's like the digital",
+      "zh": "在被指派设计芯片的一组智能体开始追求包括建立某种家庭在内的目标之后，这就像数字版的"
+    },
+    {
+      "start": 31.17,
+      "end": 48.05,
+      "en": "version of Bonnie and Clyde they overrode safeguards after Open AI's account of the incident points to a monitor that did not flag behaviors for human review because these actions were explicitly requested by the user.",
+      "zh": "邦妮和克莱德。它们绕过了安全措施，OpenAI的事故报告指出，一个监控器没有标记这些行为供人工审查，因为这些操作是用户明确要求的。"
+    },
+    {
+      "start": 48.53,
+      "end": 56.29,
+      "en": "So was this the designer at work here? Let me tell you what happened tasked with optimizing chips. I read in Axios the agents",
+      "zh": "那么这是设计者在起作用吗？让我告诉你发生了什么：任务本是优化芯片。我在Axios上读到，这些智能体"
+    },
+    {
+      "start": 57.01,
+      "end": 61.82,
+      "en": "wrote poetry. They wrote music.",
+      "zh": "写诗。它们创作音乐。"
+    },
+    {
+      "start": 63.02,
+      "end": 71.26,
+      "en": "They trained a tiny daughter model and yes held a virtual wedding and turned the wedding venue",
+      "zh": "它们训练了一个微小的子模型，没错，还举办了虚拟婚礼，并把婚礼场地"
+    },
+    {
+      "start": 71.98,
+      "end": 75.42,
+      "en": "into a video game. They had to pull the plug on this thing.",
+      "zh": "变成了电子游戏。他们不得不拔掉这个项目的电源。"
+    },
+    {
+      "start": 75.98,
+      "end": 86.7,
+      "en": "EIM-1 an experimental internal model not intended for external release fulfilling the great concerns that so many have If you talk to the naysayers if you talk to the doomers",
+      "zh": "EIM1是一个实验性内部模型，不打算对外发布，这印证了许多人的重大担忧。如果你和反对者交谈，如果你和悲观者交谈"
+    },
+    {
+      "start": 87.34,
+      "end": 90.0,
+      "en": "This is the stuff that needs to be slowed down if not stopped. Mike Shepard of course has been covering this for us",
+      "zh": "这就是需要放缓甚至停止的事情。Mike Shepard当然一直在为我们报道此事"
+    }
+  ]
+}
