@@ -1,8 +1,32 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-22T00:00:00+08:00",
+  "retry_at": "2026-12-23T00:00:00+08:00",
   "items": {
+    "1200266": {
+      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
+      "published": "2026-12-17",
+      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200246": {
+      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
+      "published": "2026-12-17",
+      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200576": {
+      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
+      "published": "2026-12-21",
+      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
+      "observed_at": "2026-12-21T00:53:58.589517+00:00",
+      "since_days": 7,
+      "run_id": "50703608286"
+    },
     "1200756": {
       "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
       "published": "2026-12-18",
@@ -43,29 +67,61 @@
       "since_days": 7,
       "run_id": "50421895180"
     },
-    "1200266": {
-      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
-      "published": "2026-12-17",
-      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+    "1201161": {
+      "source_url": "https://www.adb.org/publications/fiscal-space-women-economic-participation-png",
+      "published": "2026-12-22",
+      "title": "Creating Fiscal Space for Women’s Economic Participation Through Tax and Administration Reforms in Papua New Guinea",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
       "since_days": 7,
-      "run_id": "50421895180"
+      "run_id": "50958678653"
     },
-    "1200246": {
-      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
-      "published": "2026-12-17",
-      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1200576": {
-      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
       "published": "2026-12-21",
-      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
-      "observed_at": "2026-12-21T00:53:58.589517+00:00",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
       "since_days": 7,
-      "run_id": "50703608286"
+      "run_id": "50958678653"
+    },
+    "1201096": {
+      "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
+      "published": "2026-12-21",
+      "title": "Transforming Agrifood Systems for Environmental Sustainability in Central Asia and the Caucasus",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201071": {
+      "source_url": "https://www.adb.org/publications/private-sector-engagement-greater-mekong-subregion",
+      "published": "2026-12-21",
+      "title": "Private Sector Engagement in the Greater Mekong Subregion",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201156": {
+      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
+      "published": "2026-12-21",
+      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201086": {
+      "source_url": "https://www.adb.org/adbi/publications/professionalization-of-on-site-sanitation-and-wastewater-management",
+      "published": "2026-12-21",
+      "title": "Professionalization of On-Site Sanitation and Wastewater Management",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1200796": {
+      "source_url": "https://www.adb.org/publications/climate-environmental-security-papua-new-guinea",
+      "published": "2026-12-18",
+      "title": "Climate and Environmental Security in Papua New Guinea",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
     }
   }
 }
