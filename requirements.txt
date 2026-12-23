@@ -2,6 +2,8 @@ requests>=2.31.0
 urllib3>=2.2,<3
 certifi>=2024.2.2
 Pillow>=10.0.0
-PyMuPDF>=1.24.0
+# 2.3 changes sorted extraction for rotated numeric labels. Recheck the
+# native source and OCR evidence suite before changing the shared parser.
+PyMuPDF==2.2
 pypdf==6.19.0
 curl_cffi>=0.7.0

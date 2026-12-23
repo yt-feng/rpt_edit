@@ -77,7 +77,7 @@ jobs:
             test "$SOURCE_WORKFLOW" = '.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml'
           fi
       - name: Install native extraction and private handoff dependencies
-        run: python -m pip install PyMuPDF Pillow requests "boto3>=1.37.32,<2"
+        run: python -m pip install -c requirements.txt PyMuPDF Pillow requests "boto3>=1.37.32,<2"
       - name: Install cloud OCR language models
         if: ${{ inputs.enable_ocr && !inputs.archive_originals_only }}
         run: |
