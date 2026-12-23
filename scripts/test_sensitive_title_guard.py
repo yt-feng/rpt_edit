@@ -34,7 +34,7 @@ class SensitiveTitleGuardTests(unittest.TestCase):
         clean.json.return_value = {"code": 200, "desc": "暂无敏感词"}
         hit = Mock(status_code=200)
         hit.json.return_value = {"code": 200, "num": "1", "ci": "sample"}
-        with patch.object(guard.requests, "get", side_effect=[clean, requests.Timeout(), hit]) as get, patch.object(guard.time, "sleep"):
+        with patch.object(requests, "get", side_effect=[clean, requests.Timeout(), hit]) as get, patch.object(guard.time, "sleep"):
             result = guard.free_api_check("a" * 650 + "\n\n" + "sample", "https://example.com/check")
         self.assertEqual(get.call_count, 3)
         self.assertFalse(result["errors"])
