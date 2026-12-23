@@ -32,6 +32,10 @@ POLICY = 'daily-source-admission-v1'
 WORKFLOW = '.github/workflows/portal-extended-locales-source.yml'
 MAX_DAYS = 32
 MAX_RECORD_BYTES = 65536
+# These four locales exhausted the 4h CPU budget on a 14-page daily batch.
+# Leave headroom below the slowest observed 340 calls without shrinking light batches.
+UNIT_LIMITED_LOCALES = frozenset({'km', 'my', 'te', 'bo'})
+MAX_BATCH_UNITS = 280
 _SOURCE_CACHE_INIT_LOCK = Lock()
 
 
@@ -319,6 +323,32 @@ def batch_admission(store, generation):
     return {**admitted, 'admission': value['admission']}
 
 
+def batch_documents(locale, docs, limit):
+    """Size only new batches. Already claimed generations retain their exact corpus."""
+    candidates = docs[:limit]
+    if locale not in UNIT_LIMITED_LOCALES:
+        return candidates
+    from build_portal_extended_locales import translate_document
+
+    # Reuse the builder's field order and pipe splitting without invoking a model.
+    # A cold memo counts repeated UI strings only once across the whole batch.
+    units = set()
+
+    class CountUnits:
+        def get(self, text, language, *, markdown=False):
+            if text.strip():
+                units.add((text, language, markdown))
+            return text
+
+    counter = CountUnits()
+    for index, doc in enumerate(candidates):
+        translate_document(doc, counter)
+        if len(units) > MAX_BATCH_UNITS:
+            # A single large page must still advance via bounded checkpoint resume.
+            return candidates[:max(1, index)]
+    return candidates
+
+
 def prepare_queued(store, locales, *, limit=24):
     locales = select_locales(','.join(locales))
     if type(limit) is not int or not 1 <= limit <= 24:
@@ -335,7 +365,8 @@ def prepare_queued(store, locales, *, limit=24):
         for locale, docs in pending.items():
             if not docs:
                 continue
-            corpus = make_corpus(docs[:limit])
+            selected = batch_documents(locale, docs, limit)
+            corpus = make_corpus(selected)
             store.put_source(corpus)
             generation = corpus['documents_sha256']
             # A later head-only refresh can reuse an existing admitted batch.
@@ -349,7 +380,7 @@ def prepare_queued(store, locales, *, limit=24):
             from portal_extended_handoff import queue_publication_batch
             queue_publication_batch(store, generation, entry['day'])
             jobs.append({'locale': locale, 'generation': generation, 'day': entry['day']})
-            counts[locale] = {'selected': min(limit, len(docs)), 'remaining': max(0, len(docs)-limit)}
+            counts[locale] = {'selected': len(selected), 'remaining': len(docs) - len(selected)}
         generations = {job['generation'] for job in jobs}
         return {'has_work': True, 'day': entry['day'], 'generation': next(iter(generations)) if len(generations) == 1 else '',
                 'locale_jobs_json': json.dumps(jobs), 'locales_json': json.dumps([job['locale'] for job in jobs]),

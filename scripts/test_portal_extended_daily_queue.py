@@ -72,6 +72,71 @@ class SourceQueueTests(unittest.TestCase):
         for limit in (0, 25, True):
             with self.assertRaises(ExpansionError): prepare_queued(self.store, ('fr',), limit=limit)
 
+    def test_dense_source_splits_only_slow_locales_and_resumes_exact_remainder(self):
+        # 36 distinct units per page, plus shared metadata, UI and heading.
+        # The pipe-separated text is translated in two independent calls.
+        docs = [daily_doc(self.docs[i]['url'], body='<h1>Shared heading</h1>' + ''.join(
+            f'<p>Sales {i}-{j} | Costs {i}-{j}</p>' for j in range(18))) for i in range(14)]
+        saved = admit(self.store, docs, DAY, PRODUCER)
+        slow = ('km', 'my', 'te', 'bo')
+        locales = ('fr',) + slow
+        first = prepare_queued(self.store, locales)
+        jobs = {job['locale']: job['generation'] for job in json.loads(first['locale_jobs_json'])}
+        self.assertEqual(jobs['fr'], saved['generation'])
+        self.assertEqual(first['remaining_page_count'], 7)
+        self.assertEqual(json.loads(first['pending_counts_json']), dict.fromkeys(locales, 14))
+        self.complete('fr', docs)
+        for locale in slow:
+            self.assertEqual(first['per_locale_counts'][locale], {'selected': 7, 'remaining': 7})
+            self.assertEqual(jobs[locale], make_corpus(docs[:7])['documents_sha256'])
+            self.assertEqual(batch_admission(self.store, jobs[locale])['admission'], saved['admission'])
+            self.complete(locale, docs[:7])
+        self.assertTrue(followup_needed(self.store, saved['admission'], locales,
+                                      json.loads(first['pending_counts_json']))['continue'])
+        second = prepare_queued(self.store, locales)
+        self.assertEqual(second['generation'], make_corpus(docs[7:])['documents_sha256'])
+        self.assertEqual(json.loads(second['locales_json']), list(slow))
+        self.assertEqual(second['remaining_page_count'], 0)
+
+    def test_oversized_single_page_still_enters_checkpointed_translation_alone(self):
+        first = daily_doc(self.docs[0]['url'], body='<h1>Research</h1>' + ''.join(
+            f'<p>Observation {i}</p>' for i in range(300)))
+        admit(self.store, [first, self.docs[1]], DAY, PRODUCER)
+        result = prepare_queued(self.store, ('km',))
+        self.assertEqual(result['generation'], make_corpus([first])['documents_sha256'])
+        self.assertEqual(result['per_locale_counts']['km'], {'selected': 1, 'remaining': 1})
+
+    def test_split_receipts_advance_one_page_at_a_time_and_reuse_shared_units(self):
+        from build_portal_extended_locales import build
+        from portal_extended_incremental import remember_candidate, remember_checkpoint, restore_seed
+        from unittest.mock import Mock
+
+        docs = [daily_doc(self.docs[i]['url'], body=f'<h1>Shared</h1><p>Article {i}</p>') for i in range(2)]
+        saved = admit(self.store, docs, DAY, PRODUCER)
+        translator = Mock(failure_diagnostics=[])
+        translator.translate.return_value = 'ការស្រាវជ្រាវ'
+        with tempfile.TemporaryDirectory() as temp, patch.object(source_queue, 'MAX_BATCH_UNITS', 1):
+            root = Path(temp)
+            for i, doc in enumerate(docs):
+                selection = prepare_queued(self.store, ('km',))
+                generation = selection['generation']
+                corpus = source_queue.read_corpus(self.store, generation)
+                self.assertEqual(corpus['documents'], [doc])
+                path, memo = root/str(i), root/f'{i}.json'
+                seed = root/'seed.json' if i else None
+                if seed:
+                    self.assertTrue(restore_seed(self.store, 'km', seed)['present'])
+                manifest = build(corpus, 'km', path, memo, translator, seed_checkpoint=seed)
+                if i:
+                    self.assertEqual(manifest['translation_calls_this_run'], 1)
+                remember_checkpoint(self.store, 'km', generation, memo)
+                self.assertTrue(remember_candidate(self.store, 'km', corpus, path)['ready'])
+                frontier = followup_needed(self.store, saved['admission'], ('km',),
+                                           json.loads(selection['pending_counts_json']))
+                self.assertEqual(frontier['pending_counts'], {'km': 1-i})
+                self.assertEqual(frontier['continue'], i == 0)
+            self.assertFalse(prepare_queued(self.store, ('km',))['has_work'])
+
     def test_completed_locale_is_omitted_without_retranslation(self):
         admit(self.store, self.docs, DAY, PRODUCER); self.complete('fr', self.docs)
         result = prepare_queued(self.store, ('fr', 'pt'))
