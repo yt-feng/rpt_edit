@@ -1,48 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-23T00:00:00+08:00",
+  "retry_at": "2026-12-24T00:00:00+08:00",
   "items": {
-    "1200266": {
-      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
-      "published": "2026-12-17",
-      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1200246": {
-      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
-      "published": "2026-12-17",
-      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1200576": {
-      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
-      "published": "2026-12-21",
-      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
-      "observed_at": "2026-12-21T00:53:58.589517+00:00",
-      "since_days": 7,
-      "run_id": "50703608286"
-    },
-    "1200756": {
-      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
-      "published": "2026-12-18",
-      "title": "Nonperforming Loans Watch in Asia 2026",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
-    },
-    "1200741": {
-      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
-      "published": "2026-12-18",
-      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
-    },
     "1192461": {
       "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
       "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
@@ -122,6 +82,70 @@
       "observed_at": "2026-12-22T03:00:42.111998+00:00",
       "since_days": 7,
       "run_id": "50958678653"
+    },
+    "1200266": {
+      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
+      "published": "2026-12-17",
+      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200246": {
+      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
+      "published": "2026-12-17",
+      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1200576": {
+      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
+      "published": "2026-12-21",
+      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
+      "observed_at": "2026-12-21T00:53:58.589517+00:00",
+      "since_days": 7,
+      "run_id": "50703608286"
+    },
+    "1200756": {
+      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
+      "published": "2026-12-18",
+      "title": "Nonperforming Loans Watch in Asia 2026",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1201421": {
+      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
+      "published": "2026-12-23",
+      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201361": {
+      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
+      "published": "2026-12-22",
+      "title": "East Coast Economic Corridor in West Bengal",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201366": {
+      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
+      "published": "2026-12-22",
+      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
     }
   }
 }
