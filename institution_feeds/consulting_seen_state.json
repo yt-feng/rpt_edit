@@ -1,22 +1,6 @@
 {
   "version": 1,
   "items": {
-    "bcg:https://www.bcg.com/publications/2026/how-a-leading-cfo-connects-strategy-to-execution-and-transformation": {
-      "first_seen": "2026-08-24",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/why-ai-isnt-delivering-roi-logistics": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/strait-of-hormuz-disruption-lessons": {
-      "first_seen": "2026-08-24",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-power-gas-trading-firms-compete-by-2035": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
     "mckinsey:https://www.mckinsey.com/~/media/mckinsey/business%20functions/quantumblack/our%20insights/the%20state%20of%20ai/the-state-of-ai-in-2026-on-the-road-to-roi.pdf": {
       "first_seen": "2026-08-27",
       "status": "downloaded"
@@ -1504,6 +1488,10 @@
     "bcg:https://www.bcg.com/publications/2026/turning-social-data-into-better-business-decisions": {
       "first_seen": "2026-12-19",
       "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/france-global-gaming-report-2027": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
     }
   }
 }
