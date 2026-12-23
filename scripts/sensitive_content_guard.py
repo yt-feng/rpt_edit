@@ -23,10 +23,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-import requests
-
-from deepseek_http import normalize_deepseek_model_name, request_with_retry
-
 TARGET_FILENAMES = {
     "note.md",
     "wechat_article.md",
@@ -1045,6 +1041,9 @@ def chunks(text: str, max_chars: int = 650) -> list[str]:
 
 
 def free_api_check(text: str, api_url: str, max_chunks: int = 20) -> dict[str, Any]:
+    # ZIP packaging imports the local Flash checks without an HTTP client.
+    import requests
+
     hits: list[dict[str, Any]] = []
     errors: list[str] = []
     for idx, chunk in enumerate(chunks(text)[:max_chunks], 1):
@@ -1077,6 +1076,8 @@ def free_api_check(text: str, api_url: str, max_chunks: int = 20) -> dict[str, A
 
 
 def deepseek_rewrite(text: str, detected_hits: list[dict[str, Any]], model: str, base_url: str) -> str:
+    from deepseek_http import normalize_deepseek_model_name, request_with_retry
+
     api_key = os.getenv("DEEPSEEK_API_KEY")
     if not api_key:
         raise RuntimeError("Missing DEEPSEEK_API_KEY")
@@ -1195,7 +1196,7 @@ def _flash_proof(directory, status, args=None):
                 if result.get("hit") or result.get("errors"):
                     proof["review"] = {"reason": "sensitive_api_hit" if result.get("hit") else "sensitive_api_unavailable",
                                        "hits": result.get("hits", []), "errors": result.get("errors", [])}
-            except (requests.RequestException, OSError, ValueError) as exc:
+            except (OSError, ValueError) as exc:
                 proof["review"] = {"reason": "sensitive_api_unavailable", "errors": [type(exc).__name__]}
     else:
         proof["external_check"] = "disabled"
@@ -1334,6 +1335,8 @@ def run_sensitive_guard(output_dir: Path, args: argparse.Namespace) -> list[dict
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    from deepseek_http import normalize_deepseek_model_name
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--model", type=normalize_deepseek_model_name, default=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"))

@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install retained-evidence validation dependencies
-        run: python -m pip install PyMuPDF Pillow requests "boto3>=1.37.32,<2"
+        run: python -m pip install -c requirements.txt PyMuPDF Pillow requests "boto3>=1.37.32,<2"
       - name: Re-audit retained native sources without extraction
         env:
           GH_TOKEN: ${{ github.token }}

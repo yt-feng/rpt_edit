@@ -77,7 +77,7 @@ jobs:
         env:
           SOURCE_KIND: ${{ inputs.source_kind }}
         run: |
-          python -m pip install PyMuPDF Pillow
+          python -m pip install -c requirements.txt PyMuPDF Pillow
           if [ "$SOURCE_KIND" = "original-archive" ]; then python -m pip install requests "boto3>=1.37.32,<2"; fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim

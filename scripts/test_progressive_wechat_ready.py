@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 import tarfile
@@ -12,6 +13,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 import finalize_outputs as finalize
 import pdf_to_xhs_batch as producer
@@ -150,6 +152,26 @@ class ReadyTests(unittest.TestCase):
                 self.assertEqual((proof['state'], proof['review']['reason']), ('passed', expected))
                 self.assertEqual(binding.read_bound_article(self.item).article, receipt['markdown'])
                 self.assertIn(path, packaging.iter_files_for_shard(self.out, [self.item], True))
+
+    def test_package_flash_without_http_dependencies(self):
+        receipt = self.flash_edition()
+        for report, state, reason in [
+            (self.item, 'passed', ''),
+            (shutil.copytree(self.item, self.out / 'legacy'), 'blocked', 'sensitive_api_hit'),
+            (shutil.copytree(self.item, self.out / 'excluded'), 'blocked', 'local_exclusion'),
+        ]:
+            proof = {'state': state, 'reason': reason, 'markdown_sha256': receipt['markdown_sha256']}
+            (report / 'status.json').write_text(json.dumps({**self.status, 'wechat_flash_guard': proof}))
+
+        # The packaging job downloads shards with boto3 and has no requests installation.
+        output = self.root / 'packages'
+        result = subprocess.run([sys.executable, '-B', '-E', '-S', packaging.__file__, '--date-dir', self.root,
+                                 '--output-root', output], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(next(output.rglob('*.zip'))) as archive:
+            articles = {Path(name).parent.name: archive.read(name).decode() for name in archive.namelist()
+                        if name.endswith('/wechat_article.txt')}
+        self.assertEqual(articles, {self.item.name: receipt['markdown'], 'legacy': receipt['markdown']})
 
     def test_flash_legacy_external_holds_rechecked_locally_with_exact_markdown(self):
         receipt = self.flash_edition()

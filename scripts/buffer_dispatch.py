@@ -177,6 +177,11 @@ class Buffer:
         if due <= datetime.now(SHANGHAI) + timedelta(seconds=45):
             raise DistributionError("schedule too close, replan next run")
         result = self.graphql(CREATE, {"input": payload})["createPost"]
+        if result["__typename"] == "InvalidInputError":
+            # Expose only the public archive slug and a fixed diagnostic.
+            message = str(result.get("message", "")).casefold()
+            length = " (character limit)" if "character" in message and "280" in message else ""
+            raise DistributionError(f"createPost rejected: InvalidInputError{length} for {article.slug}")
         if result["__typename"] != "PostActionSuccess":
             raise DistributionError("createPost rejected: " + result["__typename"])
         post = result["post"]

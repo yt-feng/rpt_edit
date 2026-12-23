@@ -180,7 +180,7 @@ jobs:
             --expected-reports "${{ github.event.inputs.expected_articles || '0' }}"
 
       - name: Install private handoff dependency
-        run: python -m pip install 'boto3>=1.37.32,<2' requests PyMuPDF Pillow pypdf reportlab
+        run: python -m pip install -c requirements.txt 'boto3>=1.37.32,<2' requests PyMuPDF Pillow pypdf reportlab
 
       - name: Verify isolated budget storage on acceptance runs
         if: ${{ inputs.acceptance_only == true }}
