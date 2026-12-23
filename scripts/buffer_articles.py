@@ -55,6 +55,14 @@ def _weight(value: str) -> int:
                or 8242 <= ord(c) <= 8247 else 2 for c in value)
 
 
+def _twitter_copy_weight(value: str) -> int:
+    # X also recognizes bare domains inside the copy, including stock symbols
+    # such as 603986.SS and TWST.US. Reserve at least 23 for each possible
+    # match without shortening ordinary text or treating decimals as links.
+    domains = re.finditer(r"(?<![a-z0-9-])(?:[a-z0-9-]+\.)+[a-z]{2,}", value, re.I | re.ASCII)
+    return _weight(value) + sum(max(0, 23 - len(m[0])) for m in domains)
+
+
 def _excerpt(value: str, available: int, measure=len) -> str:
     """Keep only a contiguous run of complete sentences, with paired quotation marks."""
     best = ""
@@ -129,17 +137,17 @@ class Article:
                 or "我们" in self.title or "我们" in opener)
 
     def twitter_copy(self) -> str:
-        # Account for the single t.co URL separately. If the full headline crowds
+        # Account for the article URL separately. If the full headline crowds
         # out the evidence, use a complete opening sentence with the byline.
         heading = social_headline(self.title)
         issuer, _ = _byline(self.title)
         credit = BRAND if issuer else f"{BRAND} · 研报解读"
-        remaining = 280 - 23 - _weight(f"{heading}\n\n\n\n{credit} ")
-        lead = _excerpt(self.paragraphs[0], remaining, _weight)
+        remaining = 280 - 23 - _twitter_copy_weight(f"{heading}\n\n\n\n{credit} ")
+        lead = _excerpt(self.paragraphs[0], remaining, _twitter_copy_weight)
         if len(lead) >= 20:
             return f"{heading}\n\n{lead}\n\n{credit} "
         credit = f"{BRAND} · {issuer}研报解读"
-        lead = _excerpt(self.paragraphs[0], 280 - 23 - _weight(f"\n\n{credit} "), _weight)
+        lead = _excerpt(self.paragraphs[0], 280 - 23 - _twitter_copy_weight(f"\n\n{credit} "), _twitter_copy_weight)
         return f"{lead}\n\n{credit} " if len(lead) >= 20 else ""
 
     def text(self, service: str) -> str:

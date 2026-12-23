@@ -105,6 +105,27 @@ class ArchiveTest(unittest.TestCase):
         self.assertIn("KC 桌面 · 伯恩斯坦研报解读", text)
         self.assertLessEqual(articles._weight(text.partition(item.url)[0]) + 23, 280)
 
+    def test_x_counts_tickers_as_links_before_picking_complete_sentences(self):
+        # The queued copy weighed 286 in twitter-text, despite a local count of 272.
+        title = "高盛：兆易创新四季度收入环比回落，2027年净利预测却上调41%"
+        lead = "高盛在12月18日发布的兆易创新（603986.SS）报告中，把2027年净利润预测从100.42亿元上调到141.10亿元，幅度41%。"
+        extra = "同一份报告里，公司2026年四季度收入预计环比下降，原因是季节性偏弱。"
+        item = articles.Article("ref", "id", title, [lead + extra, SECOND])
+        copy = item.twitter_copy()
+        self.assertEqual(copy, f"{articles.social_headline(title)}\n\n{lead}\n\nKC 桌面 ")
+        self.assertEqual(articles._twitter_copy_weight(copy) + 23, 220)
+        self.assertIn(extra, item.text("linkedin"))
+        self.assertEqual(articles._twitter_copy_weight("TWST.US、2343.HK、3.14%"), 23 * 2 + 4 + 5)
+
+    def test_x_counts_domains_in_headlines_and_compact_copy_too(self):
+        lead = "根据最新调查，" + "企业本年度的设备采购支出同比增长" * 6 + "14%。"
+        item = articles.Article("ref", "id", "高盛：TWST.US", [lead, SECOND])
+        self.assertEqual(item.twitter_copy(), f"{lead}\n\nKC 桌面 · 高盛研报解读 ")
+        oversized = articles.Article("ref", "id", TITLE, [lead[:-1] + "（TWST.US、VLO.US）。", SECOND])
+        self.assertEqual(oversized.twitter_copy(), "")
+        with self.assertRaisesRegex(ValueError, "No full sentence"):
+            oversized.text("twitter")
+
     def test_dedup_preserves_newest_report_and_rotates_publishers(self):
         self.archive()
         self.archive(day=DAY - timedelta(days=1), title="研究院：设备采购增长了多少",

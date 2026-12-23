@@ -198,6 +198,15 @@ class DispatchTests(unittest.TestCase):
             self.assertNotIn("private body", str(caught.exception))
             self.http.assert_called_once()
 
+    def test_invalid_copy_reports_only_public_reference_and_length_category(self):
+        result = {"__typename": "InvalidInputError", "message": "Cannot exceed 280 characters. private body"}
+        self.http.return_value = response({"data": {"createPost": result}})
+        with self.assertRaises(bd.DistributionError) as caught:
+            self.api.create("twitter", ARTICLE, self.due)
+        self.assertEqual(str(caught.exception),
+                         f"createPost rejected: InvalidInputError (character limit) for {ARTICLE.slug}")
+        self.http.assert_called_once()
+
     def test_dry_run_performs_only_snapshot_and_verifies_once_across_services(self):
         self.http.return_value = response({"data": snapshot()})
         verify = Mock(return_value=True)
