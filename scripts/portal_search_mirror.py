@@ -10,6 +10,7 @@ import re
 import sys
 import time
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,18 @@ class TimeBudgetExceeded(RuntimeError):
     """The current mirror stage exhausted its bounded wall-clock budget."""
 
 
+class SeedSearchDisabled(Exception):
+    """Only the optional keyword endpoint is disabled by the provider."""
+
+
+@dataclass
+class FetchResult:
+    items: list[dict[str, Any]]
+    complete: bool
+    seeds_disabled: bool = False
+    authority_denied: bool = False
+
+
 def request_json_with_retries(
     method: Any,
     description: str,
@@ -90,6 +103,14 @@ def request_json_with_retries(
                 call_kwargs["timeout"] = max(0.1, min(float(request_timeout), remaining))
         try:
             response = method(**call_kwargs)
+            if response.status_code == 403 and (call_kwargs.get("params") or {}).get("query"):
+                error_body = response.json()
+                if (
+                    isinstance(error_body, dict)
+                    and str(error_body.get("code")) == "403000"
+                    and error_body.get("message") == "Report query search is disabled"
+                ):
+                    raise SeedSearchDisabled()
             response.raise_for_status()
             return response.json()
         except (requests.RequestException, ValueError) as error:
@@ -216,8 +237,11 @@ def fetch_external_query_pages(
         except RuntimeError as error:
             print(f"warning: stop {description}: {error}", file=sys.stderr)
             return False
-        raw_items = data.get("items") if isinstance(data, dict) else []
-        if not isinstance(raw_items, list) or not raw_items:
+        raw_items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list):
+            print(f"warning: invalid response for {description}", file=sys.stderr)
+            return False
+        if not raw_items:
             break
         add_external_records(raw_items, items, seen)
         time.sleep(0.15)
@@ -233,7 +257,7 @@ def fetch_external_pages(
     seed_queries: list[str],
     seed_pages: int,
     budget_seconds: float = 0,
-) -> tuple[list[dict[str, Any]], bool]:
+) -> FetchResult:
     session = requests.Session()
     session.headers.update({
         "Accept": "application/json",
@@ -258,9 +282,9 @@ def fetch_external_pages(
         )
     except TimeBudgetExceeded as error:
         print(f"warning: stop external mirror: {error}", file=sys.stderr)
-        return items, False
-    if not complete:
-        return items, False
+        return FetchResult(items, False)
+    if not complete or not items:
+        return FetchResult(items, False)
     if seed_pages > 0:
         for query in seed_queries:
             seed = clean_text(query, 120)
@@ -279,11 +303,14 @@ def fetch_external_pages(
                     seen,
                     deadline,
                 )
+            except SeedSearchDisabled:
+                print("::warning::External keyword search disabled by provider. Using latest feed and local keyword matches.")
+                return FetchResult(items, complete, seeds_disabled=True)
             except TimeBudgetExceeded as error:
                 print(f"warning: stop external seed mirror: {error}", file=sys.stderr)
-                return items, False
+                return FetchResult(items, False)
             complete = seed_complete and complete
-    return items, complete
+    return FetchResult(items, complete)
 
 
 def authority_payload(page: int, page_size: int) -> dict[str, Any]:
@@ -332,7 +359,7 @@ def fetch_authority_pages(
     retries: int,
     retry_backoff: float,
     budget_seconds: float = 0,
-) -> tuple[list[dict[str, Any]], bool]:
+) -> FetchResult:
     session = requests.Session()
     session.headers.update({
         "Accept": "application/json",
@@ -361,13 +388,24 @@ def fetch_authority_pages(
                 )
             except TimeBudgetExceeded as error:
                 print(f"warning: stop authority mirror: {error}", file=sys.stderr)
-                return items, False
+                return FetchResult(items, False)
             except RuntimeError as error:
                 print(f"warning: stop authority {kind} mirror at page {page}: {error}", file=sys.stderr)
                 complete = False
                 break
-            records = ((data.get("data") or {}).get("records") if isinstance(data, dict) else []) or []
-            if not isinstance(records, list) or not records:
+            if (
+                isinstance(data, dict)
+                and str(data.get("code")) == "403"
+                and "检测到非浏览器访问" in str(data.get("message"))
+            ):
+                print("::warning::Authority mirror unavailable. Provider requires browser access. Keeping previous snapshot.")
+                return FetchResult(items, False, authority_denied=complete and not items)
+            result = data.get("data") if isinstance(data, dict) else None
+            records = result.get("records") if isinstance(result, dict) else None
+            if not isinstance(records, list) or str(data.get("code")) != "200":
+                print(f"warning: invalid response for authority {kind} page {page}", file=sys.stderr)
+                return FetchResult(items, False)
+            if not records:
                 break
             for record in records:
                 if not isinstance(record, dict):
@@ -378,7 +416,7 @@ def fetch_authority_pages(
                 seen.add(slim["id"])
                 items.append(slim)
             time.sleep(0.15)
-    return items, complete
+    return FetchResult(items, complete and bool(items))
 
 
 def mirror_payload(source: str, items: list[dict[str, Any]], complete: bool = True) -> dict[str, Any]:
@@ -431,28 +469,68 @@ def upload_r2(source: str, payload: dict[str, Any]) -> None:
     )
 
 
+def read_previous_mirror(source: str, client: Any | None = None) -> dict[str, Any]:
+    try:
+        response = (client or r2_client()).get_object(
+            Bucket=os.environ["R2_BUCKET"].strip(),
+            Key=f"{R2_PREFIX}/{source}/latest.json",
+        )
+        body = response["Body"]
+        payload = json.loads(body.read() if hasattr(body, "read") else body)
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
+            return {}
+        raise RuntimeError(f"Cannot read previous {source} snapshot ({type(error).__name__})") from None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("source") != source
+        or payload.get("complete") is not True
+        or not isinstance(payload.get("items"), list)
+        or payload.get("count") != len(payload["items"])
+        or not all(isinstance(item, dict) and item.get("id") for item in payload["items"])
+    ):
+        raise ValueError(f"Invalid previous {source} snapshot")
+    return payload
+
+
+def retain_seed_matches(
+    payload: dict[str, Any], previous: dict[str, Any], queries: list[str], per_query: int,
+) -> None:
+    """Supplement the live feed with bounded local matches, preferring live IDs."""
+    items = payload["items"]
+    seen = {item["id"] for item in items}
+    terms = {query.casefold().strip(): per_query for query in queries if query.strip()}
+    for item in previous.get("items", []):
+        if item["id"] in seen:
+            continue
+        text = " ".join(item.get(field, "") for field in ("title", "title_cn", "institution", "summary")).casefold()
+        for term, remaining in terms.items():
+            if remaining > 0 and term in text:
+                items.append(item)
+                seen.add(item["id"])
+                terms[term] -= 1
+                break
+    payload["retained_count"] = len(items) - payload["count"]
+    payload["count"] = len(items)
+    payload["last_seed_refresh_at"] = previous.get("last_seed_refresh_at", previous.get("generated_at", ""))
+
+
 def previous_mirror_is_fresh(
     source: str,
     max_age_hours: float,
     *,
     now: datetime | None = None,
     client: Any | None = None,
+    previous: dict[str, Any] | None = None,
 ) -> bool:
     """Check the last successfully uploaded snapshot without exposing its contents."""
-    bucket = os.environ.get("R2_BUCKET", "").strip()
-    if not bucket or max_age_hours <= 0:
+    if not os.environ.get("R2_BUCKET", "").strip() or max_age_hours <= 0:
         return False
     try:
-        response = (client or r2_client()).get_object(
-            Bucket=bucket,
-            Key=f"{R2_PREFIX}/{source}/latest.json",
-        )
-        body = response.get("Body")
-        raw = body.read() if hasattr(body, "read") else body
-        if not isinstance(raw, (bytes, bytearray)):
+        payload = read_previous_mirror(source, client) if previous is None else previous
+        if not payload.get("items"):
             return False
-        payload = json.loads(bytes(raw).decode("utf-8"))
-        generated_at = str(payload.get("generated_at") or "") if isinstance(payload, dict) else ""
+        generated_at = str(payload.get("generated_at") or "")
         timestamp = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=timezone.utc)
@@ -486,7 +564,7 @@ def main() -> int:
     args = parser.parse_args()
     seed_queries = list(dict.fromkeys([*EXTERNAL_MIRROR_SEED_QUERIES, *args.external_seed_query]))
 
-    external_items, external_complete = fetch_external_pages(
+    feed = fetch_external_pages(
         args.external_pages,
         args.page_size,
         args.timeout,
@@ -496,7 +574,7 @@ def main() -> int:
         args.external_seed_pages,
         max(0.0, args.external_budget_seconds),
     )
-    authority_items, authority_complete = fetch_authority_pages(
+    reports = fetch_authority_pages(
         args.authority_pages,
         args.page_size,
         args.timeout,
@@ -504,30 +582,42 @@ def main() -> int:
         args.retry_backoff,
         max(0.0, args.authority_budget_seconds),
     )
-    external = mirror_payload("external", external_items, external_complete)
-    authority = mirror_payload("authority", authority_items, authority_complete)
+    external = mirror_payload("external", feed.items, feed.complete)
+    authority = mirror_payload("authority", reports.items, reports.complete)
+    if reports.authority_denied:
+        authority["unavailable"] = True
+    if feed.seeds_disabled:
+        external["seeds_disabled"] = True
+        if args.upload_r2 and feed.complete:
+            retain_seed_matches(
+                external, read_previous_mirror("external"), seed_queries, args.external_seed_pages * args.page_size,
+            )
+            print(f"external live={external['count'] - external['retained_count']} retained={external['retained_count']}")
 
     write_json(args.output_dir / "external.json", external)
     write_json(args.output_dir / "authority.json", authority)
 
     stale_sources: list[str] = []
     if args.upload_r2:
-        if external_complete:
+        if feed.complete:
             upload_r2("external", external)
         else:
             print("warning: external mirror incomplete; keep previous R2 latest.json", file=sys.stderr)
             if not previous_mirror_is_fresh("external", max(0.0, args.failure_grace_hours)):
                 stale_sources.append("external")
-        if authority_complete:
+        if reports.complete:
             upload_r2("authority", authority)
         else:
             print("warning: authority mirror incomplete; keep previous R2 latest.json", file=sys.stderr)
-            if not previous_mirror_is_fresh("authority", max(0.0, args.failure_grace_hours)):
+            previous = read_previous_mirror("authority") if reports.authority_denied else None
+            if previous is not None and not previous.get("items"):
+                print("::warning::Authority has no usable historical records. No authority snapshot was published.")
+            elif not previous_mirror_is_fresh("authority", max(0.0, args.failure_grace_hours), previous=previous):
                 stale_sources.append("authority")
 
     print(
-        f"external={external['count']} complete={external_complete} "
-        f"authority={authority['count']} complete={authority_complete}"
+        f"external={external['count']} complete={feed.complete} "
+        f"authority={authority['count']} complete={reports.complete}"
     )
     if stale_sources:
         print(

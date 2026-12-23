@@ -89,10 +89,96 @@ class PortalSearchMirrorTests(unittest.TestCase):
         self.assertEqual(result, {"ok": True})
         self.assertEqual(method.call_args.kwargs["timeout"], 2.5)
 
+    def test_only_explicit_seed_disablement_stops_retries_and_keeps_live_feed(self) -> None:
+        for message, disabled in [("Report query search is disabled", True), ("Forbidden", False)]:
+            with (
+                self.subTest(message=message),
+                patch.object(mirror.requests, "Session") as session,
+                patch.object(mirror.time, "sleep"),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                latest = Mock(status_code=200)
+                latest.json.return_value = {"items": [{"report_id": "a", "title": "Latest"}]}
+                denied = Mock(status_code=403)
+                denied.json.return_value = {"code": 403000, "message": message}
+                denied.raise_for_status.side_effect = mirror.requests.HTTPError("Forbidden")
+                get = session.return_value.get
+                get.side_effect = [latest] + [denied] * 8
+                result = mirror.fetch_external_pages(1, 50, 10, 4, 0, ["Nomura", "UBS"], 1)
+                self.assertEqual(result.complete, disabled)
+                self.assertEqual(result.seeds_disabled, disabled)
+                self.assertEqual(get.call_count, 2 if disabled else 9)
+                self.assertEqual(result.items[0]["id"], "a")
+
+    def test_empty_or_malformed_latest_never_falls_back_to_seeds(self) -> None:
+        for response in [{"items": []}, {"code": 403}, {"items": [{"invalid": True}]}]:
+            with (
+                patch.object(mirror, "request_json_with_retries", return_value=response) as request,
+                patch.object(mirror.time, "sleep"),
+                redirect_stderr(io.StringIO()),
+            ):
+                result = mirror.fetch_external_pages(1, 50, 10, 4, 0, ["Nomura"], 1)
+                self.assertFalse(result.complete)
+                self.assertEqual(request.call_count, 1)
+
+    def test_seed_fallback_matches_locally_with_limits_and_keeps_current_ids(self) -> None:
+        current = mirror.mirror_payload("external", [{"id": "a", "title": "Live"}])
+        previous = mirror.mirror_payload("external", [
+            {"id": "a", "title": "Nomura old"},
+            {"id": "b", "institution": "NOMURA"},
+            {"id": "c", "title": "Nomura second"},
+            {"id": "d", "title": "UBS first"},
+            {"id": "e", "title": "unrelated"},
+        ])
+        previous["last_seed_refresh_at"] = "2026-12-21T00:00:00Z"
+        mirror.retain_seed_matches(current, previous, ["Nomura", "UBS"], 1)
+        self.assertEqual([item["id"] for item in current["items"]], ["a", "b", "d"])
+        self.assertEqual(current["items"][0]["title"], "Live")
+        self.assertEqual(current["count"], 3)
+        self.assertEqual(current["retained_count"], 2)
+        self.assertEqual(current["last_seed_refresh_at"], previous["last_seed_refresh_at"])
+
+    def test_seed_history_read_failure_does_not_overwrite_snapshot(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(mirror.sys, "argv", ["mirror", "--upload-r2", "--output-dir", temp]),
+            patch.object(mirror, "fetch_external_pages", return_value=mirror.FetchResult([{"id": "a"}], True, seeds_disabled=True)),
+            patch.object(mirror, "fetch_authority_pages", return_value=mirror.FetchResult([], False)),
+            patch.dict(mirror.os.environ, {"R2_BUCKET": "bucket"}),
+            patch.object(mirror, "r2_client") as client,
+            patch.object(mirror, "upload_r2") as upload,
+            self.assertRaisesRegex(RuntimeError, "Cannot read previous external snapshot"),
+        ):
+            client.return_value.get_object.side_effect = OSError("R2 unavailable")
+            mirror.main()
+        upload.assert_not_called()
+
+    def test_authority_browser_denial_never_replaces_snapshot_and_preserves_grace_rule(self) -> None:
+        for records, expected_exit in [([], 0), ([{"id": "a"}], 1)]:
+            previous = mirror.mirror_payload("authority", records)
+            previous["generated_at"] = "2020-01-01T00:00:00Z"
+            with (
+                tempfile.TemporaryDirectory() as temp,
+                patch.dict(mirror.os.environ, {"R2_BUCKET": "bucket"}),
+                patch.object(mirror.sys, "argv", ["mirror", "--upload-r2", "--output-dir", temp]),
+                patch.object(mirror, "fetch_external_pages", return_value=mirror.FetchResult([{"id": "b"}], True)),
+                patch.object(mirror, "request_json_with_retries", return_value={"code": 403, "message": "检测到非浏览器访问，请使用网页浏览。"}),
+                patch.object(mirror, "read_previous_mirror", return_value=previous),
+                patch.object(mirror, "upload_r2") as upload,
+                redirect_stdout(io.StringIO()) as stdout,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(mirror.main(), expected_exit)
+                self.assertIn("::warning::Authority mirror unavailable", stdout.getvalue())
+                upload.assert_called_once()
+                self.assertEqual(upload.call_args.args[0], "external")
+
     def test_previous_snapshot_freshness_uses_generated_timestamp(self) -> None:
         client = Mock()
         now = datetime(2026, 8, 16, 7, 0, tzinfo=timezone.utc)
-        payload = {"generated_at": "2026-08-15T08:00:00Z"}
+        payload = mirror.mirror_payload("external", [{"id": "a"}])
+        payload["generated_at"] = "2026-08-15T08:00:00Z"
         client.get_object.side_effect = lambda **_kwargs: {
             "Body": io.BytesIO(json.dumps(payload).encode("utf-8"))
         }
@@ -125,8 +211,8 @@ class PortalSearchMirrorTests(unittest.TestCase):
             ]
             with (
                 patch.object(mirror.sys, "argv", args),
-                patch.object(mirror, "fetch_external_pages", return_value=([], False)),
-                patch.object(mirror, "fetch_authority_pages", return_value=([], True)),
+                patch.object(mirror, "fetch_external_pages", return_value=mirror.FetchResult([], False)),
+                patch.object(mirror, "fetch_authority_pages", return_value=mirror.FetchResult([{"id": "a"}], True)),
                 patch.object(mirror, "previous_mirror_is_fresh", return_value=True),
                 patch.object(mirror, "upload_r2") as upload,
                 redirect_stdout(io.StringIO()),
@@ -146,8 +232,8 @@ class PortalSearchMirrorTests(unittest.TestCase):
             ]
             with (
                 patch.object(mirror.sys, "argv", args),
-                patch.object(mirror, "fetch_external_pages", return_value=([], False)),
-                patch.object(mirror, "fetch_authority_pages", return_value=([], True)),
+                patch.object(mirror, "fetch_external_pages", return_value=mirror.FetchResult([], False)),
+                patch.object(mirror, "fetch_authority_pages", return_value=mirror.FetchResult([{"id": "a"}], True)),
                 patch.object(mirror, "previous_mirror_is_fresh", return_value=False),
                 patch.object(mirror, "upload_r2"),
                 redirect_stdout(io.StringIO()),

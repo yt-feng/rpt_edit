@@ -688,6 +688,15 @@ is less than 24 hours old; it fails only after a source has had no complete refr
 the full grace window. This treats the still-current snapshot as the served output while
 preventing a prolonged upstream outage from being hidden.
 
+The external latest feed must be nonempty. When the provider explicitly disables
+keyword search, the refresh supplements that feed with bounded local keyword
+matches from the previous complete snapshot. Live records take priority. The
+snapshot records the retained count and the last keyword refresh separately.
+An explicit browser-only refusal from the authority provider keeps its previous
+snapshot and emits an annotation. If that source has never supplied usable
+records, the run reports it as unavailable. An existing nonempty snapshot
+still has the 24-hour freshness check.
+
 The optional chart-search stage and its resumable object-storage checkpoint are
 documented in [Chart Search Architecture](chart-search-architecture.md).
 The registered-user metadata RAG and private Course-directory recommender are
