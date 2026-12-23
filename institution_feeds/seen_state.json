@@ -1,138 +1,6 @@
 {
   "version": 1,
   "items": {
-    "unctad:https://unctad.org/publication/strait-hormuz-disruptions-implications-global-trade-and-development": {
-      "first_seen": "2026-08-17",
-      "status": "downloaded"
-    },
-    "imf:4614c00d113fc67f2dd53a2bb39a3b885d4ced314168de82a5ce603e27fa": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "imf:665cd9e442a5fa9a101c70ea07b885173ed2f44fe53e42f538b5116200fd": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "imf:fcc70b0feb41f47ec979d3764fa4b0676379d1f1260a7ff7c713c9f9c255": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "imf:07ee8d2556232b69b1fec05105a54833339f14d3fdc9d8d6896506fb92f3": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "imf:3c0c8fe896ecfed56898108dfeb4289b0650f63312a502516d2714c02917": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "adb:1170441": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "adb:1168606": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "unctad:https://unctad.org/publication/independent-evaluation-2030-agenda-sustainable-development-sub-fund-project-integrated": {
-      "first_seen": "2026-08-18",
-      "status": "downloaded"
-    },
-    "wto:https://www.wto.org/english/news_e/news26_e/pfor_18aug26_473_e.htm": {
-      "first_seen": "2026-08-18",
-      "status": "no_pdf"
-    },
-    "imf:3f8b9c925ed3084ddb07fd370755ad8ae7a977d297d1fef39708278c7463": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
-    "imf:c0748d091f0a71cbb8279730486f28578270563f721ae29b27322f3d2ce0": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
-    "bis:https://www.bis.org/publ/bisbull133.htm": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
-    "adb:1171356": {
-      "first_seen": "2026-08-19",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/challenges-for-young-people-in-greece-to-reach-financial-independence_b8b55143-en.html": {
-      "first_seen": "2026-08-20",
-      "status": "downloaded"
-    },
-    "adb:655806": {
-      "first_seen": "2026-08-20",
-      "status": "downloaded"
-    },
-    "adb:27805": {
-      "first_seen": "2026-08-20",
-      "status": "downloaded"
-    },
-    "adb:27748": {
-      "first_seen": "2026-08-20",
-      "status": "downloaded"
-    },
-    "imf:9aa73390693efb8cbfff9ea6cc9cba65f3ec89602b66c9b2f76725ffab5c": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:4d32ecc6823571ae396d7c19c181d15fd66587cfa0dd30657382622f58d4": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:850b22e7e74baefc59d6b4d4f0daf9db21cdd74c6839d852efd6b8060fdb": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:41173202fb0b47c8dc388d762607a8460b9fda4dbd807bc1006474e9562e": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:efa57a9426b4eab00373e38b5a88d3019ee81fd4b674a738bb7cdd10af36": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:b977ad4411231f109bc1159a9dca76944738c7d1c986d9bd267012da27cc": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "imf:be39d606d297bdb7b4d78df594eaff5fd9088c3e20e28c8bd20a1e29310a": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/density-scenarios-and-urban-expansion-in-africa-towards-2050_1dddc920-en.html": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "adb:29268": {
-      "first_seen": "2026-08-21",
-      "status": "downloaded"
-    },
-    "bis:https://www.bis.org/publ/work1372.htm": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/incubators-and-accelerators-for-public-sector-innovation_5851d693-en.html": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "adb:1172641": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "adb:1171461": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "unctad:https://unctad.org/publication/commodities-glance-palm-oil-trade-crossroads": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
-    "unctad:https://unctad.org/publication/debt-management-and-financial-analysis-system-programme-annual-report-2025": {
-      "first_seen": "2026-08-24",
-      "status": "downloaded"
-    },
     "imf:97a4c01bec7bb8743d39ed164f1da6ddcc80acedb5efe37e7c822528d084": {
       "first_seen": "2026-08-27",
       "status": "downloaded"
@@ -3639,6 +3507,254 @@
     },
     "bruegel:12792": {
       "first_seen": "2026-12-15",
+      "status": "downloaded"
+    },
+    "worldbank:099118012212611358": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099222112182686499": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099154312182638635": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099101112182650740": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099014412182633051": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099211212172639378": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099142012162621235": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099125112162612014": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099213112162619223": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "worldbank:099248312152628268": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "bis:https://www.bis.org/publications/paper-179-stablecoin-101-a-sectoral-analysis-across-regulatory-regimes": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/bisbull145.htm": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publications/paper-178-africas-domestic-debt-markets-costs-maturities-and-responses-shocks": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/bisbull144.htm": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bis:https://www.bis.org/publ/bisbull143.htm": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/shifting-international-investment-positions-globally_e51f4c90-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/national-strategies-for-financial-literacy_072ba1b4-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/returns-to-skills-and-training_e3adbf54-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/tax-policy-reforms-in-middle-income-jurisdictions_2c2e7d2d-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/disentangling-health-professional-and-system-trust-among-primary-care-users_bfccd58b-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/measuring-and-understanding-global-value-chains-and-foreign-direct-investment-in-regions_08a62198-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/job-creation-and-local-economic-development-2026_996a56eb-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-development-co-operation-peer-reviews-japan-2026_69ce68c8-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/subsidies-in-environmentally-relevant-sectors_a517b710-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/state-enterprises-industrial-subsidies-and-the-environment_9212b037-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/assessing-students-in-an-age-of-ai_880142bc-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/multilateral-development-bank-financing-for-infrastructure-in-africa-2000-2025_e7511ca3-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/preparing-for-demographic-change-in-extremadura-spain_c1649c23-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/ai-adoption-is-widespread-but-still-shallow_ab2795bf-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/preparing-for-demographic-change-in-centre-val-de-loire-france_ba4e2c2a-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/preparing-for-demographic-change-in-north-savo-finland_0c121f77-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/preparing-for-demographic-change-in-thessaly-greece_2c1da554-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/strengthening-links-between-higher-education-and-the-world-of-work-in-bulgaria_aa5882c9-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/preparing-for-demographic-change-in-norte-portugal_0587b816-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/health-at-a-glance-asia-pacific-2026_b276e208-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/global-landscape-of-extended-producer-responsibility_cdab7f59-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/revenue-statistics-2026_a8a96038-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/consumption-tax-trends-2026_1597a636-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-competition-trends-2026_8fc631c1-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/leveraging-administrative-data-for-skill-policies_2491bba9-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/balanced-regional-development-and-national-competitiveness_be2902e0-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/oecd-economic-surveys-greece-2026_14edd919-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-economics-of-patient-safety-in-the-management-of-chronic-health-conditions_b6d5d3b3-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/measuring-carbon-stock-changes-using-earth-observation-data_ed3cc209-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/measuring-vulnerability-to-environmental-hazards-for-japan_a8057c80-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/measuring-vulnerability-to-environmental-hazards_585d2d9e-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/mapping-investment-promotion-agencies-in-oecd-countries-2026_1115b137-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/strengthening-capital-markets-in-the-dominican-republic-to-improve-financing-for-development_d0273b94-en.html": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "adb:1200266": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "adb:1200246": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "adb:1200576": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "adb:1200756": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "wef:https://www.weforum.org/publications/the-new-corporate-diplomacy-how-companies-can-shape-the-politics-of-trade-and-investment": {
+      "first_seen": "2026-12-23",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/tech_22dec26_591_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/jssdr_22dec26_592_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/serv_21dec26_590_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/stdf_18dec26_589_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/dsb_17dec26_587_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "no_pdf"
+    },
+    "wto:https://www.wto.org/english/news_e/news26_e/fish_16dec26_588_e.htm": {
+      "first_seen": "2026-12-23",
+      "status": "too_old"
+    },
+    "bruegel:12809": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bruegel:12800": {
+      "first_seen": "2026-12-23",
+      "status": "downloaded"
+    },
+    "bruegel:12794": {
+      "first_seen": "2026-12-23",
       "status": "downloaded"
     }
   }
