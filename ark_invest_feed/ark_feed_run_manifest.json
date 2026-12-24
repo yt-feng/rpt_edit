@@ -1,6 +1,6 @@
 {
   "feed_url": "https://www.ark-invest.com/feed",
-  "date_folder": "261222",
+  "date_folder": "261224",
   "since_days": 1,
   "max_pub_age_days": 120,
   "include_types": [
@@ -9,24 +9,24 @@
     "newsletters",
     "white papers"
   ],
-  "feed_item_count": 1437,
+  "feed_item_count": 1439,
   "selected_count": 1,
   "written": [
     {
       "source": "ark_invest_feed",
       "institution_name": "木头姐ARK",
-      "title": "#538: As Frontier AI Labs Generate Ideas, Who Will Win The Drug Development Race?, & More",
-      "type": "Newsletters",
-      "category": "Newsletters",
-      "source_url": "https://www.ark-invest.com/newsletters/issue-538",
-      "guid": "https://www.ark-invest.com/newsletters/issue-538",
-      "pub_date": "Mon, 21 Dec 2026 21:01:00 GMT",
-      "updated": "2026-12-22T00:21:40.448+00:00",
-      "event_datetime": "2026-12-22T00:21:40.448000+00:00",
-      "feed_key": "f97757e6f5e786f4",
+      "title": "Tunnels Could Be The Premium Tier Of Autonomous Mobility",
+      "type": "Articles",
+      "category": "Analyst Research",
+      "source_url": "https://www.ark-invest.com/articles/analyst-research/tunnels-could-be-the-premium-tier-of-autonomous-mobility",
+      "guid": "https://www.ark-invest.com/articles/analyst-research/tunnels-could-be-the-premium-tier-of-autonomous-mobility",
+      "pub_date": "Wed, 23 Dec 2026 13:15:00 GMT",
+      "updated": "0001-01-01T05:00:00.000+00:00",
+      "event_datetime": "2026-12-23T13:15:00+00:00",
+      "feed_key": "b3a1baae9cb3babe",
       "source_mineru": "source_mineru.md",
       "note": "note.md",
-      "output_dir": "xhs_notes/ark/261222/0001-ARK_538-As-Frontier-AI-Labs-Generate-Ideas-Who-Will-Win-The-Drug-Development_f97757e6f5e786f4"
+      "output_dir": "xhs_notes/ark/261224/0001-ARK_Tunnels-Could-Be-The-Premium-Tier-Of-Autonomous-Mobility_b3a1baae9cb3babe"
     }
   ],
   "status": "ok"
