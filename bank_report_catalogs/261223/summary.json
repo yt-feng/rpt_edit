@@ -1,0 +1,80 @@
+{
+  "generated_at_bjt": "2026-12-24 10:11:52 +0800",
+  "dropbox_root": "/zip_backup",
+  "days": 5,
+  "date_order": [
+    "261223",
+    "261222",
+    "261221",
+    "261220",
+    "261219"
+  ],
+  "output_dir": "bank_report_catalogs/261223",
+  "banks": {
+    "BARC": {
+      "cn_name": "巴克莱",
+      "report_count": 1,
+      "file": "bank_report_catalogs/261223/BARC.txt"
+    },
+    "Bernstein": {
+      "cn_name": "伯恩斯坦",
+      "report_count": 8,
+      "file": "bank_report_catalogs/261223/Bernstein.txt"
+    },
+    "BofA": {
+      "cn_name": "美银",
+      "report_count": 5,
+      "file": "bank_report_catalogs/261223/BofA.txt"
+    },
+    "DB": {
+      "cn_name": "德银",
+      "report_count": 5,
+      "file": "bank_report_catalogs/261223/DB.txt"
+    },
+    "Evercore": {
+      "cn_name": "Evercore",
+      "report_count": 1,
+      "file": "bank_report_catalogs/261223/Evercore.txt"
+    },
+    "GS": {
+      "cn_name": "高盛",
+      "report_count": 30,
+      "file": "bank_report_catalogs/261223/GS.txt"
+    },
+    "HSBC": {
+      "cn_name": "汇丰",
+      "report_count": 2,
+      "file": "bank_report_catalogs/261223/HSBC.txt"
+    },
+    "JPM": {
+      "cn_name": "摩根大通",
+      "report_count": 12,
+      "file": "bank_report_catalogs/261223/JPM.txt"
+    },
+    "MS": {
+      "cn_name": "摩根士丹利",
+      "report_count": 31,
+      "file": "bank_report_catalogs/261223/MS.txt"
+    },
+    "NOM": {
+      "cn_name": "野村",
+      "report_count": 8,
+      "file": "bank_report_catalogs/261223/NOM.txt"
+    },
+    "UBS": {
+      "cn_name": "瑞银",
+      "report_count": 1,
+      "file": "bank_report_catalogs/261223/UBS.txt"
+    },
+    "WellsFargo": {
+      "cn_name": "富国银行",
+      "report_count": 1,
+      "file": "bank_report_catalogs/261223/WellsFargo.txt"
+    },
+    "Other_IB": {
+      "cn_name": "其他投行",
+      "report_count": 12,
+      "file": "bank_report_catalogs/261223/Other_IB.txt"
+    }
+  }
+}
