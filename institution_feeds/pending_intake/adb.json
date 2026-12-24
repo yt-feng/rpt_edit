@@ -1,48 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-24T00:00:00+08:00",
+  "retry_at": "2026-12-25T00:00:00+08:00",
   "items": {
-    "1192461": {
-      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
-      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
-      "published": "2026-11-24",
-      "observed_at": "2026-11-30T03:27:26.381065+00:00",
-      "since_days": 7,
-      "run_id": "46346923380"
-    },
-    "1199981": {
-      "source_url": "https://www.adb.org/publications/climate-impacts-oceans-coastal-economies-asia-pacific",
-      "published": "2026-12-16",
-      "title": "Climate Impacts on Oceans and Coastal Economies in Asia and the Pacific",
-      "observed_at": "2026-12-18T01:10:05.686778+00:00",
-      "since_days": 7,
-      "run_id": "50198330788"
-    },
-    "1200511": {
-      "source_url": "https://www.adb.org/publications/climate-resilience-border-health-systems",
-      "published": "2026-12-17",
-      "title": "Bringing Climate Resilience into Border Health Systems",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1201161": {
-      "source_url": "https://www.adb.org/publications/fiscal-space-women-economic-participation-png",
-      "published": "2026-12-22",
-      "title": "Creating Fiscal Space for Women’s Economic Participation Through Tax and Administration Reforms in Papua New Guinea",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201151": {
-      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
-      "published": "2026-12-21",
-      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
     "1201096": {
       "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
       "published": "2026-12-21",
@@ -83,38 +43,6 @@
       "since_days": 7,
       "run_id": "50958678653"
     },
-    "1200266": {
-      "source_url": "https://www.adb.org/publications/ocean-warming-spatial-reallocation-industrial-fishing",
-      "published": "2026-12-17",
-      "title": "Ocean Warming and the Spatial Reallocation of Industrial Fishing",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1200246": {
-      "source_url": "https://www.adb.org/publications/coastal-dividend-developing-asia",
-      "published": "2026-12-17",
-      "title": "The Coastal Dividend: Quantifying Vulnerability and Policy Resilience in Developing Asia",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1200576": {
-      "source_url": "https://www.adb.org/publications/exports-structural-transformation-dynamics-developing-asia",
-      "published": "2026-12-21",
-      "title": "Exports and Structural Transformation Dynamics in Developing Asia",
-      "observed_at": "2026-12-21T00:53:58.589517+00:00",
-      "since_days": 7,
-      "run_id": "50703608286"
-    },
-    "1200756": {
-      "source_url": "https://www.adb.org/publications/nonperforming-loans-watch-asia-2026",
-      "published": "2026-12-18",
-      "title": "Nonperforming Loans Watch in Asia 2026",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
-    },
     "1200741": {
       "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
       "published": "2026-12-18",
@@ -146,6 +74,62 @@
       "observed_at": "2026-12-23T01:56:24.142042+00:00",
       "since_days": 7,
       "run_id": "51222780279"
+    },
+    "1192461": {
+      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
+      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
+      "published": "2026-11-24",
+      "observed_at": "2026-11-30T03:27:26.381065+00:00",
+      "since_days": 7,
+      "run_id": "46346923380"
+    },
+    "1199981": {
+      "source_url": "https://www.adb.org/publications/climate-impacts-oceans-coastal-economies-asia-pacific",
+      "published": "2026-12-16",
+      "title": "Climate Impacts on Oceans and Coastal Economies in Asia and the Pacific",
+      "observed_at": "2026-12-18T01:10:05.686778+00:00",
+      "since_days": 7,
+      "run_id": "50198330788"
+    },
+    "1200511": {
+      "source_url": "https://www.adb.org/publications/climate-resilience-border-health-systems",
+      "published": "2026-12-17",
+      "title": "Bringing Climate Resilience into Border Health Systems",
+      "observed_at": "2026-12-19T01:00:39.778021+00:00",
+      "since_days": 7,
+      "run_id": "50421895180"
+    },
+    "1201161": {
+      "source_url": "https://www.adb.org/publications/fiscal-space-women-economic-participation-png",
+      "published": "2026-12-22",
+      "title": "Creating Fiscal Space for Women’s Economic Participation Through Tax and Administration Reforms in Papua New Guinea",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
+      "published": "2026-12-21",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201496": {
+      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
+      "published": "2026-12-23",
+      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
+    },
+    "1201706": {
+      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
+      "published": "2026-12-23",
+      "title": "Rethinking Technology Choices for a Sustainable Future",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
     }
   }
 }
