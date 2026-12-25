@@ -41,6 +41,8 @@ jobs:
       vars.BUFFER_DISTRIBUTION_ENABLED == 'true' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.head_branch == 'main' &&
+        (github.event.workflow_run.path != '.github/workflows/recover-report-article-delivery.yml' ||
+         !endsWith(github.event.workflow_run.display_title, ' [drafts only]')) &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest

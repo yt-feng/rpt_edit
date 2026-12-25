@@ -747,6 +747,44 @@ class IntentTests(unittest.TestCase):
 
 
 class DeliveryWorkflowTests(unittest.TestCase):
+    def test_manual_drafts_only_keeps_receipts_and_skips_publication_and_pdf_relay(self):
+        import yaml
+        path = Path(__file__).resolve().parents[1] / '.github/workflows/recover-report-article-delivery.yml'
+        workflow = yaml.safe_load(path.read_text())
+        events = workflow.get('on', workflow.get(True))
+        flag = events['workflow_dispatch']['inputs']['drafts_only']
+        self.assertEqual(flag['type'], 'boolean')
+        self.assertIs(flag['default'], False)
+        self.assertNotIn('drafts_only', events['workflow_call']['inputs'])
+        jobs = workflow['jobs']
+        generate = jobs['generate']['steps']
+        self.assertEqual([step['name'] for step in generate if 'drafts_only' in step.get('if', '')], [
+            'Stage only the verified source identity outside the private workspace',
+            'Preserve verified PDF source identity before independent article delivery',
+        ])
+        for step in generate[-2:]:
+            self.assertEqual(step['if'], "steps.complete.outcome == 'success' && !inputs.drafts_only")
+        self.assertNotIn('drafts_only', jobs['deliver']['if'])
+        delivery = jobs['deliver']['steps']
+        receipt = next(i for i, step in enumerate(delivery) if step.get('name') == 'Archive verified WeChat delivery counts')
+        for step in delivery[:receipt + 1]:
+            self.assertNotIn('drafts_only', step.get('if', ''))
+        for step in delivery[receipt + 1:]:
+            self.assertEqual(step['if'], "inputs.frozen_generation_attempt == '' && !inputs.drafts_only")
+
+    def test_draft_repairs_skip_only_their_own_publication_consumers(self):
+        import yaml
+        root = Path(__file__).resolve().parents[1] / '.github/workflows'
+        source = yaml.safe_load((root / 'recover-report-article-delivery.yml').read_text())
+        self.assertEqual(source['run-name'], 'Recover report articles ${{ inputs.date_folder }} from Daily '
+                         "${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [drafts only]' || '' }}")
+        for filename, job in [('buffer-wechat-distribution.yml', 'distribute'),
+                              ('portal-extended-locales-source.yml', 'capture')]:
+            config = yaml.safe_load((root / filename).read_text())
+            condition = ' '.join(config['jobs'][job]['if'].split())
+            self.assertIn("(github.event.workflow_run.path != '.github/workflows/recover-report-article-delivery.yml' || "
+                          "!endsWith(github.event.workflow_run.display_title, ' [drafts only]')) &&", condition)
+
     def test_website_publish_wait_runs_on_hosted_runner_after_successful_delivery(self):
         path = Path(__file__).resolve().parents[1] / '.github/workflows/recover-report-article-delivery.yml'
         workflow = path.read_text()
@@ -756,7 +794,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
         self.assertIn('validate-delivery --workspace', deliver)
         self.assertIn('bash scripts/commit_output_dir.sh portal_suite/data/blog_archive', deliver)
         self.assertIn('needs: [deliver]', publish)
-        self.assertIn("if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' }}", publish)
+        self.assertIn("if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' && !inputs.drafts_only }}", publish)
         self.assertIn('runs-on: ubuntu-latest', publish)
         self.assertNotIn('always()', publish.split('    steps:', 1)[0])
         self.assertIn('GH_TOKEN: ${{ github.token }}', publish)

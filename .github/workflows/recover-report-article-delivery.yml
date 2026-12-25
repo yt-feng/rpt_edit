@@ -1,5 +1,5 @@
 name: Recover report article delivery
-run-name: Recover report articles ${{ inputs.date_folder }} from Daily ${{ inputs.source_run_id }}
+run-name: Recover report articles ${{ inputs.date_folder }} from Daily ${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [drafts only]' || '' }}
 
 on:
   workflow_dispatch:
@@ -38,10 +38,15 @@ on:
         type: string
         default: https://api.deepseek.com
       upload_wechat:
-        description: Upload verified articles as drafts and publish their Blog archive
+        description: Upload verified articles to WeChat drafts
         required: false
         type: boolean
         default: true
+      drafts_only:
+        description: Skip public Blog publication and automatic PDF translation recovery
+        required: false
+        type: boolean
+        default: false
       frozen_generation_attempt:
         description: "Resume this completed original Daily generation attempt and recheck archived Flash exclusions without new model calls"
         required: false
@@ -236,11 +241,13 @@ jobs:
         id: complete
         if: ${{ steps.reuse.outputs.reuse != 'true' && inputs.frozen_generation_attempt == '' }}
         run: python scripts/recovered_article_delivery.py complete-generation --workspace "$DELIVERY_WORKSPACE"
+      # The PDF relay requires this artifact. A draft repair retains the private
+      # generation checkpoint without advertising it for downstream translation.
       - name: Stage only the verified source identity outside the private workspace
-        if: steps.complete.outcome == 'success'
+        if: steps.complete.outcome == 'success' && !inputs.drafts_only
         run: cp "$DELIVERY_WORKSPACE/pdf-source.json" "$RUNNER_TEMP/pdf-source.json"
       - name: Preserve verified PDF source identity before independent article delivery
-        if: steps.complete.outcome == 'success'
+        if: steps.complete.outcome == 'success' && !inputs.drafts_only
         uses: actions/upload-artifact@v4
         with:
           name: recovered-pdf-source-${{ inputs.source_run_id }}-${{ inputs.date_folder }}-${{ github.run_attempt }}
@@ -326,7 +333,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Update and commit the verified public Blog archive
-        if: inputs.frozen_generation_attempt == ''
+        if: inputs.frozen_generation_attempt == '' && !inputs.drafts_only
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root "$DELIVERY_WORKSPACE/wechat_drafts" \
@@ -334,7 +341,7 @@ jobs:
           bash scripts/commit_output_dir.sh portal_suite/data/blog_archive \
             "Archive recovered report articles $DATE_FOLDER" 8 true
       - name: Resolve the acknowledged archive revision
-        if: inputs.frozen_generation_attempt == ''
+        if: inputs.frozen_generation_attempt == '' && !inputs.drafts_only
         id: archive_revision
         run: |
           for attempt in 1 2 3; do
@@ -348,7 +355,7 @@ jobs:
           done
           exit 1
       - name: Bind publication request to the pushed archive and exact articles
-        if: inputs.frozen_generation_attempt == ''
+        if: inputs.frozen_generation_attempt == '' && !inputs.drafts_only
         env:
           ARCHIVE_COMMIT: ${{ steps.archive_revision.outputs.sha }}
         run: |
@@ -358,7 +365,7 @@ jobs:
             --archive-commit "$ARCHIVE_COMMIT" \
             --output "$RUNNER_TEMP/recovered-publication-request.json"
       - name: Save the resumable public article publication request
-        if: inputs.frozen_generation_attempt == ''
+        if: inputs.frozen_generation_attempt == '' && !inputs.drafts_only
         uses: actions/upload-artifact@v4
         with:
           name: recovered-publication-request-${{ github.run_id }}
@@ -371,7 +378,7 @@ jobs:
 
   publish:
     needs: [deliver]
-    if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' }}
+    if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' && !inputs.drafts_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:

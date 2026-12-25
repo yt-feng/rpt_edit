@@ -329,7 +329,11 @@ def wake(github, now, *, receipt=None, source_reader=read_source, submit=dispatc
     recent = runs(github, since=since, sleep=sleep)
     for run in recent:
         if attempted_date(github, run) == parse_date_folder(day):
-            return {'state': 'batch_already_attempted', 'date_folder': day, 'run_id': run['id'], **proof}
+            result = {'state': 'batch_already_attempted', 'date_folder': day, 'run_id': run['id'], **proof}
+            if (run.get('conclusion') == 'failure' and run.get('run_attempt') == 1
+                    and run.get('display_title') == title_for(day)):
+                result['failed_daily'] = True
+            return result
     # Inspect the queue again immediately before the single dispatch.
     active = active_run(github, sleep=sleep)
     if active:
@@ -375,6 +379,9 @@ def main():
         result = {'state': 'blocked', 'error_type': type(error).__name__}
         if isinstance(error, ValueError) and re.fullmatch(r'[a-z_]+', str(error)):
             result['reason'] = str(error)
+    if result.get('failed_daily') and os.environ.get('GITHUB_OUTPUT'):
+        with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+            output.write(f"failed_daily={result['run_id']}\nfailed_date={result['date_folder']}\n")
     print(json.dumps(result, sort_keys=True))
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:

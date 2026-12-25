@@ -27,6 +27,8 @@ on:
       - '.github/workflows/daily-report-source-wakeup.yml'
       - 'scripts/wake_daily_report_source.py'
       - 'scripts/test_wake_daily_report_source.py'
+      - 'scripts/resume_daily_after_balance.py'
+      - 'scripts/test_resume_daily_after_balance.py'
 
 permissions:
   contents: read
@@ -49,6 +51,7 @@ jobs:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check requests PyYAML
       - run: python3 -B scripts/test_wake_daily_report_source.py
+      - run: python3 -B scripts/test_resume_daily_after_balance.py
 
   wake:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -69,9 +72,18 @@ jobs:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check requests
       - name: Start only an unattempted ready report batch
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
         run: python3 -B scripts/wake_daily_report_source.py
+      - name: Resume missing drafts once after a confirmed Flash payment rejection
+        if: steps.source.outputs.failed_daily != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEEPSEEK_REPORT_NOTES_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
+          SOURCE_RUN_ID: ${{ steps.source.outputs.failed_daily }}
+          DATE_FOLDER: ${{ steps.source.outputs.failed_date }}
+        run: python3 -B scripts/resume_daily_after_balance.py
