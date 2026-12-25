@@ -1,8 +1,64 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-25T00:00:00+08:00",
+  "retry_at": "2026-12-26T00:00:00+08:00",
   "items": {
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1201421": {
+      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
+      "published": "2026-12-23",
+      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201361": {
+      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
+      "published": "2026-12-22",
+      "title": "East Coast Economic Corridor in West Bengal",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201366": {
+      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
+      "published": "2026-12-22",
+      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
+      "published": "2026-12-21",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201496": {
+      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
+      "published": "2026-12-23",
+      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
+    },
+    "1201706": {
+      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
+      "published": "2026-12-23",
+      "title": "Rethinking Technology Choices for a Sustainable Future",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
+    },
     "1201096": {
       "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
       "published": "2026-12-21",
@@ -43,93 +99,21 @@
       "since_days": 7,
       "run_id": "50958678653"
     },
-    "1200741": {
-      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
-      "published": "2026-12-18",
-      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+    "1201811": {
+      "source_url": "https://www.adb.org/publications/quick-response-code-payments-pics-practical-guide",
+      "published": "2026-12-24",
+      "title": "Interoperable Quick Response Code Payments in Pacific Island Countries: A Practical Guide for Financial Authorities",
+      "observed_at": "2026-12-25T02:03:39.235111+00:00",
       "since_days": 7,
-      "run_id": "50558595355"
+      "run_id": "51706030146"
     },
-    "1201421": {
-      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
+    "1201756": {
+      "source_url": "https://www.adb.org/publications/primer-green-building-development-thailand",
       "published": "2026-12-23",
-      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "title": "A Primer on Green Building Development in Thailand: Policy, Market Trends, and Financing",
+      "observed_at": "2026-12-25T02:03:39.235111+00:00",
       "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201361": {
-      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
-      "published": "2026-12-22",
-      "title": "East Coast Economic Corridor in West Bengal",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201366": {
-      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
-      "published": "2026-12-22",
-      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1192461": {
-      "source_url": "https://www.adb.org/publications/key-indicators-2026-special-supplement",
-      "title": "Scaling Earth Observation for Agricultural Statistics: A Special Supplement of Key Indicators for Asia and the Pacific 2026",
-      "published": "2026-11-24",
-      "observed_at": "2026-11-30T03:27:26.381065+00:00",
-      "since_days": 7,
-      "run_id": "46346923380"
-    },
-    "1199981": {
-      "source_url": "https://www.adb.org/publications/climate-impacts-oceans-coastal-economies-asia-pacific",
-      "published": "2026-12-16",
-      "title": "Climate Impacts on Oceans and Coastal Economies in Asia and the Pacific",
-      "observed_at": "2026-12-18T01:10:05.686778+00:00",
-      "since_days": 7,
-      "run_id": "50198330788"
-    },
-    "1200511": {
-      "source_url": "https://www.adb.org/publications/climate-resilience-border-health-systems",
-      "published": "2026-12-17",
-      "title": "Bringing Climate Resilience into Border Health Systems",
-      "observed_at": "2026-12-19T01:00:39.778021+00:00",
-      "since_days": 7,
-      "run_id": "50421895180"
-    },
-    "1201161": {
-      "source_url": "https://www.adb.org/publications/fiscal-space-women-economic-participation-png",
-      "published": "2026-12-22",
-      "title": "Creating Fiscal Space for Women’s Economic Participation Through Tax and Administration Reforms in Papua New Guinea",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201151": {
-      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
-      "published": "2026-12-21",
-      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201496": {
-      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
-      "published": "2026-12-23",
-      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
-    },
-    "1201706": {
-      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
-      "published": "2026-12-23",
-      "title": "Rethinking Technology Choices for a Sustainable Future",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
+      "run_id": "51706030146"
     }
   }
 }
