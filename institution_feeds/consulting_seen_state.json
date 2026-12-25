@@ -1496,6 +1496,30 @@
     "bcg:https://www.bcg.com/publications/2026/mobilizing-savings-to-close-the-investment-gap": {
       "first_seen": "2026-12-24",
       "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/your-ai-wont-scale-without-a-shared-language": {
+      "first_seen": "2026-12-25",
+      "status": "no_pdf"
+    },
+    "bcg:https://www.bcg.com/publications/2026/the-new-rules-of-customer-experience-in-the-age-of-ai": {
+      "first_seen": "2026-12-25",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/how-ai-is-reshaping-the-global-food-system": {
+      "first_seen": "2026-12-25",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/the-era-of-token-based-competition-is-here": {
+      "first_seen": "2026-12-25",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/building-climate-financial-resilience": {
+      "first_seen": "2026-12-25",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/how-ai-leaders-create-competitive-advantage": {
+      "first_seen": "2026-12-25",
+      "status": "downloaded"
     }
   }
 }
