@@ -1,6 +1,6 @@
 """Short editorial questions for two independently verified public titles.
 
-Only include an angle shared by both titles. The notes are ways to read a
+Only include an angle shared by both verified editions. The notes are ways to read a
 comparison, not quotations or assertions about the contents of either report.
 """
 from __future__ import annotations
@@ -11,6 +11,12 @@ import re
 # Match research questions across language variants, without inferring an
 # industry from a generic question ("what next?") or an issuer name.
 SPECIFIC = (
+    ((r"中国股市|中国股票|中国权益市场|china (?:equities|equity market|market[- ]wise)|chinese equities", r"调整|波动|回撤|抛售|复盘|drawdown|sell[- ]?off|correction|pullback"),
+     "中国股市调整时，指数变化能代表多少只股票？",
+     "选同一个观察区间，分别看市值加权指数、等权组合和下跌股票占比。把境内外市场分开，再检查行情是否集中于少数大市值公司。"),
+    ((r"亚洲|亚太|\basia(?:n)?\b", r"工业|制造业|industrial|manufacturing", r"资本开支|资本支出|投资周期|capex|capital expenditure|investment cycle"),
+     "亚洲制造业投资周期是否扩展到更多行业？",
+     "先比较相同国家和行业样本中的设备订单、资本开支和实际投产。区分价格上涨与设备数量增长，再看增长是否集中在几个大型项目上。"),
     ((r"中国|china", r"公司利润|企业盈利|corporate earnings|corporate profits",r"宏观|GDP|经济增长|economic growth"),
      "为什么经济增长与每股盈利可能不同步？",
      "先对齐经济活动的地区与上市公司的收入来源，再分解利润率和股本变化。核对指数成份调整，最后比较同一币种下的总利润和每股盈利增速。"),
@@ -73,10 +79,11 @@ ANGLES = SPECIFIC + (
 )
 
 
-def add_comparisons(rows, originals=None):
+def add_comparisons(rows, originals=None, subjects=None):
     originals = originals or {}
+    subjects = subjects or {}
     def text(item):
-        return item["title"] + " " + originals.get(item.get("path"), "")
+        return item["title"] + " " + originals.get(item.get("path"), "") + " " + subjects.get(item.get("path"), "")
     used = set()
     for row in rows:
         if not row.get("related"):

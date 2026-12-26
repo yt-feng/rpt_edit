@@ -139,6 +139,29 @@ class Links(unittest.TestCase):
                            ("GOAL Positioning update", "跨资产仓位周度调查")):
             self.assertTrue(latest.signals(make(1,left)) & latest.signals(make(2,right)))
 
+    def test_vague_title_requires_verified_edition_and_specific_followup(self):
+        from portal_reading_pairs import add_comparisons
+        for subject, title in (("china_equity_drawdown","中国股票市场调整后的行业观察"),
+                               ("asia_industrial_capex","亚洲制造业资本支出与工业订单追踪")):
+            new = make(1, title)
+            old = make(2, "A closer look at the cycle", "250801", "2025-08-02")
+            catalog = dict(items=[new,old])
+            store = Mock()
+            store.read.return_value = dict(version=1,items={old["id"]:dict(subject=subject,original=old["title"])})
+            item, = index(new,old)
+            self.assertFalse(item["related"])
+            tags = latest.edition_subjects(store)
+            verified = latest.apply_subjects(catalog, tags)
+            self.assertTrue(verified)
+            item, = index(new,old)
+            self.assertTrue(item["related"])
+            add_comparisons([item],{},verified)
+            self.assertIn("comparison",item)
+            self.assertNotIn(subject, json.dumps(item))
+            old["title"] += " updated"
+            self.assertFalse(latest.apply_subjects(catalog, tags))
+            self.assertFalse(index(new,old)[0]["related"])
+
     def test_subject_company_or_ticker_can_connect_old_research(self):
         for left, right in (
             ("中国互联网企业的人工智能投资研究", "中国互联网行业与 AI 商业模式"),

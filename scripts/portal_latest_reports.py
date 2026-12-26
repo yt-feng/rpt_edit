@@ -120,7 +120,7 @@ def signals(row):
     text = " ".join(str(row.get(k) or "") for k in ("title", "title_zh"))
     companies, topics = research_entities(text)
     keys = {f"company:{key}" for key in companies}
-    keys.update(specific_topics(text))
+    keys.update(specific_topics(text + " " + row.get("_verified_subject", "")))
     keys.update("ticker:" + k.casefold() for k in TICKER.findall(text))
     keys.update("fine:" + k for k in topics - {"memory", "inflation", "freight"})
     keys.update(f"pair:{i}" for i, (a, b) in enumerate(PAIRS) if re.search(a, text, re.I) and re.search(b, text, re.I))
@@ -282,6 +282,36 @@ class LatestSite(PublicSite):
         return valid
 
 
+# Some titles omit the series name. An editor can resolve these only for an
+# exact public ID AND original title. A different edition never inherits a tag.
+SUBJECTS = {
+    "china_equity_drawdown": "中国股市调整",
+    "asia_industrial_capex": "亚洲工业资本开支",
+}
+
+
+def edition_subjects(storage):
+    try:
+        data = storage.read("_discovery/editorial-subjects/v1.json")
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return {}
+        return {key: (row["original"], SUBJECTS[row["subject"]]) for key, row in data["items"].items()
+                if REPORT_ID.fullmatch(key) and isinstance(row.get("original"), str)
+                and 0 < len(row["original"]) <= 360 and row.get("subject") in SUBJECTS}
+    except Exception:
+        return {}
+
+
+def apply_subjects(catalog, subjects):
+    mapped = {}
+    for row in catalog["items"]:
+        row.pop("_verified_subject", None)
+        rid = row.get("id")
+        if rid in subjects and row.get("title") == subjects[rid][0]:
+            mapped[public_path(rid)] = row["_verified_subject"] = subjects[rid][1]
+    return mapped
+
+
 def earlier_entries(storage, today):
     # Read only the private, de-identified aggregate for a completed day.
     # Missing or malformed evidence must never block the normal new-release list.
@@ -342,18 +372,21 @@ def refresh(storage, site, now, check_only=False):
     source = site.revision()
     today = now.astimezone(BJT).date()
     prior = earlier_entries(storage, today)
+    subjects = edition_subjects(storage)
     # Recheck immediately after a catalog, date, visibility floor or code change.
     # Keep this fingerprint in private object metadata, outside the public rows.
     digest = sha256(Path(__file__).read_bytes())
     for name in ("portal_recent_guides.py", "portal_public_readings.py", "portal_reading_pairs.py"):
         digest.update(Path(__file__).with_name(name).read_bytes())
-    digest.update(json.dumps([source, today.isoformat(), sorted(floor), sorted(prior)]).encode())
+    digest.update(json.dumps([source, today.isoformat(), sorted(floor), sorted(prior), sorted(subjects.items())]).encode())
     revision = digest.hexdigest()
     if current and source and revision == cached_revision:
         return summary(previous["items"], changed=False, reused=True)
 
-    rows = generate(site.catalog(), today, floor, site.live, prior)
-    site.add_readings(rows)
+    catalog = site.catalog()
+    verified = apply_subjects(catalog, subjects)
+    rows = generate(catalog, today, floor, site.live, prior)
+    site.add_readings(rows, verified)
     if source and source.split("|", 1)[0] != site.revision().split("|", 1)[0]:
         raise RuntimeError("Catalog changed during refresh")
     changed = previous.get("version") != 1 or rows != previous.get("items")
