@@ -8361,13 +8361,14 @@ async function persistAnalyticsEvent(request, env, payload, userOverride = undef
 
 // Only coarse categories reach the first-party analytics cookies. They never
 // determine access, identify an account or override the registration session.
+const LATEST_TOUCH_KEY = "__Secure-portal_latest_v1";
 const FIRST_TOUCH_KEY = "__Secure-portal_entry_v1";
 const TOUCH_KEYS = {
   recent_page: "__Secure-portal_recent_v1",
   guide_link: "__Secure-portal_guide_v1",
   hot_report: "__Secure-portal_hot_v1",
 };
-const ENTRY_CATEGORIES = /^(chatgpt|perplexity|claude|gemini|copilot|other_ai|google|bing|baidu|other_search|social|email|referral|campaign|direct|self|unknown)\.(home|report|institution|topic|index|blog|recent|detail|other|unknown)$/;
+const ENTRY_CATEGORIES = /^(chatgpt|perplexity|claude|gemini|copilot|other_ai|google|bing|baidu|other_search|social|email|referral|campaign|direct|self|unknown)\.(home|report|institution|topic|index|blog|recent|latest|detail|other|unknown)$/;
 
 function entryPage(rawPath) {
   const path = sanitizeAnalyticsPath(rawPath).replace(/^\/[a-z]{2}(?:-[A-Za-z]{2,4})?(?=\/)/, "");
@@ -8375,6 +8376,7 @@ function entryPage(rawPath) {
   if (/^\/(?:index\.html)?$/.test(path)) return "home";
   if (/^\/(?:doc|report)(?:\.html)?$/.test(path)) return "detail";
   if (/^\/reports\/recent\/?$/.test(path)) return "recent";
+  if (/^\/reports\/latest\/?$/.test(path)) return "latest";
   if (/^\/reports\/institutions\//.test(path)) return "institution";
   if (/^\/reports\/topics\//.test(path)) return "topic";
   if (/^\/reports\/[0-9a-f]{24}\.html$/.test(path)) return "report";
@@ -8417,6 +8419,9 @@ function registrationTouches(request, payloads, headers) {
   const write = (key, value, days) => headers.append("Set-Cookie",
     key + "=" + value + "; Path=/api/analytics; Secure; HttpOnly; SameSite=Lax; Max-Age=" + days * 86400);
   let entry = ENTRY_CATEGORIES.exec(read(FIRST_TOUCH_KEY));
+  let latest = read(LATEST_TOUCH_KEY);
+  if (!["list", "new_report", "archive"].includes(latest)) latest = "none";
+  let latestObserved = false;
   // Separate expirations prevent a repeat view from extending an older click.
   // Never store a user identifier, URL, incoming query or exact timestamp.
   const touches = {};
@@ -8440,7 +8445,19 @@ function registrationTouches(request, payloads, headers) {
       entry = ENTRY_CATEGORIES.exec(entryChannel(data, url.hostname) + "." + entryPage(data.landing_path));
       if (entry) write(FIRST_TOUCH_KEY, entry[0], 28);
     }
-    const recent = sanitizeAnalyticsPath(item.path) === "/reports/recent/";
+    const current = sanitizeAnalyticsPath(item.path);
+    if (current === "/reports/latest/") {
+      // Save just the last interaction type. No report ID or search text.
+      if (item.type === "page_view") {
+        latest = "list";
+        latestObserved = true;
+      } else if (item.type === "report_open" && data.source === "catalog"
+          && /^[0-9a-f]{24}$/.test(data.report_id) && ["latest_report_open", "latest_archive_open"].includes(data.action)) {
+        latest = data.action === "latest_report_open" ? "new_report" : "archive";
+        latestObserved = true;
+      }
+    }
+    const recent = current === "/reports/recent/";
     const id = publicId(data.report_id);
     if (recent && item.type === "page_view") observe("recent_page", "seen");
     if (id && (item.type === "report_open" || item.type === "page_view")) {
@@ -8453,11 +8470,12 @@ function registrationTouches(request, payloads, headers) {
       const id = touches.guide_link || touches.hot_report || "";
       result.set(item, {
         first_touch_source: entry?.[1] || "unknown", first_touch_landing: entry?.[2] || "unknown",
-        hot_touch: kind || "none", hot_touch_id: id,
+        hot_touch: kind || "none", hot_touch_id: id, latest_touch: latest,
       });
     }
   }
   for (const kind of refresh) write(TOUCH_KEYS[kind], touches[kind], 7);
+  if (latestObserved) write(LATEST_TOUCH_KEY, latest, 7);
   return result;
 }
 

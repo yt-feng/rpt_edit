@@ -1,0 +1,206 @@
+"""Offline fixtures for public chronology, discovery links and snapshot isolation."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import portal_latest_reports as latest
+
+
+NOW = datetime(2026, 3, 20, 1, tzinfo=timezone.utc)
+TODAY = NOW.date()
+PRIVATE = "DO-NOT-EMIT"
+
+
+def make(i=1, title="全国汽车消费渠道季度观察", suffix="260319", seen="2026-03-20", **more):
+    return {
+        "id": f"{i:024x}", "title": title + ("-" + suffix if suffix else ""),
+        "first_seen_at_bjt": seen + " 07:08:09 +0800" if seen else "",
+        "bank_code": "GS", "date_folder": "260319", "filename": PRIVATE,
+        "password_group": PRIVATE, "description": PRIVATE, **more,
+    }
+
+
+def index(*rows, live=lambda _: True, blocked=()):
+    return latest.generate({"items": list(rows)}, TODAY, set(blocked), live)
+
+
+class Chronology(unittest.TestCase):
+    def test_authoritative_date_then_title_ignores_mtime(self):
+        older = make(1, suffix="260315", server_modified="2026-03-21", last_seen_at_bjt="2026-03-20")
+        explicit = make(2, suffix="260314", published_at="2026-03-20T10:00:00+08:00")
+        title_only = make(3, suffix="260320", server_modified="2025-01-01")
+        results = index(older, title_only, explicit)
+        self.assertEqual([r["id"] for r in results], [explicit["id"], title_only["id"], older["id"]])
+        self.assertEqual(results[0]["title_date"], "2026-03-14")
+        self.assertEqual(results[0]["published_date"], "2026-03-20")
+        self.assertEqual(results[1]["published_date"], "")
+        self.assertEqual(results[1]["catalog_date"], "2026-03-20")
+        self.assertEqual(results[1]["institution_slug"], "goldman-sachs")
+        self.assertNotIn(PRIVATE, json.dumps(results))
+
+    def test_missing_or_invalid_dates_cannot_be_replaced_by_upload_time(self):
+        for suffix in ("", "20260230", "260229", "260321", "250301", "260319-修订稿"):
+            self.assertEqual(index(make(suffix=suffix, server_modified="2026-03-20", available=True)), [])
+        self.assertEqual(index(make(published_at="2026-03-28")), [])
+        self.assertEqual(index(make(published_at="2024-01-02")), [])
+        self.assertEqual(index(make(published_at="2026-02-30")), [])
+        self.assertEqual(index(make(seen="2026-01-08", available=True)), [])
+        self.assertEqual(index(make(seen="2026-03-21")), [])
+        self.assertEqual(index(make(title_zh="全国汽车行业年度展望-260310")), [])
+
+    def test_valid_variants_and_two_week_window(self):
+        for suffix in ("260307", "20260307", "2026-03-07", "260307.pdf"):
+            row, = index(make(suffix=suffix))
+            self.assertEqual(row["title_date"], "2026-03-07")
+        self.assertEqual(index(make(suffix="260306")), [])
+        row, = index(make(suffix="", published_at="2026-03-18"))
+        self.assertEqual(row["title_date"], "")
+        self.assertEqual(latest.catalog_day(make(seen="", date_folders=["260318", "260312"])), "2026-03-12")
+        self.assertEqual(index(make(seen="", date_folders=["260318", "250312"])), [])
+
+    def test_titles_must_be_public_and_meaningful(self):
+        for title in ("临时文件名称测试用例", "tmp-document-2026", "AI", "file@sample.invalid", "内部专用行业研究纪要", ""):
+            self.assertEqual(index(make(title=title)), [])
+        self.assertEqual(index(make(bank_code="JEF")), [])
+        self.assertEqual(index(make(id="invalid_id")), [])
+        self.assertEqual(index(make(), blocked=[make()["id"]]), [])
+        self.assertEqual(index(make(), live=lambda _: False), [])
+
+    def test_duplicate_editions_and_conflicting_ids(self):
+        self.assertEqual(len(index(make(1), make(2))), 1)
+        self.assertEqual(len(index(make(1), make(2, suffix="260318"))), 2)
+        self.assertEqual(len(index(make(1, suffix="", published_at="2026-03-17"),
+                                   make(2, suffix="", published_at="2026-03-18"))), 2)
+        with self.assertRaises(ValueError):
+            index(make(1), make(1, suffix="260317"))
+
+
+class Links(unittest.TestCase):
+    def test_specific_old_links_only(self):
+        latest_row = make(1, "云服务商 AI 资本开支与投资周期")
+        broader = make(2, "行业投资者如何看待人工智能", "251215", "2025-12-17")
+        matched = make(3, "北美互联网行业人工智能资本支出展望", "250811", "2025-08-13")
+        unrelated = make(4, "全球经济回顾与资本支出预测", "251112", "2025-11-16")
+        row, = index(latest_row, broader, matched, unrelated)
+        self.assertEqual(row["topic_slug"], "tech-ai-semis")
+        self.assertEqual(row["related"], [{"title": matched["title"], "path": f'/reports/{matched["id"]}.html',
+                                           "catalog_date": "2025-08-13"}])
+        self.assertEqual(index(latest_row, broader, unrelated)[0]["related"], [])
+        self.assertEqual(index(latest_row, matched, blocked=[matched["id"]])[0]["related"], [])
+        self.assertEqual(index(latest_row, matched, live=lambda rid: rid != matched["id"])[0]["related"], [])
+
+    def test_subject_company_or_ticker_can_connect_old_research(self):
+        for left, right in (
+            ("中国互联网企业的人工智能投资研究", "中国互联网行业与 AI 商业模式"),
+            ("中国宏观经济房地产市场研究", "中国房地产市场底部与政策回顾"),
+            ("英伟达新品发布会要点汇总", "NVIDIA 产品结构和渠道回顾"),
+            ("动力电池年度经营观察 6789.HK", "汽车业务深度跟踪 6789.HK"),
+            ("美国稀土产业链企业调研纪要", "全球稀土行业进出口年度分析"),
+        ):
+            new = make(1, left)
+            old = make(2, right, "250901", "2025-09-03")
+            self.assertEqual(len(index(new, old)[0]["related"]), 1)
+            self.assertEqual(index(new, {**old, "bank_code": "JEF"})[0]["related"], [])
+
+    def test_same_old_link_only_once_and_never_future(self):
+        first = make(1, "稀土价格与上游供应链月报")
+        second = make(2, "美国下游稀土需求行业季报")
+        old = make(3, "传统工业稀土长周期回顾", "251201", "2025-12-12")
+        rows = index(first, second, old)
+        self.assertEqual(sum(len(row["related"]) for row in rows), 1)
+        future = make(4, "稀土行业上市企业回顾分析", "280601", "2025-02-05")
+        self.assertEqual(index(first, future)[0]["related"], [])
+
+    def test_concurrency_has_a_total_request_budget(self):
+        calls = []
+
+        def live(rid):
+            calls.append(rid)
+            return int(rid, 16) <= 44
+
+        new = [make(i, f"港股公司年度经营渠道观察 {i:04d}.HK") for i in range(1, 51)]
+        old = [make(i + 100, f"业务结构历史对照与前景 {i:04d}.HK", "250201", "2025-02-03") for i in range(1, 51)]
+        results = index(*new, *old, live=live)
+        self.assertEqual(len(results), latest.LIMIT)
+        self.assertEqual(len(calls), latest.MAIN_CHECKS + latest.RELATED_CHECKS)
+        self.assertEqual(len(calls), len(set(calls)))
+        self.assertFalse(any(row["related"] for row in results))
+
+
+class Refresh(unittest.TestCase):
+    def setUp(self):
+        self.store = Mock()
+        self.store.previous.return_value = ({}, None, "")
+        self.site = Mock()
+        self.site.revision.return_value = "revision-a"
+        self.site.catalog.return_value = {"items": [make()]}
+        self.site.live.return_value = True
+
+    def seed(self):
+        latest.refresh(self.store, self.site, NOW)
+        value, etag, revision = self.store.save.call_args.args
+        self.assertIsNone(etag)
+        self.assertEqual(set(value), {"version", "generated_at", "items"})
+        self.store.previous.return_value = (value, "old", revision)
+        self.store.save.reset_mock()
+        self.site.catalog.reset_mock()
+        self.site.live.reset_mock()
+        return value
+
+    def test_unchanged_source_no_full_fetch_until_heartbeat(self):
+        value = self.seed()
+        status = latest.refresh(self.store, self.site, NOW + timedelta(hours=1))
+        self.assertEqual(status["reused"], "true")
+        self.store.save.assert_not_called()
+        self.site.catalog.assert_not_called()
+        self.site.live.assert_not_called()
+        heartbeat = NOW + timedelta(hours=12)
+        status = latest.refresh(self.store, self.site, heartbeat)
+        self.assertEqual(status["changed"], "false")
+        self.assertEqual(self.store.save.call_args.args[0], {**value, "generated_at": latest.iso(heartbeat)})
+        self.site.live.assert_called_once()
+
+    def test_revision_without_visible_change_preserves_generation_time(self):
+        value = self.seed()
+        self.site.revision.return_value = "revision-b"
+        latest.refresh(self.store, self.site, NOW + timedelta(hours=1))
+        self.assertEqual(self.store.save.call_args.args[:2], (value, "old"))
+
+    def test_no_write_on_failure_or_dry_run(self):
+        latest.refresh(self.store, self.site, NOW, check_only=True)
+        self.store.save.assert_not_called()
+        self.site.revision.side_effect = ["a", "b"]
+        with self.assertRaises(RuntimeError):
+            latest.refresh(self.store, self.site, NOW)
+        self.store.save.assert_not_called()
+        self.site.revision.side_effect = None
+        self.site.live.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            latest.refresh(self.store, self.site, NOW)
+        self.store.save.assert_not_called()
+
+    def test_clock_uses_beijing_date(self):
+        self.site.catalog.return_value = {"items": [make(suffix="260321", seen="2026-03-21")]}
+        status = latest.refresh(self.store, self.site, NOW.replace(hour=16))
+        self.assertEqual(status["active_count"], 1)
+
+    def test_conditional_write_only_targets_latest(self):
+        store = object.__new__(latest.LatestStore)
+        store.client = Mock()
+        store.bucket = "example"
+        store.read = Mock(return_value={"items": []})
+        for prior, condition in ((None, {"IfNoneMatch": "*"}), ("v1", {"IfMatch": "v1"})):
+            store.save({"items": []}, prior, "revision")
+            args = store.client.put_object.call_args.kwargs
+            self.assertEqual(args["Key"], "_discovery/latest-reports/v1.json")
+            self.assertTrue(condition.items() <= args.items())
+
+
+if __name__ == "__main__":
+    unittest.main()
