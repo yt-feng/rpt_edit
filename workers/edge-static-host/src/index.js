@@ -97,6 +97,7 @@ function localePath(pathname) {
 }
 
 function canonicalPath(pathname) {
+  if (pathname === "/reports/recent" || pathname === "/reports/recent/index.html") return "/reports/recent/";
   const localized = localePath(pathname);
   if (localized.prefix && pathname === localized.prefix) return `${localized.prefix}/`;
   const target = CANONICAL_PATHS[localized.pathname] || "";
@@ -412,6 +413,131 @@ function shadowRobotsResponse(request) {
   });
 }
 
+// Read-only public projection. Upload state, access records and PDFs are
+// outside this renderer. A missing or stale projection leaves all hubs intact.
+const RECENT_PATH = "/reports/recent/";
+const RECENT_KEY = "_discovery/recent-guides/v1.json";
+const HOUR_MS = 3600000;
+const PUBLIC_REPORT_PATH = /^\/reports\/[a-f0-9]{24}\.html$/;
+
+function guideText(value, limit) {
+  if (typeof value !== "string" || value.length > limit ||
+    /[<>@\\\x00-\x1f]|:\/\/|www\.|jefferies|富瑞|\bjef\b|(?:token|signature|key)=/iu.test(value)) return "";
+  return value.trim();
+}
+
+function publicGuide(item, now) {
+  if (!item || typeof item !== "object" || !/^hot:[0-9a-f]{16}$/.test(item.id)) return null;
+  const added = Date.parse(item.added_at);
+  if (!Number.isFinite(added) || added > now || now - added >= 28 * 24 * HOUR_MS) return null;
+  const title = guideText(item.title, 160);
+  if (!title || (item.institution && !guideText(item.institution, 100))) return null;
+  const path = item.report_id ? "/reports/" + item.report_id + ".html" : "/doc.html?id=" + encodeURIComponent(item.id);
+  if (item.path !== path || (item.report_id && !PUBLIC_REPORT_PATH.test(path))) return null;
+  const related = Array.isArray(item.related) ? item.related.filter((other) =>
+    other && guideText(other.title, 160) && typeof other.path === "string" && PUBLIC_REPORT_PATH.test(other.path)
+      && other.path !== path).slice(0, 2) : [];
+  const slug = (value) => typeof value === "string" && /^[a-z0-9-]{1,90}$/.test(value) ? value : "";
+  return {
+    title, path, id: item.id, added, related, fresh: now - added < 72 * HOUR_MS,
+    institution: guideText(item.institution, 100), question: guideText(item.question, 180), guide: guideText(item.guide, 480),
+    topic: slug(item.topic_slug), bank: slug(item.institution_slug),
+    published: /^\d{4}-\d\d-\d\d$/.test(item.published_date) ? item.published_date : "",
+  };
+}
+
+async function recentGuides(env, timeoutMs) {
+  let timer;
+  try {
+    const read = async () => {
+      const object = await env.STATIC_BUCKET.get(RECENT_KEY);
+      if (!object || object.size > 384 * 1024) return [];
+      const data = await new Response(object.body).json();
+      const age = Date.now() - Date.parse(data.generated_at);
+      if (data.version !== 1 || !(age >= 0 && age < 36 * HOUR_MS) || !Array.isArray(data.items)) return [];
+      const now = Date.now();
+      return data.items.slice(0, 40).map((row) => publicGuide(row, now)).filter(Boolean).sort((a, b) => b.added - a.added);
+    };
+    return await Promise.race([read(), new Promise((resolve) => { timer = setTimeout(() => resolve([]), timeoutMs); })]);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function guideHTML(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function guideCard(row) {
+  const date = new Date(row.added + 8 * HOUR_MS).toISOString().slice(0, 10);
+  const context = [row.institution, row.published && "原报告 " + row.published, "本站补录 " + date].filter(Boolean);
+  return '<article id="r-' + row.id.slice(4) + '"><p class="dates">' + guideHTML(context.join("　·　")) + '</p>'
+    + '<h3><a data-guide="' + row.id + '" href="' + row.path + '"' + (PUBLIC_REPORT_PATH.test(row.path) ? "" : ' rel="nofollow"')
+    + '>' + guideHTML(row.title) + '</a></h3>'
+    + (row.question && row.guide ? '<h4>' + guideHTML(row.question) + '</h4><p>' + guideHTML(row.guide) + '</p>' : "")
+    + (row.related.length ? '<aside>同题阅读<ul>' + row.related.map((r) =>
+      '<li><a href="' + r.path + '">' + guideHTML(r.title) + '</a></li>').join("") + '</ul></aside>' : "") + '</article>';
+}
+
+const READING_CSS = [
+  "*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#162d3b;font:16px/1.8 system-ui,sans-serif;overflow-wrap:anywhere}",
+  "main,nav,footer{max-width:840px;margin:auto;padding:22px clamp(20px,5vw,44px)}nav,footer{display:flex;gap:22px;align-items:center;flex-wrap:wrap;font-size:14px}",
+  "nav{border-bottom:1px solid #cbd6d6}nav b{margin-right:auto;font-size:18px}a{color:#006362;text-underline-offset:4px}a:hover{color:#994522}",
+  "header{padding:12px 0 20px}h1,h2,h3{line-height:1.45}h1{font:700 clamp(32px,6vw,46px)/1.3 serif;letter-spacing:.04em;margin:0 0 18px}",
+  "h2{font-size:19px;margin:32px 0 0;padding:0 0 12px;border-bottom:2px solid #0a5352}h3{font-size:21px;margin:8px 0 18px}h4{margin:8px 0 4px}",
+  "article{padding:26px 0;border-bottom:1px solid #cbd6d6;scroll-margin:20px}article:target{border-left:3px solid #a76438;padding-left:16px}",
+  "p{margin:0 0 8px}header p,.dates,aside,footer{color:#49606b}.dates{font-size:14px;color:#705239}aside{font-size:14px;padding:14px 18px;background:#edf3f0;margin-top:18px}",
+  "ul{margin:4px 0 0;padding-left:20px}li+li{margin-top:6px}",
+].join("");
+
+function guidePage(rows, origin, headOnly) {
+  const canonical = origin + RECENT_PATH;
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8", "content-language": "zh-Hans",
+    "cache-control": "public, max-age=60, must-revalidate", "cloudflare-cdn-cache-control": "no-store",
+    "x-origin-class": "edge-static", "x-recent-guides": "v1", "x-content-type-options": "nosniff",
+    "x-frame-options": "SAMEORIGIN", "referrer-policy": "strict-origin-when-cross-origin",
+  });
+  if (!rows.length) headers.set("x-robots-tag", "noindex, follow");
+  if (headOnly) return new Response(null, { headers });
+  const list = { "@context": "https://schema.org", "@type": "CollectionPage", url: canonical,
+    name: "近期热门报告", inLanguage: "zh-Hans", mainEntity: { "@type": "ItemList", numberOfItems: rows.length,
+      itemListElement: rows.map((row, i) => ({ "@type": "ListItem", position: i + 1, name: row.title,
+        url: PUBLIC_REPORT_PATH.test(row.path) ? origin + row.path : canonical + "#r-" + row.id.slice(4) })) } };
+  const group = (label, subset) => subset.length ? '<section><h2>' + label + ' · ' + subset.length +
+    ' 篇</h2>' + subset.map(guideCard).join("") + '</section>' : "";
+  const body = '<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>近期热门报告与研报阅读指南 | KC桌面</title><meta name="description" content="查看近 28 天人工补录的研究报告，分清原报告日期与本站补录时间，从阅读问题和同题资料回到原报告。">'
+    + '<link rel="canonical" href="' + guideHTML(canonical) + '"><style>' + READING_CSS + '</style>'
+    + (rows.length ? '<script type="application/ld+json">' + JSON.stringify(list).replaceAll("<", "\\u003c") + '</script>' : '<meta name="robots" content="noindex,follow">')
+    + '<script defer src="/assets/analytics.js"></script></head>'
+    + '<body data-page="recent_guides" data-recent-guides="v1" data-recent-count="' + rows.length + '">'
+    + '<nav><b><a href="/">KC桌面</a></b><a href="/reports/">金融研报索引</a><a href="/?request=membership">会员申请</a></nav>'
+    + '<main><header><h1>近期热门报告</h1><p>精选近 28 天人工补录的研究报告，按本站补录时间排列。原报告日期另列，时间均为北京时间。</p>'
+    + '<p>阅读问题由本站整理，方便对照原文与同题资料。点击报告标题查看详情。</p></header>'
+    + (rows.length ? group("近 72 小时补录", rows.filter((r) => r.fresh)) + group("此前 28 天内补录", rows.filter((r) => !r.fresh))
+      : '<p>暂时没有可展示的补录导读。<a href="/reports/">浏览全部研报</a></p>')
+    + '</main><footer><a href="/reports/">查看完整研报索引</a><a href="/">返回首页</a></footer>'
+    + '<script>document.addEventListener("click",function(e){var a=e.target.closest("a[data-guide]");'
+    + 'if(a&&window.PortalSuiteAnalytics)window.PortalSuiteAnalytics.track("report_open",{source:"hot",action:"recent_guide_open",report_id:a.dataset.guide})})</script>'
+    + '</body></html>';
+  return new Response(body, { headers });
+}
+
+function guideAside(rows, pathname) {
+  const related = rows.filter((row) => pathname === "/reports/" ||
+    (row.topic && pathname === "/reports/topics/" + row.topic + "/") ||
+    (row.bank && pathname === "/reports/institutions/" + row.bank + "/"));
+  if (!related.length) return "";
+  const fresh = related.filter((r) => r.fresh).slice(0, 3);
+  const links = fresh.map((r) => '<li><a href="/reports/recent/#r-' + r.id.slice(4) + '">' + guideHTML(r.title) + '</a></li>').join("");
+  return '<aside data-recent-guides="v1"><a href="/reports/recent/">近期热门报告 · 近 28 天补录</a>'
+    + (links ? '<ul>' + links + '</ul>' : "") + '</aside>';
+}
+
 const productionWorker = {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -510,6 +636,12 @@ const productionWorker = {
       } });
     }
     const headOnly = request.method === "HEAD";
+    if (!releaseCheck && requestedPath === RECENT_PATH) {
+      return guidePage(await recentGuides(env, 2500), url.origin, headOnly);
+    }
+    const hub = !releaseCheck && !request.headers.has("Range") &&
+      /^\/reports\/(?:(?:institutions|topics)\/[a-z0-9-]+\/)?$/.test(requestedPath);
+    const snapshot = hub ? recentGuides(env, 650) : null;
     let resolved = await resolveObject(env, prefix, relative, headOnly, request);
     if (!releaseCheck) {
       const resolvedTargetPath = resolved
@@ -549,6 +681,16 @@ const productionWorker = {
 
     const { object, candidate } = resolved;
     const headers = responseHeaders(object, candidate, url, releaseCheck);
+    if (status === 200 && snapshot && object.size < 2 * 1024 * 1024 &&
+        headers.get("content-type").startsWith("text/html") && !headers.has("content-encoding")) {
+      const extra = guideAside(await snapshot, requestedPath);
+      if (extra) {
+        for (const key of ["etag", "last-modified", "content-length", "accept-ranges"]) headers.delete(key);
+        if (headOnly) return new Response(null, { headers });
+        const html = await new Response(object.body).text();
+        return new Response(html.replace(/<\/h1>/i, (tag) => tag + extra), { headers });
+      }
+    }
     if (status === 200 && isNotModified(request, object)) {
       headers.delete("content-length");
       return new Response(null, { status: 304, headers });

@@ -50,9 +50,11 @@ class ManualEdgeCanonicalRedirectHotfixWorkflowContractTests(unittest.TestCase):
         self.assertIn('bucket_name = "$R2_BUCKET"', workflow)
         self.assertIn('binding = "API"', workflow)
         self.assertIn('service = "portal-suite-worker"', workflow)
-        self.assertIn("cloudflare/wrangler-action@v3", workflow)
+        neutral = (WORKFLOW.parent / "neutral-edge-cutover.yml").read_text(encoding="utf-8")
+        for pin in ("cloudflare/wrangler-action@v4", 'wranglerVersion: "4.125.0"'):
+            self.assertIn(pin, neutral)
+            self.assertEqual(workflow.count(pin), 2)
         self.assertIn("workingDirectory: .edge_canonical_hotfix", workflow)
-        self.assertIn('wranglerVersion: "4.69.0"', workflow)
         blocked = (
             "publish_static_slot",
             "purge_cache",
@@ -64,13 +66,43 @@ class ManualEdgeCanonicalRedirectHotfixWorkflowContractTests(unittest.TestCase):
         for value in blocked:
             self.assertNotIn(value, workflow.casefold())
 
+    def test_rendered_private_runtime_is_checked_against_the_serving_version(self) -> None:
+        workflow = self.workflow()
+        self.assertIn("queue: max", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("scripts/render_private_config.py", workflow)
+        self.assertIn("PORTAL_PRIVATE_CONFIG_B64: ${{ secrets.PORTAL_PRIVATE_CONFIG_B64 }}", workflow)
+        self.assertIn("--skip-generated-files --root .edge_canonical_hotfix/wrangler.toml", workflow)
+        self.assertNotIn("--script-name svc-", workflow)
+        self.assertEqual(workflow.count('--script-name "$EDGE_PRIVATE_SCRIPT_NAME"'), 3)
+        self.assertIn('export EDGE_SCRIPT_NAME="$EDGE_PRIVATE_SCRIPT_NAME"', workflow)
+        self.assertNotIn("actions/upload-artifact", workflow)
+        self.assertIn("VERIFY_RECENT_GUIDES: ${{ inputs.verify_recent_guides }}", workflow)
+        checks = [
+            "python3 -B scripts/test_verify_edge_runtime_hotfix.py",
+            'git diff --quiet --no-ext-diff --no-renames "$GITHUB_SHA" FETCH_HEAD',
+            "scripts/render_private_config.py --github-add-mask",
+            "scripts/verify_edge_runtime_hotfix.py register",
+            "Capture exact edge rollback target",
+            "scripts/verify_edge_runtime_hotfix.py preflight",
+            '--expect-version "$EDGE_PREVIOUS_VERSION_ID"',
+            "Deploy current edge Worker code only",
+            "scripts/edge_route_cutover.py verify",
+            "scripts/verify_edge_runtime_hotfix.py verify",
+            "Roll back failed edge hotfix",
+        ]
+        positions = [workflow.index(check) for check in checks]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("steps.edge_deploy.outcome != 'skipped' && steps.edge_deploy.outcome != ''", workflow)
+        self.assertIn("steps.edge_routes_verify.outcome != 'success'", workflow)
+
     def test_edge_tests_precede_deploy_and_live_checks_use_fixed_no_query_urls(self) -> None:
         workflow = self.workflow()
         auditor = ROUTE_AUDITOR.read_text(encoding="utf-8")
         edge_test = workflow.index("node --test workers/edge-static-host/test/index.test.mjs")
         route_test = workflow.index("python3 -B scripts/test_edge_route_cutover.py")
         capture = workflow.index("Capture exact edge rollback target")
-        deploy = workflow.index("cloudflare/wrangler-action@v3")
+        deploy = workflow.index("cloudflare/wrangler-action@v4")
         verify = workflow.index("Verify fixed no-query canonical URLs and API")
         self.assertLess(edge_test, deploy)
         self.assertLess(route_test, deploy)

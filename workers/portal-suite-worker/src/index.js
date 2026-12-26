@@ -8359,8 +8359,95 @@ async function persistAnalyticsEvent(request, env, payload, userOverride = undef
   return writeAnalyticsEvent(request, env, payload, user, ipHash);
 }
 
-async function writeAnalyticsEvent(request, env, payload, user, ipHash) {
+// Only coarse categories reach the first-party analytics cookies. They never
+// determine access, identify an account or override the registration session.
+const FIRST_TOUCH_KEY = "__Secure-portal_entry_v1";
+const HOT_TOUCH_KEY = "__Secure-portal_recent_v1";
+const ENTRY_CATEGORIES = /^(chatgpt|perplexity|claude|gemini|copilot|other_ai|google|bing|baidu|other_search|social|email|referral|campaign|direct|self|unknown)\.(home|report|institution|topic|index|blog|recent|detail|other|unknown)$/;
+
+function entryPage(rawPath) {
+  const path = sanitizeAnalyticsPath(rawPath).replace(/^\/[a-z]{2}(?:-[A-Za-z]{2,4})?(?=\/)/, "");
+  if (!path) return "unknown";
+  if (/^\/(?:index\.html)?$/.test(path)) return "home";
+  if (/^\/(?:doc|report)(?:\.html)?$/.test(path)) return "detail";
+  if (/^\/reports\/recent\/?$/.test(path)) return "recent";
+  if (/^\/reports\/institutions\//.test(path)) return "institution";
+  if (/^\/reports\/topics\//.test(path)) return "topic";
+  if (/^\/reports\/[0-9a-f]{24}\.html$/.test(path)) return "report";
+  if (/^\/reports(?:\/|$)/.test(path)) return "index";
+  return /^\/blog(?:\/|$)/.test(path) ? "blog" : "other";
+}
+
+function entryChannel(data, host) {
+  const medium = cleanAnalyticsText(data.utm_medium, 64).toLowerCase();
+  if (["email", "newsletter"].includes(medium)) return "email";
+  if (["paid", "cpc", "ppc", "paid_social", "display"].includes(medium)) return "campaign";
+  const tag = cleanAnalyticsText(data.utm_source, 120).toLowerCase();
+  if (!tag && !Object.hasOwn(data, "referrer")) return "unknown";
+  const source = tag || analyticsReferrerHost(data.referrer);
+  if (!tag && source === "direct") return "direct";
+  if (!tag && (source === host || source === "www." + host)) return "self";
+  if (!tag && source === "invalid") return "unknown";
+  const rules = [
+    ["chatgpt", /(^|\.)(chatgpt\.com|chat\.openai\.com)$/],
+    ["perplexity", /(^|\.)perplexity\.ai$/], ["claude", /(^|\.)claude\.ai$/],
+    ["gemini", /^gemini\.google\.com$/], ["copilot", /^copilot\.microsoft\.com$/],
+    ["other_ai", /(^|\.)(deepseek\.com|kimi\.com|kimi\.moonshot\.cn|doubao\.com|grok\.com|qwen\.ai)$/],
+    ["google", /(^|\.)google\.(com|[a-z]{2}|(?:com|co)\.[a-z]{2})$/],
+    ["bing", /(^|\.)bing\.com$/], ["baidu", /(^|\.)baidu\.com$/],
+    ["other_search", /(^|\.)(duckduckgo\.com|sogou\.com|yahoo\.com|so\.com|yandex\.(com|ru))$/],
+    ["social", /(^|\.)(weixin\.qq\.com|zhihu\.com|t\.co|x\.com|linkedin\.com|facebook\.com|weibo\.com|reddit\.com)$/],
+  ];
+  if (tag && /^(email|newsletter)$/.test(tag)) return "email";
+  if (tag && /^(wechat|weixin|zhihu)$/.test(tag)) return "social";
+  return rules.find(([key, pattern]) => tag === key || pattern.test(source))?.[0] || (tag ? "campaign" : "referral");
+}
+
+function registrationTouches(request, payloads, headers) {
+  const result = new Map();
+  const url = new URL(request.url);
+  if (url.pathname !== "/api/analytics" || url.protocol !== "https:"
+    || request.headers.get("Origin") !== url.origin) return result;
+  const cookies = (request.headers.get("Cookie") || "").split(";").map((part) => part.trim());
+  const read = (key) => cookies.find((part) => part.startsWith(key + "="))?.slice(key.length + 1) || "";
+  const write = (key, value, days) => headers.append("Set-Cookie",
+    key + "=" + value + "; Path=/api/analytics; Secure; HttpOnly; SameSite=Lax; Max-Age=" + days * 86400);
+  let entry = ENTRY_CATEGORIES.exec(read(FIRST_TOUCH_KEY));
+  let hot = read(HOT_TOUCH_KEY);
+  if (!/^(recent_page|(?:guide_link|hot_report)\.hot:[0-9a-f]{16})$/.test(hot)) hot = "";
+  const before = hot;
+  for (const item of payloads) {
+    const data = item.data && typeof item.data === "object" ? item.data : {};
+    const registration = item.type === "account_auth" && data.action === "register" && data.status === "success";
+    if (!registration && item.type !== "page_view" && item.type !== "report_open") continue;
+    if (!data.session_id || analyticsBotFields(request, data).bot_hint.endsWith("bot")) continue;
+    // Returning sessions without an original observation remain unattributed.
+    if (!entry && data.is_returning === false && data.first_seen_at && data.landing_path) {
+      entry = ENTRY_CATEGORIES.exec(entryChannel(data, url.hostname) + "." + entryPage(data.landing_path));
+      if (entry) write(FIRST_TOUCH_KEY, entry[0], 28);
+    }
+    const recent = sanitizeAnalyticsPath(item.path) === "/reports/recent/";
+    const id = typeof data.report_id === "string" && /^hot:[0-9a-f]{16}$/.test(data.report_id) ? data.report_id : "";
+    if (recent && item.type === "page_view" && !hot) hot = "recent_page";
+    if (id && (item.type === "report_open" || item.type === "page_view")) {
+      if (recent && data.action === "recent_guide_open") hot = "guide_link." + id;
+      else if (data.source === "hot" && hot !== "guide_link." + id) hot = "hot_report." + id;
+    }
+    if (registration) {
+      const [kind, id = ""] = hot.split(".");
+      result.set(item, {
+        first_touch_source: entry?.[1] || "unknown", first_touch_landing: entry?.[2] || "unknown",
+        hot_touch: kind || "none", hot_touch_id: id,
+      });
+    }
+  }
+  if (hot && hot !== before) write(HOT_TOUCH_KEY, hot, 7);
+  return result;
+}
+
+async function writeAnalyticsEvent(request, env, payload, user, ipHash, touches) {
   const event = analyticsEventFromPayload(request, payload, user, ipHash);
+  if (touches && user?.id) Object.assign(event, touches);
   if (event.visitor_id) {
     const isReportChatVisitor = event.type === "report_chat" || event.type === "report_chat_interaction";
     const isNewsfeedVisitor = event.type === "newsfeed_interaction"
@@ -8384,7 +8471,7 @@ async function writeAnalyticsEvent(request, env, payload, user, ipHash) {
   return event;
 }
 
-async function persistAnalyticsBatch(request, env, payloads) {
+async function persistAnalyticsBatch(request, env, payloads, touches) {
   if (!env.REPORT_BUCKET) return;
   // Every event retains its own primary/backup record and existing sanitization.
   // Request identity is verified once, never accepted from a batch item.
@@ -8393,7 +8480,7 @@ async function persistAnalyticsBatch(request, env, payloads) {
     analyticsIpHash(request, env),
   ]);
   await mapWithConcurrency(payloads, ANALYTICS_EVENT_WRITE_CONCURRENCY, (payload) => (
-    writeAnalyticsEvent(request, env, payload, user, ipHash).catch(() => null)
+    writeAnalyticsEvent(request, env, payload, user, ipHash, touches.get(payload)).catch(() => null)
   ));
 }
 
@@ -8440,13 +8527,17 @@ async function handleAnalyticsEvent(request, env, ctx = null) {
       return jsonResponse(request, env, 400, { detail: "Unsupported analytics event." });
     }
   }
-  const write = persistAnalyticsBatch(request, env, payloads).catch(() => null);
+  const headers = new Headers(corsHeaders(request, env));
+  headers.set("Cache-Control", "no-store");
+  let touches = new Map();
+  try { touches = registrationTouches(request, payloads, headers); } catch { /* best effort */ }
+  const write = persistAnalyticsBatch(request, env, payloads, touches).catch(() => null);
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(write);
   } else {
     await write;
   }
-  return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+  return new Response(null, { status: 204, headers });
 }
 
 async function listAnalyticsEvents(env, days = ANALYTICS_DASHBOARD_DAYS, limit = ANALYTICS_DASHBOARD_LIMIT) {

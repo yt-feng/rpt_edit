@@ -381,3 +381,54 @@ test("journey normalization cannot bypass allowlists and client cannot forge ema
   assert.equal((await send({ type: "form_confirmation", data: { action: "provider_result", status: "provider_accepted" } })).status, 400);
   assert.equal(saved.length, 2);
 });
+
+test("registration keeps coarse first entry and recent guide independently from the signup session", async () => {
+  const bucket = storage();
+  const origin = "https://portal.example.invalid";
+  const user = { id: "test-member", username: "member", email: "member@example.invalid", role: "member" };
+  bucket.seeded.set("_account/users/username/member", user);
+  const now = Math.floor(Date.now() / 1000);
+  const body = Buffer.from(JSON.stringify({ kind: "user", sub: user.id, username: user.username, email: user.email, iat: now, exp: now + 900 })).toString("base64url");
+  const sig = createHmac("sha256", "analytics-test-secret").update("portal:account-token:v1:" + body).digest("base64url");
+  const send = async (payload, cookie = "", auth = false) => worker.fetch(new Request(origin + "/api/analytics", {
+    method: "POST", headers: {
+      "content-type": "application/json", origin, cookie, ...(auth ? { Authorization: "Bearer " + body + "." + sig } : {}),
+    }, body: JSON.stringify(payload),
+  }), { REPORT_BUCKET: bucket, ACCOUNT_STORE_MODE: "r2", MASTER_KEY: "analytics-test-secret", ALLOWED_ORIGIN: origin });
+  const first = {
+    path: "/reports/recent/", type: "page_view", data: { session_id: "first", is_returning: false,
+      first_seen_at: new Date().toISOString(), landing_path: "/reports/recent/?private", referrer: "https://chatgpt.com/secret" },
+  };
+  const viewed = await send(first);
+  assert.equal(viewed.status, 204);
+  const cookies = viewed.headers.getSetCookie();
+  assert.equal(cookies.length, 2);
+  for (const value of cookies) {
+    assert.match(value, /Path=\/api\/analytics; Secure; HttpOnly; SameSite=Lax/);
+    assert.doesNotMatch(value, /private|secret|test-member/);
+  }
+  const initial = cookies.map((c) => c.split(";")[0]).join("; ");
+  const opened = await send({ ...first, type: "report_open", data: { ...first.data, source: "hot",
+    action: "recent_guide_open", report_id: "hot:0123456789abcdef" } }, initial);
+  const stored = cookies[0].split(";")[0] + "; " + opened.headers.get("set-cookie").split(";")[0];
+  const signup = { type: "account_auth", path: "/doc.html", data: {
+    action: "register", status: "success", first_touch_source: "forged", session_id: "second", is_returning: true,
+    referrer: "https://www.bing.com/", landing_path: "/doc.html",
+  } };
+  const signed = await send(signup, stored, true);
+  assert.equal(signed.headers.has("set-cookie"), false);
+  const last = () => [...bucket.writes.values()].at(-1);
+  assert.equal(last().first_touch_source, "chatgpt");
+  assert.equal(last().first_touch_landing, "recent");
+  assert.equal(last().hot_touch, "guide_link");
+  assert.equal(last().hot_touch_id, "hot:0123456789abcdef");
+  assert.equal(last().referrer_host, "www.bing.com");
+  await send(signup, "__Secure-portal_entry_v1=bogus.home; __Secure-portal_recent_v1=guide_link.private", true);
+  assert.equal(last().first_touch_source, "unknown");
+  assert.equal(last().hot_touch_id, "");
+  await send(signup, stored, false);
+  assert.equal(last().first_touch_source, undefined);
+  await send({events: [first, signup, { ...first, type: "report_open", data: { ...first.data, source: "hot", report_id: "hot:0123456789abcdef" } }]}, "", true);
+  const sameBatch = [...bucket.writes.values()].filter((e) => e.type === "account_auth").at(-1);
+  assert.equal(sameBatch.hot_touch, "recent_page");
+});
