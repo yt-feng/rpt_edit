@@ -10,16 +10,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SAND_REVISION: 8f1eb242d6ab17fff2bad93785003b56a804446e
+  SAND_REVISION: 4c2177e37dc651cf47335ba60b643d901e7c04e4
 
 jobs:
-  collect:
-    if: github.repository == 'yt-feng/rpt_edit'
+  bundle:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      count: ${{ steps.split.outputs.count }}
-      shards: ${{ steps.split.outputs.shards }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,15 +29,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install readers
+      - name: Install Chinese fonts, cover tools and archive encryption
         run: |
-          sudo apt-get install -y poppler-utils || { sudo apt-get update && sudo apt-get install -y poppler-utils; }
-          pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
-      - name: Collect research
-        working-directory: sand
-        run: python -B -m scripts.collect_research --output "$RUNNER_TEMP/research" --days 14 --verify-pdfs
-      - name: Skip delivered URLs and partition new texts
-        id: split
+          sudo apt-get install -y age fonts-noto-cjk || { sudo apt-get update && sudo apt-get install -y age fonts-noto-cjk; }
+          pip install -q 'Pillow>=10' 'boto3>=1.37.32,<2' cryptography
+      - name: Typeset Chinese editions and prepare draft package
         working-directory: sand
         env:
           SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
@@ -49,50 +41,20 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: python -B -m scripts.research_publish prepare --root "$RUNNER_TEMP/research"
-
-  translate:
-    needs: collect
-    if: needs.collect.outputs.count != '0'
-    runs-on: ubuntu-latest
-    timeout-minutes: 48
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.collect.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          path: portal
-          sparse-checkout: scripts
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: yt-feng/kc-sand
-          ref: ${{ env.SAND_REVISION }}
-          path: sand
-          sparse-checkout: |
-            scripts
-            test
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Install CPU machine translation
-        run: pip install -q -r sand/scripts/research-requirements.txt -r sand/scripts/mt-requirements.txt 'boto3>=1.37.32,<2' cryptography
-      - name: Extract PDFs and translate to Simplified Chinese
-        working-directory: sand
+          SAND_EDITORIAL_TITLES: ${{ secrets.SAND_EDITORIAL_TITLES }}
+          SOURCE_RUN: "51979669850"
+        run: python -B -m scripts.research_publish bundle --run "$SOURCE_RUN" --root "$RUNNER_TEMP/edition"
+      - name: Encrypt private reading copy
         env:
-          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          MINER_U: ${{ secrets.MINER_U }}
-          MINER_U_2: ${{ secrets.MINER_U_2 }}
-          MINER_U_3: ${{ secrets.MINER_U_3 }}
-          MINERU_LEDGER_BACKEND: r2
-          MINERU_CHECKPOINT_SCOPE: kc-sand-research
-          RPT_SCRIPTS: ${{ github.workspace }}/portal/scripts
-          SHARD: ${{ matrix.shard }}
-        run: python -B -u -m scripts.research_publish translate --shard "$SHARD"
+          RECIPIENT: ${{ vars.SAND_AGE_RECIPIENT }}
+        run: |
+          cd "$RUNNER_TEMP/edition"
+          zip -q -r "$RUNNER_TEMP/translations.zip" .
+          age -r "$RECIPIENT" -o "$RUNNER_TEMP/translations.zip.age" "$RUNNER_TEMP/translations.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sand-zh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/translations.zip.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
