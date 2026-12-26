@@ -158,6 +158,45 @@ class FormalTest(unittest.TestCase):
                             (dict(referrer_host="gemini.google.com"), "gemini")]:
             self.assertEqual(m.source(args, "example.org"), group)
 
+    def test_report_entry_and_secondary_view(self):
+        created = STOP - 2*m.DAY
+        rid = "0123456789abcdef01234567"
+        path = "/ko/reports/" + rid + ".html"
+        def lookup(row):
+            if row["created"] == created:
+                return [event(row, visitor_id="secret-visitor", path=path, landing_path=path+"?secret-query",
+                              utm_source="chatgpt.com", client_ts=created.isoformat(),
+                              session_started_at=(created-timedelta(minutes=2)).isoformat())]
+            return [dict(session_id="secret-session", visitor_id="secret-visitor", type="page_view",
+                         page="seo-report", source="catalog", report_id=rid, path=path,
+                         landing_path=path, ts=(created-timedelta(minutes=2)).isoformat())]
+        for catalog in ({}, {rid: dict(title="Public")}):
+            data = m.report(snapshot(account(created)), [change(STOP-m.DAY)], lookup, "", set(), STOP, catalog)
+            self.assertNotIn("secret-", json.dumps(data))
+            entries = data["report_entries_63d"]
+            if not catalog:
+                self.assertNotIn(rid, json.dumps(data))
+                self.assertEqual(entries["missing"], {"unresolved": 1})
+                continue
+            item, = entries["items"]
+            self.assertEqual(item["proof"], {"both": 1})
+            self.assertEqual(item["view"], {"confirmed": 1})
+            self.assertEqual(item["at"], {"same_report": 1})
+            self.assertEqual(item["locale"], {"ko": 1})
+        self.assertEqual(m.report_key("/yue"+path[3:]), (rid, "yue"))
+        for bad in ("/zz"+path[3:], path.upper(), "/doc.html?id="+rid):
+            self.assertIsNone(m.report_key(bad))
+        for host, answer in (("direct", "tag_only"), ("chatgpt.com.evil", "conflict"), ("x.chat.openai.com", "both")):
+            self.assertEqual(m.channel_proof(dict(referrer_host=host, utm_source="chatgpt")), answer)
+        self.assertEqual(m.channel_proof(dict(utm_source="https://bad.chatgpt.com")), "unconfirmed")
+
+    def test_report_entry_conflicts(self):
+        row = dict(created=STOP-m.DAY, grant=STOP, uid="target", email=EMAIL)
+        row["attr"] = m.attribution(row, [event(row), event(row, landing_path="/reports/"+"1"*24+".html")], "")
+        self.assertEqual(m.entry_summary([row], {}, None, m.instant)["missing"], {"conflict":1})
+        row["attr"] = m.attribution(row, [event(row)], "")
+        self.assertEqual(m.entry_summary([row,dict(row,uid="other")], {}, None, m.instant)["missing"], {"conflict":2})
+
     def test_incomplete_duplicate_and_ambiguous_accounts(self):
         user = account(STOP)
         for bad in [dict(snapshot(user), complete=False), snapshot(user, user),
@@ -182,7 +221,7 @@ class FormalTest(unittest.TestCase):
               patch.object(m, "client_from_env", return_value=(r2, "private")),
               patch.object(m.sys, "argv", ["program", "snapshot"]),
               patch.object(m.Path, "read_bytes", return_value=json.dumps(snapshot(user)).encode()),
-              patch.object(m.logging, "disable"),
+              patch.object(m.logging, "disable"), patch.object(m, "public_reports", return_value={}),
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
             self.assertEqual(m.main(), 0)
             archive = json.loads(r2.objects[m.OUT + "2026-12-25.json"])
