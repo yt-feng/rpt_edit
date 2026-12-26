@@ -526,6 +526,73 @@ function guideCard(row) {
       + comparisonHTML(row.comparison) + '</aside>' : "") + '</article>';
 }
 
+// The signed-off, public rows remain in the document even when scripting is
+// unavailable. A filter only narrows these rows; the full catalog is separate.
+function readingFilters(rows) {
+  if (!rows.length) return "";
+  const option = (name, label, count) => count > 0 && count < rows.length
+    ? '<label><input type="checkbox" data-filter="' + name + '">' + label + '（' + count + '）</label>' : "";
+  return '<div class="reading-filter" role="search" aria-label="筛选本页研报" hidden>'
+    + '<label for="reading-query">在本页查找</label>'
+    + '<div class="reading-fields"><input type="search" id="reading-query" maxlength="120" autocomplete="off"'
+    + ' placeholder="公司、行业、机构或关键词"><button type="button">清空筛选</button></div>'
+    + '<div class="reading-options">'
+    + option("related", "有同题资料", rows.filter((row) => row.related.length).length)
+    + option("reading", "有中文解读", rows.filter((row) => row.reading).length)
+    + '<span role="status" aria-atomic="true"></span></div>'
+    + '<p hidden>本页没有匹配项。可减少关键词、清空筛选，或<a href="/?view=catalog">检索全部研报</a>。</p></div>';
+}
+
+const READING_FILTER_SCRIPT = String.raw`<script id="reading-filter-script">
+(() => {
+  const panel = document.querySelector(".reading-filter");
+  if (!panel) return;
+  const query = panel.querySelector("input[type=search]");
+  const related = panel.querySelector("[data-filter=related]");
+  const reading = panel.querySelector("[data-filter=reading]");
+  const reset = panel.querySelector("button");
+  const normalize = value => value.normalize("NFKC").toLowerCase().trim();
+  const groups = Array.from(document.querySelectorAll("main > section"), section => {
+    const heading = section.querySelector("h2");
+    const title = heading.textContent.replace(/ · \d+ 篇$/, "");
+    const rows = Array.from(section.querySelectorAll("article"), article => ({
+      article, text: normalize(article.textContent),
+      related: !!article.querySelector("aside a"), reading: !!article.querySelector("h4 a"),
+    }));
+    return {section, heading, title, rows};
+  });
+  const total = groups.reduce((count, group) => count + group.rows.length, 0);
+  function update() {
+    const terms = normalize(query.value).split(/\s+/).filter(Boolean);
+    let found = 0;
+    for (const {section, heading, title, rows} of groups) {
+      let count = 0;
+      for (const row of rows) {
+        row.article.hidden = (related?.checked && !row.related) || (reading?.checked && !row.reading)
+          || !terms.every(term => row.text.includes(term));
+        if (!row.article.hidden) count++;
+      }
+      heading.textContent = title + " · " + count + " 篇";
+      section.hidden = !count;
+      found += count;
+    }
+    panel.querySelector("[role=status]").textContent = "显示 " + found + " / " + total + " 篇";
+    panel.querySelector("p").hidden = found !== 0;
+  }
+  panel.addEventListener("input", update);
+  reset.addEventListener("click", () => {
+    query.value = "";
+    if (related) related.checked = false;
+    if (reading) reading.checked = false;
+    update();
+    query.focus();
+  });
+  window.addEventListener("pageshow", update);
+  update();
+  panel.hidden = false;
+})();
+</script>`;
+
 const READING_CSS = [
   "*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#162d3b;font:16px/1.8 system-ui,sans-serif;overflow-wrap:anywhere}",
   "main,nav,footer{max-width:840px;margin:auto;padding:22px clamp(20px,5vw,44px)}nav,footer{display:flex;gap:22px;align-items:center;flex-wrap:wrap;font-size:14px}",
@@ -535,6 +602,13 @@ const READING_CSS = [
   "article{padding:26px 0;border-bottom:1px solid #cbd6d6;scroll-margin:20px}article:target{border-left:3px solid #a76438;padding-left:16px}",
   "p{margin:0 0 8px}header p,.dates,aside,footer{color:#49606b}.dates{font-size:14px;color:#705239}aside{font-size:14px;padding:14px 18px;background:#edf3f0;margin-top:18px}",
   "ul{margin:4px 0 0;padding-left:20px}li+li{margin-top:6px}",
+  ".reading-filter{border-block:1px solid #cbd6d6;padding:14px 0;font-size:15px}.reading-filter>label{font-weight:650}",
+  ".reading-fields,.reading-options,.reading-options label{display:flex;align-items:center;gap:10px}.reading-fields{margin:6px 0}",
+  ".reading-fields input,.reading-fields button{font:inherit;min-height:44px;border:1px solid #859899;border-radius:6px;padding:6px 12px}",
+  ".reading-fields input{min-width:0;flex:1;background:#fff;color:inherit;font-size:16px}.reading-fields button{background:#edf3f0;color:#104947;cursor:pointer}",
+  ".reading-options{gap:0 16px;flex-wrap:wrap}.reading-options label{gap:7px;min-height:44px;cursor:pointer}.reading-options input{margin:0;width:18px;height:18px;accent-color:#006362}",
+  ".reading-options span{margin-left:auto;color:#49606b;font-size:14px}.reading-filter p{margin:12px 0 0}.reading-filter :focus-visible{outline:3px solid #006362;outline-offset:2px}",
+  "@media(max-width:410px){.reading-fields{flex-wrap:wrap}.reading-fields input{flex-basis:100%}.reading-fields button{width:100%}.reading-options span{margin-left:0}}",
 ].join("");
 
 function guidePage(rows, origin, headOnly) {
@@ -562,9 +636,11 @@ function guidePage(rows, origin, headOnly) {
     + '<nav><b><a href="/">KC桌面</a></b><a href="/reports/">金融研报索引</a><a href="/reports/latest/">最新研报</a><a href="/?request=membership">会员申请</a></nav>'
     + '<main><header><h1>近期热门报告</h1><p>精选近 28 天人工补录的研究报告，按本站补录时间排列。有明确来源时另列原报告日期，时间均为北京时间。</p>'
     + '<p>阅读问题由本站整理，方便对照原文与同题资料。点击报告标题查看详情。</p></header>'
+    + readingFilters(rows)
     + (rows.length ? group("近 72 小时补录", rows.filter((r) => r.fresh)) + group("此前 28 天内补录", rows.filter((r) => !r.fresh))
       : '<p>暂时没有可展示的补录导读。<a href="/reports/">浏览全部研报</a></p>')
     + '</main><footer><a href="/reports/">查看完整研报索引</a><a href="/">返回首页</a></footer>'
+    + (rows.length ? READING_FILTER_SCRIPT : "")
     + '<script>document.addEventListener("click",function(e){var a=e.target.closest("a[data-guide]");'
     + 'if(a&&window.PortalSuiteAnalytics)window.PortalSuiteAnalytics.track("report_open",{source:"hot",action:"recent_guide_open",report_id:a.dataset.guide})})</script>'
     + '</body></html>';
@@ -715,9 +791,11 @@ function arrivalsPage(rows, origin, headOnly) {
     + '<nav><b><a href="/">KC桌面</a></b><a href="/reports/">全部研报</a><a href="/reports/recent/">近期热门报告</a><a href="/?request=membership">会员申请</a></nav>'
     + '<main><header><h1>最新研报</h1><p>从近期收录的研究中选出日期较新的报告。标题日期取自报告名称，原报告发布日期只在有明确来源时列出。</p>'
     + '<p>找一份刚补齐的往期报告？<a href="/reports/recent/">查看近期热门报告</a></p></header>'
+    + readingFilters(rows)
     + (rows.length ? '<section><h2>新收录 · ' + rows.length + ' 篇</h2>' + rows.map(arrivalCard).join("") + '</section>'
       : '<p>暂无可核实日期的新报告。<a href="/reports/">浏览全部研报</a></p>')
     + '</main><footer><a href="/reports/">完整研报索引</a><a href="/">返回首页</a></footer>'
+    + (rows.length ? READING_FILTER_SCRIPT : "")
     + '<script>document.addEventListener("click",function(e){var a=e.target.closest("a[data-report],a[data-older]");'
     + 'if(a&&window.PortalSuiteAnalytics)window.PortalSuiteAnalytics.track("report_open",{source:"catalog",action:a.dataset.older?"latest_archive_open":"latest_report_open",report_id:a.dataset.older||a.dataset.report})})</script>'
     + '</body></html>';
