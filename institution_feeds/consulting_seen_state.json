@@ -1,38 +1,6 @@
 {
   "version": 1,
   "items": {
-    "mckinsey:https://www.mckinsey.com/~/media/mckinsey/business%20functions/quantumblack/our%20insights/the%20state%20of%20ai/the-state-of-ai-in-2026-on-the-road-to-roi.pdf": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/five-consumer-shifts-reshaping-growth": {
-      "first_seen": "2026-08-27",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-ai-cuts-shale-lease-operating-costs": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/from-coo-to-ceo-are-you-ready-to-make-the-leap": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/how-regional-health-insurers-compete-with-ai": {
-      "first_seen": "2026-08-27",
-      "status": "no_pdf"
-    },
-    "bcg:https://www.bcg.com/publications/2025/regional-perspectives-on-dealmaking-across-the-globe": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2022/update-on-shared-autonomous-electric-vehicles-market": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bcg:https://www.bcg.com/publications/2026/ai-it-modernization-myths-cios-must-avoid": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
     "bcg:https://www.bcg.com/publications/2026/china-energy-transition-global-lessons": {
       "first_seen": "2026-08-28",
       "status": "downloaded"
@@ -1519,6 +1487,14 @@
     },
     "bcg:https://www.bcg.com/publications/2026/how-ai-leaders-create-competitive-advantage": {
       "first_seen": "2026-12-25",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/understanding-the-new-economics-of-ai-compute-markets": {
+      "first_seen": "2026-12-26",
+      "status": "downloaded"
+    },
+    "bcg:https://www.bcg.com/publications/2026/how-strategy-leaders-adapt-to-ai": {
+      "first_seen": "2026-12-26",
       "status": "downloaded"
     }
   }
