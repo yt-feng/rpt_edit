@@ -1,0 +1,206 @@
+name: Sand research Chinese drafts
+on:
+  schedule:
+    # 08:12 Beijing time, after the original research archive.
+    - cron: '12 0 * * *'
+  workflow_dispatch:
+    inputs:
+      initial:
+        description: Backfill 14 UTC days plus two historical PDF samples
+        type: boolean
+        default: false
+      preview:
+        description: Build the encrypted reading edition only
+        type: boolean
+        default: false
+      resume_run:
+        description: Reuse the translated articles from this run ID
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: kc-sand-traveller
+  cancel-in-progress: false
+
+env:
+  SAND_REVISION: 5c309f6057b5f51c2a2655e2859ca66f91267889
+jobs:
+
+  collect:
+    if: github.repository_id == '1225092405' && github.ref == 'refs/heads/main' && !inputs.resume_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      count: ${{ steps.split.outputs.count }}
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: portal
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install readers
+        run: |
+          sudo apt-get install -y poppler-utils || { sudo apt-get update && sudo apt-get install -y poppler-utils; }
+          pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
+      - name: Collect research
+        working-directory: sand
+        env:
+          INITIAL: ${{ inputs.initial || false }}
+        run: |
+          args=(--days 7)
+          if [ "$INITIAL" = true ]; then args=(--days 14 --verify-pdfs); fi
+          if ! python -B -m scripts.collect_research --output "$RUNNER_TEMP/research" "${args[@]}"; then
+            test -s "$RUNNER_TEMP/research/index.json"
+            echo "::warning::Partial source collection. Incomplete records will be retried on the next pass."
+          fi
+      - name: Skip delivered URLs and partition new texts
+        id: split
+        working-directory: sand
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          MINER_U: ${{ secrets.MINER_U }}
+          MINER_U_2: ${{ secrets.MINER_U_2 }}
+          MINER_U_3: ${{ secrets.MINER_U_3 }}
+          MINERU_LEDGER_BACKEND: r2
+          MINERU_CHECKPOINT_SCOPE: kc-sand-research
+          RPT_SCRIPTS: ${{ github.workspace }}/portal/scripts
+        run: python -B -u -m scripts.research_publish prepare --root "$RUNNER_TEMP/research"
+
+  translate:
+    needs: collect
+    if: needs.collect.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.collect.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install CPU machine translation
+        run: pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
+      - name: Translate to Simplified Chinese on hosted CPU
+        working-directory: sand
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SHARD: ${{ matrix.shard }}
+        run: python -B -u -m scripts.research_publish translate --shard "$SHARD"
+  bundle:
+    needs: [collect, translate]
+    if: >-
+      !cancelled() && github.repository_id == '1225092405' && github.ref == 'refs/heads/main' &&
+      (inputs.resume_run != '' || (needs.collect.outputs.count != '0' && needs.translate.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Chinese fonts, cover tools and archive encryption
+        run: |
+          sudo apt-get install -y age fonts-noto-cjk || { sudo apt-get update && sudo apt-get install -y age fonts-noto-cjk; }
+          pip install -q 'Pillow>=10' 'boto3>=1.37.32,<2' cryptography
+      - name: Typeset Chinese editions and prepare draft package
+        working-directory: sand
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SAND_EDITORIAL_TITLES: ${{ secrets.SAND_EDITORIAL_TITLES }}
+          SOURCE_RUN: ${{ inputs.resume_run || github.run_id }}
+        run: python -B -m scripts.research_publish bundle --run "$SOURCE_RUN" --root "$RUNNER_TEMP/edition"
+      - name: Encrypt private reading copy
+        env:
+          RECIPIENT: ${{ vars.SAND_AGE_RECIPIENT }}
+        run: |
+          cd "$RUNNER_TEMP/edition"
+          zip -q -r "$RUNNER_TEMP/translations.zip" .
+          age -r "$RECIPIENT" -o "$RUNNER_TEMP/translations.zip.age" "$RUNNER_TEMP/translations.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sand-zh-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/translations.zip.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+  deliver:
+    needs: bundle
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && github.ref == 'refs/heads/main' && !inputs.preview }}
+    # Existing fixed-IP remote host only sends the prepared HTTP requests.
+    runs-on: [self-hosted, wechat-draft]
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand-${{ github.run_id }}-${{ github.run_attempt }}
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install upload client
+        working-directory: sand-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python -m venv "$RUNNER_TEMP/dispatch"
+          "$RUNNER_TEMP/dispatch/bin/pip" install -q -r scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
+      - name: Add drafts and verify every part
+        working-directory: sand-${{ github.run_id }}-${{ github.run_attempt }}
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SAND_MP_APPID: ${{ secrets.SAND_MP_APPID }}
+          SAND_MP_APPSECRET: ${{ secrets.SAND_MP_APPSECRET }}
+          SOURCE_RUN: ${{ inputs.resume_run || github.run_id }}
+        run: '"$RUNNER_TEMP/dispatch/bin/python" -B -m scripts.research_publish deliver --run "$SOURCE_RUN"'
