@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
 
+import os
+import sys
 import unittest
+from unittest.mock import Mock, patch
 
-from summarize_portal_analytics_day import build_summary
+from summarize_portal_analytics_day import build_summary, load_r2_events
 
 
 class AnalyticsSummaryTest(unittest.TestCase):
+    def test_duplicate_event_ids_in_retried_batches_do_not_inflate_the_day(self) -> None:
+        row = {"type": "page_view", "id": "unique"}
+        anonymous = {"type": "page_view"}
+        settings = {key: "fixture" for key in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")}
+        with patch.dict(os.environ, settings), patch.dict(sys.modules, {"boto3": Mock(), "botocore.config": Mock()}), \
+                patch("summarize_portal_analytics_day.load_day", return_value=[row, row, anonymous, anonymous]):
+            self.assertEqual(load_r2_events("2026-11-02"), [row, anonymous, anonymous])
+
     def test_summary_keeps_aggregates_and_drops_identifiers(self) -> None:
         summary = build_summary([
             {

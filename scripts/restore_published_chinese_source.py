@@ -274,11 +274,14 @@ def restore(*, client: Any, bucket: str, active_state: dict[str, Any], active_ma
     with tempfile.TemporaryDirectory(prefix='published-chinese-', dir=root.parent) as temporary:
         transaction = Path(temporary)
         staging = transaction / 'source'; staging.mkdir()
+        from publish_static_slot_cache import restore_pages
+        restored = restore_pages(client, bucket, manifest, "zh", paths, staging, write_local)
+
         def fetch(relative: str) -> str:
             download_candidate_object(client, bucket, prefix + relative, files[relative], staging, relative)
             return relative
         progress = publisher._PublishProgress('restore_published_chinese', objects=len(paths), workers=workers)
-        for count, _relative in enumerate(bounded_results(sorted(paths), fetch, workers=workers), 1):
+        for count, _relative in enumerate(bounded_results(sorted(paths - restored), fetch, workers=workers), len(restored) + 1):
             progress.update(count)
         progress.finish(restored=len(paths))
         for relative in sorted(paths):

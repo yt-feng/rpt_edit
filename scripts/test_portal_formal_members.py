@@ -196,6 +196,17 @@ class FormalTest(unittest.TestCase):
         self.assertNotIn(EMAIL, out.getvalue())
         self.assertNotRegex(out.getvalue(), r"[0-9]")
 
+    def test_registration_inside_packet_recovered_from_intact_mirror(self):
+        r2 = FakeR2()
+        store = m.PrivateArchive(r2, "private")
+        row = dict(created=STOP, grant=STOP + m.DAY, uid="target", email=EMAIL)
+        when = STOP + timedelta(seconds=3)
+        suffix = f"{when.date()}/{m.stamp(when)}-batch-abc.json"
+        events = [event(row, id="a", type="page_view"), event(row, id="b")]
+        r2.objects[m.ROOTS[0] + suffix] = b'{"schema":"portal-analytics-batch-v1","events":[{}]}'
+        r2.objects[m.ROOTS[1] + suffix] = json.dumps({"schema":"portal-analytics-batch-v1","events":events}).encode()
+        self.assertEqual(store.events(row), events)
+
     def test_bounded_queries_both_roots_midnight_pagination_and_readback(self):
         r2 = FakeR2()
         store = m.PrivateArchive(r2, "private")

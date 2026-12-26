@@ -143,6 +143,9 @@ vm.runInNewContext(`
   const CATALOG_PDF_OVERRIDE_PDF_PREFIX = CATALOG_PDF_OVERRIDE_PREFIX + "/pdfs";
   const CATALOG_PDF_OVERRIDE_MAX_BYTES = 95 * 1024 * 1024;
   const CATALOG_PDF_OVERRIDE_MAX_ITEMS = 5000;
+  const CATALOG_PDF_OVERRIDE_INDEX_KEY = CATALOG_PDF_OVERRIDE_PREFIX + "/indexes/public-v1.json";
+  const CATALOG_PDF_OVERRIDE_INDEX_TTL_MS = 15 * 60 * 1000;
+  const catalogPdfOwners = new WeakMap();
   const CATALOG_PDF_OVERRIDE_HEAD_CONCURRENCY = 20;
   const HOT_REPORT_PREFIX = "_hot-reports";
   const HOT_REPORT_ITEM_PREFIX = HOT_REPORT_PREFIX + "/items";
@@ -200,7 +203,7 @@ vm.runInNewContext(`
   function publicAdminUpload(value) { return value || null; }
   function scheduleAdminUploadMaintenance() { return Promise.resolve([]); }
   function findReport(catalog, id) { return (catalog.items || []).find((item) => item.id === id); }
-  function jsonResponse(_request, _env, status, body) { return { status, body }; }
+  function jsonResponse(_request, _env, status, body) { return { status, body, headers: new Map() }; }
   async function requireSuperUser(request) {
     if (request.role !== "super") throw new Error("Only the admin account can access this area.");
     return { username: "admin-a", email: "admin-a@users.portal.example.invalid", role: "super" };
@@ -292,10 +295,11 @@ vm.runInNewContext(`
     return { created: true, item: { id, title: row.title }, row, pdf_key: pdfKey, pdf_object: object };
   }
   async function mapWithConcurrency(rows, _concurrency, mapper) { return Promise.all(rows.map(mapper)); }
-  async function listR2JsonObjects(env, prefix) {
-    const listed = await env.REPORT_BUCKET.list({ prefix });
-    return Promise.all(listed.objects.map(async (object) => r2GetJsonStrict(env, object.key)));
-  }
+  ${extractFunction(worker, "listR2ObjectsByPrefix")}
+  ${extractFunction(worker, "invalidateCatalogPdfOverrideIndex")}
+  ${extractFunction(worker, "cachedCatalogPdfOverrides")}
+  ${extractFunction(worker, "visibleCatalogPdfOverrides")}
+  ${extractFunction(worker, "loadCatalogPdfOverrides")}
   ${extractFunction(worker, "safeFilename")}
   ${extractFunction(worker, "safePdfFilename")}
   ${extractFunction(worker, "asciiFilename")}
@@ -418,6 +422,10 @@ async function upload(bucket, role = "super", fields = {}) {
   const publicList = await handleCatalogPdfOverrides({}, { REPORT_BUCKET: bucket });
   assert.equal(publicList.status, 200);
   assert.equal(publicList.body.total, 1);
+  assert.equal(publicList.headers.get("X-Portal-Catalog-PDF-Index"), "MISS");
+  const repeated = await handleCatalogPdfOverrides({}, { REPORT_BUCKET: bucket });
+  assert.equal(repeated.headers.get("X-Portal-Catalog-PDF-Index"), "HIT");
+  assert.deepEqual(repeated.body, publicList.body);
   const publicText = JSON.stringify(publicList.body);
   for (const secretField of ["uploaded_by", "object_key", "hot_report_id", "etag", "version"]) {
     assert.ok(!publicText.includes(secretField), `public override list must not expose ${secretField}`);

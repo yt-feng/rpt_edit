@@ -987,6 +987,7 @@ jobs:
       - name: Restore latest published Chinese source for locale refresh
         if: steps.operation.outputs.publication_mode == 'locales'
         env:
+          NEUTRAL_VERIFIED_HTML_CACHE: ${{ vars.NEUTRAL_VERIFIED_HTML_CACHE || 'true' }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -1069,6 +1070,7 @@ jobs:
         timeout-minutes: ${{ (inputs.translation_scope == 'release' || inputs.translation_scope == 'month') && 180 || 75 }}
         if: steps.operation.outputs.multilingual_enabled == 'true'
         env:
+          NEUTRAL_VERIFIED_HTML_CACHE: ${{ vars.NEUTRAL_VERIFIED_HTML_CACHE || 'true' }}
           REBUILD_LOCALES: ${{ steps.core_locale_policy.outputs.rebuild_locales }}
           PUBLICATION_MODE: ${{ steps.operation.outputs.publication_mode }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -2074,6 +2076,7 @@ jobs:
         id: static_upload
         if: steps.release_delta.outputs.changed == 'true' && (steps.operation.outputs.multilingual_enabled != 'true' || steps.locale_build.outputs.ready == 'true')
         env:
+          NEUTRAL_VERIFIED_HTML_CACHE: ${{ vars.NEUTRAL_VERIFIED_HTML_CACHE || 'true' }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

@@ -57,6 +57,7 @@ function loadAnalyticsExportHandler(options = {}) {
     ANALYTICS_PREFIX: "_analytics/events",
     ANALYTICS_BACKUP_PREFIX: "_analytics_backup/events",
     ANALYTICS_HISTORY_DEFAULT_PAGE_SIZE: 100,
+    ANALYTICS_RECORD_LIMIT: 10,
     ANALYTICS_HISTORY_MAX_PAGE_SIZE: 200,
     ANALYTICS_HISTORY_READ_BATCH: 30,
     ANALYTICS_EXPORT_CURSOR_VERSION: 1,
@@ -91,6 +92,7 @@ function loadAnalyticsExportHandler(options = {}) {
     },
   };
   for (const name of [
+    "analyticsStoredEvents",
     "analyticsExportPhaseForRoot",
     "analyticsExportRootsForDateRow",
     "encodeAnalyticsExportCursor",
@@ -271,6 +273,7 @@ test("analytics R2 date pagination rejects cursor loops", async () => {
 
 test("filtered analytics history rejects invalid and cross-filter cursors", () => {
   const decodeCursor = vm.runInNewContext(`(${extractFunction(worker, "decodeAnalyticsHistoryRequestCursor")})`, {
+    ANALYTICS_RECORD_LIMIT: 10,
     ANALYTICS_HISTORY_CURSOR_MAX_LENGTH: 4096,
     decodeAnalyticsHistoryCursor(value) {
       try {
@@ -646,4 +649,31 @@ test("admin users sort enabled accounts by latest login or registration and keep
     Array.from(rows, (user) => user.id),
     ["new-registration", "recent-login", "older-login", "disabled-newest"],
   );
+});
+
+test("export resumes inside a mirrored packet and keeps legacy rows at page boundaries", async () => {
+  const { handle } = loadAnalyticsExportHandler();
+  const root = "_analytics/events", date = "2026-12-10";
+  const item = id => ({ id, type: "page_view", date, ts: date+"T01:00:00.000Z" });
+  const packet = events => ({ schema: "portal-analytics-batch-v1", events });
+  const records = new Map([
+    [root+"/"+date+"/a.json", packet([item("a"), item("a")])],
+    ["_analytics_backup/events/"+date+"/a.json", packet(["a","b","c","d","e"].map(item))],
+    [root+"/"+date+"/b.json", item("f")],
+    [root+"/"+date+"/c.json", item("g")],
+  ]);
+  const env = { dateRows: [{ date, prefix_roots: [root] }], REPORT_BUCKET: analyticsExportBucket(records) };
+  let cursor = "";
+  const ids = [];
+  for (let i = 0; i < 8; i++) {
+    const result = await handle({ url: "https://worker.test/account-admin/analytics-events-export?page_size=2&cursor="+encodeURIComponent(cursor) }, env);
+    assert.equal(result.status, 200);
+    const body = await result.json();
+    assert.ok(body.events.length <= 2);
+    ids.push(...body.events.map(e => e.id));
+    if (!body.has_more) break;
+    assert.notEqual(cursor, body.next_cursor);
+    cursor = body.next_cursor;
+  }
+  assert.deepEqual(ids, ["a","b","c","d","e","f","g"]);
 });

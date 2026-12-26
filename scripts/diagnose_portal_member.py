@@ -41,6 +41,7 @@ def selected_database_users(wanted):
 
 
 def main():
+    from portal_analytics_records import read_analytics_records
     import boto3
     from botocore.config import Config
     wanted = os.environ["MEMBER_USERNAME_SHA256"]
@@ -109,15 +110,22 @@ def main():
                     event_keys.append(key)
         event_keys = sorted(event_keys)[-2000:]
         outcomes = []
+        def recent_records(key):
+            mirror = key.replace("_analytics/events/", "_analytics_backup/events/", 1)
+            records = read_analytics_records(client, bucket, (key, mirror))
+            if records is None:
+                raise ValueError("unreadable event object")
+            return records
+        scanned = 0
         with ThreadPoolExecutor(max_workers=4) as pool:
-            for event in pool.map(read, event_keys):
-                if not isinstance(event, dict):
-                    continue
-                identity = event.get("user") or {}
-                if identity.get("id") != uid and identity.get("email") != email:
-                    continue
-                outcomes.append(selected_fields(event, ("ts", "type", "action", "status", "source", "report_id", "duration_ms")))
-        report.update(scanned_recent_events=len(event_keys), event_scan_capped=len(event_keys) == 2000,
+            for records in pool.map(recent_records, event_keys):
+                scanned += len(records)
+                for event in records:
+                    identity = event.get("user") or {}
+                    if identity.get("id") != uid and identity.get("email") != email:
+                        continue
+                    outcomes.append(selected_fields(event, ("ts", "type", "action", "status", "source", "report_id", "duration_ms")))
+        report.update(scanned_recent_events=scanned, event_scan_capped=len(event_keys) == 2000,
                       observed_events=outcomes, checked_at=now.isoformat())
     Path("member-diagnostic.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False))

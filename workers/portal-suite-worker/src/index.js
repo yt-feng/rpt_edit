@@ -326,6 +326,8 @@ const CATALOG_PDF_OVERRIDE_PREFIX = "_catalog-pdf-overrides";
 const CATALOG_PDF_OVERRIDE_ITEM_PREFIX = `${CATALOG_PDF_OVERRIDE_PREFIX}/items`;
 const CATALOG_PDF_OVERRIDE_PDF_PREFIX = `${CATALOG_PDF_OVERRIDE_PREFIX}/pdfs`;
 const CATALOG_PDF_OVERRIDE_LOCK_PREFIX = `${CATALOG_PDF_OVERRIDE_PREFIX}/locks`;
+const CATALOG_PDF_OVERRIDE_INDEX_KEY = `${CATALOG_PDF_OVERRIDE_PREFIX}/indexes/public-v1.json`;
+const CATALOG_PDF_OVERRIDE_INDEX_TTL_MS = 15 * 60 * 1000;
 const CATALOG_PDF_OVERRIDE_MAX_ITEMS = 5000;
 const CATALOG_PDF_OVERRIDE_MAX_BYTES = 95 * 1024 * 1024;
 const CATALOG_PDF_OVERRIDE_HEAD_CONCURRENCY = 20;
@@ -7610,42 +7612,113 @@ function catalogReportPdfObjectMatches(descriptor, object) {
     && String(metadata.version || "").trim().toLowerCase() === descriptor.version;
 }
 
+// Public availability hints only. Access checks and downloads always resolve
+// the live metadata, archived object and permissions independently.
+async function invalidateCatalogPdfOverrideIndex(env) {
+  try {
+    // A unique marker also fences scans that started with a missing index.
+    await env.REPORT_BUCKET.put(CATALOG_PDF_OVERRIDE_INDEX_KEY, JSON.stringify({ stale: randomHex(8) }), {
+      httpMetadata: { contentType: "application/json", cacheControl: "no-store" },
+    });
+  } catch (_error) {
+    // Never undo an upload or interrupt retention. The hard expiry also
+    // covers manual repairs made outside this Worker.
+    console.warn("Catalog PDF availability index invalidation failed");
+  }
+}
+
+function cachedCatalogPdfOverrides(index) {
+  if (index?.version !== 1 || typeof index.generated_at !== "string") return null;
+  const age = Date.now() - Date.parse(index.generated_at);
+  if (!Number.isFinite(age) || age < 0 || age >= CATALOG_PDF_OVERRIDE_INDEX_TTL_MS
+    || !Array.isArray(index.items) || index.items.length > CATALOG_PDF_OVERRIDE_MAX_ITEMS) return null;
+  const items = [];
+  for (const item of index.items) {
+    if (typeof item?.id !== "string") return null;
+    const id = cleanCatalogReportId(item.id);
+    if (!id || item.id !== id || item.available !== true || item.manual_pdf !== true
+      || !Number.isInteger(item.size_bytes) || item.size_bytes <= 0 || item.size_bytes > CATALOG_PDF_OVERRIDE_MAX_BYTES
+      || typeof item.uploaded_at !== "string" || !Number.isFinite(Date.parse(item.uploaded_at))
+      || (items.length && items[items.length - 1].id.localeCompare(id) >= 0)) return null;
+    items.push(publicCatalogPdfOverride(item));
+  }
+  return items;
+}
+
+const catalogPdfOwners = new WeakMap();
+
+async function visibleCatalogPdfOverrides(env, items) {
+  if (!items.length) return [];
+  // Every hit must still respect removals and publisher retirement in the active release.
+  const catalog = await loadCatalog(env);
+  let owners = catalogPdfOwners.get(catalog);
+  if (!owners) {
+    owners = new Map(catalog.items.map(row => [row.id, row]));
+    catalogPdfOwners.set(catalog, owners);
+  }
+  return items.filter(item => owners.has(item.id) && !isJefferiesReport(owners.get(item.id)));
+}
+
+async function loadCatalogPdfOverrides(env, retry = true) {
+  const bucket = env.REPORT_BUCKET;
+  let onlyIf;
+  let index;
+  try {
+    const object = await bucket.get(CATALOG_PDF_OVERRIDE_INDEX_KEY);
+    if (!object) onlyIf = { etagDoesNotMatch: "*" };
+    else {
+      if (object.etag) onlyIf = { etagMatches: object.etag };
+      index = JSON.parse(await object.text());
+    }
+  } catch (_error) {
+    // Read/parse failures fall through to authoritative storage. Without an
+    // ETag, never blindly overwrite a simultaneous invalidation or rebuild.
+  }
+  const cached = cachedCatalogPdfOverrides(index);
+  if (cached) return { items: await visibleCatalogPdfOverrides(env, cached), generated_at: index.generated_at, status: "HIT" };
+
+  const generated_at = new Date().toISOString();
+  const prefix = `${CATALOG_PDF_OVERRIDE_ITEM_PREFIX}/`;
+  const keys = await listR2ObjectsByPrefix(env, prefix, CATALOG_PDF_OVERRIDE_MAX_ITEMS);
+  const verified = await mapWithConcurrency(keys, CATALOG_PDF_OVERRIDE_HEAD_CONCURRENCY, async ({ key }) => {
+    const id = cleanCatalogReportId(key.slice(prefix.length, -5));
+    if (!id || catalogPdfOverrideItemKey(id) !== key) return null;
+    try {
+      const current = await readCatalogPdfOverride(env, id, { verifyObject: true });
+      return current ? publicCatalogPdfOverride(current.row) : null;
+    } catch (_error) {
+      // Keep the original per-item fallback, but never cache partial results.
+      onlyIf = null;
+      return null;
+    }
+  });
+  const items = await visibleCatalogPdfOverrides(env, verified.filter(Boolean).sort((a, b) => a.id.localeCompare(b.id)));
+  if (onlyIf && typeof bucket.put === "function") {
+    try {
+      const result = await bucket.put(CATALOG_PDF_OVERRIDE_INDEX_KEY, JSON.stringify({ version: 1, generated_at, items }), {
+        onlyIf, httpMetadata: { contentType: "application/json", cacheControl: "no-store" },
+      });
+      if (result !== null) return { items, generated_at, status: "MISS" };
+      // A simultaneous upload, removal or rebuild won the race.
+      if (retry) return loadCatalogPdfOverrides(env, false);
+    } catch (_error) {
+      // The verified result remains usable even if the cache is read-only.
+    }
+  }
+  return { items, generated_at, status: "BYPASS" };
+}
+
 async function handleCatalogPdfOverrides(request, env) {
   if (!env.REPORT_BUCKET || typeof env.REPORT_BUCKET.list !== "function" || typeof env.REPORT_BUCKET.head !== "function") {
     return jsonResponse(request, env, 503, { detail: "Report storage is unavailable." });
   }
   try {
-    const rows = await listR2JsonObjects(
-      env,
-      `${CATALOG_PDF_OVERRIDE_ITEM_PREFIX}/`,
-      CATALOG_PDF_OVERRIDE_MAX_ITEMS,
-    );
-    const verified = await mapWithConcurrency(
-      rows,
-      CATALOG_PDF_OVERRIDE_HEAD_CONCURRENCY,
-      async (raw) => {
-        try {
-          const row = validateCatalogPdfOverride(raw);
-          if (!row) return null;
-          const object = await env.REPORT_BUCKET.head(row.object_key);
-          return await catalogPdfOverrideArchiveMatches(env, row, object) ? publicCatalogPdfOverride(row) : null;
-        } catch (_error) {
-          return null;
-        }
-      },
-    );
-    let items = verified.filter(Boolean).sort((left, right) => left.id.localeCompare(right.id));
-    if (items.length) {
-      const owners = new Map((await loadCatalog(env)).items.map(row => [row.id, row]));
-      items = items.filter(item => owners.has(item.id) && !isJefferiesReport(owners.get(item.id)));
-    }
-    return jsonResponse(request, env, 200, {
-      items,
-      total: items.length,
-      generated_at: new Date().toISOString(),
-    });
-  } catch (error) {
-    return jsonResponse(request, env, 503, { detail: error.message || "Report PDF overrides are unavailable." });
+    const { items, generated_at, status } = await loadCatalogPdfOverrides(env);
+    const response = jsonResponse(request, env, 200, { items, total: items.length, generated_at });
+    response.headers.set("X-Portal-Catalog-PDF-Index", status);
+    return response;
+  } catch (_error) {
+    return jsonResponse(request, env, 503, { detail: "Report PDF overrides are unavailable." });
   }
 }
 
@@ -8238,9 +8311,8 @@ function membershipAnalyticsPayload(payload) {
   };
 }
 
-function analyticsEventFromPayload(request, payload, user, ipHash) {
+function analyticsEventFromPayload(request, payload, user, ipHash, now = new Date()) {
   payload = journeyAnalyticsPayload(membershipAnalyticsPayload(payload));
-  const now = new Date();
   const cf = request.cf || {};
   const data = payload && typeof payload.data === "object" && payload.data ? payload.data : {};
   const pathFromPayload = sanitizeAnalyticsPath(payload.path || data.path);
@@ -8479,8 +8551,8 @@ function registrationTouches(request, payloads, headers) {
   return result;
 }
 
-async function writeAnalyticsEvent(request, env, payload, user, ipHash, touches) {
-  const event = analyticsEventFromPayload(request, payload, user, ipHash);
+async function prepareAnalyticsEvent(request, env, payload, user, ipHash, touches, now) {
+  const event = analyticsEventFromPayload(request, payload, user, ipHash, now);
   if (touches && user?.id) Object.assign(event, touches);
   if (event.visitor_id) {
     const isReportChatVisitor = event.type === "report_chat" || event.type === "report_chat_interaction";
@@ -8490,8 +8562,17 @@ async function writeAnalyticsEvent(request, env, payload, user, ipHash, touches)
     if (isReportChatVisitor) event.visitor_id = await reportChatDeviceHash(env, event.visitor_id);
     else if (isNewsfeedVisitor) event.visitor_id = await newsfeedDeviceHash(env, event.visitor_id);
   }
-  const suffix = `${event.date}/${event.ts.replace(/[:.]/g, "-")}-${event.id}.json`;
-  const body = JSON.stringify(event);
+  return event;
+}
+
+// Scope the batch to one verified request and one server timestamp. A single
+// event stays readable by legacy clients. No in-memory queue survives a response.
+const ANALYTICS_RECORD_LIMIT = 10;
+async function storeAnalyticsRecords(env, events) {
+  const event = events[0];
+  const multiple = events.length > 1;
+  const suffix = `${event.date}/${event.ts.replace(/[:.]/g, "-")}-${multiple ? "batch-" : ""}${event.id}.json`;
+  const body = JSON.stringify(multiple ? { schema: "portal-analytics-batch-v1", events } : event);
   const metadata = {
     httpMetadata: {
       contentType: "application/json; charset=utf-8",
@@ -8502,20 +8583,64 @@ async function writeAnalyticsEvent(request, env, payload, user, ipHash, touches)
     env.REPORT_BUCKET.put(`${ANALYTICS_PREFIX}/${suffix}`, body, metadata),
     env.REPORT_BUCKET.put(`${ANALYTICS_BACKUP_PREFIX}/${suffix}`, body, metadata),
   ]);
+}
+
+async function writeAnalyticsEvent(request, env, payload, user, ipHash) {
+  const event = await prepareAnalyticsEvent(request, env, payload, user, ipHash);
+  await storeAnalyticsRecords(env, [event]);
   return event;
 }
 
+// Only public telemetry uses this hint. Crawling and access checks are unchanged.
+// Cloudflare traffic analytics still counts requests without per-event R2 objects.
+function analyticsCrawler(request) {
+  const bot = request.cf?.botManagement;
+  return Boolean(bot?.verifiedBot || bot?.verified_bot)
+    || /\b(?:lightpanda|meta-webindexer|meta-externalagent|meta-externalfetcher|googlebot|bingbot|gptbot|oai-searchbot|claudebot|bytespider|applebot|yandexbot|baiduspider|perplexitybot)\b/i.test(request.headers.get("User-Agent") || "");
+}
+
+function analyticsPassiveEvent(item) {
+  const data = item.data || {};
+  const type = String(item.type || data.type || "").trim().toLowerCase();
+  const action = String(data.action || item.action || "").trim().toLowerCase();
+  if (data.error || item.error || /error|fail|denied/i.test(data.status || item.status || "")) return false;
+  if (type === "page_view") return true;
+  if (type === "report_open") return ["", "detail_load_start", "detail_load_ready"].includes(action);
+  if (type === "journey_interaction") return action === "load_result" && data.status === "success";
+  if (type === "account_auth" || type === "membership_request") return ["cta_impression", "form_impression"].includes(action);
+  return type === "report_chat_interaction" && ["entry_impression", "popular_impression", "composer_impression"].includes(action);
+}
+
 async function persistAnalyticsBatch(request, env, payloads, touches) {
-  if (!env.REPORT_BUCKET) return;
-  // Every event retains its own primary/backup record and existing sanitization.
-  // Request identity is verified once, never accepted from a batch item.
+  if (!env.REPORT_BUCKET || !payloads.length) return;
+  const now = new Date();
   const [user, ipHash] = await Promise.all([
     optionalAnalyticsUser(request, env),
     analyticsIpHash(request, env),
   ]);
-  await mapWithConcurrency(payloads, ANALYTICS_EVENT_WRITE_CONCURRENCY, (payload) => (
-    writeAnalyticsEvent(request, env, payload, user, ipHash, touches.get(payload)).catch(() => null)
+  const prepared = await mapWithConcurrency(payloads, ANALYTICS_EVENT_WRITE_CONCURRENCY, (payload) => (
+    prepareAnalyticsEvent(request, env, payload, user, ipHash, touches.get(payload), now).catch(() => null)
   ));
+  // Collapse identical entry observations within one page paint. Keep distinct
+  // placements, popular cards, active interactions and conversions.
+  const seen = new Set();
+  const events = prepared.filter((event) => {
+    if (!event) return false;
+    if (!event.session_id || !event.placement || !(
+      (event.type === "account_auth" && event.action === "cta_impression")
+      || (event.type === "report_chat_interaction" && event.action === "entry_impression")
+    )) return true;
+    const key = JSON.stringify([event.session_id, event.visitor_id, event.path, event.type,
+      event.action, event.placement, event.report_id, event.status, event.context, event.source, event.target]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const writes = [];
+  for (let start = 0; start < events.length; start += ANALYTICS_RECORD_LIMIT) {
+    writes.push(storeAnalyticsRecords(env, events.slice(start, start + ANALYTICS_RECORD_LIMIT)));
+  }
+  await Promise.allSettled(writes);
 }
 
 async function handleAnalyticsEvent(request, env, ctx = null) {
@@ -8563,15 +8688,37 @@ async function handleAnalyticsEvent(request, env, ctx = null) {
   }
   const headers = new Headers(corsHeaders(request, env));
   headers.set("Cache-Control", "no-store");
+  // Validate the entire input before filtering. Signed traffic and all server
+  // audit events keep their normal processing even with unusual user agents.
+  const retained = !request.headers.has("Authorization") && analyticsCrawler(request)
+    ? payloads.filter((item) => !analyticsPassiveEvent(item)) : payloads;
+  if (!retained.length) return new Response(null, { status: 204, headers });
   let touches = new Map();
-  try { touches = registrationTouches(request, payloads, headers); } catch { /* best effort */ }
-  const write = persistAnalyticsBatch(request, env, payloads, touches).catch(() => null);
+  try { touches = registrationTouches(request, retained, headers); } catch { /* best effort */ }
+  const write = persistAnalyticsBatch(request, env, retained, touches).catch(() => null);
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(write);
   } else {
     await write;
   }
   return new Response(null, { status: 204, headers });
+}
+
+// Reject a damaged envelope as a unit so readers can try the other mirror.
+function analyticsStoredEvents(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (!Object.hasOwn(value, "events") && value.schema !== "portal-analytics-batch-v1") return [value];
+  const events = value.events;
+  if (value.schema !== "portal-analytics-batch-v1" || !Array.isArray(events)
+    || !events.length || events.length > ANALYTICS_RECORD_LIMIT) return null;
+  const ids = new Set();
+  for (const event of events) {
+    if (!event || typeof event !== "object" || Array.isArray(event)
+      || typeof event.id !== "string" || !event.id.trim() || ids.has(event.id)
+      || typeof event.type !== "string" || !event.type.trim() || Object.hasOwn(event, "events")) return null;
+    ids.add(event.id);
+  }
+  return events;
 }
 
 async function listAnalyticsEvents(env, days = ANALYTICS_DASHBOARD_DAYS, limit = ANALYTICS_DASHBOARD_LIMIT) {
@@ -8593,15 +8740,10 @@ async function listAnalyticsEvents(env, days = ANALYTICS_DASHBOARD_DAYS, limit =
         const objects = (Array.isArray(listed && listed.objects) ? listed.objects : [])
           .slice(0, Math.min(readBudget, Math.max(0, limit - rowsById.size)));
         readBudget -= objects.length;
-        const batch = await Promise.all(objects.map(async (object) => {
-          try {
-            const stored = await env.REPORT_BUCKET.get(object.key);
-            return stored ? JSON.parse(await stored.text()) : null;
-          } catch (_error) {
-            return null;
-          }
-        }));
-        for (const event of batch) {
+        const batch = await readAnalyticsEventsByRows(env, objects.map((object) => ({
+          keys: [object.key, analyticsExportMirrorKey(object.key, prefixRoot, date)].filter(Boolean),
+        })));
+        for (const event of batch.flat()) {
           if (event && typeof event === "object") {
             const id = String(event.id || `${event.ts || ""}:${event.type || ""}:${event.visitor_id || event.ip_hash || ""}`);
             if (id && !rowsById.has(id)) rowsById.set(id, event);
@@ -8753,7 +8895,8 @@ async function readAnalyticsEventsByRows(env, rows) {
     for (const key of Array.isArray(row && row.keys) ? row.keys : []) {
       try {
         const stored = await env.REPORT_BUCKET.get(key);
-        if (stored) return JSON.parse(await stored.text());
+        const events = stored && analyticsStoredEvents(JSON.parse(await stored.text()));
+        if (events) return events;
       } catch (_error) {
         // Try the mirrored analytics object next.
       }
@@ -8781,6 +8924,7 @@ function encodeAnalyticsExportCursor(position) {
     root: position.root,
     native_cursor: String(position.nativeCursor || ""),
     at_start: !position.nativeCursor,
+    within_page: position.resume || undefined,
   });
 }
 
@@ -8798,7 +8942,13 @@ function decodeAnalyticsExportCursor(value) {
   if (!phase || phase !== analyticsExportPhaseForRoot(root)) return null;
   if (nativeCursor.length > ANALYTICS_EXPORT_NATIVE_CURSOR_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(nativeCursor)) return null;
   if (parsed.at_start !== !nativeCursor) return null;
-  return { date, root, nativeCursor };
+  const resume = parsed.within_page;
+  if (resume !== undefined && (!resume || !Number.isInteger(resume.limit)
+    || resume.limit < 1 || resume.limit > ANALYTICS_EXPORT_MAX_PAGE_SIZE
+    || !Number.isInteger(resume.offset) || resume.offset < 0 || resume.offset >= ANALYTICS_RECORD_LIMIT
+    || typeof resume.suffix !== "string" || !resume.suffix || resume.suffix.length > 500
+    || resume.suffix.includes("/"))) return null;
+  return { date, root, nativeCursor, resume };
 }
 
 function resolveAnalyticsExportPosition(dateRows, encodedCursor = "") {
@@ -8866,9 +9016,8 @@ async function readAnalyticsExportObject(env, key, root, date) {
       continue;
     }
     try {
-      const event = JSON.parse(serialized);
-      if (!event || typeof event !== "object" || Array.isArray(event) || !String(event.id || "").trim()) continue;
-      return event;
+      const events = analyticsStoredEvents(JSON.parse(serialized));
+      if (events && events.every((event) => String(event.id || "").trim())) return events;
     } catch (_error) {
       // Invalid JSON is a damaged object. Try the corresponding mirror before skipping it.
     }
@@ -8879,7 +9028,7 @@ async function readAnalyticsExportObject(env, key, root, date) {
   return null;
 }
 
-async function readAnalyticsExportObjects(env, objects, root, date) {
+async function readAnalyticsExportObjects(env, objects, root, date, limit = Infinity, start = 0) {
   const rows = [];
   let skippedCount = 0;
   const listedObjects = Array.isArray(objects) ? objects : [];
@@ -8891,12 +9040,24 @@ async function readAnalyticsExportObjects(env, objects, root, date) {
       root,
       date,
     )));
-    for (const event of events) {
-      if (event) rows.push(event);
-      else skippedCount += 1;
+    for (let i = 0; i < events.length; i++) {
+      const group = events[i];
+      const index = offset + i;
+      const first = index === 0 ? start : 0;
+      if (first && (!group || first >= group.length)) throw new TypeError("Stale analytics export position.");
+      if (!group) {
+        skippedCount++;
+        continue;
+      }
+      const end = Math.min(first + limit - rows.length, group.length);
+      rows.push(...group.slice(first, end));
+      if (rows.length === limit) {
+        const next = end < group.length ? index : index + 1;
+        return { events: rows, skippedCount, scanned: next, next, offset: next === index ? end : 0 };
+      }
     }
   }
-  return { events: rows, skippedCount };
+  return { events: rows, skippedCount, scanned: listedObjects.length, next: listedObjects.length };
 }
 
 async function listAnalyticsExportPage(env, position, pageSize) {
@@ -9475,7 +9636,11 @@ function decodeAnalyticsHistoryRequestCursor(value, expectedSignature) {
     || /[\u0000-\u001f\u007f]/.test(afterKey)) {
     throw new TypeError("Invalid analytics history cursor.");
   }
-  return { date, after_key: afterKey, signature: expectedSignature };
+  const offset = parsed.event_offset ?? 0;
+  if (!Number.isInteger(offset) || offset < 0 || offset >= ANALYTICS_RECORD_LIMIT) {
+    throw new TypeError("Invalid analytics history cursor.");
+  }
+  return { date, after_key: afterKey, event_offset: offset, signature: expectedSignature };
 }
 
 function normalizeAnalyticsIdentity(value) {
@@ -9581,6 +9746,7 @@ async function handleAccountAdminAnalyticsEvents(request, env) {
     });
     let dateIndex = 0;
     let afterKey = "";
+    let eventOffset = cursor?.event_offset || 0;
     if (cursor && cursor.date) {
       const index = dateRows.findIndex((row) => row.date === cursor.date);
       if (index < 0) throw new TypeError("Analytics history cursor no longer matches stored history.");
@@ -9601,8 +9767,9 @@ async function handleAccountAdminAnalyticsEvents(request, env) {
       if (afterKey) {
         const exactIndex = keys.findIndex((row) => row.suffix === afterKey);
         if (exactIndex >= 0) {
-          keyIndex = exactIndex + 1;
+          keyIndex = exactIndex + (eventOffset ? 0 : 1);
         } else {
+          eventOffset = 0;
           const nextIndex = keys.findIndex((row) => row.suffix.localeCompare(afterKey) < 0);
           keyIndex = nextIndex >= 0 ? nextIndex : keys.length;
         }
@@ -9623,15 +9790,22 @@ async function handleAccountAdminAnalyticsEvents(request, env) {
         const batch = await readAnalyticsEventsByRows(env, batchRows);
         for (let index = 0; index < batchRows.length; index += 1) {
           lastProcessedKey = batchRows[index].suffix;
-          keyIndex += 1;
-          scannedCount += 1;
-          if (analyticsHistoryEventMatches(batch[index], filters)) {
-            events.push(publicAnalyticsEvent(batch[index]));
+          const records = batch[index] || [null];
+          if (eventOffset >= records.length) throw new TypeError("Analytics history cursor no longer matches stored history.");
+          while (eventOffset < records.length) {
+            const event = records[eventOffset++];
+            scannedCount += 1;
+            if (analyticsHistoryEventMatches(event, filters)) events.push(publicAnalyticsEvent(event));
+            if (events.length >= pageSize || scannedCount >= scanLimit) {
+              stop = true;
+              break;
+            }
           }
-          if (events.length >= pageSize || scannedCount >= scanLimit) {
-            stop = true;
-            break;
+          if (eventOffset === records.length) {
+            eventOffset = 0;
+            keyIndex += 1;
           }
+          if (stop) break;
         }
       }
 
@@ -9641,6 +9815,7 @@ async function handleAccountAdminAnalyticsEvents(request, env) {
           nextCursor = encodeAnalyticsHistoryCursor({
             date: dateRow.date,
             after_key: lastProcessedKey,
+            event_offset: eventOffset,
             signature,
           });
         }
@@ -9705,12 +9880,22 @@ async function handleAccountAdminAnalyticsEventsExport(request, env) {
       });
     }
 
-    const listed = await listAnalyticsExportPage(env, position, pageSize);
-    const readResult = await readAnalyticsExportObjects(env, listed.objects, position.root, position.date);
+    // Keep the external page size in events, even for a page ending within a packet.
+    const limit = position.resume?.limit || pageSize;
+    const listed = await listAnalyticsExportPage(env, position, limit);
+    const prefix = `${position.root}/${position.date}/`;
+    const start = position.resume ? listed.objects.findIndex(obj => obj.key === prefix + position.resume.suffix) : 0;
+    if (start < 0) throw new TypeError("Stale analytics export page.");
+    const objects = listed.objects.slice(start);
+    const readResult = await readAnalyticsExportObjects(env, objects, position.root, position.date,
+      pageSize, position.resume?.offset || 0);
     const events = readResult.events.map(publicAnalyticsEvent);
     let nextPosition = null;
-    if (listed.truncated) {
-      nextPosition = { ...position, nativeCursor: listed.nextNativeCursor };
+    if (readResult.next < objects.length) {
+      const suffix = objects[readResult.next].key.slice(prefix.length);
+      nextPosition = { ...position, resume: { limit, suffix, offset: readResult.offset } };
+    } else if (listed.truncated) {
+      nextPosition = { ...position, nativeCursor: listed.nextNativeCursor, resume: undefined };
     } else {
       nextPosition = nextAnalyticsExportPosition(dateRows, position);
     }
@@ -9721,7 +9906,7 @@ async function handleAccountAdminAnalyticsEventsExport(request, env) {
       next_cursor: nextCursor,
       has_more: Boolean(nextCursor),
       page_size: pageSize,
-      scanned_count: listed.objects.length,
+      scanned_count: readResult.scanned,
       skipped_count: readResult.skippedCount,
       source_date: position.date,
       source_phase: analyticsExportPhaseForRoot(position.root),
@@ -10118,7 +10303,15 @@ async function saveAutomaticHotReportRow(env, id, input, pdfObject, now) {
       onlyIf,
       httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "no-store" },
     });
-    if (written !== null) return { row, created: !existing };
+    if (written !== null) {
+      if ((row.catalog_pdf_override_id || existing?.catalog_pdf_override_id)
+        && (existing?.catalog_pdf_override_id !== row.catalog_pdf_override_id
+          || existing?.archive_generation !== row.archive_generation
+          || existing?.pdf_etag !== row.pdf_etag || retentionState !== "active")) {
+        await invalidateCatalogPdfOverrideIndex(env);
+      }
+      return { row, created: !existing };
+    }
   }
   throw new Error("Hot report metadata was updated concurrently; please retry.");
 }
@@ -10926,6 +11119,7 @@ async function deleteHotReportArchive(env, row, options = {}) {
 
   owner = await renewHotReportDeletionOwner(env, owner);
   if (!owner) return false;
+  if (owner.row.catalog_pdf_override_id) await invalidateCatalogPdfOverrideIndex(env);
   await deleteLinkedCatalogPdfOverride(env, owner.row);
 
   owner = await renewHotReportDeletionOwner(env, owner);
@@ -24859,6 +25053,7 @@ async function handleAccountAdminTextOnlyPdf(request, env, ctx = null) {
       throw new Error("Uploaded PDF readback verification failed.");
     }
     coreCommitted = true;
+    await invalidateCatalogPdfOverrideIndex(env);
     const result = {
       item: publicCatalogPdfOverride(committed.row),
       hot_report: archiveResult.item,
@@ -24890,6 +25085,7 @@ async function handleAccountAdminTextOnlyPdf(request, env, ctx = null) {
         cleanupFailed = true;
       }
     }
+    if (archiveResult || metadataWritten) await invalidateCatalogPdfOverrideIndex(env);
     const failed = await failAdminUploadRecord(
       env,
       reservation,

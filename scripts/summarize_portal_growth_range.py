@@ -2,8 +2,9 @@
 """Build a privacy-preserving portal growth review from private R2 analytics.
 
 The report is intentionally aggregate-only. Raw visitor/session identifiers, IP
-hashes, email addresses, full referrer URLs, user agents, and search text never
-leave the process. Product metrics exclude known bots and administrative events.
+hashes, email addresses, full referrer URLs, user agents, and search text stay
+inside the private R2 archive and the analysis process. Product metrics exclude
+known bots and administrative events.
 """
 
 from __future__ import annotations
@@ -13,13 +14,14 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
+from portal_analytics_day_cache import list_entries, load_day
+from portal_analytics_records import read_analytics_records
 from build_portal_suite_site import (
     INSTITUTION_HUBS,
     TOPIC_HUBS,
@@ -27,12 +29,10 @@ from build_portal_suite_site import (
 )
 
 
-PRIMARY_PREFIX = "_analytics/events"
-BACKUP_PREFIX = "_analytics_backup/events"
 BJT = timezone(timedelta(hours=8))
 BOT_HINTS = {"verified_bot", "likely_bot", "user_agent_bot"}
 BOT_RE = re.compile(
-    r"(?:bot|spider|crawler|headless|lighthouse|python|curl|wget|scrapy|httpclient|preview|monitor)",
+    r"(?:lightpanda|meta-webindexer|meta-externalagent|bot|spider|crawler|headless|lighthouse|python|curl|wget|scrapy|httpclient|preview|monitor)",
     re.IGNORECASE,
 )
 ADMIN_EVENT_TYPES = {
@@ -1896,42 +1896,15 @@ def r2_client() -> Any:
 
 
 def list_keys(client: Any, bucket: str, prefix: str) -> list[str]:
-    keys: list[str] = []
-    continuation = ""
-    seen: set[str] = set()
-    while True:
-        if continuation in seen or len(seen) >= 10000:
-            raise RuntimeError("R2 listing did not advance within its page bound")
-        seen.add(continuation)
-        kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": 1000}
-        if continuation:
-            kwargs["ContinuationToken"] = continuation
-        response = client.list_objects_v2(**kwargs)
-        keys.extend(str(item["Key"]) for item in response.get("Contents", []) if item.get("Key"))
-        if not response.get("IsTruncated"):
-            return keys
-        continuation = clean_text(response.get("NextContinuationToken"), 4000)
-        if not continuation:
-            raise RuntimeError("R2 listing was truncated without a continuation token")
+    return [item["Key"] for item in list_entries(client, bucket, prefix)]
 
 
 def read_event(client: Any, bucket: str, keys: list[str]) -> dict[str, Any] | None:
-    for key in keys:
-        try:
-            response = client.get_object(Bucket=bucket, Key=key)
-            body = response["Body"]
-            try:
-                raw = body.read(512 * 1024 + 1)
-                if len(raw) > 512 * 1024:
-                    continue
-                payload = json.loads(raw.decode("utf-8"))
-            finally:
-                body.close()
-            if isinstance(payload, dict) and clean_text(payload.get("type"), 80):
-                return payload
-        except Exception:  # Try the mirrored copy before omitting a damaged event.
-            continue
-    return None
+    """Compatibility for callers which explicitly request a single legacy record."""
+    rows = read_analytics_records(client, bucket, keys)
+    if rows and len(rows) != 1:
+        raise ValueError("Use read_analytics_records for batches")
+    return rows[0] if rows else None
 
 
 def load_r2_range_events(start: date, end: date, *, progress: Callable[[dict[str, Any]], None] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
@@ -1940,35 +1913,12 @@ def load_r2_range_events(start: date, end: date, *, progress: Callable[[dict[str
     if not bucket:
         raise RuntimeError("Missing R2_BUCKET")
     loaded: list[dict[str, Any]] = []
-    # Keep only one day's object-key index and one bounded future batch in
-    # memory. The decoded events are read once and shared by both reports.
-    with ThreadPoolExecutor(max_workers=24) as pool:
-        for day in date_range(start, end):
-            day_text = day.isoformat()
-            candidates: dict[str, list[str]] = {}
-            try:
-                for root in (PRIMARY_PREFIX, BACKUP_PREFIX):
-                    prefix = f"{root}/{day_text}/"
-                    for key in list_keys(client, bucket, prefix):
-                        suffix = key[len(prefix):]
-                        if suffix:
-                            candidates.setdefault(suffix, []).append(key)
-            except Exception:
-                raise RuntimeError(f"Analytics listing failed for {day_text}; no complete report generated") from None
-            if progress:
-                progress({"date": day_text, "phase": "listed", "objects": len(candidates)})
-            keys = list(candidates.values())
-            read_count = 0
-            for offset in range(0, len(keys), 1000):
-                batch = list(pool.map(lambda mirrors: read_event(client, bucket, mirrors), keys[offset:offset + 1000]))
-                if any(row is None for row in batch):
-                    raise RuntimeError(f"Analytics object read failed for {day_text}; no complete report generated")
-                loaded.extend(batch)
-                read_count += len(batch)
-                if progress:
-                    progress({"date": day_text, "phase": "reading", "read": read_count, "objects": len(keys)})
-            if progress:
-                progress({"date": day_text, "phase": "complete", "read": read_count, "total_read": len(loaded)})
+    # Reuse inputs, never add up partially overlapping day-level aggregates.
+    for day in date_range(start, end):
+        rows = load_day(client, bucket, day, progress=progress)
+        loaded.extend(rows)
+        if progress:
+            progress({"date": day.isoformat(), "phase": "complete", "read": len(rows), "total_read": len(loaded)})
     if not loaded:
         raise RuntimeError(f"No readable analytics events found from {start.isoformat()} through {end.isoformat()}")
     covered = sorted({

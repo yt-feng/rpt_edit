@@ -55,6 +55,8 @@ jobs:
             scripts/test_portal_keyword_opportunities.py
             scripts/audit_portal_seo_live.py
             scripts/compare_hymt_translation.py
+            scripts/portal_analytics_records.py
+            scripts/portal_analytics_day_cache.py
             scripts/summarize_portal_growth_range.py
             scripts/summarize_portal_member_cohort.py
             scripts/export_portal_growth_users.mjs
@@ -63,6 +65,7 @@ jobs:
             scripts/test_export_portal_growth_users.mjs
             scripts/test_portal_growth_users_r2_bridge.py
             scripts/test_summarize_portal_member_cohort.py
+            scripts/test_portal_analytics_records.py
             scripts/test_summarize_portal_growth_range.py
             scripts/fixtures/portal_growth_review_legacy.json
             scripts/audit_portal_research_coverage.py
@@ -95,6 +98,7 @@ jobs:
           python -B scripts/test_portal_keyword_opportunities.py
           python -B scripts/test_portal_catalog_entities.py
           python -B scripts/test_collect_portal_search_console.py
+          python -B scripts/test_portal_analytics_records.py
           python -B scripts/test_summarize_portal_growth_range.py
           python -B scripts/test_summarize_portal_member_cohort.py
 
@@ -141,6 +145,7 @@ jobs:
 
       - name: Build aggregate growth review
         env:
+          PORTAL_ANALYTICS_DAY_CACHE: "1"
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

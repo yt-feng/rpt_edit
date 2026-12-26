@@ -13,17 +13,17 @@ import json
 import os
 import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from datetime import date as calendar_date
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
+from portal_analytics_day_cache import load_day
 
-PRIMARY_PREFIX = "_analytics/events"
-BACKUP_PREFIX = "_analytics_backup/events"
+
 BOT_RE = re.compile(
-    r"(?:bot|spider|crawler|headless|python|curl|wget|scrapy|httpclient|preview|monitor)",
+    r"(?:lightpanda|meta-webindexer|meta-externalagent|bot|spider|crawler|headless|python|curl|wget|scrapy|httpclient|preview|monitor)",
     re.IGNORECASE,
 )
 
@@ -166,35 +166,6 @@ def build_summary(events: Iterable[dict[str, Any]], date: str) -> dict[str, Any]
     }
 
 
-def list_keys(client: Any, bucket: str, prefix: str) -> list[str]:
-    keys: list[str] = []
-    continuation = ""
-    while True:
-        kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": 1000}
-        if continuation:
-            kwargs["ContinuationToken"] = continuation
-        response = client.list_objects_v2(**kwargs)
-        keys.extend(str(item["Key"]) for item in response.get("Contents", []) if item.get("Key"))
-        if not response.get("IsTruncated"):
-            break
-        continuation = clean_text(response.get("NextContinuationToken"), 4000)
-        if not continuation:
-            raise RuntimeError("R2 listing was truncated without a continuation token.")
-    return keys
-
-
-def read_event(client: Any, bucket: str, candidates: list[str]) -> dict[str, Any] | None:
-    for key in candidates:
-        try:
-            response = client.get_object(Bucket=bucket, Key=key)
-            value = json.loads(response["Body"].read().decode("utf-8"))
-            if isinstance(value, dict):
-                return value
-        except Exception:  # Try the mirrored object before dropping a damaged row.
-            continue
-    return None
-
-
 def load_r2_events(date: str) -> list[dict[str, Any]]:
     try:
         import boto3
@@ -217,19 +188,20 @@ def load_r2_events(date: str) -> list[dict[str, Any]]:
         config=Config(signature_version="s3v4", retries={"max_attempts": 8, "mode": "adaptive"}),
     )
 
-    roots = [PRIMARY_PREFIX, BACKUP_PREFIX]
-    suffix_candidates: dict[str, list[str]] = {}
-    for root in roots:
-        prefix = f"{root}/{date}/"
-        for key in list_keys(client, bucket, prefix):
-            suffix = key[len(prefix):]
-            if suffix:
-                suffix_candidates.setdefault(suffix, []).append(key)
-    if not suffix_candidates:
+    rows = load_day(client, bucket, calendar_date.fromisoformat(date))
+    if not rows:
         raise RuntimeError(f"No analytics events found for {date}.")
-    with ThreadPoolExecutor(max_workers=24) as pool:
-        events = list(pool.map(lambda item: read_event(client, bucket, item), suffix_candidates.values()))
-    return [event for event in events if event is not None]
+    # A retried batch can share a subset of event IDs with another object.
+    seen = set()
+    events = []
+    for row in rows:
+        identity = row.get("id")
+        if isinstance(identity, str) and identity:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        events.append(row)
+    return events
 
 
 def parse_args() -> argparse.Namespace:
