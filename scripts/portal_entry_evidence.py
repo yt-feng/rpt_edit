@@ -16,7 +16,7 @@ def report_key(path):
     return None
 
 
-def channel_proof(event):
+def channel_proof(event, site=""):
     host = (event.get("referrer_host") or "").lower().strip().rstrip(".")
     tag = (event.get("utm_source") or "").lower().strip()
     def chat(value):
@@ -24,6 +24,10 @@ def channel_proof(event):
     if chat(host):
         return "both" if tag == "chatgpt" or chat(tag) else "referrer" if not tag else "conflict"
     if tag == "chatgpt" or chat(tag):
+        if site and host in {site, "www." + site}:
+            # Older collectors substituted a same-site Referer when the external
+            # header was missing. It cannot independently corroborate the tag.
+            return "tag_self"
         return "tag_only" if host in {"", "direct", "unknown", "invalid"} else "conflict"
     return "unconfirmed"
 
@@ -59,7 +63,14 @@ def public_reports(host):
     return result
 
 
-def page_proof(row, event, lookup, instant):
+def source_tag(event):
+    value = (event.get("utm_source") or "").lower().strip()
+    if value == "chatgpt.com":
+        return "domain_tag"
+    return "short_tag" if value == "chatgpt" else "other_tag" if value else "absent"
+
+
+def page_proof(row, event, lookup, instant, site=""):
     if not lookup or not event.get("visitor_id"):
         return "unknown"
     try:
@@ -70,7 +81,7 @@ def page_proof(row, event, lookup, instant):
         start = stamp - delta - timedelta(seconds=12)
         events = lookup(dict(created=start, grant=stamp))
         key = report_key(event["landing_path"])
-        confirmed = False
+        confirmations = set()
         for view in events:
             if view.get("session_id") != event["session_id"] or instant(view["ts"]) > stamp:
                 continue
@@ -81,8 +92,10 @@ def page_proof(row, event, lookup, instant):
                     and view.get("page") == "seo-report" and view.get("source") == "catalog"
                     and view.get("report_id") == key[0] and not view.get("verified_bot")
                     and view.get("device_type") != "bot"):
-                confirmed = True
-        return "confirmed" if confirmed else "unobserved"
+                confirmations.add((channel_proof(view, site), source_tag(view)))
+        if len(confirmations) == 1:
+            return ("confirmed", *confirmations.pop())
+        return ("confirmed", "conflict", "mixed") if confirmations else "unobserved"
     except Exception:
         return "unknown"  # Secondary checks must not drop a verified grant.
 
@@ -110,7 +123,7 @@ def title_day(meta):
     return dates.pop() if len(dates)==1 else ""
 
 
-def entry_summary(rows, catalog, lookup, instant):
+def entry_summary(rows, catalog, lookup, instant, site=""):
     eligible = [r for r in rows if r["attr"].get("landing_pages") == "report"]
     sessions = Counter(r["_entry"][1]["session_id"] for r in rows if r.get("_entry"))
     groups, missing = defaultdict(list), Counter()
@@ -124,13 +137,15 @@ def entry_summary(rows, catalog, lookup, instant):
             missing["unresolved"] += 1
             continue
         channel = r["attr"]["registration_sources"]
-        view = page_proof(r, event, lookup, instant)
+        witness = page_proof(r, event, lookup, instant, site)
+        view, arrival, arrival_tag = witness if isinstance(witness, tuple) else (witness, "unknown", "unknown")
         if view == "conflict":
             missing["conflict"] += 1
             continue
         meta = catalog[key[0]]
         day = r["created"].date()
         groups[(channel, key[0])].append(dict(
+              arrival=arrival, arrival_tag=arrival_tag, signup_tag=source_tag(event),
               since_title=age_band(day, title_day(meta)), since_publication=age_band(day, meta.get("published")),
               since_catalog=age_band(day, meta.get("collected")), locale=key[1], at=at, proof=proof, view=view,
               placement=r["attr"]["registration_placements"], active=r["active"],
@@ -141,7 +156,8 @@ def entry_summary(rows, catalog, lookup, instant):
         counts = {field: dict(Counter(x[field] for x in sample)) for field in (
             "locale", "at", "view", "placement", "since_title", "since_publication", "since_catalog")}
         if channel == "chatgpt":
-            counts["proof"] = dict(Counter(x["proof"] for x in sample))
+            for field in ("proof", "signup_tag", "arrival", "arrival_tag"):
+                counts[field] = dict(Counter(x[field] for x in sample))
         totals = {field: sum(x[field] for x in sample) for field in ("active", "first", "fast", "week")}
         items.append(dict(source=channel, id=rid, n=len(sample), **catalog[rid], **counts, **totals))
     return dict(total=len(eligible), missing=dict(missing), items=items,
