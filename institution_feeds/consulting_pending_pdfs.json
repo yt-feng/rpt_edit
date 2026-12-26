@@ -1,1 +1,34 @@
-[]
+[
+  {
+    "archived_at": "2026-12-26T02:34:15.276013+00:00",
+    "date": "261226",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "Is AI Computing Power Becoming a Commodity?",
+    "published": "2026-12-24T12:36:40-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/understanding-the-new-economics-of-ai-compute-markets",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/understanding-the-new-economics-of-ai-compute-markets.pdf",
+    "local_filename": "BCG_Is-AI-Computing-Power-Becoming-a-Commodity_8824dbff.pdf",
+    "bytes": 4066770,
+    "sha256": "401861c6ee72be61aa44d118e38430c0504743e9e2580a034ed37dc731b88755",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  },
+  {
+    "archived_at": "2026-12-26T02:34:17.282828+00:00",
+    "date": "261226",
+    "institution": "bcg",
+    "institution_en": "BCG",
+    "institution_cn": "波士顿咨询",
+    "title": "The Next-Gen Strategist in the Age of AI",
+    "published": "2026-12-24T12:30:06-05:00",
+    "source_page_url": "https://www.bcg.com/publications/2026/how-strategy-leaders-adapt-to-ai",
+    "pdf_url": "https://web-assets.bcg.com/pdf-src/prod-live/how-strategy-leaders-adapt-to-ai.pdf",
+    "local_filename": "BCG_The-Next-Gen-Strategist-in-the-Age-of-AI_c2c1e01e.pdf",
+    "bytes": 426347,
+    "sha256": "386ef200136f23c6bc425f7d7bc262ac0787667cb621288bb831ea904fa1715c",
+    "feed_pdf_candidates": [],
+    "force_reprocess": false
+  }
+]
