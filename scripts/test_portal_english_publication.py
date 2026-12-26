@@ -481,6 +481,41 @@ class EnglishPublicationTests(unittest.TestCase):
         wrong_version = {**identity, 'release_id': 'f'*32}
         with self.assertRaises(ExpansionError): audit_live(self.store, wrong_version, session)
 
+    def test_english_public_release_checks_exact_source_and_every_rendered_byte(self):
+        from portal_english_ui import homepage, preview_item
+        from portal_home_acceptance import render_home
+        def landing(*args, **kwargs):
+            return (b'<div id="guestResearchHome" lang="en"><section>'
+                    b'<div id="homeChatMessages" class="report-chat-messages"></div>'
+                    b'</section></div><!-- localized-research-body:end -->' + homepage(*args, **kwargs))
+        with mock.patch('portal_english_publication.homepage', landing):
+            _, identity, active = self.first_live()
+        raw = (self.root/'en/index.html').read_bytes()
+        public = render_home(ORIGIN+'/en/', raw)
+        self.assertIn(b'earnings-comparison', public)
+        ledger = read_ledger(self.store, active['ledger_sha256'])
+        probe = ORIGIN+'/.well-known/edge-release/'+identity['release_id']+'/en/'
+        pages = {ORIGIN+'/en/': public, probe: raw}
+        def reply(value, status=200):
+            return mock.Mock(status_code=status, content=stable_bytes(value), json=lambda: value, headers={})
+        def get(url, **kwargs):
+            if url == ORIGIN+'/.well-known/edge-state':
+                return reply(identity)
+            if url.startswith(ORIGIN+'/api/english/commentary'):
+                return reply({'policy': POLICY, 'total': 1, 'items': [preview_item(row) for row in ledger['items']]})
+            content = pages[url] if url in pages else (self.root/url[len(ORIGIN)+1:].split('?', 1)[0]).read_bytes()
+            return mock.Mock(status_code=200, content=content, headers={'Content-Language': 'en'})
+        session = mock.Mock()
+        session.get.side_effect = get
+        session.post.return_value = reply({'error': 'login_required'}, 401)
+        session.post.return_value.headers = {'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex'}
+        self.assertEqual(audit_live(self.store, identity, session)['status'], 'passed')
+        for published, pinned in [(raw, raw), (public+b' ', raw), (public, raw+b' '),
+                                  (public.replace(b'Yutong', b'Tamper'), raw)]:
+            pages[ORIGIN+'/en/'], pages[probe] = published, pinned
+            with self.assertRaisesRegex(ExpansionError, 'Live English preview/sitemap bytes differ'):
+                audit_live(self.store, identity, session)
+
     def test_api_preflight_cannot_treat_a_missing_route_as_a_published_access_boundary(self):
         session = mock.Mock()
         session.get.return_value = mock.Mock(status_code=404, content=b'{}', json=lambda: {'error': 'not_found'})

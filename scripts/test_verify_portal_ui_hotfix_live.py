@@ -14,6 +14,51 @@ class Response:
         return json.loads(self.content)
 
 class Acceptance(unittest.TestCase):
+    def test_homepage_projections_require_both_pinned_source_and_exact_reviewed_markup(self):
+        from portal_home_acceptance import matches_public_file, render_home
+
+        release = '2'*32
+        message = '<div id="homeChatMessages" class="report-chat-messages"></div>'
+        for route, lang, native in [('/en/', 'en', 'English'), ('/', 'zh-Hans', '中文'),
+                                    ('/it/', 'it', 'Italiano'), ('/de/', 'de', 'Deutsch'), ('/fr/', 'fr', 'Français')]:
+            if route in {'/en/', '/'}:
+                end = 'localized-research-body:end' if route == '/en/' else 'guest-research-home:end'
+                shell = (f'<div id="guestResearchHome" lang="{lang}"><section>{message}</section></div>'
+                         f'<!-- {end} --><p>Original collection</p>')
+            else:
+                title = 'KC桌面 · '+native
+                schema = {'@type': 'CollectionPage', 'name': title, 'url': ORIGIN+route,
+                          'inLanguage': lang, 'mainEntity': {'@type': 'ItemList'}}
+                shell = (f'<html lang="{lang}"><title>{title}</title><meta name="description" content="{title}">'
+                         f'<meta name="robots" content="index,follow"><link rel="canonical" href="{ORIGIN}{route}">'
+                         '<script type="application/ld+json">'+json.dumps(schema)+'</script>'
+                         '<body data-extended-portal="full" data-extended-ui="portal-shared-v1">'
+                         f'<h1 id="searchTitle">{title}</h1><label><input id="searchInput"></label>'
+                         '<div id="extendedResults">Original collection</div></body></html>')
+            raw = shell.encode()
+            projected = render_home(ORIGIN+route, raw)
+            self.assertNotEqual(raw, projected)
+            class Session:
+                def get(self, url, **kwargs):
+                    assert url == ORIGIN+'/.well-known/edge-release/'+release+route
+                    assert kwargs['allow_redirects'] is False
+                    return Response(self.raw)
+            session = Session()
+            session.raw = raw
+            def matches(live, size=len(raw)):
+                return matches_public_file(session, ORIGIN, release, route, live, hashlib.sha256(raw).hexdigest(), size)
+            with self.subTest(route=route):
+                self.assertTrue(matches(projected))
+                self.assertFalse(matches(projected, len(raw)+1))
+                self.assertFalse(matches(projected.replace(b'Original collection', b'Unexpected content')))
+                if route == '/en/':
+                    self.assertFalse(matches(projected.replace(b'29.62%', b'99.99%')))
+                self.assertFalse(matches(raw), 'Omitting an expected guide must not pass')
+                session.raw = raw + b' '
+                self.assertFalse(matches(projected))
+        self.assertFalse(matches_public_file(None, ORIGIN, release, '/en/blog/x.html', projected,
+                                              hashlib.sha256(raw).hexdigest(), len(raw)))
+
     def fixture(self, english_key='tenant_auth_session'):
         pages = {'charts.html': b'charts-with-new-analytics-hash', 'report.html': b'report-with-new-app-hash',
                  'assets/app.js': b'const AUTH_SESSION_KEY = "tenant_auth_session";',

@@ -23,6 +23,7 @@ from portal_english_ui import PUBLIC_ASSET_NAMES, account_session_key, detail, h
 from portal_extended_locales import ORIGIN, digest, stable_bytes
 from portal_extended_r2 import DEFAULT_PREFIX, R2NotFound, R2Store, safe_relative
 from portal_smoke_get import retry_public_get
+from portal_home_acceptance import matches_public_file
 
 ASSEMBLY = 'data/english-commentary/assembly.json'
 NS = 'http://www.sitemaps.org/schemas/sitemap/0.9'
@@ -405,8 +406,9 @@ def audit_live(store, identity, session):
         url = ORIGIN+'/en/' if relative == 'en/index.html' else ORIGIN+'/'+relative
         response = retry_public_get(session, url)
         expected = active['public_files'][relative]
-        require(response.status_code == 200 and len(response.content) == expected['bytes']
-                and digest(response.content) == expected['sha256'], 'Live English preview/sitemap bytes differ')
+        require(response.status_code == 200 and matches_public_file(
+            session, ORIGIN, identity['release_id'], url[len(ORIGIN):], response.content,
+            expected['sha256'], expected['bytes']), 'Live English preview/sitemap bytes differ')
         if relative.startswith('en/'):
             require(response.headers.get('Content-Language') == 'en', 'Live English language header differs')
         if relative == 'en/index.html':

@@ -11,6 +11,7 @@ import requests
 from portal_english_ui import account_session_key
 from portal_home_landing import INSTITUTION_LINK
 from portal_smoke_get import retry_public_get
+from portal_home_acceptance import matches_public_file
 from verify_portal_market_discovery import verify_market_discovery
 
 
@@ -126,7 +127,8 @@ def verify(origin, receipt, session, *, expect_previous=False):
             route = "/" + name.removesuffix(".html")
         url = origin + route + ("?v=" + digest[:12] if name.startswith("assets/") or "/assets/" in name else "")
         response = fetch(session, url)
-        if response.status_code != 200 or len(response.content) != descriptor["size"] or hashlib.sha256(response.content).hexdigest() != digest:
+        if response.status_code != 200 or not matches_public_file(
+                session, origin, expected["release_id"], route, response.content, digest, descriptor["size"]):
             raise ValueError("Live UI bytes differ from committed candidate")
         checked[url] = response.content
     if receipt.get("research_home"):
@@ -151,7 +153,8 @@ def verify(origin, receipt, session, *, expect_previous=False):
             if locale not in {'fr', 'es', 'zh-Hant', 'bg'} or f'{locale}/index.html' in changes:
                 raise ValueError('Unexpected locale catalog in release')
             response = fetch(session, origin + f'/{locale}/')
-            if response.status_code != 200 or hashlib.sha256(response.content).hexdigest() != expected_digest:
+            if response.status_code != 200 or not matches_public_file(
+                    session, origin, expected['release_id'], f'/{locale}/', response.content, expected_digest):
                 raise ValueError('Live catalog differs from the previous public release: ' + locale)
         if receipt.get('market_discovery'):
             verify_market_discovery(origin, receipt['market_discovery'], lambda url: fetch(session, url))
