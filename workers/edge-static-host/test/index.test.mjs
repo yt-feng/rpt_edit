@@ -845,3 +845,30 @@ for (const list of ["recent", "latest"]) {
     assert.doesNotMatch(html, /中文解读|data-interpretation/);
   });
 }
+
+test("English research comparisons preserve commentary, established links and release probes", async () => {
+  const env = fixture();
+  const base = '<div id="guestResearchHome" lang="en"><section><form>existing form</form><div id="homeChatMessages" class="report-chat-messages"></div></section></div><!-- localized-research-body:end --><main>existing commentary</main>';
+  const get = (path, opts) => worker.fetch(new Request("https://static.example.invalid" + path, opts), env);
+  env.STATIC_BUCKET.seed("en/index.html", base, { contentType:"text/html", etag:'"old"' });
+  const first = await get("/en/", {headers:{"If-None-Match":'"old"'}});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.has("etag"), false);
+  const html = await first.text();
+  assert.equal(html.match(/id="earnings-comparison"/g).length, 1);
+  assert.equal(html.match(/data-research-prompt=/g).length, 3);
+  assert.equal(html.match(/href="https:\/\/static\.cninfo\.com\.cn\/finalpage\/[0-9-]+\/[0-9]+\.PDF#page=\d+"/g).length, 3);
+  assert.equal(html.match(/href="\/reports\/[0-9a-f]{24}\.html"/g).length, 4);
+  assert.match(html, /<form>existing form<\/form>/);
+  assert.ok(html.endsWith("<main>existing commentary</main>"));
+  assert.doesNotMatch(html, /\/report\.html\?|\/en\/reports\/|\/download\b/);
+  assert.equal(await (await get("/.well-known/edge-release/" + RELEASE + "/en/")).text(), base);
+  assert.equal(await (await get("/ja/")).text(), "ja-home");
+  const head = await get("/en/", {method:"HEAD"});
+  assert.equal(head.headers.has("etag"), false);
+  assert.equal(await head.text(), "");
+  env.STATIC_BUCKET.seed("en/index.html", html, {contentType:"text/html"});
+  assert.equal(await (await get("/en/")).text(), html);
+  env.STATIC_BUCKET.seed("en/index.html", base.replace('lang="en"', 'lang="ja"'), {contentType:"text/html"});
+  assert.doesNotMatch(await (await get("/en/")).text(), /earnings-comparison/);
+});
