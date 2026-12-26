@@ -7,9 +7,45 @@ from __future__ import annotations
 
 import re
 
+
+# Match research questions across language variants, without inferring an
+# industry from a generic question ("what next?") or an issuer name.
+SPECIFIC = (
+    ((r"中国|china", r"公司利润|企业盈利|corporate earnings|corporate profits",r"宏观|GDP|经济增长|economic growth"),
+     "为什么经济增长与每股盈利可能不同步？",
+     "先对齐经济活动的地区与上市公司的收入来源，再分解利润率和股本变化。核对指数成份调整，最后比较同一币种下的总利润和每股盈利增速。"),
+    ((r"中国(?:经济|宏观)?[ :：_-]*(?:20\d{2}年?)?[ :：_-]*(?:经济|宏观)?展望|\bchina(?: macro| economic)?[ _:-]+(?:20\d{2}[ _:-]+)?(?:economic |macro )?outlook\b",),
+     "两份中国经济展望的增长预测，差别来自哪里？",
+     "对齐预测年份和数据截止日。分别列出消费、投资和净出口的增长贡献，标明不变价或现价。跨年展望先看重叠年份，再核对基期修订。"),
+    ((r"超大规模(?:云|企业|数据中心)|云巨头|大型云厂商|\bhyperscalers?\b", r"资本开支|资本支出|融资|\bcapex\b|funding|financing|债券|issuance"),
+     "大型云厂商增加资本开支，需要新借多少钱？",
+     "从同一财年的现金资本开支中扣除可用经营现金流，再单列租赁付款和到期债务。将缺口与净融资对照，避免把再融资全部算作扩张资金。"),
+    ((r"GOAL[ _:-]*POSITIONING|全球资产配置.{0,8}仓位|跨资产.{0,8}仓位",),
+     "跨资产仓位的改变来自交易，还是价格波动？",
+     "用旧权重和期间回报计算不交易时的新权重，再与新一期披露值比较。核对两期样本是否一致，尤其要区分调查、期货持仓和模型估算。"),
+    ((r"(?:半导体|芯片|semiconductor|chip)",r"MATCH\s*(?:法案|Act)|S\.\s*6088\b"),
+     "两份芯片政策研究采用了哪一版文本？",
+     "按报告日期记录对应的文本版本、所涉设备类别和实施时间。把可能受影响的订单与已经确认的收入分开，两期测算只比较相同的产品范围。"),
+    ((r"中国(?:在线|网络|手机)游戏|china(?:'s)? (?:online|mobile) gam(?:ing|es)",),
+     "新游戏上线和收入确认之间隔了多久？",
+     "按游戏列出上线日、首月流水和确认收入的期间，区分新产品首发和老产品活动。比较增长率时，先统一平台分成前后的口径。"),
+    ((r"中国(?:太阳能|光伏)|china(?:'s)? (?:solar|photovoltaic)",r"利润|盈利|价格|margin|profitab|pricing"),
+     "光伏价格变化如何传到每瓦利润？",
+     "在产业链的同一环节对照每瓦售价、单位成本和产能利用率。把库存减值单列，检查两期利润变化有多少来自当期生产。"),
+    ((r"预测|展望|outlook|forecast", r"服务器|server", r"BMC|基板管理控制器"),
+     "服务器出货和控制器用量各贡献了多少增量？",
+     "先按机型核对每台服务器的控制器数量，再看客户验证时间和新旧芯片切换。换算需求时保留同一批客户与统计期间。"),
+)
+
+
+def specific_topics(text):
+    return {f"specific:{index}" for index, (patterns, _, _) in enumerate(SPECIFIC)
+            if all(re.search(pattern, text, re.I) for pattern in patterns)}
+
+
 # Require each pattern on BOTH sides. A broad topic or a ticker by itself
 # cannot justify an interpretation. Order the most specific questions first.
-ANGLES = (
+ANGLES = SPECIFIC + (
     ((r"人民币|CNY|CNH|RMB", r"中间价|定盘|固定(?:汇率)?模型|fixing|fix model"),
      "两期人民币中间价模型，怎样比较预测误差？",
      "将每期模型预测值与对应交易日公布的中间价配对。用预测值减去当日中间价，再比较两期误差的方向和绝对值。直接相减两期预测值只能看到预测水平的变化。"),
@@ -37,15 +73,18 @@ ANGLES = (
 )
 
 
-def add_comparisons(rows):
+def add_comparisons(rows, originals=None):
+    originals = originals or {}
+    def text(item):
+        return item["title"] + " " + originals.get(item.get("path"), "")
     used = set()
     for row in rows:
         if not row.get("related"):
             continue
         for patterns, question, note in ANGLES:
-            if question in used or not all(re.search(p, row["title"], re.I) for p in patterns):
+            if question in used or not all(re.search(p, text(row), re.I) for p in patterns):
                 continue
-            if not any(all(re.search(p, other["title"], re.I) for p in patterns) for other in row["related"]):
+            if not any(all(re.search(p, text(other), re.I) for p in patterns) for other in row["related"]):
                 continue
             row["comparison"] = dict(question=question, note=note)
             used.add(question)

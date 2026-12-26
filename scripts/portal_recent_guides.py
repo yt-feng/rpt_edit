@@ -22,7 +22,7 @@ from build_portal_suite_site import (
 )
 from portal_discovery_quality import document_name_key, title_quality_flags
 from portal_public_readings import readings_from_page
-from portal_reading_pairs import add_comparisons
+from portal_reading_pairs import add_comparisons, specific_topics
 from portal_report_visibility import FLOOR_PATH, member_only_report, retired_report_ids, retirement_floor
 
 UPLOADS = "_admin-uploads/v1/items/"
@@ -324,8 +324,28 @@ class ReportPage(HTMLParser):
         self.canonicals = []
         self.report_ids = []
         self.robots = []
+        self.alternate = ""
+        self._heading = False
+        self._next = False
+        self._reading = False
+
+    def handle_data(self, text):
+        if self._heading:
+            self._next = text.strip() == "英文标题"
+        if self._reading:
+            self.alternate += text
+
+    def handle_endtag(self, tag):
+        if tag == "h2":
+            self._heading = False
+        if tag == "p":
+            self._reading = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "h2":
+            self._heading, self._next = True, False
+        if tag == "p":
+            self._reading, self._next = self._next, False
         attrs = dict(attrs)
         if tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs.get("href"))
@@ -357,6 +377,7 @@ class PublicSite:
         )))
         self.pages = {}
         self.reading_pages = {}
+        self.originals = {}
 
     def get(self, path):
         return self.site.get(self.origin + path, timeout=(5, 35), allow_redirects=False)
@@ -384,13 +405,26 @@ class PublicSite:
             if response.status_code == 200 and "text/html" in response.headers.get("Content-Type", ""):
                 page.feed(response.content.decode("utf-8"))
             self.pages[rid] = page.valid(rid, self.origin + path, response.headers.get("X-Robots-Tag", ""))
+            if self.pages[rid] and page.alternate:
+                alternate = good_title(page.alternate.strip())
+                if alternate and re.search(r"[a-z]{4,}", alternate, re.I):
+                    self.originals[path] = alternate
             if (self.pages[rid] and b'"subjectOf"' in response.content and len(response.content) <= 524288
                     and not re.search(r"nosnippet|nofollow|noarchive|max-snippet:\s*0", response.headers.get("X-Robots-Tag", ""), re.I)):
                 self.reading_pages[rid] = response.content
         return self.pages[rid]
 
     def add_readings(self, rows):
-        add_comparisons(rows)
+        add_comparisons(rows, self.originals)
+        # Use exactly the English heading already visible on the published page.
+        # Limit it to focused bilingual research questions, never filenames.
+        for row in rows:
+            original = self.originals.get(row["path"], "")
+            if (original and re.search(r"[一-鿿]", row["title"]) and not re.search(r"[一-鿿]", original)
+                    and original not in row["title"] and specific_topics(original)):
+                both = row["title"] + " · " + original
+                if len(both.encode("utf-16-le")) <= 320 and good_title(both):
+                    row["title"] = both
         # Only primary cards are eligible, never a similar title or a hot-only upload.
         for row in rows:
             rid = row.get("report_id", row["id"])
