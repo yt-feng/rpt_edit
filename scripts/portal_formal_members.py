@@ -237,7 +237,7 @@ def attribution(account, events, site):
         current = report_key(event.get("path"))
         at = ("same_report" if key and current and key[0] == current[0] else
               "other_report" if current else landing(event.get("path")))
-        evidence.setdefault((key, at, channel_proof(event)), event)
+        evidence.setdefault((key, at, channel_proof(event, site)), event)
         matches.add((sid, source(event, site), landing(event.get("landing_path")),
                      controlled("placement", PLACEMENTS), controlled("first_touch_source", SOURCES),
                      controlled("first_touch_landing", LANDINGS), touch,
@@ -317,7 +317,7 @@ def report(snapshot, history, event_lookup, site, public_ids, stop, catalog=None
                   prior_registrants_granted_28d=[r for r in all_recent if r["created"] < recent],
                   new_still_active_28d=[r for r in new if r["active"]],
                   registered_and_granted_63d=registered(granted, begin, stop))
-    entries = entry_summary(groups["registered_and_granted_63d"], catalog or {}, event_lookup, instant)
+    entries = entry_summary(groups["registered_and_granted_63d"], catalog or {}, event_lookup, instant, site)
     blogs = (article_entries(groups["registered_and_granted_63d"], catalog, site)
              if catalog and any(r["attr"].get("landing_pages") == "blog" for r in granted) else [])
     return dict(report_entries_63d=entries, article_entries_63d=blogs, schema="portal-formal-members-v1", through=str((stop - DAY).date()), timezone="Asia/Shanghai",

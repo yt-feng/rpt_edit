@@ -192,9 +192,10 @@ class FormalTest(unittest.TestCase):
                               session_started_at=(created-timedelta(minutes=2)).isoformat())]
             return [dict(session_id="secret-session", visitor_id="secret-visitor", type="page_view",
                          page="seo-report", source="catalog", report_id=rid, path=path,
+                         utm_source="chatgpt.com", referrer_host="example.org",
                          landing_path=path, ts=(created-timedelta(minutes=2)).isoformat())]
         for catalog in ({}, {rid: dict(title="Public")}):
-            data = m.report(snapshot(account(created)), [change(STOP-m.DAY)], lookup, "", set(), STOP, catalog)
+            data = m.report(snapshot(account(created)), [change(STOP-m.DAY)], lookup, "example.org", set(), STOP, catalog)
             self.assertNotIn("secret-", json.dumps(data))
             entries = data["report_entries_63d"]
             if not catalog:
@@ -203,6 +204,9 @@ class FormalTest(unittest.TestCase):
                 continue
             item, = entries["items"]
             self.assertEqual(item["proof"], {"both": 1})
+            self.assertEqual(item["arrival"], {"tag_self": 1})
+            self.assertEqual(item["arrival_tag"], {"domain_tag": 1})
+            self.assertEqual(item["signup_tag"], {"domain_tag": 1})
             self.assertEqual(item["view"], {"confirmed": 1})
             self.assertEqual(item["at"], {"same_report": 1})
             self.assertEqual(item["locale"], {"ko": 1})
