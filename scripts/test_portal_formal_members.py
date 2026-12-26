@@ -158,6 +158,29 @@ class FormalTest(unittest.TestCase):
                             (dict(referrer_host="gemini.google.com"), "gemini")]:
             self.assertEqual(m.source(args, "example.org"), group)
 
+    def test_verified_http_catalog_excludes_retired_and_non_public_fields(self):
+        from unittest.mock import MagicMock
+        http = MagicMock()
+        client = http.Session.return_value.__enter__.return_value
+        api = client.get.return_value
+        api.status_code = 200
+        api.json.return_value = dict(item_count=3, items=[
+            dict(id="1"*24, title="Public", description="secret"),
+            dict(id="2"*24, title="Hidden"), dict(id="3"*24, title="Other",bank_code="JEF")],
+            retired_report_ids=["2"*24])
+        with patch.dict("sys.modules", {"requests": http, "requests.adapters": MagicMock(),
+                                        "urllib3.util.retry": MagicMock()}):
+            reports = m.public_reports("example.org")
+            self.assertEqual(set(reports), {"1"*24})
+            self.assertNotIn("secret", str(reports))
+            api.status_code = 403
+            with self.assertRaises(ValueError):
+                m.public_reports("example.org")
+            api.status_code = 200
+            api.json.return_value["item_count"] = 4
+            with self.assertRaises(ValueError):
+                m.public_reports("example.org")
+
     def test_report_entry_and_secondary_view(self):
         created = STOP - 2*m.DAY
         rid = "0123456789abcdef01234567"
@@ -221,7 +244,7 @@ class FormalTest(unittest.TestCase):
               patch.object(m, "client_from_env", return_value=(r2, "private")),
               patch.object(m.sys, "argv", ["program", "snapshot"]),
               patch.object(m.Path, "read_bytes", return_value=json.dumps(snapshot(user)).encode()),
-              patch.object(m.logging, "disable"), patch.object(m, "public_reports", return_value={}),
+              patch.object(m.logging, "disable"), patch.object(m, "public_reports", return_value={"0"*24: {"title":"Public"}}),
               contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
             self.assertEqual(m.main(), 0)
             archive = json.loads(r2.objects[m.OUT + "2026-12-25.json"])
