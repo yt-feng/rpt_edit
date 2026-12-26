@@ -82,6 +82,27 @@ class Chronology(unittest.TestCase):
 
 
 class Links(unittest.TestCase):
+    def test_narrow_edition_and_ticker_checks_for_followups(self):
+        from portal_reading_pairs import add_comparisons
+        for current, older, excluded, focus in (
+            ("Aspeed (5274.TWO) BMC 需求", "芯片公司(5274.TWO) AST2700 芯片升级", "芯片公司(5274.TW) 新品预览", "换代"),
+            ("深南电路 002916.SZ 资本支出说明", "深南电路 002916.SZ 新投资项目公布", "002917.SZ 投资项目", "扩产"),
+            ("内地与香港物业数据监测", "Mainland and Hong Kong property monitor", "香港物业数据监测", "地产"),
+            ("电子元件出货统计", "电子零部件出货数据统计", "电子设备年度出货统计", "工作日"),
+            ("中国新能源车周报订单", "China NEV weekly orders", "欧洲新能源车周报订单", "交付"),
+        ):
+            with self.subTest(current=current):
+                head = make(1, current)
+                old = make(2, older, "250905", "2025-09-06")
+                other = make(3, excluded, "250910", "2025-09-11")
+                row, = index(head, old, other)
+                self.assertEqual(row["related"][0]["title"], old["title"])
+                add_comparisons([row])
+                self.assertIn(focus, row["comparison"]["question"])
+                unrelated = dict(title=current, related=[dict(title=excluded)])
+                add_comparisons([unrelated])
+                self.assertNotIn("comparison", unrelated)
+
     def test_specific_old_links_only(self):
         latest_row = make(1, "云服务商 AI 资本开支与投资周期")
         broader = make(2, "行业投资者如何看待人工智能", "251215", "2025-12-17")
