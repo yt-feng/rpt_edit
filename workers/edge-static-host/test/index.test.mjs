@@ -872,3 +872,50 @@ test("English research comparisons preserve commentary, established links and re
   env.STATIC_BUCKET.seed("en/index.html", base.replace('lang="en"', 'lang="ja"'), {contentType:"text/html"});
   assert.doesNotMatch(await (await get("/en/")).text(), /earnings-comparison/);
 });
+
+test("reading filters use only validated rows and can be cleared without reloading or changing report links", async () => {
+  const get = guideFixture({ items: [
+    { reading, related: [{title: "Old study", path: "/reports/" + "c".repeat(24) + ".html"}] },
+    { id: "hot:0000000000000001", title: "Solar", added_at: new Date(Date.now() - 100 * 3600000).toISOString() },
+    { title: "<bad>", reading },
+  ] });
+  const html = await (await get("/reports/recent/")).text();
+  assert.match(html, /role="search" aria-label="筛选本页研报" hidden/);
+  assert.match(html, /有同题资料（1）/);
+  assert.match(html, /有中文解读（1）/);
+  assert.doesNotMatch(await (await guideFixture()("/reports/recent/")).text(), /id="reading-query"/);
+  const latest = await supplementaryList("latest", Date.now(), { reading })();
+  assert.match(latest, /id="reading-query"/);
+  assert.doesNotMatch(latest, /data-filter="(?:reading|related)"/); // All results have both.
+  const query = {value: "", focus() { this.focused = true; }};
+  const fields = {
+    "input[type=search]": query, "[data-filter=related]": {}, "[data-filter=reading]": {},
+    "[role=status]": {}, p: {}, button: {addEventListener(name,fn) { this[name] = fn; }},
+  };
+  const panel = {hidden: true, querySelector: key => fields[key], addEventListener(name,fn) { this[name] = fn; }};
+  const rows = ["AI & Capex", "AI Solar"].map((textContent,index) => ({
+    textContent, querySelector: (selector) => index === 0 && ["aside a","h4 a"].includes(selector),
+  }));
+  const sections = rows.map(row => ({heading:{textContent:"收录 · 1 篇"},
+    querySelector() {return this.heading;}, querySelectorAll() {return [row];}}));
+  const script = html.match(/<script id="reading-filter-script">([\s\S]+?)<\/script>/)[1];
+  const {runInNewContext} = await import("node:vm");
+  runInNewContext(script, {document:{querySelector:()=>panel, querySelectorAll:()=>sections}, window:{addEventListener(){}}});
+  assert.equal(panel.hidden,false);
+  query.value = "ＡＩ   solar";
+  panel.input();
+  assert.deepEqual(rows.map(row => row.hidden), [true,false]);
+  assert.equal(sections[0].hidden,true);
+  assert.equal(fields["[role=status]"].textContent, "显示 1 / 2 篇");
+  fields["[data-filter=related]"].checked = true;
+  panel.input();
+  assert.equal(fields.p.hidden,false);
+  assert.equal(sections[1].hidden,true);
+  fields.button.click();
+  assert.equal(query.focused,true);
+  assert.equal(fields.p.hidden,true);
+  assert.deepEqual(rows.map(row => row.hidden), [false,false]);
+  fields["[data-filter=reading]"].checked = true;
+  panel.input();
+  assert.deepEqual(rows.map(row => row.hidden), [false,true]);
+});
