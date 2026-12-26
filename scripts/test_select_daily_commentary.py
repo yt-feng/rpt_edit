@@ -2,7 +2,9 @@
 import hashlib
 import io
 import json
+from collections import Counter
 from contextlib import redirect_stdout, redirect_stderr
+from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -37,7 +39,72 @@ def entry(letter, name="UBS private outlook.pdf"):
             "path_display": "/private/" + name}
 
 
+def search_fixture(valid_index=None, days=14, elapsed_per_download=1, pages=20):
+    """Provide 20 private candidates per day, plus duplicate paths and folder aliases."""
+    today = date(2026, 12, 26)
+    folders = []
+    listings = {}
+    for age in range(days):
+        day = today - timedelta(days=age)
+        rows = [dict(entry("a"), content_hash=f"{age * 20 + i:04x}" * 16) for i in range(20)]
+        for fmt in (("%Y%m%d", "%y%m%d") if not age else ("%y%m%d",)):
+            name = day.strftime(fmt)
+            path = "/private/" + name
+            folders.append({".tag": "folder", "name": name, "path_lower": path})
+            listings[path] = [*rows, rows[0]]
+    listings[selector.DEFAULT_DROPBOX_ROOT] = folders
+    bad, good = document(count=1), document(count=pages)
+    attempts = []
+    stats = Counter()
+
+    def fetch(_token, row):
+        index = int(row["content_hash"][:4], 16)
+        attempts.append(index)
+        return good if index == valid_index else bad
+
+    with (
+        patch.dict("os.environ", COMMENTARY_TIEBREAKER=""),
+        patch.object(selector, "dropbox_access_token", return_value="fixture"),
+        patch.object(selector, "list_folder", side_effect=lambda _, path, **kw: listings[path]) as listing,
+        patch.object(selector, "download", side_effect=fetch),
+        patch.object(selector.time, "monotonic", side_effect=lambda: len(attempts) * elapsed_per_download),
+    ):
+        selected = selector.select(today, set(), stats)
+    return selected, stats, attempts, listing.call_count
+
+
 class SelectionTests(unittest.TestCase):
+    def test_cross_day_search_includes_fourteenth_day_within_original_budget(self):
+        selected, stats, attempts, _ = search_fixture(valid_index=13 * 20)
+        self.assertEqual(selected[0]["source_date"], "2026-12-13")
+        self.assertEqual(attempts[:13], [*range(6), *range(20, 26), 40])
+        self.assertLessEqual(len(attempts), 48)
+        self.assertEqual((stats["days"], stats["revisited"]), (14, 0))
+
+    def test_second_pass_starts_with_newest_untried_file_after_48_rejections(self):
+        selected, stats, attempts, listings = search_fixture(valid_index=6)
+        self.assertEqual(selected[0]["source_date"], "2026-12-26")
+        self.assertEqual((len(attempts), attempts[-1], listings), (49, 6, 16))
+        self.assertEqual((stats["length"], stats["revisited"]), (48, 1))
+
+    def test_exhaustion_caps_downloads_and_deduplicates_across_passes(self):
+        for days, expected in [(14, 72), (4, 66)]:
+            with self.subTest(days=days):
+                selected, stats, attempts, _ = search_fixture(days=days)
+                self.assertIsNone(selected)
+                self.assertEqual(len(attempts), len(set(attempts)))
+                self.assertEqual(len(attempts), expected)
+                self.assertEqual(stats["attempt_limit"], int(expected == selector.MAX_TRIES))
+                self.assertEqual(stats["length"], expected)
+                self.assertNotIn("private", selector.diagnostics(stats))
+
+    def test_stop_starting_downloads_on_timeout_and_retain_valid_fallback(self):
+        selected, stats, attempts, _ = search_fixture(
+            valid_index=0, pages=31, elapsed_per_download=selector.SEARCH_SECONDS)
+        self.assertEqual(attempts, [0])
+        self.assertEqual(stats["time_limit"], 1)
+        self.assertEqual(selected[0]["pages"], 31)
+
     def test_native_body_anchors_and_one_based_exclusions(self):
         info = selector.inspect_pdf(document())
         self.assertEqual((info["pages"], info["body_pages"]), (12, 8))

@@ -9,8 +9,11 @@ import json
 import os
 import re
 import sys
+import time
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
+from itertools import groupby
 from pathlib import Path
 
 import pymupdf as fitz
@@ -42,7 +45,9 @@ ENGLISH = re.compile(
     r"could|should|our|we|their|to|of|in|by|as|on|while|than|which)\b", re.I)
 WORD = re.compile(r"[a-zA-Z]{2,}")
 MAX_BYTES = 32 * 1024 * 1024
-MAX_TRIES = 48
+# First pass: 6 + 6 + 12 * 3 = 48 at most. Only broaden an empty search.
+MAX_TRIES = 72
+SEARCH_SECONDS = 17 * 60  # Leave headroom in the 20-minute Actions step.
 
 
 def previous_hashes(path: Path | None) -> set[str]:
@@ -101,11 +106,17 @@ def prose(page, blocks: list[str], seen: set[str]) -> int:
     return count
 
 
-def inspect_pdf(raw: bytes) -> dict | None:
+def inspect_pdf(raw: bytes, stats: dict | None = None) -> dict | None:
+    def reject(reason):
+        if stats is not None:
+            stats[reason] = stats.get(reason, 0) + 1
+        return None
+
     with fitz.open(stream=raw, filetype="pdf") as doc:
-        if (not doc.is_pdf or doc.needs_pass or (doc.metadata or {}).get("encryption")
-                or not 12 <= len(doc) <= 36):
-            return None
+        if not doc.is_pdf or doc.needs_pass or (doc.metadata or {}).get("encryption"):
+            return reject("format")
+        if not 12 <= len(doc) <= 36:
+            return reject("length")
         seen = set()
         excluded = []
         chars = 0
@@ -113,15 +124,17 @@ def inspect_pdf(raw: bytes) -> dict | None:
             blocks = [b[4].strip() for b in page.get_text("blocks") if b[6] == 0]
             text = "\n".join(blocks)
             if jefferies_wechat_match(text):
-                return None
+                return reject("excluded")
             legal = LEGAL_HEADING.search(text) or len(LEGAL.findall(text)) >= 2
             count = 0 if legal else prose(page, blocks, seen)
             if not count:
                 excluded.append(number)
             chars += count
         good = len(doc) - len(excluded)
-        if good < 8 or chars < 8000:
-            return None
+        if good < 8:
+            return reject("thin_pages")
+        if chars < 8000:
+            return reject("thin_text")
         return dict(pages=len(doc), body_pages=good, body_chars=chars, excluded_pages=excluded)
 
 
@@ -147,34 +160,63 @@ def candidates(entries: list[dict], used: set[str], retired: set[str]):
         yield weight, digest, entry, institution
 
 
-def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
-    retired = retirement_floor()
-    token = dropbox_access_token()
-    for source_date, folder in dated_folders(list_folder(token, DEFAULT_DROPBOX_ROOT)):
+def candidate_batches(day, token, used, retired, stats, deadline):
+    """Sample newest days first, then revisit their untried rows without re-listing."""
+    salt = os.environ.get("COMMENTARY_TIEBREAKER", "")
+
+    def priority(row):
+        tie = hashlib.sha256((salt + row[1]).encode()).hexdigest() if salt else row[1]
+        return -row[0], tie
+
+    seen = set(used)
+    deferred = []
+    folders = dated_folders(list_folder(token, DEFAULT_DROPBOX_ROOT))
+    # A date may have both YYMMDD and YYYYMMDD folders. Share its quota.
+    for source_date, group in groupby(folders, key=lambda row: row[0]):
         if not 0 <= (day - source_date).days < 14:
             continue
-        path = folder.get("path_lower") or folder["path_display"]
-        entries = list_folder(token, path, recursive=True)
-        # Recovery schedules can try a different source of equal priority if
-        # one report repeatedly fails editorial review. Never relax eligibility.
-        salt = os.environ.get("COMMENTARY_TIEBREAKER", "")
-        def priority(row):
-            tie = hashlib.sha256((salt + row[1]).encode()).hexdigest() if salt else row[1]
-            return -row[0], tie
-        ordered = sorted(candidates(entries, used, retired), key=priority)
+        rows = []
+        for _, folder in group:
+            if time.monotonic() >= deadline:
+                stats["time_limit"] = 1
+                return
+            path = folder.get("path_lower") or folder["path_display"]
+            rows.extend(candidates(list_folder(token, path, recursive=True), seen, retired))
+        ordered = []
+        for row in sorted(rows, key=priority):
+            if row[1] not in seen:
+                seen.add(row[1])
+                ordered.append(row)
+        if not ordered:
+            continue
+        stats["days"] = stats.get("days", 0) + 1
+        limit = 6 if stats["days"] <= 2 else 3
+        yield source_date, ordered[:limit], False
+        if len(ordered) > limit:
+            deferred.append((source_date, ordered[limit:limit + 12]))
+    for source_date, rows in deferred:
+        yield source_date, rows, True
+
+
+def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
+    deadline = time.monotonic() + SEARCH_SECONDS
+    retired = retirement_floor()
+    token = dropbox_access_token()
+    for source_date, ordered, revisit in candidate_batches(day, token, used, retired, stats, deadline):
         fallback = None
-        attempts = 0
         for _, digest, entry, institution in ordered:
-            if digest in used:
-                continue
-            if attempts >= 12 or stats["checked"] >= MAX_TRIES:
-                break
-            attempts += 1
+            if stats["checked"] >= MAX_TRIES:
+                stats["attempt_limit"] = 1
+                return fallback
+            if time.monotonic() >= deadline:
+                stats["time_limit"] = 1
+                return fallback
             stats["checked"] += 1
-            used.add(digest)
+            if revisit:
+                stats["revisited"] = stats.get("revisited", 0) + 1
             try:
                 raw = download(token, entry)
-                info = inspect_pdf(raw)
+                info = inspect_pdf(raw, stats)
             except Exception:
                 stats["unreadable"] += 1
                 continue
@@ -186,13 +228,20 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 return info, raw
             if fallback is None:
                 fallback = info, raw
-        if fallback or stats["checked"] >= MAX_TRIES:
+        if fallback:
             return fallback
     return None
 
 
+def diagnostics(stats):
+    # Only numeric counters with known names may enter public runner logs.
+    keys = ("checked", "unreadable", "days", "revisited", "format", "length",
+            "excluded", "thin_pages", "thin_text", "time_limit", "attempt_limit")
+    return " ".join(f"{key}={stats[key]}" for key in keys)
+
+
 def main(argv=None) -> int:
-    stats = {"checked": 0, "unreadable": 0}
+    stats = Counter()
     # Existing API helpers may print source paths on retry. Neither those logs
     # nor untrusted exception strings should reach a public Actions console.
     stage = "arguments"
@@ -222,10 +271,9 @@ def main(argv=None) -> int:
     except (Exception, SystemExit) as exc:
         if isinstance(exc, SystemExit) and exc.code == 0:
             return 0
-        print(f"Selection failed ({stage}). checked={stats['checked']} unreadable={stats['unreadable']}",
-              file=sys.stderr)
+        print(f"Selection failed ({stage}). {diagnostics(stats)}", file=sys.stderr)
         return 1
-    print(f"Selected 1 PDF. checked={stats['checked']} pages={info['pages']} "
+    print(f"Selected 1 PDF. {diagnostics(stats)} pages={info['pages']} "
           f"body_pages={info['body_pages']} body_chars={info['body_chars']}")
     return 0
 
