@@ -24,7 +24,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            scripts/portal_analytics_records.py
+            scripts/portal_analytics_day_cache.py
             scripts/summarize_portal_analytics_day.py
+            scripts/test_summarize_portal_analytics_day.py
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-python@v5
@@ -34,8 +37,12 @@ jobs:
       - name: Install private archive client
         run: python -m pip install --disable-pip-version-check --quiet boto3==1.40.1
 
+      - name: Verify the daily reader
+        run: python -B scripts/test_summarize_portal_analytics_day.py
+
       - name: Build privacy-preserving summary
         env:
+          PORTAL_ANALYTICS_DAY_CACHE: "1"
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

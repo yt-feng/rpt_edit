@@ -26,6 +26,7 @@ jobs:
             scripts/render_private_config.py
             scripts/export_portal_growth_users.mjs
             scripts/portal_growth_users_r2_bridge.py
+            scripts/portal_analytics_records.py
             scripts/portal_formal_members.py
             scripts/test_portal_formal_members.py
             workers/portal-suite-worker/src

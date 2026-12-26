@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/diagnose_portal_member.py
+          sparse-checkout: |
+            scripts/portal_analytics_records.py
+            scripts/diagnose_portal_member.py
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:

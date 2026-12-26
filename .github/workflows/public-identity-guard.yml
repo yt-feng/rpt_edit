@@ -48,6 +48,13 @@ jobs:
         run: |
           python3 -m pip install --upgrade --disable-pip-version-check -c requirements-neutral-release-constraints.txt "requests>=2.31,<3" "Pillow>=10.1,<12" "boto3>=1.34,<2"
           python3 -B scripts/test_r2_transport.py
+          python3 -B scripts/test_portal_analytics_records.py
+          python3 -B scripts/test_summarize_portal_analytics_day.py
+          python3 -B scripts/test_summarize_portal_growth_range.py
+          python3 -B scripts/test_portal_formal_members.py
+          python3 -B scripts/test_diagnose_portal_member.py
+          node --test portal_suite/tests/worker-export-pagination.test.mjs portal_suite/tests/admin-pdf-intake.test.mjs
+          node scripts/test_portal_text_only_pdf_upload.js
           python3 -B scripts/test_portal_extended_r2.py
           python3 -B scripts/test_portal_extended_r2_sdk.py
           python3 -B scripts/test_portal_member_only_publication.py

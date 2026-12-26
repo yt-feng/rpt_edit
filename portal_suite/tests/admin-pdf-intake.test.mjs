@@ -1070,3 +1070,117 @@ test("two concurrent text-only uploads never bind one upload id to the other PDF
   assert.ok([409, 503].includes(loser.response.status));
   assert.notEqual(loser.data.upload.status, "completed");
 });
+
+const OVERRIDE_INDEX = "_catalog-pdf-overrides/indexes/public-v1.json";
+const OVERRIDE_HEADER = "X-Portal-Catalog-PDF-Index";
+const OVERRIDE_PATH = "/api/catalog-pdf-overrides";
+
+async function prepareOverride(bucket, extras = {}) {
+  const token = userToken(await seedUser(bucket, ADMIN));
+  const id = "1".repeat(24);
+  await bucket.seed(`${STATIC_PREFIX}/catalog.json`, {
+    items: [
+      { id, title: "Catalog report", filename: "catalog.pdf", available: false },
+      { id: "2".repeat(24), publisher_retired: true },
+    ],
+  });
+  const env = envFor(bucket, extras);
+  const save = (ctx) => upload(env, "/account-admin/text-only-pdf", token, UPLOAD_H, FINGERPRINT_A, {
+    id, pdf: pdfFile("catalog.pdf"),
+  }, ctx);
+  return { env, id, token, save };
+}
+
+test("public PDF status index reuses verified rows and invalidates on upload and retention", async () => {
+  const bucket = new MemoryR2();
+  const { env, id, save } = await prepareOverride(bucket, {
+    HOT_REPORT_CLEANUP_ENABLED: "true", HOT_REPORT_STORAGE_LIMIT_BYTES: 1,
+  });
+  const waits = [];
+  const empty = await request(env, OVERRIDE_PATH);
+  assert.equal(empty.data.total, 0);
+  bucket.holdList("_hot-reports/pdfs/");
+  try {
+    const uploaded = await save({ waitUntil(task) { waits.push(task); } });
+    assert.equal(uploaded.response.status, 201);
+    const cold = await request(env, OVERRIDE_PATH);
+    assert.equal(cold.response.headers.get(OVERRIDE_HEADER), "MISS");
+    assert.deepEqual(cold.data.items, [uploaded.data.item]);
+    assert.equal(cold.data.items[0].id, id);
+    const before = bucket.listCalls.length;
+    bucket.getKeys.length = 0;
+    const hit = await request(env, OVERRIDE_PATH);
+    assert.equal(hit.response.headers.get(OVERRIDE_HEADER), "HIT");
+    assert.match(hit.response.headers.get("Cache-Control"), /no-store/);
+    assert.deepEqual(hit.data, cold.data);
+    assert.deepEqual(bucket.getKeys, [OVERRIDE_INDEX]);
+    assert.equal(bucket.listCalls.length, before);
+    assert.deepEqual(Object.keys(bucket.json(OVERRIDE_INDEX).items[0]).sort(),
+      ["available", "id", "manual_pdf", "size_bytes", "uploaded_at"]);
+  } finally {
+    bucket.releaseHeldList();
+    await Promise.all(waits);
+  }
+  const after = await request(env, OVERRIDE_PATH);
+  assert.equal(after.response.headers.get(OVERRIDE_HEADER), "MISS");
+  assert.equal(after.data.total, 0);
+  assert.equal(bucket.json(`_catalog-pdf-overrides/items/${id}.json`).state, "deleted");
+});
+
+test("cached PDF availability is filtered by the current catalog and never authorizes downloads", async () => {
+  const bucket = new MemoryR2();
+  const { env, id } = await prepareOverride(bucket);
+  const generated_at = new Date().toISOString();
+  const base = { available: true, manual_pdf: true, size_bytes: 16, uploaded_at: generated_at };
+  await bucket.seed(OVERRIDE_INDEX, {
+    version: 1, generated_at,
+    items: [id, "2".repeat(24), "3".repeat(24)].map(key => ({
+      ...base, id: key, object_key: "private/path", uploaded_by: "not-for-public-list",
+    })),
+  });
+  const hit = await request(env, OVERRIDE_PATH);
+  assert.equal(hit.response.headers.get(OVERRIDE_HEADER), "HIT");
+  assert.deepEqual(hit.data.items, [{ ...base, id }]);
+  const download = await request(env, "/api/download", { method: "POST", body: JSON.stringify({ id }) });
+  assert.notEqual(download.response.status, 200);
+  assert.notEqual(download.response.headers.get("Content-Type"), "application/pdf");
+  assert.equal(bucket.getKeys.filter(key => key === OVERRIDE_INDEX).length, 1);
+});
+
+test("expired or corrupt PDF index rechecks archives, including when cache writes fail", async () => {
+  const bucket = new MemoryR2();
+  const { env, id, save } = await prepareOverride(bucket);
+  assert.equal((await save()).response.status, 201);
+  await bucket.seed(OVERRIDE_INDEX, "{bad-json");
+  bucket.failPutPrefixOnce = OVERRIDE_INDEX;
+  const bypass = await request(env, OVERRIDE_PATH);
+  assert.equal(bypass.response.headers.get(OVERRIDE_HEADER), "BYPASS");
+  assert.equal(bypass.data.items[0].id, id);
+  assert.equal((await request(env, OVERRIDE_PATH)).response.headers.get(OVERRIDE_HEADER), "MISS");
+  const index = bucket.json(OVERRIDE_INDEX);
+  await bucket.seed(OVERRIDE_INDEX, { ...index, generated_at: new Date(Date.now() - 16 * 60_000).toISOString() });
+  await bucket.delete(bucket.json(`_catalog-pdf-overrides/items/${id}.json`).object_key);
+  const expired = await request(env, OVERRIDE_PATH);
+  assert.equal(expired.response.headers.get(OVERRIDE_HEADER), "MISS");
+  assert.equal(expired.data.total, 0);
+});
+
+test("an older PDF scan cannot replace a simultaneous invalidation", async () => {
+  const bucket = new MemoryR2();
+  const { env, id, save } = await prepareOverride(bucket);
+  assert.equal((await save()).response.status, 201);
+  const put = bucket.put.bind(bucket);
+  let race = true;
+  bucket.put = async (key, value, options) => {
+    if (key === OVERRIDE_INDEX && race && options?.onlyIf) {
+      race = false;
+      await bucket.delete(bucket.json(`_catalog-pdf-overrides/items/${id}.json`).object_key);
+      await put(OVERRIDE_INDEX, JSON.stringify({ stale: "newer" }));
+    }
+    return put(key, value, options);
+  };
+  const read = await request(env, OVERRIDE_PATH);
+  assert.equal(race, false);
+  assert.deepEqual(read.data.items, []);
+  assert.deepEqual(bucket.json(OVERRIDE_INDEX).items, []);
+});

@@ -19,6 +19,7 @@ import sys
 from urllib.parse import urlsplit
 
 from portal_growth_users_r2_bridge import client_from_env
+from portal_analytics_records import decode_analytics_records
 
 BJT = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
@@ -322,7 +323,7 @@ class PrivateArchive:
         self.client = client
         self.bucket = bucket
 
-    def read(self, key):
+    def read(self, key, *, analytics=False):
         obj = self.client.get_object(Bucket=self.bucket, Key=key)
         body = obj["Body"]
         try:
@@ -331,7 +332,7 @@ class PrivateArchive:
             body.close()
         if len(raw) > 4 * 1024 * 1024:
             raise ValueError("Read limit exceeded")
-        return json.loads(raw)
+        return decode_analytics_records(raw) if analytics else json.loads(raw)
 
     def keys(self, prefix, lower="", upper=""):
         args = dict(Bucket=self.bucket, Prefix=prefix, MaxKeys=1000)
@@ -385,14 +386,14 @@ class PrivateArchive:
         for keys in copies.values():
             for key in keys:
                 try:
-                    event = self.read(key)
-                    if not isinstance(event, dict) or not instant(event.get("ts")):
+                    events = self.read(key, analytics=True)
+                    if not all(instant(event.get("ts")) for event in events):
                         raise ValueError("Invalid event")
                 except Exception:
                     if key == keys[-1]:
                         raise
                     continue
-                result.append(event)
+                result.extend(events)
                 break
         return result
 
