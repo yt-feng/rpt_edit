@@ -727,6 +727,87 @@ function addEnglishComparisons(html) {
   return html.slice(0, offset) + block + html.slice(offset);
 }
 
+// The approved translated collections contain commentary, not local copies of
+// the member catalog. Link a reading only while its card is still published.
+const EARNINGS_GUIDES = {
+  "/it/": {
+    language: "Italiano",
+    heading: "Risultati trimestrali e stime degli analisti",
+    description: "Cerca una società per nome o ticker. Confronta i ricavi e i margini pubblicati con le stime degli analisti per lo stesso trimestre.",
+    guide: "I ricavi sono in linea con le attese, ma l’utile è diverso? Cerca la società per nome o ticker. Confronta il margine lordo del trimestre con la stima pubblicata prima dei risultati. Controlla poi quanto hanno inciso le spese operative.",
+    reading: "Apple, ricavi e margini nel quarto trimestre fiscale",
+    research: "Ricerca con IA in cinese",
+    access: "Le domande sono riservate ai membri con accesso attivo a tutti i report.",
+  },
+  "/de/": {
+    language: "Deutsch",
+    heading: "Quartalszahlen und Analystenschätzungen",
+    description: "Suchen Sie nach dem Börsenkürzel und vergleichen Sie die Schätzungen für Umsatz und Gewinn mit den Quartalszahlen des Unternehmens.",
+    guide: "Wie nah lag die Prognose am tatsächlichen Gewinn? Suchen Sie nach dem Firmennamen oder dem Börsenkürzel. Vergleichen Sie die letzte Schätzung vor der Veröffentlichung mit dem Ergebnis desselben Quartals. Prüfen Sie, ob beide Werte um Einmaleffekte bereinigt sind.",
+    reading: "Apple im vierten Geschäftsquartal – Umsatz und Margen",
+    research: "KI-Recherche auf Chinesisch",
+    access: "Für Fragen ist eine aktive Mitgliedschaft mit Zugriff auf alle Berichte erforderlich.",
+  },
+  "/fr/": {
+    language: "Français",
+    heading: "Résultats trimestriels et prévisions des analystes",
+    description: "Recherchez une entreprise par nom ou symbole boursier. Comparez son chiffre d’affaires et sa marge brute aux prévisions du même trimestre.",
+    guide: "Le chiffre d’affaires a-t-il atteint le niveau prévu ? Recherchez l’entreprise par nom ou symbole boursier. Retenez la dernière prévision disponible avant l’annonce des résultats. Vérifiez le trimestre fiscal et la devise, puis comparez la marge brute prévue à celle publiée.",
+    reading: "Apple au quatrième trimestre de son exercice – ventes et marges",
+    research: "Recherche par IA en chinois",
+    access: "Seuls les membres disposant d’un accès actif à tous les rapports peuvent poser des questions.",
+  },
+};
+
+function addEarningsGuide(html, path, origin) {
+  const copy = EARNINGS_GUIDES[path];
+  const lang = path.slice(1, -1);
+  const label = "KC桌面 · " + copy.language;
+  const canonical = origin + path;
+  const oldTitle = '<title>' + label + '</title>';
+  const oldDescription = '<meta name="description" content="' + label + '">';
+  const oldHeading = '<h1 id="searchTitle">' + label + '</h1>';
+  const search = html.indexOf('<input id="searchInput"');
+  const afterSearch = html.indexOf('</label>', search);
+  // Do not replace a custom title, a different UI generation or a partial collection.
+  if (!html.includes('<html lang="' + lang + '"') || !html.includes('data-extended-portal="full"')
+      || !html.includes('data-extended-ui="portal-shared-v1"') || !html.includes('id="extendedResults"')
+      || search < 0 || afterSearch < search || !html.includes('<meta name="robots" content="index,follow">')
+      || !html.includes('<link rel="canonical" href="' + canonical + '">')
+      || !html.includes(oldTitle) || !html.includes(oldDescription) || !html.includes(oldHeading)
+      || html.includes('id="earnings-guide"')) return html;
+  const graph = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html);
+  if (!graph) return html;
+  let page;
+  try { page = JSON.parse(graph[1]); } catch { return html; }
+  if (page?.["@type"] !== "CollectionPage" || page.url !== canonical || page.inLanguage !== lang
+      || page.name !== label || page.mainEntity?.["@type"] !== "ItemList") return html;
+  const title = copy.heading + " | " + label;
+  page.name = title;
+  page.description = copy.description;
+  const meta = '<meta name="description" content="' + guideHTML(copy.description) + '">'
+    + (html.includes('property="og:title"') ? "" : '<meta property="og:title" content="' + guideHTML(title) + '">')
+    + (html.includes('property="og:description"') ? "" : '<meta property="og:description" content="' + guideHTML(copy.description) + '">')
+    + (html.includes('property="og:url"') ? "" : '<meta property="og:url" content="' + guideHTML(canonical) + '">')
+    + (html.includes('property="og:type"') ? "" : '<meta property="og:type" content="website">');
+  const readingPath = path + "blog/20261106-23d06b09965532c1.html";
+  const reading = html.includes('<h2><a href="' + origin + readingPath + '">')
+    ? '<p><a href="' + readingPath + '">' + guideHTML(copy.reading) + '</a></p>' : "";
+  const research = html.includes('href="' + origin + '/research.html"')
+    ? '<p><a href="/research.html" hreflang="zh-Hans" data-research-entry="earnings_guide_' + lang + '">'
+      + guideHTML(copy.research) + '</a> · ' + guideHTML(copy.access) + '</p>' : "";
+  // Keep the search box above the reading aid on narrow screens.
+  const offset = afterSearch + '</label>'.length;
+  const guide = '<div id="earnings-guide" class="notice" style="grid-column:1/-1;margin:0;padding:10px 16px;line-height:1.55;overflow-wrap:anywhere"><p>'
+    + guideHTML(copy.guide) + '</p>' + reading + research + '</div>';
+  return (html.slice(0, offset) + guide + html.slice(offset))
+    .replace(graph[0], () => '<script type="application/ld+json">'
+    + JSON.stringify(page).replaceAll("<", "\\u003c") + '</script>')
+    .replace(oldTitle, '<title>' + guideHTML(title) + '</title>')
+    .replace(oldDescription, meta)
+    .replace(oldHeading, '<h1 id="searchTitle">' + guideHTML(copy.heading) + '</h1>');
+}
+
 const LATEST_PATH = "/reports/latest/";
 const LATEST_KEY = "_discovery/latest-reports/v1.json";
 
@@ -919,7 +1000,8 @@ const productionWorker = {
     const hub = !releaseCheck && !request.headers.has("Range") &&
       /^\/reports\/(?:(?:institutions|topics)\/[a-z0-9-]+\/)?$/.test(requestedPath);
     const snapshot = hub ? Promise.all([recentGuides(env, 650), recentGuides(env, 650, LATEST_KEY)]) : null;
-    const home = !releaseCheck && ["/", "/en/"].includes(requestedPath) && !request.headers.has("Range");
+    const guideHome = Object.hasOwn(EARNINGS_GUIDES, requestedPath);
+    const home = !releaseCheck && (guideHome || ["/", "/en/"].includes(requestedPath)) && !request.headers.has("Range");
     let resolved = await resolveObject(env, prefix, relative, headOnly && !home, request);
     if (!releaseCheck) {
       const resolvedTargetPath = resolved
@@ -960,11 +1042,13 @@ const productionWorker = {
     const { object, candidate } = resolved;
     const headers = responseHeaders(object, candidate, url, releaseCheck);
     let body = object.body;
-    if (status === 200 && home && object.size < 512 * 1024 &&
+    // These three collections include the complete localized card list (>512 KiB).
+    if (status === 200 && home && object.size < (guideHome ? 2 * 1024 * 1024 : 512 * 1024) &&
         headers.get("content-type").startsWith("text/html") && !headers.has("content-encoding")) {
       body = await new Response(body).arrayBuffer();
       const original = new TextDecoder().decode(body);
-      const updated = requestedPath === "/en/" ? addEnglishComparisons(original) : addReadingEntry(original);
+      const updated = guideHome ? addEarningsGuide(original, requestedPath, url.origin)
+        : requestedPath === "/en/" ? addEnglishComparisons(original) : addReadingEntry(original);
       if (original !== updated) {
         for (const key of ["etag", "last-modified", "content-length", "accept-ranges"]) headers.delete(key);
         return new Response(headOnly ? null : updated, { headers });

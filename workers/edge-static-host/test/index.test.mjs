@@ -919,3 +919,72 @@ test("reading filters use only validated rows and can be cleared without reloadi
   panel.input();
   assert.deepEqual(rows.map(row => row.hidden), [false,true]);
 });
+
+for (const [lang, native, keyword] of [
+  ["it", "Italiano", "stime degli analisti"], ["de", "Deutsch", "Analystenschätzungen"],
+  ["fr", "Français", "prévisions des analystes"],
+]) {
+  test("Earnings guide retains the approved " + lang + " collection, links and access routes", async () => {
+    const env = fixture();
+    const root = "https://static.example.invalid";
+    const path = "/" + lang + "/";
+    const home = root + path;
+    const get = (url = path, opts) => worker.fetch(new Request(root + url, opts), env);
+    const seed = (html) => env.STATIC_BUCKET.seed(lang + "/index.html", html, { contentType: "text/html", etag: '"old"' });
+    const article = "blog/20261106-23d06b09965532c1.html";
+    const title = "KC桌面 · " + native;
+    const graph = { "@type": "CollectionPage", url: home, name: title, inLanguage: lang,
+      mainEntity: { "@type": "ItemList", numberOfItems: 1, itemListElement: [{ url: home + article }] } };
+    const header = '<title>' + title + '</title><meta name="description" content="' + title + '">';
+    const share = '<meta property="og:image" content="' + root + '/card.png">';
+    const alternate = '<link rel="alternate" hreflang="' + lang + '" href="' + home + '">';
+    const card = '<h2><a href="' + home + article + '">Apple</a></h2>';
+    const base = '<html lang="' + lang + '"><head>' + header + '<meta name="robots" content="index,follow">'
+      + '<link rel="canonical" href="' + home + '">' + alternate + share
+      + '<script type="application/ld+json">' + JSON.stringify(graph) + '</script></head>'
+      + '<body data-extended-portal="full" data-extended-ui="portal-shared-v1">'
+      + '<nav><a href="' + root + '/research.html">AI Research</a><button id="accountGate">Login</button></nav>'
+      + '<h1 id="searchTitle">' + title + '</h1><label><input id="searchInput"></label><div id="extendedResults">'
+      + card + " ".repeat(530 * 1024) + '</div></body></html>';
+    seed(base);
+    const response = await get(path, {headers: {"If-None-Match": '"old"'}});
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-language"), lang);
+    assert.equal(response.headers.has("etag"), false);
+    const html = await response.text();
+    assert.equal(html.match(/id="earnings-guide"/g)?.length, 1);
+    assert.ok(html.includes(share) && html.includes(alternate) && html.includes(card));
+    assert.ok(html.includes('<button id="accountGate">Login</button>') && html.includes('<input id="searchInput">'));
+    assert.ok(html.indexOf('id="earnings-guide"') > html.indexOf('</label>'));
+    assert.ok(html.includes('data-research-entry="earnings_guide_' + lang + '"'));
+    assert.ok(html.includes('href="' + path + article + '"'));
+    assert.ok(html.includes('href="/research.html" hreflang="zh-Hans"'));
+    assert.ok(!html.includes(path + "reports/") && !html.includes(path + "research.html"));
+    const schema = JSON.parse(html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+    assert.deepEqual(schema.mainEntity, graph.mainEntity);
+    assert.ok(schema.name.includes(keyword) && schema.name.endsWith(title));
+    assert.ok(html.includes('<title>' + schema.name + '</title>'));
+    assert.ok(html.includes('<meta property="og:title" content="' + schema.name + '">'));
+    assert.ok(html.includes('<meta name="description" content="' + schema.description + '">'));
+    assert.ok(html.includes('<meta property="og:description" content="' + schema.description + '">'));
+    assert.ok(html.match(/<h1 id="searchTitle">([^<]+)<\/h1>/)[1].includes(keyword));
+    assert.equal(await (await get(path + "?q=Apple")).text(), html);
+    assert.equal(await (await get("/.well-known/edge-release/" + RELEASE + path)).text(), base);
+    const head = await get(path, {method:"HEAD"});
+    assert.equal(head.headers.has("etag"), false);
+    assert.equal(await head.text(), "");
+    assert.equal(await (await get(path, {headers:{Range:"bytes=0-71"}})).text(), Buffer.from(base).subarray(0, 72).toString());
+    env.STATIC_BUCKET.seed(lang + "/" + article, base, { contentType: "text/html" });
+    assert.equal(await (await get(path + article)).text(), base);
+    for (const unchanged of [html, base.replace("index,follow", "noindex,follow"),
+      base.replace("CollectionPage", "Article"), base.replace(header, "<title>Custom</title>"),
+      base.replace('lang="' + lang + '"', 'lang="es"'), base.replace('portal-shared-v1', 'other')]) {
+      seed(unchanged);
+      assert.equal(await (await get()).text(), unchanged);
+    }
+    seed(base.replace(card, "").replace('/research.html', '/unavailable'));
+    const retired = await (await get()).text();
+    assert.ok(retired.includes(keyword));
+    assert.doesNotMatch(retired, /data-research-entry|href="\/(de|it|fr)\/blog\//);
+  });
+}
