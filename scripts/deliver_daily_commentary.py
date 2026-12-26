@@ -36,6 +36,8 @@ def file_name(day: str, metadata: dict) -> str:
     def clean(value: str, limit: int) -> str:
         text = unicodedata.normalize("NFKC", value)
         text = "".join(c if c.isprintable() else " " for c in text)
+        # Preserve numeric units in display names without inserting URL escapes.
+        text = re.sub(r"(?<=\d) *%", "％", text)
         text = re.sub(r'[\\/:*?"<>|%#&+]+', " ", text)
         return " ".join(text.split()).encode()[:limit].decode(errors="ignore").strip(" ._-")
 

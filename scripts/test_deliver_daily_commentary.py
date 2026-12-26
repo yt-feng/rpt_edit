@@ -55,6 +55,17 @@ class DeliveryTests(unittest.TestCase):
         fields["title"] = "长标题" * 100
         self.assertLess(len(delivery.file_name(DAY, fields).encode()), 220)
 
+    def test_percentages_survive_filename_and_webdav_round_trip(self):
+        expected = DAY + "_机构_股价下跌35％后为何上调评级.mp4"
+        for unit in ("%", "％", " %"):
+            name = delivery.file_name(DAY, dict(institution="机构", title_zh=f"股价下跌35{unit}后为何上调评级"))
+            self.assertEqual(name, expected)
+            self.assertTrue(self.target.url([name]).endswith(quote(expected)))
+            self.request.return_value = listing((name, 321))
+            self.assertEqual(delivery.current(self.target, FOLDER), (expected, 321))
+        fields = dict(institution="机构", title_zh="增速由3.5%降到2% / 分组%")
+        self.assertEqual(delivery.file_name(DAY, fields), DAY + "_机构_增速由3.5％降到2％ 分组.mp4")
+
     def test_listing_is_scoped_and_ignores_incomplete_objects(self):
         self.request.side_effect = [Mock(status_code=404), listing(("work.upload", 123)),
                                     listing(("file.MP4", 21), ("tmp", 13))]
