@@ -448,10 +448,13 @@ def main():
             catalog = public_reports(host)
         except Exception:
             catalog = {}  # Keep established totals available, mark entries unresolved.
+            print("::warning::Public catalog unavailable. Report entries require a refresh.")
         stage = "registration evidence"
         summary = report(snapshot, history, store.events, host.removeprefix("www."), guides, stop, catalog)
         stage = "archive verification"
         store.save(summary)
+        if not catalog:
+            return 1  # Persist coarse totals but never show a green run for a missing catalog.
     except Exception:
         # In a public repository neither exceptions nor business metrics belong in the log.
         print(f"Private attribution failed during {stage}.", file=sys.stderr)

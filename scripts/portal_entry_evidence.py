@@ -1,9 +1,7 @@
 """Private, public-report-level attribution. Never export user or session data."""
 from collections import Counter, defaultdict
 from datetime import timedelta
-import json
 import re
-from urllib.request import urlopen
 
 from portal_report_visibility import FLOOR_PATH, retirement_floor, retired_report_ids
 
@@ -31,11 +29,20 @@ def channel_proof(event):
 
 
 def public_reports(host):
-    url = "https://" + host + "/data/catalog.json"
-    with urlopen(url, timeout=45) as response:
-        if response.geturl() != url:
-            raise ValueError("Unexpected catalog redirect")
-        catalog = json.load(response)
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+
+    with requests.Session() as client:
+        client.mount("https://", HTTPAdapter(max_retries=Retry(
+            total=2, backoff_factor=1, status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods={"GET"}, respect_retry_after_header=False)))
+        response = client.get("https://" + host + "/data/catalog.json", timeout=(5, 45), allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError("Catalog not available")
+        catalog = response.json()
+    if not catalog.get("items") or catalog.get("item_count", len(catalog["items"])) != len(catalog["items"]):
+        raise ValueError("Incomplete public projection")
     blocked = retired_report_ids(catalog) | retirement_floor(FLOOR_PATH)
     result = {}
     for row in catalog["items"]:

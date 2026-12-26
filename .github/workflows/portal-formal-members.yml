@@ -41,7 +41,7 @@ jobs:
       - name: Check attribution and privacy contracts
         run: |
           python -B scripts/test_portal_formal_members.py
-          python -m pip install --disable-pip-version-check --quiet boto3==1.40.1
+          python -m pip install --disable-pip-version-check --quiet boto3==1.40.1 requests==2.32.5
 
       - name: Materialize canonical account role configuration
         env:
