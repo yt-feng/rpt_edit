@@ -7,6 +7,14 @@ from __future__ import annotations
 
 import re
 
+CHINA_EQUITY = (r"中国(?:股市|股票|权益市场|(?:策略|(?:20\d{2}年?)?战略展望).{0,50}(?:股票|股市|[AH]股))|"
+                r"\b(?:china|chinese) (?:equities|stocks|equity (?:market|strategy))\b")
+EQUITY_TASK = r"展望|策略|战略|复盘|回顾|教训|年度预测|\b(?:outlook|strategy|review|lessons)\b"
+
+
+def china_equity_reading(title):
+    return bool(re.search(CHINA_EQUITY, title, re.I) and re.search(EQUITY_TASK, title, re.I))
+
 
 # Match research questions across language variants, without inferring an
 # industry from a generic question ("what next?") or an issuer name.
@@ -41,6 +49,15 @@ SPECIFIC = (
     ((r"预测|展望|outlook|forecast", r"服务器|server", r"BMC|基板管理控制器"),
      "服务器出货和控制器用量各贡献了多少增量？",
      "先按机型核对每台服务器的控制器数量，再看客户验证时间和新旧芯片切换。换算需求时保留同一批客户与统计期间。"),
+    ((r"中国(?:新能源车|新能源汽车|电动车)|\bchina (?:nev|ev|electric vehicle)s?\b", r"订单|周报|weekly|orders"),
+     "中国新能源车周报中，新增订单与交付量怎样对照？",
+     "把订单日、交付日和上牌日分成三列，统一样本品牌和周末截止日。核对退订是否扣除、新车型是否刚纳入统计。若无法跟踪同一批订单，分列两条趋势，避免直接计算转化率。"),
+    ((r"物业数据监测|property (?:data )?monitor", r"香港|hong kong", r"中国大陆|内地|mainland"),
+     "内地与香港的地产周报，哪些数据可以放在一起比较？",
+     "按城市和房屋类型分行，另列成交、登记和银行估价的日期。比较同一指标的变化方向，标清样本和基期。若一边只有估值、另一边只有成交价，保留两列分别呈现。"),
+    ((r"电子元件|电子零部件|electronic components?", r"出货统计|出货数据|shipment (?:data|statistics)"),
+     "两期电子元件出货统计，环比变化受工作日影响多大？",
+     "先核对出货金额和数量是否分列，再按相同地区、品类和币种换算每个工作日的出货量。报告修订了上月数据时，以同一版数据计算环比。"),
 )
 
 
@@ -52,6 +69,15 @@ def specific_topics(text):
 # Require each pattern on BOTH sides. A broad topic or a ticker by itself
 # cannot justify an interpretation. Order the most specific questions first.
 ANGLES = SPECIFIC + (
+    ((CHINA_EQUITY, EQUITY_TASK),
+     "中国股市策略报告换了预测年份，怎样复核原先的判断？",
+     "先确认两份报告采用的市场和基准。若都覆盖同一年，逐项对照当年每股盈利预测、估值倍数和股息假设。若年份没有重叠，保留旧报告的发布日期和原始预测，等同口径数据公布后再核对。"),
+    ((r"深南电路|002916\.SZ|shennan circuits", r"资本支出|资本开支|投资项目|扩产|capex|investment projects?"),
+     "深南电路的融资计划和扩产项目怎样一一核对？",
+     "按项目列出资金用途、计划投资额和预计投产时间，在原文中核对项目名称与地点。若报告只写了融资总额，先保留未分配项。区分筹资完成、设备到位与客户验收三个日期。"),
+    ((r"信骅|信驊|Aspeed|5274\.TWO", r"BMC|AST2[0-9]{3}|基板管理控制器"),
+     "信骅的 BMC 需求预测如何与芯片换代进度对照？",
+     "把服务器平台、每台芯片数量和客户验证日期分开记录。在相同季度对比新旧型号的出货量，先扣除旧型号被替代的部分，再核对需求增量。"),
     ((r"人民币|CNY|CNH|RMB", r"中间价|定盘|固定(?:汇率)?模型|fixing|fix model"),
      "两期人民币中间价模型，怎样比较预测误差？",
      "将每期模型预测值与对应交易日公布的中间价配对。用预测值减去当日中间价，再比较两期误差的方向和绝对值。直接相减两期预测值只能看到预测水平的变化。"),

@@ -113,7 +113,7 @@ DISTINCT = (
     r"稀土|rare earths?", r"人形机器人|humanoid", r"固态电池|solid.state batter",
     r"光模块|optical transceiver", r"胰高血糖素样肽|GLP[- ]?1\b",
 )
-TICKER = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}\.(?:US|O|N)|\d{4,6}\.(?:HK|TW|T|KS|SH|SZ))(?![a-z0-9])", re.I)
+TICKER = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}\.(?:US|O|N)|\d{4,6}\.(?:HK|TWO|TW|T|KS|SH|SZ))(?![a-z0-9])", re.I)
 
 
 def signals(row):

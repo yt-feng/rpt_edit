@@ -109,7 +109,7 @@ class Eligibility(unittest.TestCase):
         events = [g.completed(receipt(), UID, NOW), g.Event(NOW, UID, "hot:" + "a" * 16, "")]
         second = {**manual(), "id": events[1].hot, "origin_report_id": events[1].hot}
         hot = {HOT: manual(), events[1].hot: second}
-        alternative = {"id": OTHER, "title": "亚洲股市展望与指数估值比较", "published_at": "2026-01-01"}
+        alternative = {"id": OTHER, "title": "中国股市展望与指数估值比较", "published_at": "2026-01-01"}
         result = one(events=events, catalog=catalog(alternative), public_hot=hot,
                      read=lambda key: second if events[1].hot[4:] in key else manual(),
                      head=lambda key: {**pdf(key), "Metadata": {"report_id": events[1].hot if events[1].hot[4:] in key else HOT,
@@ -120,6 +120,21 @@ class Eligibility(unittest.TestCase):
         self.assertEqual(row["related"], [{"title": alternative["title"], "path": f"/reports/{OTHER}.html"}])
         self.assertEqual(one(True, catalog=catalog(alternative), live=lambda rid: rid == RID)[0]["related"], [])
         self.assertEqual(one(catalog=catalog({**alternative, "title": TITLE})), [])
+
+    def test_china_research_keeps_its_market_across_review_and_outlook(self):
+        other = [
+            {"id": f"{i:024x}", "title": title, "published_at": "2026-01-01"}
+            for i, title in enumerate(("美国股市展望与盈利假设", "日本股票市场回顾",
+                                       "亚洲股市展望与指数估值比较", "中国策略年度手机市场回顾",
+                                       "中国银行业在美国的股票市场展望",
+                                       "中国股市年度回顾和行业轮动"), start=1)
+        ]
+        row, = one(True, catalog=catalog(*other))
+        self.assertEqual([link["title"] for link in row["related"]], [other[-1]["title"]])
+        g.add_comparisons([row])
+        self.assertIn("盈利预测", row["comparison"]["note"])
+        row, = one(True, catalog=catalog(*other[:-1]))
+        self.assertEqual(row["related"], [])
 
     def test_unsuitable_or_unrecognised_title_has_no_generic_filler(self):
         for title in ("tmp-1234567.pdf", "AI 短剧", "年度经济报告汇编第一辑", "内存与长周期的供需变化<bad>",

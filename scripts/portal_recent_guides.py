@@ -22,7 +22,7 @@ from build_portal_suite_site import (
 )
 from portal_discovery_quality import document_name_key, title_quality_flags
 from portal_public_readings import readings_from_page
-from portal_reading_pairs import add_comparisons, specific_topics
+from portal_reading_pairs import add_comparisons, china_equity_reading, specific_topics
 from portal_report_visibility import FLOOR_PATH, member_only_report, retired_report_ids, retirement_floor
 
 UPLOADS = "_admin-uploads/v1/items/"
@@ -238,14 +238,17 @@ def public_path(rid):
     return "/" + report_seo_path(rid)
 
 
-def suggestions(catalog, lens, names, rid, live):
+def suggestions(catalog, lens, names, rid, live, title):
+    # A Chinese market outlook may pair with a Chinese market review.
+    # The word "outlook" alone must not pair unrelated countries.
+    matches_topic = china_equity_reading if lens.topic == "equity-strategy" and china_equity_reading(title) else lens.matches
     matches, seen = [], set(names)
     for row in catalog:
-        if row["id"] == rid or not lens.matches(f"{row.get('title_zh', '')} {row.get('title', '')}"):
+        if row["id"] == rid or not (matches_topic(row.get("title_zh") or "") or matches_topic(row.get("title") or "")):
             continue
         candidate = good_title(item_display_title(row))
         keys = editions(row)
-        if not keys or seen & keys or not candidate or not lens.matches(candidate):
+        if not keys or seen & keys or not candidate or not matches_topic(candidate):
             continue
         seen.update(keys)
         if live(row["id"]):
@@ -308,7 +311,7 @@ def generate(events, catalog, public_hot, read, head, live, floor):
             "added_at": iso(event.added), "published_date": item_published_date(row),
             "path": public_path(rid) if rid else "/doc.html?id=" + quote(event.hot, safe=""),
             "question": question, "guide": guide,
-            "related": suggestions(ordered, lens, names, rid, live) if lens else [],
+            "related": suggestions(ordered, lens, names, rid, live, title) if lens else [],
         })
         seen.update(names | {event.hot, rid})
         if len(output) >= MAX_ITEMS:

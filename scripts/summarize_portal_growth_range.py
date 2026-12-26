@@ -1118,6 +1118,54 @@ def public_channel_rows(sessions: Iterable[Session], site_hosts: set[str]) -> li
     return result
 
 
+def reading_list_sessions(sessions: Iterable[Session], site_hosts: set[str], min_count: int) -> list[dict[str, Any]]:
+    """Count controlled clicks on the two list pages, not clicks anywhere in a session."""
+    paths = {
+        "/reports/latest/": ("latest_report_open", "latest_archive_open"),
+        "/reports/recent/": ("recent_guide_open",),
+    }
+    groups = {path: [] for path in paths}
+    for session in sessions:
+        path = session.landing_path
+        if path not in paths or not session.key.startswith("session:"):
+            continue
+        viewed = False
+        actions = set()
+        for event in session.events:
+            if normalize_path(event.get("path")) != path:
+                continue
+            if event.get("type") == "page_view":
+                viewed = True
+            action = event.get("action")
+            if event.get("type") != "report_open" or action not in paths[path]:
+                continue
+            recent = action == "recent_guide_open"
+            pattern = r"hot:[a-f0-9]{16}" if recent else r"[a-f0-9]{24}"
+            if (event.get("source") == ("hot" if recent else "catalog")
+                    and re.fullmatch(pattern, str(event.get("report_id") or ""))):
+                actions.add(action)
+        if viewed:
+            groups[path].append((session, actions))
+    output = []
+    for path, rows in groups.items():
+        if len(rows) < max(min_count, 2):
+            continue
+        # Missing instrumentation in older windows cannot prove a zero.
+        observed = {key: sum(key in actions for _, actions in rows) or None for key in paths[path]}
+        output.append({
+            "path": path, "landing_sessions": len(rows),
+            "organic_search_sessions": sum(channel_for_session(s, site_hosts) == "organic_search" for s, _ in rows),
+            "ai_referral_sessions": sum(channel_for_session(s, site_hosts) == "ai_referral" for s, _ in rows),
+            "primary_click_sessions": observed[paths[path][0]],
+            "archive_click_sessions": observed.get("latest_archive_open"),
+            "both_click_sessions": (sum(len(a) == 2 for _, a in rows)
+                                    if len(observed) == 2 and all(observed.values()) else None),
+            "download_success_sessions": sum(s.has("download_success") for s, _ in rows),
+            "registration_sessions": sum(s.successful_registration() for s, _ in rows),
+        })
+    return output
+
+
 def public_landing_family_rows(sessions: Iterable[Session], site_hosts: set[str]) -> list[dict[str, Any]]:
     grouped: dict[str, list[Session]] = defaultdict(list)
     for session in sessions:
@@ -1614,6 +1662,7 @@ def build_growth_review(
         "download_diagnostics": public_download_diagnostics(session_rows),
         "session_segments": public_session_segments(session_rows, site_hosts, min_count),
         "top_landing_pages": public_landing_rows(session_rows, site_hosts, min_count),
+        "reading_list_sessions": reading_list_sessions(session_rows, site_hosts, min_count),
         "landing_page_families": public_landing_family_rows(session_rows, site_hosts),
         "daily": daily_rows(session_rows, rows, start, end, site_hosts),
         "daily_session_concentration": daily_session_concentration(session_rows),
@@ -1689,6 +1738,19 @@ def markdown_summary(review: dict[str, Any]) -> str:
             f"| {row['channel']} | {row['sessions']} | {row['engaged_sessions']} | {observed(row.get('intentional_engaged_sessions'))} | "
             f"{row['report_open_sessions']} | {row['download_success_sessions']} |"
         )
+    if review.get("reading_list_sessions"):
+        lines.extend([
+            "", "## 研报导读入口", "",
+            "| 入口 | 落地会话 | 自然搜索 | AI 引荐 | 主报告点击 | 往期点击 | 两者均点击 | 下载成功 | 注册成功 |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for item in review["reading_list_sessions"]:
+            lines.append(f"| {item['path']} | {item['landing_sessions']} | {item['organic_search_sessions']} | "
+                         f"{item['ai_referral_sessions']} | {observed(item['primary_click_sessions'])} | "
+                         f"{observed(item['archive_click_sessions'])} | {observed(item['both_click_sessions'])} | "
+                         f"{item['download_success_sessions']} | {item['registration_sessions']} |")
+        lines.append("只统计有明确会话且看到入口页的落地会话。往期点击仅适用于最新研报。两类点击可来自不同报告。"
+                     "点击不能确认详情加载。下载和注册按同会话分别统计，无法据此认定先后顺序、正式开通或付款。")
     concentration = review.get("daily_session_concentration", {})
     lines.extend([
         "", "## 按日会话集中度", "",

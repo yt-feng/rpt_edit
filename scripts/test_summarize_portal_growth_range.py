@@ -64,6 +64,39 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
 
 
 class GrowthReviewTest(unittest.TestCase):
+    def test_reading_lists_require_specific_pages_clicks_and_ids(self):
+        day = "2026-12-25"
+        latest, recent = "/reports/latest/", "/reports/recent/"
+        def make(session, path=latest, **fields):
+            return event(str(len(rows)), day, "private-" + session, "private-visitor", path=path, **fields)
+        rows = []
+        for path in [latest, recent]:
+            for suffix in ("one", "two"):
+                rows.append(make(path + suffix, path, referrer_host="google.com"))
+        for action in ("latest_report_open", "latest_report_open", "latest_archive_open"):
+            rows.append(make(latest + "one", event_type="report_open", source="catalog", report_id="a"*24, action=action))
+        rows.append(make(latest + "one", event_type="account_auth", action="register", status="success"))
+        rows.append(make(latest + "two", "/other", event_type="report_open", source="catalog",
+                         report_id="b"*24, action="latest_archive_open"))
+        rows.append(make(latest + "two", event_type="report_open", source="catalog",
+                         report_id="bad", action="latest_report_open"))
+        rows.append(make("no-view", event_type="report_open", source="catalog",
+                         report_id="c"*24, action="latest_report_open"))
+        rows.append(make(recent + "one", recent, event_type="report_open", source="hot",
+                         report_id="hot:"+"a"*16, action="recent_guide_open"))
+        review = growth.build_growth_review(rows, day, day)
+        new, manual = review["reading_list_sessions"]
+        self.assertEqual((new["landing_sessions"], new["organic_search_sessions"]), (2, 2))
+        self.assertEqual((new["primary_click_sessions"], new["archive_click_sessions"],
+                          new["both_click_sessions"], new["registration_sessions"]), (1, 1, 1, 1))
+        self.assertEqual(manual["primary_click_sessions"], 1)
+        self.assertIsNone(manual["archive_click_sessions"])
+        self.assertIsNone(manual["both_click_sessions"])
+        self.assertNotIn("private-", json.dumps(review["reading_list_sessions"]))
+        self.assertIn("研报导读入口", growth.markdown_summary(review))
+        self.assertEqual(growth.build_growth_review(rows[:1], day, day)["reading_list_sessions"], [])
+        self.assertIsNone(growth.build_growth_review(rows[:2], day, day)["reading_list_sessions"][0]["primary_click_sessions"])
+
     def post_diagnostics(self, rows: list[dict[str, object]]) -> dict[str, object]:
         return growth.build_growth_review(rows, "2026-10-25", "2026-10-25")["post_download_diagnostics"]
 
