@@ -1,48 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-26T00:00:00+08:00",
+  "retry_at": "2026-12-27T00:00:00+08:00",
   "items": {
-    "1200741": {
-      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
-      "published": "2026-12-18",
-      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
-    },
-    "1201421": {
-      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
-      "published": "2026-12-23",
-      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201361": {
-      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
-      "published": "2026-12-22",
-      "title": "East Coast Economic Corridor in West Bengal",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201366": {
-      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
-      "published": "2026-12-22",
-      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201151": {
-      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
-      "published": "2026-12-21",
-      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
     "1201496": {
       "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
       "published": "2026-12-23",
@@ -114,6 +74,46 @@
       "observed_at": "2026-12-25T02:03:39.235111+00:00",
       "since_days": 7,
       "run_id": "51706030146"
+    },
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
+    "1201421": {
+      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
+      "published": "2026-12-23",
+      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201361": {
+      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
+      "published": "2026-12-22",
+      "title": "East Coast Economic Corridor in West Bengal",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201366": {
+      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
+      "published": "2026-12-22",
+      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
+      "published": "2026-12-21",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
     }
   }
 }
