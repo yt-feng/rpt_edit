@@ -596,6 +596,61 @@ function addReadingEntry(html) {
   return html.slice(0, anchor) + REPORT_ENTRY + "\n          " + html.slice(anchor);
 }
 
+// A reading aid on the English research surface. The source links point to
+// public issuer filings and existing catalog entries, never private documents.
+// Keep the commentary list and all its language and account routes intact.
+const EARNINGS_COMPARISONS = [
+  {
+    question: "Yutong Bus · What could separate bullish and bearish analyst views?",
+    answer: "Start with sales mix. Yutong reported 2025 gross margins of 29.62% on overseas sales and 19.09% on domestic sales. Hold each margin fixed and change only the overseas share of revenue. Then hold the mix fixed and change each margin. This separates the effect of selling in a different market from the effect of earning more per sale.",
+    filing: "2026-03-31/1225050742.PDF#page=14",
+    records: [["1b24658ba2e72e1abf7dd670", "UBS · Q3 2026 earnings"], ["756146f1d9b2f844ece5b72d", "Morgan Stanley · long-term outlook"]],
+    prompt: "Compare Yutong Bus earnings assumptions for the same fiscal year. Which differences come from export mix, unit volumes or margins? Cite dated evidence and flag missing estimates.",
+  },
+  {
+    question: "China Coal Xinji Energy · Which assumptions drive the stock outlook?",
+    answer: "Separate coal sales from power generation before comparing earnings forecasts. In 2025, Xinji generated 14.223 billion kWh and delivered 13.446 billion kWh to the grid. Use the grid figure when checking tariff assumptions. For coal, check the tonnes sold externally and the price per tonne. Exclude internal transfers when combining the two businesses.",
+    filing: "2026-03-28/1225040764.PDF#page=9",
+    records: [],
+    prompt: "Compare the coal and power assumptions behind China Coal Xinji Energy earnings scenarios. Check external coal volumes, realized prices, electricity delivered to the grid and tariffs. Distinguish disclosed figures from estimates and identify missing evidence.",
+  },
+  {
+    question: "Songcheng Performance · How can I compare revenue forecasts?",
+    answer: "Match each venue and holiday period first. For shows the company operates, compare paid attendance and average net ticket revenue. Keep fees for managing partner venues separate. If one forecast includes a new venue, compare the same venues first and add the opening separately. A first-quarter review and a third-quarter review cover different seasons.",
+    filing: "2026-04-24/1225164604.PDF#page=9",
+    records: [["1e7d3d5b27686a98d7ae8d0b", "UBS · Q1 2026 results"], ["1dcdf6f5fb414ec75c5b0e9c", "Goldman Sachs · Q3 2026 results"]],
+    prompt: "Compare Songcheng Performance forecasts for the same venues and calendar period. Separate attendance, net ticket revenue, opening dates and management fees. Cite the original disclosures and label any assumptions.",
+  },
+];
+
+function addEnglishComparisons(html) {
+  const anchor = html.indexOf(MESSAGE_ANCHOR);
+  const start = html.indexOf('id="guestResearchHome" lang="en"');
+  const end = html.indexOf("<!-- localized-research-body:end -->");
+  if (start < 0 || anchor <= start || end <= anchor || html.includes('id="earnings-comparison"')
+      || html.lastIndexOf(MESSAGE_ANCHOR) !== anchor) return html;
+  const examples = EARNINGS_COMPARISONS.map((item) => {
+    const links = item.records.map(([id, label]) => '<a href="/reports/' + id + '.html">' + guideHTML(label) + '</a>').join(" · ");
+    return '<details style="border-top:1px solid var(--guest-line);padding:12px 0">'
+      + '<summary style="cursor:pointer;font-weight:600">' + guideHTML(item.question) + '</summary>'
+      + '<p>' + guideHTML(item.answer) + '</p>'
+      + '<a href="https://static.cninfo.com.cn/finalpage/' + item.filing + '" rel="noreferrer">2025 annual report, p. '
+      + item.filing.split("#page=")[1] + ' (Chinese PDF)</a>'
+      + (links ? '<p>Research index in Chinese · ' + links + '</p>' : "")
+      + '<div class="guest-prompts"><button type="button" data-research-prompt="' + guideHTML(item.prompt)
+      + '">Use this question</button></div></details>';
+  }).join("");
+  const block = '<section id="earnings-comparison" aria-labelledby="earnings-heading" style="color:var(--guest-body);font-size:15px;line-height:1.65;overflow-wrap:anywhere">'
+    + '<h2 id="earnings-heading" style="font-size:21px;line-height:1.35">How to compare analyst earnings forecasts</h2>'
+    + '<p>Match the forecast year and the dates of the estimates. Compare operating assumptions before valuation multiples. These questions use company filings to test scenarios. They do not represent analyst ratings.</p>'
+    + examples + '</section>';
+  // Place the guide below the existing question, answer and follow-up areas.
+  const position = html.indexOf('</section>', anchor);
+  if (position < 0 || position > end) return html;
+  const offset = position + '</section>'.length;
+  return html.slice(0, offset) + block + html.slice(offset);
+}
+
 const LATEST_PATH = "/reports/latest/";
 const LATEST_KEY = "_discovery/latest-reports/v1.json";
 
@@ -786,7 +841,7 @@ const productionWorker = {
     const hub = !releaseCheck && !request.headers.has("Range") &&
       /^\/reports\/(?:(?:institutions|topics)\/[a-z0-9-]+\/)?$/.test(requestedPath);
     const snapshot = hub ? Promise.all([recentGuides(env, 650), recentGuides(env, 650, LATEST_KEY)]) : null;
-    const home = !releaseCheck && requestedPath === "/" && !request.headers.has("Range");
+    const home = !releaseCheck && ["/", "/en/"].includes(requestedPath) && !request.headers.has("Range");
     let resolved = await resolveObject(env, prefix, relative, headOnly && !home, request);
     if (!releaseCheck) {
       const resolvedTargetPath = resolved
@@ -831,7 +886,7 @@ const productionWorker = {
         headers.get("content-type").startsWith("text/html") && !headers.has("content-encoding")) {
       body = await new Response(body).arrayBuffer();
       const original = new TextDecoder().decode(body);
-      const updated = addReadingEntry(original);
+      const updated = requestedPath === "/en/" ? addEnglishComparisons(original) : addReadingEntry(original);
       if (original !== updated) {
         for (const key of ["etag", "last-modified", "content-length", "accept-ranges"]) headers.delete(key);
         return new Response(headOnly ? null : updated, { headers });
