@@ -18,6 +18,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+from portal_entry_evidence import channel_proof, entry_summary, public_reports, report_key
 from portal_growth_users_r2_bridge import client_from_env
 from portal_analytics_records import decode_analytics_records
 
@@ -181,6 +182,8 @@ def source(event, site):
 def landing(path):
     if not path:
         return "unknown"
+    if report_key(path):
+        return "report"
     path = re.sub(r"^/[a-z]{2}(?:-[a-z]{2,4})?/", "/", path.lower().split("?")[0].split("#")[0])
     if path in {"/", "/index.html"}:
         return "home"
@@ -205,6 +208,7 @@ def attribution(account, events, site):
     created = account["created"]
     owners = defaultdict(set)
     matches = set()
+    evidence = {}
     for event in events:
         when = instant(event.get("ts"))
         if not when or not created <= when < created + SEARCH or when > account["grant"]:
@@ -226,6 +230,11 @@ def attribution(account, events, site):
             return event[key] if event.get(key) in allowed else "unknown"
         touch = controlled("hot_touch", HOT)
         code = event.get("hot_touch_id") or ""
+        key = report_key(event.get("landing_path"))
+        current = report_key(event.get("path"))
+        at = ("same_report" if key and current and key[0] == current[0] else
+              "other_report" if current else landing(event.get("path")))
+        evidence.setdefault((key, at, channel_proof(event)), event)
         matches.add((sid, source(event, site), landing(event.get("landing_path")),
                      controlled("placement", PLACEMENTS), controlled("first_touch_source", SOURCES),
                      controlled("first_touch_landing", LANDINGS), touch,
@@ -236,6 +245,8 @@ def attribution(account, events, site):
     if len(matches) != 1 or any(len(owners[row[0]]) > 1 for row in matches):
         return {"match": "conflict"}
     _, channel, page, placement, first_source, first_page, hot, latest, code = matches.pop()
+    # Keep broad counts if duplicate records disagree at URL level.
+    account["_entry"] = next(iter(evidence.items())) if len(evidence) == 1 else None
     return dict(match="matched", registration_sources=channel, landing_pages=page,
                 registration_placements=placement, first_touch_sources=first_source,
                 first_touch_landings=first_page, hot_touches=hot, latest_touches=latest, code=code)
@@ -275,7 +286,7 @@ def matured(rows, start):
                 granted_within_7d=converted, rate=converted / len(subset) if subset else None)
 
 
-def report(snapshot, history, event_lookup, site, public_ids, stop):
+def report(snapshot, history, event_lookup, site, public_ids, stop, catalog=None):
     rows = accounts(snapshot)
     begin, recent = stop - 63 * DAY, stop - 28 * DAY
     first, changes = first_grants(history, recent, stop)
@@ -302,7 +313,8 @@ def report(snapshot, history, event_lookup, site, public_ids, stop):
                   prior_registrants_granted_28d=[r for r in all_recent if r["created"] < recent],
                   new_still_active_28d=[r for r in new if r["active"]],
                   registered_and_granted_63d=registered(granted, begin, stop))
-    return dict(schema="portal-formal-members-v1", through=str((stop - DAY).date()), timezone="Asia/Shanghai",
+    entries = entry_summary(groups["registered_and_granted_63d"], catalog or {}, event_lookup, instant)
+    return dict(report_entries_63d=entries, schema="portal-formal-members-v1", through=str((stop - DAY).date()), timezone="Asia/Shanghai",
                 snapshot_at=instant(snapshot["generated_at"]).isoformat(),
                 definition="First audited active unlimited all-site grant. No payment inference. Active at snapshot.",
                 evidence="Authenticated register success with explicit session within 30 seconds of account creation.",
@@ -432,8 +444,12 @@ def main():
         history = store.history()
         stage = "guide index"
         guides = store.guide_ids()
+        try:
+            catalog = public_reports(host)
+        except Exception:
+            catalog = {}  # Keep established totals available, mark entries unresolved.
         stage = "registration evidence"
-        summary = report(snapshot, history, store.events, host.removeprefix("www."), guides, stop)
+        summary = report(snapshot, history, store.events, host.removeprefix("www."), guides, stop, catalog)
         stage = "archive verification"
         store.save(summary)
     except Exception:

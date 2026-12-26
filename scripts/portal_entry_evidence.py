@@ -1,0 +1,114 @@
+"""Private, public-report-level attribution. Never export user or session data."""
+from collections import Counter, defaultdict
+from datetime import timedelta
+import json
+import re
+from urllib.request import urlopen
+
+from portal_report_visibility import FLOOR_PATH, retirement_floor, retired_report_ids
+
+LOCALES = set("en fr pt es ja tr ru ar ko th it de vi ms id tl hi zh-Hant pl cs nl km my fa gu ur te mr he bn ta uk bo kk mn ug yue".split())
+DAY = timedelta(days=1)
+
+
+def report_key(path):
+    match = re.fullmatch(r"/(?:([A-Za-z-]+)/)?reports/([a-f0-9]{24})\.html", re.split(r"[?#]", path or "", maxsplit=1)[0])
+    if match and (not match[1] or match[1] in LOCALES):
+        return match[2], match[1] or "zh"
+    return None
+
+
+def channel_proof(event):
+    host = (event.get("referrer_host") or "").lower().strip().rstrip(".")
+    tag = (event.get("utm_source") or "").lower().strip()
+    def chat(value):
+        return bool(re.fullmatch(r"(?:[a-z0-9-]+\.)*(?:chatgpt\.com|chat\.openai\.com)", value))
+    if chat(host):
+        return "both" if tag == "chatgpt" or chat(tag) else "referrer" if not tag else "conflict"
+    if tag == "chatgpt" or chat(tag):
+        return "tag_only" if host in {"", "direct", "unknown", "invalid"} else "conflict"
+    return "unconfirmed"
+
+
+def public_reports(host):
+    url = "https://" + host + "/data/catalog.json"
+    with urlopen(url, timeout=45) as response:
+        if response.geturl() != url:
+            raise ValueError("Unexpected catalog redirect")
+        catalog = json.load(response)
+    blocked = retired_report_ids(catalog) | retirement_floor(FLOOR_PATH)
+    result = {}
+    for row in catalog["items"]:
+        rid = row.get("id", "")
+        if not re.fullmatch(r"[a-f0-9]{24}", rid) or rid in blocked:
+            continue
+        title = str(row.get("title_zh") or row.get("title") or "").strip()[:360]
+        if title:
+            result[rid] = dict(title=title, original=str(row.get("title") or "")[:360],
+                               published=str(row.get("published_at") or "")[:10],
+                               collected=str(row.get("first_seen_at_bjt") or "")[:10])
+    if not result:
+        raise ValueError("Public catalog unavailable")
+    return result
+
+
+def page_proof(row, event, lookup, instant):
+    if not lookup or not event.get("visitor_id"):
+        return "unknown"
+    try:
+        stamp = instant(event["ts"])
+        delta = instant(event["client_ts"]) - instant(event["session_started_at"])
+        if not timedelta() <= delta <= DAY:
+            return "unknown"
+        start = stamp - delta - timedelta(seconds=12)
+        events = lookup(dict(created=start, grant=stamp))
+        key = report_key(event["landing_path"])
+        confirmed = False
+        for view in events:
+            if view.get("session_id") != event["session_id"] or instant(view["ts"]) > stamp:
+                continue
+            if (view.get("user") or {}).get("id") not in (None, "", row["uid"]):
+                return "conflict"
+            if (view.get("type") == "page_view" and view.get("visitor_id") == event["visitor_id"]
+                    and report_key(view.get("path")) == key and report_key(view.get("landing_path")) == key
+                    and view.get("page") == "seo-report" and view.get("source") == "catalog"
+                    and view.get("report_id") == key[0] and not view.get("verified_bot")
+                    and view.get("device_type") != "bot"):
+                confirmed = True
+        return "confirmed" if confirmed else "unobserved"
+    except Exception:
+        return "unknown"  # Secondary checks must not drop a verified grant.
+
+
+def entry_summary(rows, catalog, lookup, instant):
+    eligible = [r for r in rows if r["attr"].get("landing_pages") == "report"]
+    sessions = Counter(r["_entry"][1]["session_id"] for r in rows if r.get("_entry"))
+    groups, missing = defaultdict(list), Counter()
+    for r in eligible:
+        entry = r.get("_entry")
+        if not entry or sessions[entry[1]["session_id"]] != 1:
+            missing["conflict"] += 1
+            continue
+        (key, at, proof), event = entry
+        if not key or key[0] not in catalog:
+            missing["unresolved"] += 1
+            continue
+        channel = r["attr"]["registration_sources"]
+        view = page_proof(r, event, lookup, instant)
+        if view == "conflict":
+            missing["conflict"] += 1
+            continue
+        groups[(channel, key[0])].append(dict(locale=key[1], at=at, proof=proof, view=view,
+              placement=r["attr"]["registration_placements"], active=r["active"],
+              first=event.get("is_returning") is False, fast=r["grant"]-r["created"] < DAY,
+              week=r["grant"]-r["created"] < 7*DAY))
+    items = []
+    for (channel, rid), sample in sorted(groups.items()):
+        counts = {field: dict(Counter(x[field] for x in sample)) for field in ("locale", "at", "view", "placement")}
+        if channel == "chatgpt":
+            counts["proof"] = dict(Counter(x["proof"] for x in sample))
+        totals = {field: sum(x[field] for x in sample) for field in ("active", "first", "fast", "week")}
+        items.append(dict(source=channel, id=rid, n=len(sample), **catalog[rid], **counts, **totals))
+    return dict(total=len(eligible), missing=dict(missing), items=items,
+                chatgpt_landings=dict(Counter(r["attr"]["landing_pages"] for r in rows
+                                               if r["attr"].get("registration_sources") == "chatgpt")))
