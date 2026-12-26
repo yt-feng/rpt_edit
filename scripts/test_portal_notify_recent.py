@@ -2,7 +2,7 @@ import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
-from portal_notify_recent import PAGE, OUTPUT, RECEIPT, notify
+from portal_notify_recent import PAGE, OUTPUT, RECEIPT, SITE_BUILD_KEY, notify
 
 KEY = "a" * 32
 ORIGIN = "https://example.invalid"
@@ -40,6 +40,25 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(notify(self.storage, self.site, KEY), "awaiting_visibility")
         self.data[OUTPUT]["items"] = []
         self.assertEqual(notify(self.storage, self.site, KEY), "empty")
+        self.site.site.post.assert_not_called()
+
+    def test_public_proof_tracks_the_serving_slot(self):
+        def get(path):
+            if path == PAGE:
+                return self.page
+            if path == "/" + SITE_BUILD_KEY + ".txt":
+                return SimpleNamespace(status_code=200, content=(SITE_BUILD_KEY + "\n").encode())
+            return SimpleNamespace(status_code=404, content=b"")
+        self.site.get.side_effect = get
+        self.assertEqual(notify(self.storage, self.site, KEY), "acknowledged_202")
+        payload = self.site.site.post.call_args.kwargs["json"]
+        self.assertEqual(payload["key"], SITE_BUILD_KEY)
+        self.assertEqual(payload["keyLocation"], ORIGIN + "/" + SITE_BUILD_KEY + ".txt")
+
+    def test_no_public_proof_never_submits(self):
+        self.site.get.side_effect = lambda path: self.page if path == PAGE else SimpleNamespace(status_code=200, content=b"unknown")
+        with self.assertRaises(ValueError):
+            notify(self.storage, self.site, KEY)
         self.site.site.post.assert_not_called()
 
     def test_unacknowledged_is_retried(self):

@@ -8,6 +8,7 @@ import sys
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from build_portal_suite_site import INDEXNOW_KEY as SITE_BUILD_KEY
 from portal_recent_guides import PublicSite, Storage, OUTPUT, iso
 
 PAGE = "/reports/recent/"
@@ -61,16 +62,24 @@ def notify(storage, site, key):
         return "awaiting_visibility"
     if (storage.read(RECEIPT) or {}).get("digest") == digest:
         return "unchanged"
-    if not re.fullmatch("[a-zA-Z0-9-]{8,128}", key):
-        raise ValueError("IndexNow key unavailable")
-    key_path = "/" + key + ".txt"
-    proof = site.get(key_path)
-    if proof.status_code != 200 or proof.content.decode("utf-8-sig").strip() != key:
+    # The deployed slot can use the builder's public proof even when a
+    # separately configured notification key has been rotated. Only a matching
+    # live file on this exact HTTPS host is authoritative. No key is changed.
+    for candidate in dict.fromkeys((key.strip(), SITE_BUILD_KEY)):
+        if not re.fullmatch("[a-zA-Z0-9-]{8,128}", candidate):
+            continue
+        key_path = "/" + candidate + ".txt"
+        proof = site.get(key_path)
+        if proof.status_code == 200 and proof.content.decode("utf-8-sig").strip() == candidate:
+            key = candidate
+            break
+    else:
         raise ValueError("Public site verification pending")
     result = site.site.post("https://api.indexnow.org/indexnow", timeout=(5, 20), allow_redirects=False, json={
         "host": urlsplit(site.origin).hostname, "key": key, "keyLocation": site.origin + key_path, "urlList": [url],
     })
     if result.status_code not in (200, 202):
+        print("Notification HTTP status", result.status_code)
         raise RuntimeError("IndexNow did not acknowledge")
     receipt = dict(version=1, digest=digest, acknowledged_at=iso(datetime.now(timezone.utc)), status=result.status_code)
     storage.client.put_object(Bucket=storage.bucket, Key=RECEIPT, Body=json.dumps(receipt).encode(),
