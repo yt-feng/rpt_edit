@@ -12,11 +12,15 @@ from build_portal_suite_site import INDEXNOW_KEY as SITE_BUILD_KEY
 from portal_recent_guides import PublicSite, Storage, OUTPUT, iso
 
 PAGE = "/reports/recent/"
+LATEST_PAGE = "/reports/latest/"
+LATEST_OUTPUT = "_discovery/latest-reports/v1.json"
+LATEST_RECEIPT = "_discovery/latest-reports/indexnow-v1.json"
 RECEIPT = "_discovery/recent-guides/indexnow-v1.json"
 
 
 class LivePage(HTMLParser):
-    def __init__(self):
+    def __init__(self, latest=False):
+        self.latest = latest
         super().__init__()
         self.canonical = []
         self.robots = []
@@ -29,16 +33,17 @@ class LivePage(HTMLParser):
             self.canonical.append(attrs.get("href"))
         if tag == "meta" and attrs.get("name") in ("robots", "bingbot", "googlebot"):
             self.robots.append(attrs.get("content", ""))
-        if tag == "body" and attrs.get("data-recent-guides") == "v1":
-            self.count = attrs.get("data-recent-count")
-        if tag == "a" and attrs.get("data-guide"):
-            self.ids.append((attrs["data-guide"], attrs.get("href")))
+        if tag == "body" and attrs.get("data-latest-reports" if self.latest else "data-recent-guides") == "v1":
+            self.count = attrs.get("data-latest-count" if self.latest else "data-recent-count")
+        key = "data-report" if self.latest else "data-guide"
+        if tag == "a" and attrs.get(key):
+            self.ids.append((attrs[key], attrs.get("href")))
 
 
-def visible_digest(response, url, items):
-    if not items or response.status_code != 200 or response.headers.get("x-recent-guides") != "v1":
+def visible_digest(response, url, items, latest=False):
+    if not items or response.status_code != 200 or response.headers.get("x-latest-reports" if latest else "x-recent-guides") != "v1":
         return None
-    page = LivePage()
+    page = LivePage(latest)
     html = response.content.decode("utf-8")
     page.feed(html)
     robots = ",".join(page.robots + [response.headers.get("x-robots-tag", "")])
@@ -51,17 +56,35 @@ def visible_digest(response, url, items):
     return hashlib.sha256(main[0].encode()).hexdigest() if main else None
 
 
-def notify(storage, site, key):
-    snapshot = storage.read(OUTPUT) or {}
+def notify(storage, site, key, latest=False):
+    receipt_key = LATEST_RECEIPT if latest else RECEIPT
+    snapshot = storage.read(LATEST_OUTPUT if latest else OUTPUT) or {}
     items = snapshot.get("items")
     if snapshot.get("version") != 1 or not items:
         return "empty"
-    url = site.origin + PAGE
-    digest = visible_digest(site.get(PAGE), url, items)
+    path = LATEST_PAGE if latest else PAGE
+    url = site.origin + path
+    digest = visible_digest(site.get(path), url, items, latest)
     if not digest:
         return "awaiting_visibility"
-    if (storage.read(RECEIPT) or {}).get("digest") == digest:
+    prior = storage.read(receipt_key) or {}
+    if prior.get("digest") == digest:
         return "unchanged"
+    urls = [url]
+    # The separate latest list contains verified, public canonical report pages
+    # only. Submit additions, never old related links or unverified detail paths.
+    seen = []
+    if latest:
+        seen = prior.get("submitted_ids", [])
+        for row in items:
+            rid = row["id"]
+            if not re.fullmatch(r"[0-9a-f]{24}", rid) or row["path"] != "/reports/" + rid + ".html":
+                raise ValueError("Non-public report path")
+            if rid not in seen:
+                if not site.live(rid):
+                    raise ValueError("Report not visible")
+                urls.append(site.origin + row["path"])
+        seen = list(dict.fromkeys([r["id"] for r in items] + seen))[:300]
     # The deployed slot can use the builder's public proof even when a
     # separately configured notification key has been rotated. Only a matching
     # live file on this exact HTTPS host is authoritative. No key is changed.
@@ -76,22 +99,24 @@ def notify(storage, site, key):
     else:
         raise ValueError("Public site verification pending")
     result = site.site.post("https://api.indexnow.org/indexnow", timeout=(5, 20), allow_redirects=False, json={
-        "host": urlsplit(site.origin).hostname, "key": key, "keyLocation": site.origin + key_path, "urlList": [url],
+        "host": urlsplit(site.origin).hostname, "key": key, "keyLocation": site.origin + key_path, "urlList": urls,
     })
     if result.status_code not in (200, 202):
         print("Notification HTTP status", result.status_code)
         raise RuntimeError("IndexNow did not acknowledge")
     receipt = dict(version=1, digest=digest, acknowledged_at=iso(datetime.now(timezone.utc)), status=result.status_code)
-    storage.client.put_object(Bucket=storage.bucket, Key=RECEIPT, Body=json.dumps(receipt).encode(),
+    if latest:
+        receipt.update(submitted_ids=seen, notified_count=len(urls))
+    storage.client.put_object(Bucket=storage.bucket, Key=receipt_key, Body=json.dumps(receipt).encode(),
                               ContentType="application/json", CacheControl="private, no-store")
-    if receipt != storage.read(RECEIPT):
+    if receipt != storage.read(receipt_key):
         raise ValueError("Missing receipt")
     return "acknowledged_" + str(result.status_code)
 
 
 if __name__ == "__main__":
     try:
-        print(notify(Storage(), PublicSite(os.environ["PORTAL_SITE_URL"]), os.getenv("INDEXNOW_KEY", "")))
+        print(notify(Storage(), PublicSite(os.environ["PORTAL_SITE_URL"]), os.getenv("INDEXNOW_KEY", ""), latest=sys.argv[1:] == ["--latest"]))
     except Exception as exc:
         print("Notification deferred (" + type(exc).__name__ + "). Will retry next refresh.", file=sys.stderr)
         sys.exit(1)

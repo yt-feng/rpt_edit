@@ -148,7 +148,7 @@ class FormalTest(unittest.TestCase):
             self.assertEqual(m.source({"referrer_host": host}, "example.org"), expected)
 
     def test_channels_and_landing_groups_match_entry_categories(self):
-        for path, group in {"/reports/recent/": "recent", "/doc": "detail", "/zh-Hant/reports/institutions/a/": "institution",
+        for path, group in {"/reports/latest/": "latest", "/reports/recent/": "recent", "/doc": "detail", "/zh-Hant/reports/institutions/a/": "institution",
                             "/en/reports/topics/example/": "topic", "/reports/topics.html": "index",
                             "/blog": "blog", "/index.html": "home", "": "unknown"}.items():
             self.assertEqual(m.landing(path), group)

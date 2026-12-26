@@ -28,7 +28,7 @@ ROOTS = ("_analytics/events/", "_analytics_backup/events/")
 OUT = "_analytics/formal-members/v1/"
 GUIDES = "_discovery/recent-guides/v1.json"
 SOURCES = set("chatgpt perplexity claude gemini copilot other_ai google bing baidu other_search social email referral campaign direct self unknown".split())
-LANDINGS = set("home report institution topic index blog recent detail other unknown".split())
+LANDINGS = set("home report institution topic index blog recent latest detail other unknown".split())
 HOT = {"recent_page", "guide_link", "hot_report", "none", "unknown"}
 PLACEMENTS = set(("index navigation home_hero research_intro research_limit report_detail daily_goal account_modal "
                   "research_tab home_research blog_article public_cache account membership access support "
@@ -185,6 +185,8 @@ def landing(path):
         return "home"
     if path in {"/report.html", "/doc.html", "/doc"}:
         return "detail"
+    if path in {"/reports/latest", "/reports/latest/"}:
+        return "latest"
     if path in {"/reports/recent", "/reports/recent/"}:
         return "recent"
     if path.startswith("/reports/institutions/"):
@@ -226,15 +228,16 @@ def attribution(account, events, site):
         matches.add((sid, source(event, site), landing(event.get("landing_path")),
                      controlled("placement", PLACEMENTS), controlled("first_touch_source", SOURCES),
                      controlled("first_touch_landing", LANDINGS), touch,
+                     controlled("latest_touch", {"list", "new_report", "archive", "none", "unknown"}),
                      code if touch in {"guide_link", "hot_report"} and re.fullmatch("hot:[a-f0-9]{16}", code) else ""))
     if not matches:
         return {"match": "unknown"}
     if len(matches) != 1 or any(len(owners[row[0]]) > 1 for row in matches):
         return {"match": "conflict"}
-    _, channel, page, placement, first_source, first_page, hot, code = matches.pop()
+    _, channel, page, placement, first_source, first_page, hot, latest, code = matches.pop()
     return dict(match="matched", registration_sources=channel, landing_pages=page,
                 registration_placements=placement, first_touch_sources=first_source,
-                first_touch_landings=first_page, hot_touches=hot, code=code)
+                first_touch_landings=first_page, hot_touches=hot, latest_touches=latest, code=code)
 
 
 def counts(rows, key):
@@ -244,9 +247,9 @@ def counts(rows, key):
 def distribution(rows, public_ids):
     result = {"n": len(rows)}
     for key in ("match", "registration_sources", "landing_pages", "registration_placements",
-                "first_touch_sources", "first_touch_landings", "hot_touches"):
+                "first_touch_sources", "first_touch_landings", "hot_touches", "latest_touches"):
         result[key] = counts(rows, key)
-    for key, field in (("first_touch_coverage", "first_touch_sources"), ("hot_touch_coverage", "hot_touches")):
+    for key, field in (("first_touch_coverage", "first_touch_sources"), ("hot_touch_coverage", "hot_touches"), ("latest_touch_coverage", "latest_touches")):
         result[key] = len(rows) - result[field].get("unknown", 0)
     # Retain only recurring combinations for prioritising existing acquisition paths.
     paths = Counter((r["attr"]["registration_sources"], r["attr"]["landing_pages"],
@@ -292,7 +295,8 @@ def report(snapshot, history, event_lookup, site, public_ids, stop):
                           first_grants=len(day_grants), match=counts(day_grants, "match"),
                           registration_sources=counts(day_grants, "registration_sources"),
                           first_touch_sources=counts(day_grants, "first_touch_sources"),
-                          hot_touches=counts(day_grants, "hot_touches")))
+                          hot_touches=counts(day_grants, "hot_touches"),
+                          latest_touches=counts(day_grants, "latest_touches")))
     groups = dict(first_grants_28d=all_recent, new_registrants_granted_28d=new,
                   prior_registrants_granted_28d=[r for r in all_recent if r["created"] < recent],
                   new_still_active_28d=[r for r in new if r["active"]],

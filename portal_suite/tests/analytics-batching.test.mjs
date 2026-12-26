@@ -445,4 +445,17 @@ test("registration keeps coarse first entry and recent guide independently from 
   await send({events: [first, signup, { ...first, type: "report_open", data: { ...first.data, source: "hot", report_id: "hot:0123456789abcdef" } }]}, "", true);
   const sameBatch = [...bucket.writes.values()].filter((e) => e.type === "account_auth").at(-1);
   assert.equal(sameBatch.hot_touch, "recent_page");
+  const arrival = { ...first, path: "/reports/latest/", data: { ...first.data, landing_path: "/reports/latest/" } };
+  const readArchive = { ...arrival, type: "report_open", data: { ...arrival.data, action: "latest_archive_open",
+    source: "catalog", report_id: "a".repeat(24) } };
+  const latest = await send({events: [arrival, readArchive]});
+  assert.ok(latest.headers.getSetCookie().some((c) => c.includes("chatgpt.latest")));
+  assert.ok(latest.headers.getSetCookie().some((c) => c.includes("portal_latest_v1=archive;")));
+  assert.doesNotMatch(latest.headers.get("set-cookie"), /aaaaaaaaaaaaaaaaaaaaaaaa/);
+  await send(signup, latest.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), true);
+  assert.equal(last().first_touch_landing, "latest");
+  assert.equal(last().latest_touch, "archive");
+  assert.equal(last().hot_touch, "none");
+  await send(signup, "__Secure-portal_latest_v1=secret", true);
+  assert.equal(last().latest_touch, "none");
 });

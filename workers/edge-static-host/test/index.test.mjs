@@ -719,3 +719,54 @@ test("stale or absent projection omits hub links and marks the collection noinde
     assert.match(await response.text(), /data-recent-count="0"/);
   }
 });
+
+test("Chinese guest home adds a single pair of stable links without touching other language or release bytes", async () => {
+  const env = fixture();
+  const old = '<div id="guestResearchHome"><form>retained</form><div id="homeChatMessages" class="report-chat-messages"></div></div><!-- guest-research-home:end -->';
+  const get = (path, opts) => worker.fetch(new Request("https://static.example.invalid" + path, opts), env);
+  env.STATIC_BUCKET.seed("index.html", old, {contentType:"text/html",etag:'"old"'});
+  const first = await get("/", {headers: {"If-None-Match": '"old"'}});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.has("etag"), false);
+  const html = await first.text();
+  assert.match(html, /<form>retained<\/form><nav data-report-entry="v1"/);
+  assert.match(html, /href="\/reports\/latest\/"/);
+  assert.match(html, /href="\/reports\/recent\/"/);
+  assert.equal(await (await get("/.well-known/edge-release/" + RELEASE + "/")).text(), old);
+  assert.equal(await (await get("/ja/")).text(), "ja-home");
+  const head = await get("/", {method:"HEAD"});
+  assert.equal(head.headers.has("etag"), false);
+  assert.equal(await head.text(), "");
+  env.STATIC_BUCKET.seed("index.html", html, {contentType:"text/html",etag:'"new"'});
+  assert.equal(await (await get("/")).text(), html);
+  assert.equal((await get("/", {headers: {"If-None-Match": '"new"'}})).status, 304);
+});
+
+test("latest page exposes dated reports, distinct archive links, and only matching hub links", async () => {
+  const env = fixture();
+  const get = (path) => worker.fetch(new Request("https://static.example.invalid" + path), env);
+  assert.match((await get("/reports/latest/")).headers.get("x-robots-tag"), /noindex/);
+  const now = Date.now();
+  const day = (days) => new Date(now - days * 86400000).toISOString().slice(0,10);
+  const row = {id:"d".repeat(24), title:"New report", catalog_date:day(0), title_date:day(1),
+    path:"/reports/" + "d".repeat(24) + ".html", institution:"Research", institution_slug:"example",
+    related:[{title:"Historical match",path:"/reports/" + "c".repeat(24) + ".html",catalog_date:day(55)}]};
+  env.STATIC_BUCKET.seed("arrivals", JSON.stringify({version:1,generated_at:new Date(now).toISOString(),
+    items:[row,{...row,title_date:day(70)}, {...row,path:"/doc.html"}, {...row,title:"<bad>"},
+      {...row,title_date:day(-3)}, {...row,institution:"富瑞"}]}));
+  env.STATIC_BUCKET.rows.set("_discovery/latest-reports/v1.json", env.STATIC_BUCKET.rows.get(PREFIX + "arrivals"));
+  for (const slug of ["example","other"]) env.STATIC_BUCKET.seed("reports/institutions/" + slug + "/index.html",
+    "<h1>Research</h1><div>original</div>",{contentType:"text/html"});
+  const page = await get("/reports/latest/");
+  const html = await page.text();
+  assert.equal(page.headers.get("x-latest-reports"), "v1");
+  assert.match(html, /data-latest-count="1"/);
+  assert.match(html, /New report/);
+  assert.match(html, /Historical match/);
+  assert.match(html, /标题日期/);
+  assert.doesNotMatch(html, /datePublished|<bad>|富瑞/);
+  assert.equal((await get("/reports/latest")).status,301);
+  assert.equal((await get("/reports/recent/")).headers.get("x-robots-tag"),"noindex, follow");
+  assert.match(await (await get("/reports/institutions/example/")).text(), /最新研报.*New report.*original/);
+  assert.equal(await (await get("/reports/institutions/other/")).text(), "<h1>Research</h1><div>original</div>");
+});
