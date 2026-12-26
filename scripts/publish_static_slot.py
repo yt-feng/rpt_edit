@@ -991,6 +991,9 @@ def publish_static_slot(
     delete_keys(client, bucket, (incomplete_key(slot),))
     progress.finish()
 
+    from publish_static_slot_cache import save_pages
+    save_pages(client, bucket, manifest, paths)
+
     return {
         "static_slot": slot,
         "static_prefix": prefix,

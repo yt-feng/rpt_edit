@@ -43,6 +43,10 @@ function browser({ configPromise, fetchResult } = {}) {
   };
 }
 
+function storedEvents(value) {
+  return value.schema === "portal-analytics-batch-v1" ? value.events : [value];
+}
+
 function events(call) {
   const body = JSON.parse(call.body);
   return body.events || [body];
@@ -78,7 +82,7 @@ test("membership funnel events survive client batching and Worker ingestion with
     });
     assert.equal(response.status, 204, "the Worker must accept the same public event contract");
   }
-  const archived = [...writes].filter(([key]) => key.startsWith("_analytics/events/")).map(([, value]) => value);
+  const archived = [...writes].filter(([key]) => key.startsWith("_analytics/events/")).flatMap(([, value]) => storedEvents(value));
   assert.deepEqual(archived.map((row) => row.action).sort(), [...actions].sort());
   assert.ok(archived.every((row) => row.request_kind === "membership" && row.measurement_version === "membership-v1" && row.session_id));
   assert.ok(archived.every((row) => row.placement === "report_landing"));
@@ -99,7 +103,7 @@ test("membership ingestion rejects arbitrary labels and keeps other analytics se
     ] }),
   }), {
     ALLOWED_ORIGIN: "https://portal.example.invalid",
-    REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) writes.push(JSON.parse(value)); } },
+    REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) writes.push(...storedEvents(JSON.parse(value))); } },
   });
   assert.equal(response.status, 204);
   const form = writes.find((row) => row.type === "membership_request");
@@ -121,7 +125,7 @@ test("report landing sequence only accepts bounded integers for membership event
     method: "POST", headers: { "Content-Type": "application/json", Origin: "https://portal.example.invalid" },
     body: JSON.stringify({ events: invalid.map(data => ({ type: "membership_request", visitor_id: "visitor", session_id: "session", data })) }),
   }), { ALLOWED_ORIGIN: "https://portal.example.invalid",
-    REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) writes.push(JSON.parse(value)); } } });
+    REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) writes.push(...storedEvents(JSON.parse(value))); } } });
   assert.equal(response.status, 204);
   assert.equal(writes.length, invalid.length);
   assert.ok(writes.every(row => !Object.hasOwn(row, "journey_sequence")));
@@ -219,7 +223,7 @@ test("unsupported client audit events cannot poison a valid event batch", async 
   assert.deepEqual(events(client.posts()[0]).map((event) => event.type), ["search", "page_view"]);
   const bucket = storage();
   assert.equal((await post(client.posts()[0].body, bucket)).status, 204);
-  assert.equal(bucket.writes.size, 4);
+  assert.equal(bucket.writes.size, 2);
 });
 
 test("client event allowlist stays aligned with the Worker's public ingestion contract", async () => {
@@ -263,15 +267,21 @@ function post(body, bucket, { origin = "https://portal.example.invalid", headers
   }), { REPORT_BUCKET: bucket, ACCOUNT_STORE_MODE: "r2", MASTER_KEY: "analytics-test-secret", ALLOWED_ORIGIN: "https://portal.example.invalid" });
 }
 
-test("batch endpoint retains per-event primary and backup records with bounded write concurrency", async () => {
+test("batch endpoint preserves sanitized event IDs in packets of up to ten with identical mirrors", async () => {
   const bucket = storage();
   const response = await post({ events: Array.from({ length: 12 }, (_, i) => ({
     type: "report_chat_interaction", visitor_id: "visitor-a", session_id: "session-a", path: "/?private=1",
     data: { action: "popular_impression", question_hash: `question-${i}`, query: "private question" },
   })) }, bucket);
   assert.equal(response.status, 204);
-  assert.equal(bucket.writes.size, 24);
-  const primary = [...bucket.writes].filter(([key]) => key.startsWith("_analytics/events/")).map(([, value]) => value);
+  assert.equal(bucket.writes.size, 4);
+  const packs = [...bucket.writes].filter(([key]) => key.startsWith("_analytics/events/"));
+  assert.deepEqual(packs.map(([, packet]) => packet.events.length).sort((a,b) => a-b), [2, 10]);
+  for (const [key, packet] of packs) {
+    assert.deepEqual(packet, bucket.writes.get(key.replace("_analytics/", "_analytics_backup/")));
+    assert.ok(packet.events.every(event => event.date === packet.events[0].date));
+  }
+  const primary = [...bucket.writes].filter(([key]) => key.startsWith("_analytics/events/")).flatMap(([, value]) => storedEvents(value));
   assert.equal(new Set(primary.map((item) => item.id)).size, 12);
   assert.deepEqual(new Set(primary.map((item) => item.question_hash)), new Set(Array.from({ length: 12 }, (_, i) => `question-${i}`)));
   assert.ok(primary.every((event) => event.query === "" && event.path === "/" && event.user === null));
@@ -292,7 +302,7 @@ test("batch identity is resolved once from the signed request and ignores forged
   })) }, bucket, { headers: { Authorization: `Bearer ${body}.${signature}` } });
   assert.equal(response.status, 204);
   assert.equal(bucket.reads.filter((key) => key === "_account/users/username/batch-user").length, 1);
-  assert.ok([...bucket.writes.values()].every((event) => event.user && event.user.id === user.id));
+  assert.ok([...bucket.writes.values()].flatMap(storedEvents).every((event) => event.user && event.user.id === user.id));
 });
 
 test("batch validation rejects all malformed, oversized, unsupported and foreign requests before writes", async () => {
@@ -345,7 +355,7 @@ test("journey events survive browser batching and private course/form fields nev
   for (const post of client.posts()) {
     const res = await worker.fetch(new Request("https://worker.test/analytics", {
       method: "POST", headers: { "Content-Type": "application/json", Origin: "https://portal.example.invalid" }, body: post.body,
-    }), { ALLOWED_ORIGIN: "https://portal.example.invalid", REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) saved.push(JSON.parse(value)); } } });
+    }), { ALLOWED_ORIGIN: "https://portal.example.invalid", REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) saved.push(...storedEvents(JSON.parse(value))); } } });
     assert.equal(res.status, 204);
   }
   assert.equal(saved.length, 4);
@@ -360,7 +370,7 @@ test("journey events survive browser batching and private course/form fields nev
 
 test("journey normalization cannot bypass allowlists and client cannot forge email provider audit", async () => {
   const saved = [];
-  const env = { ALLOWED_ORIGIN: "https://portal.example.invalid", REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) saved.push(JSON.parse(value)); } } };
+  const env = { ALLOWED_ORIGIN: "https://portal.example.invalid", REPORT_BUCKET: { async put(key, value) { if (key.startsWith("_analytics/events/")) saved.push(...storedEvents(JSON.parse(value))); } } };
   const send = payload => worker.fetch(new Request("https://worker.test/analytics", {
     method: "POST", headers: { "Content-Type": "application/json", Origin: "https://portal.example.invalid" }, body: JSON.stringify(payload),
   }), env);
@@ -443,7 +453,7 @@ test("registration keeps coarse first entry and recent guide independently from 
   await send(signup, stored, false);
   assert.equal(last().first_touch_source, undefined);
   await send({events: [first, signup, { ...first, type: "report_open", data: { ...first.data, source: "hot", report_id: "hot:0123456789abcdef" } }]}, "", true);
-  const sameBatch = [...bucket.writes.values()].filter((e) => e.type === "account_auth").at(-1);
+  const sameBatch = [...bucket.writes.values()].flatMap(storedEvents).filter((e) => e.type === "account_auth").at(-1);
   assert.equal(sameBatch.hot_touch, "recent_page");
   const arrival = { ...first, path: "/reports/latest/", data: { ...first.data, landing_path: "/reports/latest/" } };
   const readArchive = { ...arrival, type: "report_open", data: { ...arrival.data, action: "latest_archive_open",
@@ -458,4 +468,96 @@ test("registration keeps coarse first entry and recent guide independently from 
   assert.equal(last().hot_touch, "none");
   await send(signup, "__Secure-portal_latest_v1=secret", true);
   assert.equal(last().latest_touch, "none");
+});
+
+test("anonymous automated page loads do not read identity or store passive events", async () => {
+  const events = [
+    { type: "page_view" },
+    { type: "report_open", data: { action: "detail_load_ready" } },
+    { type: "report_chat_interaction", data: { action: "entry_impression" } },
+    { type: "account_auth", data: { action: "cta_impression" } },
+  ];
+  for (const ua of ["Lightpanda/1.0", "Mozilla/5.0 (compatible; meta-webindexer/1.1)", "Googlebot/2.1", "OAI-SearchBot/1.0"]) {
+    const bucket = storage();
+    const headers = { "User-Agent": ua };
+    const response = await post({ events }, bucket, { headers });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.has("set-cookie"), false);
+    assert.equal(bucket.writes.size, 0);
+    assert.deepEqual(bucket.reads, []);
+    assert.equal((await post({ events: [...events, { type: "report_chat" }] }, bucket, { headers })).status, 400);
+    assert.equal((await post({ events }, bucket, { headers, origin: "https://foreign.invalid" })).status, 403);
+  }
+});
+
+test("verified crawlers skip passive events only, human visits and conversions survive", async () => {
+  const bucket = storage();
+  const req = new Request("https://worker.test/analytics", { method: "POST",
+    headers: { Origin: "https://portal.example.invalid", "Content-Type": "application/json" },
+    body: JSON.stringify({ events: [
+      { type: "page_view" },
+      { type: "account_auth", data: { action: "register", status: "success" } },
+      { type: "account_auth", data: { action: "cta_click" } },
+      { type: "download_success" },
+      { type: "report_open", data: { action: "detail_load_ready", status: "error" } },
+      { type: "report_chat_interaction", data: { action: "entry_click" } },
+    ] }) });
+  Object.defineProperty(req, "cf", { value: { botManagement: { verifiedBot: true } } });
+  const res = await worker.fetch(req, { REPORT_BUCKET: bucket, ALLOWED_ORIGIN: "https://portal.example.invalid" });
+  assert.equal(res.status, 204);
+  const [primary, mirror] = bucket.writes.values();
+  assert.deepEqual(primary, mirror);
+  assert.deepEqual(primary.events.map(e => e.type), ["account_auth","account_auth","download_success","report_open","report_chat_interaction"]);
+  const ordinary = storage();
+  await post({ type: "page_view", data: { bot_hint: "likely_bot" } }, ordinary, { headers: { "User-Agent": "Mozilla/5.0" } });
+  assert.equal(ordinary.writes.size, 2, "a client field alone cannot suppress storage");
+});
+
+test("deduplicate the same exposure in a paint, never separate placements, clicks or sessions", async () => {
+  const bucket = storage();
+  const event = (placement, action = "cta_impression", session_id = "one") =>
+    ({ type: "account_auth", session_id, path: "/report.html", data: { placement, action } });
+  await post({ events: [event("nav"), event("nav"), event("body"), event("nav", undefined, "two"),
+    event("body", "cta_click"), event("body", "cta_click")] }, bucket);
+  const [packet] = bucket.writes.values();
+  assert.equal(packet.events.length, 5);
+  assert.equal(packet.events.filter(x => x.action === "cta_click").length, 2);
+  assert.equal(new Set(packet.events.map(x => x.id)).size, 5);
+});
+
+test("history reads every event across packet page boundaries, using mirror recovery", async () => {
+  const secret = "history-fixture";
+  const user = { id: "fixture-admin", username: "admin-a", email: "admin-a@users.portal.example.invalid" };
+  const now = Math.floor(Date.now() / 1000);
+  const body = Buffer.from(JSON.stringify({ kind: "user", sub: user.id, username: user.username,
+    email: user.email, iat: now, exp: now + 3600 })).toString("base64url");
+  const signature = createHmac("sha256", secret).update("portal:account-token:v1:" + body).digest("base64url");
+  const stamp = "2026-11-01", primary = "_analytics/events/"+stamp+"/", backup = "_analytics_backup/events/"+stamp+"/";
+  const row = id => ({ type: "page_view", date: stamp, id, ts: stamp+"T00:00:00Z", path: "/report.html" });
+  const rows = new Map([
+    ["_account/users/username/admin-a", user], [primary+"z.json", { schema: "portal-analytics-batch-v1", events: [{}] }],
+    [backup+"z.json", { schema: "portal-analytics-batch-v1", events: ["a","b","c"].map(row) }],
+    [primary+"y.json", row("d")],
+  ]);
+  const env = { ACCOUNT_STORE_MODE: "r2", MASTER_KEY: secret, REPORT_BUCKET: {
+    async list({ prefix, delimiter }) {
+      if (delimiter) return { objects: [], delimitedPrefixes: [prefix+stamp+"/"], truncated: false };
+      return { objects: [...rows.keys()].filter(k => k.startsWith(prefix)).map(key => ({ key })), truncated: false };
+    },
+    async get(key) { return rows.has(key) ? { text: async () => JSON.stringify(rows.get(key)), json: async () => rows.get(key) } : null; },
+    async put(key, value) { rows.set(key, JSON.parse(value)); },
+  } };
+  const request = async (suffix) => {
+    const res = await worker.fetch(new Request("https://worker.test/account-admin/analytics-"+suffix, {
+      headers: { Authorization: "Bearer "+body+"."+signature },
+    }), env);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const a = await request("events?page_size=2");
+  assert.deepEqual(a.events.map(x=>x.id), ["a","b"]);
+  assert.equal(a.has_more, true);
+  const b = await request("events?page_size=2&cursor="+encodeURIComponent(a.next_cursor));
+  assert.deepEqual(b.events.map(x=>x.id), ["c","d"]);
+  assert.equal(b.has_more, false);
 });

@@ -124,6 +124,26 @@ class PublishedChineseSourceTests(unittest.TestCase):
         return source.restore(client=self.client, bucket='bucket', active_state=self.state,
                               active_manifest=self.manifest, root=self.root, site_url=ORIGIN)
 
+    @patch.dict('os.environ', {'NEUTRAL_VERIFIED_HTML_CACHE': 'true'})
+    def test_cached_chinese_matches_direct_reads_and_still_rejects_live_overwrites(self):
+        import publish_static_slot_cache as cache
+        for n in range(64):
+            self.raw[f'reports/{n}.html'] = self.raw['blog/latest.html']
+        self.publish_manifest()
+        direct = self.restore()
+        cache.save_pages(self.client, 'bucket', self.manifest, publisher.build_inventory(self.base/'active')[0])
+        self.client.operations.clear()
+        cached = self.restore()
+        self.assertEqual(cached, direct)
+        key = publisher.slot_prefix('a') + 'blog/latest.html'
+        self.assertNotIn(('get', key), self.client.operations)
+        self.assertTrue(all(kind in {'head', 'get'} for kind, _ in self.client.operations))
+        self.client.objects[key]['body'] = self.raw['blog/latest.html'].replace(b'Exact', b'Wrong')
+        with self.assertRaisesRegex(RuntimeError, 'differs from manifest'):
+            self.restore()
+        self.assertIn(('get', key), self.client.operations)
+        self.assertEqual((self.root/'blog/latest.html').read_bytes(), self.raw['blog/latest.html'])
+
     def test_restore_uses_latest_exact_chinese_and_receipt_is_a_valid_parity_baseline(self):
         original_manifest = copy.deepcopy(self.manifest)
         result = self.restore()

@@ -98,6 +98,25 @@ class RetentionTests(unittest.TestCase):
             path = self.root / code / "reports/old.html"
             path.write_text(head_alternates(path.read_text(), cluster))
 
+    @patch.dict(os.environ, {"NEUTRAL_VERIFIED_HTML_CACHE": "true"})
+    def test_cached_locales_preserve_proofs_and_cannot_hide_a_release_change(self):
+        import publish_static_slot_cache as cache
+        with patch.object(cache, "MIN_FILES", 1):
+            cache.save_pages(self.client, "bucket", self.manifest, publisher.build_inventory(self.old)[0])
+            self.client.operations.clear()
+            changed = {**self.manifest, "release_id": "b" * 32}
+            with patch.object(retention, "read_json_object", return_value=changed), self.assertRaises(retention.RetentionError):
+                self.run_retention()
+            self.assertFalse((self.root / "ko/reports/old.html").exists())
+            receipt = self.run_retention()
+            result = retention.validate_retention(self.root, self.receipt_path, self.active_path)
+            self.assertEqual(receipt["retained_files"], result["retained_files"])
+            self.assertIn(("get", cache.CACHE_ROOT + "/a/core/0"), self.client.operations)
+            for code in retention.LOCALES:
+                name = code + "/reports/old.html"
+                self.assertNotIn(("get", publisher.slot_prefix("a") + name), self.client.operations)
+                self.assertEqual((self.root / name).read_bytes(), (self.old / name).read_bytes())
+
     def test_extended_composer_language_links_preserve_retained_body_and_identity(self):
         receipt = self.run_retention()
         remote_operations = list(self.client.operations)

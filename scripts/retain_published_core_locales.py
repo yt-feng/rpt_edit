@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import publish_static_slot as publisher
 from portal_locale_manifest import MAX_LOCALE_MANIFEST_BYTES, load_locale_manifest
-from resume_portal_locale_candidate import bounded_results, download_candidate_object, local_target
+from resume_portal_locale_candidate import bounded_results, download_candidate_object, local_target, write_local
 from verify_prepared_static_slot import (
     MAX_COMMITTED_MANIFEST_BYTES, read_json_object, require_complete_slot, static_tree_sha256,
 )
@@ -254,11 +254,14 @@ def retain(*, client: Any, bucket: str, active_state: dict[str, Any], active_man
             "Core retention requires a fresh Chinese tree without staged translations")
     with tempfile.TemporaryDirectory(prefix="retained-locales-", dir=root.parent) as temporary:
         staging = Path(temporary)
+        from publish_static_slot_cache import restore_pages
+        restored = restore_pages(client, bucket, manifest, "core", paths, staging, write_local)
+
         def fetch(relative: str) -> str:
             download_candidate_object(client, bucket, prefix + relative, files[relative], staging, relative)
             return relative
         progress = publisher._PublishProgress("retain_core_locales", objects=len(paths), workers=workers)
-        for count, _relative in enumerate(bounded_results(sorted(paths), fetch, workers=workers), 1):
+        for count, _relative in enumerate(bounded_results(sorted(paths - restored), fetch, workers=workers), len(restored) + 1):
             progress.update(count)
         progress.finish(retained=len(paths))
         source_body = (staging / MANIFEST).read_bytes()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import gzip
 import json
 import os
@@ -38,7 +39,8 @@ class FakePaginator:
         del Bucket
         with self.client.lock:
             rows = [
-                {"Key": key, "Size": len(value["body"])}
+                {"Key": key, "Size": len(value["body"]),
+                 "ETag": '"' + hashlib.md5(value["body"], usedforsecurity=False).hexdigest() + '"'}
                 for key, value in sorted(self.client.objects.items())
                 if key.startswith(Prefix)
             ]
@@ -207,6 +209,63 @@ class StaticSlotPublisherTests(unittest.TestCase):
             skip_shared_private_assets=skip_shared_private_assets,
             max_workers=4,
         )
+
+    @patch.dict(os.environ, {"NEUTRAL_VERIFIED_HTML_CACHE": "true"})
+    def test_only_public_page_bytes_are_cached_and_bound_to_the_exact_slot(self):
+        import publish_static_slot_cache as cache
+        import zlib
+        client = FakeR2()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build_site(root)
+            for prefix in ("reports", "ar/blog"):
+                for index in range(64):
+                    write(root / prefix / f"{index}.html", f"<body>{index}</body>")
+            write(root / "account.html", "EXCLUDED")
+            write(root / "data" / "private.html", "EXCLUDED")
+            write(root / "en" / "blog" / "other.html", "EXCLUDED")
+            write(root / "reports" / "detail.json", "EXCLUDED")
+            first = self.publish(client, root, 10)
+            manifest = publisher.read_json_object(client, "bucket", publisher.manifest_key("a"))
+            names = [key for key in client.objects if key.startswith(cache.CACHE_ROOT)]
+            self.assertEqual(set(names), {cache.CACHE_ROOT + "/a/zh/0", cache.CACHE_ROOT + "/a/core/0"})
+            self.assertEqual(first["file_count"], len(manifest["files"]))
+            for key in names:
+                self.assertEqual(client.objects[key]["cache_control"], "private, no-store")
+                raw = zlib.decompress(client.objects[key]["body"].split(b"\n", 1)[1])
+                self.assertNotIn(b"EXCLUDED", raw)
+            def restore(identity=manifest):
+                pages = {}
+                hits = cache.restore_pages(client, "bucket", identity, "zh", set(identity["files"]),
+                                           root, lambda _, name, body: pages.update({name: body}))
+                self.assertEqual(hits, set(pages))
+                return pages
+            client.operations.clear()
+            self.assertEqual(restore(), {f"reports/{i}.html": f"<body>{i}</body>".encode() for i in range(64)})
+            self.assertEqual(client.operations, [("get", cache.CACHE_ROOT + "/a/zh/0")])
+            self.assertEqual(restore({**manifest, "release_id": release(99)}), {})
+            self.assertEqual(restore({**manifest, "tree_sha256": "0" * 64}), {})
+            key = cache.CACHE_ROOT + "/a/zh/0"
+            original = client.objects[key]["body"]
+            preamble, raw = original.split(b"\n", 1)
+            for corrupt in (original[:-1], original + b"extra", preamble + b"\n" + zlib.compress(b"x" * 8192)):
+                client.objects[key]["body"] = corrupt
+                self.assertEqual(restore(), {})
+            client.objects[key]["body"] = preamble + b"\n" + zlib.compress(
+                zlib.decompress(raw).replace(b"<body>2</body>", b"<body>9</body>"))
+            self.assertEqual(set(restore()), {f"reports/{i}.html" for i in range(64)} - {"reports/2.html"})
+            client.objects[key]["body"] = original
+            del client.objects[publisher.slot_prefix("a") + "reports/3.html"]
+            client.objects[publisher.slot_prefix("a") + "reports/4.html"]["body"] = b"<body>5</body>"
+            self.assertEqual(set(restore()), {f"reports/{i}.html" for i in range(64)} - {"reports/3.html", "reports/4.html"})
+            with patch.object(client, "get_paginator", side_effect=TimeoutError):
+                self.assertEqual(restore(), {})
+            with patch.dict(os.environ, {"NEUTRAL_VERIFIED_HTML_CACHE": "false"}):
+                client.operations.clear()
+                self.assertEqual(restore(), {})
+                self.assertEqual(client.operations, [])
+            with patch.object(client, "put_object", side_effect=TimeoutError):
+                cache.save_pages(client, "bucket", manifest, publisher.build_inventory(root)[0])
 
     def test_progress_is_flushed_and_bounded_by_count_or_elapsed_time(self) -> None:
         with patch.object(publisher.time, "monotonic", return_value=0.0) as clock:

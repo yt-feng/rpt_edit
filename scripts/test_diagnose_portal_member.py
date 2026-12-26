@@ -10,7 +10,7 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 spec = importlib.util.spec_from_file_location("diagnostic", Path(__file__).with_name("diagnose_portal_member.py"))
 diagnostic = importlib.util.module_from_spec(spec)
@@ -25,8 +25,10 @@ class DiagnosticTest(unittest.TestCase):
             self.assertEqual(request.call_args[0][1]["select"], "id,username,email")
 
     def test_only_selected_outcomes_leave_the_read_only_client(self):
-        now = datetime.now(timezone.utc).isoformat()
-        day = datetime.now(timezone.utc).date().isoformat()
+        # The UTC object timestamp and the Beijing date prefix cross midnight separately.
+        instant = datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc)
+        now = instant.isoformat()
+        day = instant.astimezone(timezone(timedelta(hours=8))).date().isoformat()
         rows = {
             "_account/users/username/example": {"id": "private-id", "email": "private@email.invalid", "password_hash": "private-secret"},
             "_account/access/private%40email.invalid": {"status": "active", "access_mode": "all", "admin_email": "private-admin"},
@@ -37,7 +39,11 @@ class DiagnosticTest(unittest.TestCase):
                 "user": {"id": "private-id"}, "type": "download_error", "status": "503", "error": "private message", "report_id": "a" * 24,
             },
             f"_analytics/events/{day}/{now.replace(':', '-').replace('.', '-')}-b.json": {
-                "user": {"id": "someone-else"}, "type": "private-other-user",
+                "schema": "portal-analytics-batch-v1",
+                "events": [
+                    {"id": "1", "user": {"id": "someone-else"}, "type": "private-other-user"},
+                    {"id": "2", "user": {"id": "private-id"}, "type": "page_view"},
+                ],
             },
         }
         reads = []
@@ -59,13 +65,15 @@ class DiagnosticTest(unittest.TestCase):
             previous = os.getcwd()
             try:
                 os.chdir(directory)
-                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                with contextlib.redirect_stdout(io.StringIO()) as stdout, patch.object(diagnostic, "datetime") as clock:
+                    clock.now.return_value = instant
                     diagnostic.main()
                 report = json.loads(Path("member-diagnostic.json").read_text())
                 self.assertEqual(report["matched_account_count"], 1)
                 self.assertEqual(report["access"], {"status": "active", "access_mode": "all"})
                 self.assertNotIn("private", stdout.getvalue())
-                self.assertEqual(len(report["observed_events"]), 1)
+                self.assertEqual(report["scanned_recent_events"], 3)
+                self.assertEqual([event["type"] for event in report["observed_events"]], ["download_error", "page_view"])
             finally:
                 os.chdir(previous)
 
