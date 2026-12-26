@@ -1,0 +1,57 @@
+name: Sand research Chinese drafts
+on:
+  push:
+    branches: [codex/kc-sand-traveller-20261227]
+    paths: [.github/workflows/kc-sand-traveller.yml]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: github.repository == 'yt-feng/rpt_edit'
+    runs-on: [self-hosted, wechat-draft]
+    timeout-minutes: 4
+    steps:
+      - name: Check draft access without writing
+        env:
+          ID: ${{ secrets.SAND_MP_APPID }}
+          SECRET: ${{ secrets.SAND_MP_APPSECRET }}
+        run: |
+          python3 -B - <<'PY'
+          import os, json, re, urllib.request
+          def post(path, data):
+              try:
+                  req=urllib.request.Request("https://api.weixin.qq.com/cgi-bin/"+path, json.dumps(data).encode(), {"Content-Type":"application/json"})
+                  with urllib.request.urlopen(req, timeout=25) as f:
+                      result=json.load(f)
+              except Exception:
+                  raise SystemExit("Cannot reach MP API")
+              error=result.get("errcode",0)
+              if error:
+                  print("API error", int(error))
+                  if error==40164:
+                      print("VPS IP",re.findall(r"(?:\d{1,3}\.){3}\d{1,3}",result["errmsg"])[:1])
+                  raise SystemExit(1)
+              return result
+          token=post("stable_token",dict(grant_type="client_credential",appid=os.environ["ID"],secret=os.environ["SECRET"],force_refresh=False))["access_token"]
+          result=post("draft/batchget?access_token="+token, dict(offset=0,count=1,no_content=1))
+          print("Draft access verified", "total_count" in result)
+          PY
+  translation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check expiry alert recipient
+        env:
+          TO: ${{ secrets.SAND_ALERT_TO }}
+          OPS: ${{ secrets.OPS_ALERT_EMAIL }}
+        run: |
+          python3 -c 'import os; print("Recipient matches", bool(os.environ["TO"]) and os.environ["TO"].strip().lower()==os.environ["OPS"].strip().lower())'
+      - uses: actions/checkout@v6
+        with:
+          repository: yt-feng/kc-sand
+          ref: 3586a63c987d97c133fb879cc94d5ecdf86dab33
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r scripts/mt-requirements.txt && python -B -m scripts.research_mt --smoke
