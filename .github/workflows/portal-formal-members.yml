@@ -28,6 +28,7 @@ jobs:
             scripts/portal_growth_users_r2_bridge.py
             scripts/portal_report_visibility.py
             scripts/portal_entry_evidence.py
+            scripts/portal_public_readings.py
             scripts/portal_analytics_records.py
             scripts/portal_formal_members.py
             scripts/test_portal_formal_members.py

@@ -1,6 +1,6 @@
 """Private, public-report-level attribution. Never export user or session data."""
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 import re
 
 from portal_report_visibility import FLOOR_PATH, retirement_floor, retired_report_ids
@@ -87,6 +87,29 @@ def page_proof(row, event, lookup, instant):
         return "unknown"  # Secondary checks must not drop a verified grant.
 
 
+def age_band(day, raw):
+    try:
+        gap = (day - date.fromisoformat(raw)).days
+    except (ValueError, TypeError):
+        return "unknown"
+    if gap < 0:
+        return "later"
+    return "0-14" if gap <= 14 else "15-90" if gap <= 90 else "91-180" if gap <= 180 else "181+"
+
+
+def title_day(meta):
+    dates = set()
+    for key in ("title", "original"):
+        match = re.search(r"[-_~\s–—]+(20\d{2}-\d{2}-\d{2}|20\d{6}|\d{6})(?:\.pdf)?$", meta.get(key, ""), re.I)
+        if match:
+            raw = match[1].replace("-", "")
+            try:
+                dates.add(datetime.strptime("20"+raw if len(raw)==6 else raw, "%Y%m%d").date().isoformat())
+            except ValueError:
+                return ""
+    return dates.pop() if len(dates)==1 else ""
+
+
 def entry_summary(rows, catalog, lookup, instant):
     eligible = [r for r in rows if r["attr"].get("landing_pages") == "report"]
     sessions = Counter(r["_entry"][1]["session_id"] for r in rows if r.get("_entry"))
@@ -105,13 +128,18 @@ def entry_summary(rows, catalog, lookup, instant):
         if view == "conflict":
             missing["conflict"] += 1
             continue
-        groups[(channel, key[0])].append(dict(locale=key[1], at=at, proof=proof, view=view,
+        meta = catalog[key[0]]
+        day = r["created"].date()
+        groups[(channel, key[0])].append(dict(
+              since_title=age_band(day, title_day(meta)), since_publication=age_band(day, meta.get("published")),
+              since_catalog=age_band(day, meta.get("collected")), locale=key[1], at=at, proof=proof, view=view,
               placement=r["attr"]["registration_placements"], active=r["active"],
               first=event.get("is_returning") is False, fast=r["grant"]-r["created"] < DAY,
               week=r["grant"]-r["created"] < 7*DAY))
     items = []
     for (channel, rid), sample in sorted(groups.items()):
-        counts = {field: dict(Counter(x[field] for x in sample)) for field in ("locale", "at", "view", "placement")}
+        counts = {field: dict(Counter(x[field] for x in sample)) for field in (
+            "locale", "at", "view", "placement", "since_title", "since_publication", "since_catalog")}
         if channel == "chatgpt":
             counts["proof"] = dict(Counter(x["proof"] for x in sample))
         totals = {field: sum(x[field] for x in sample) for field in ("active", "first", "fast", "week")}
@@ -119,3 +147,40 @@ def entry_summary(rows, catalog, lookup, instant):
     return dict(total=len(eligible), missing=dict(missing), items=items,
                 chatgpt_landings=dict(Counter(r["attr"]["landing_pages"] for r in rows
                                                if r["attr"].get("registration_sources") == "chatgpt")))
+
+
+def article_entries(rows, catalog, host, get=None):
+    """Keep blog index, verified article entries and unresolved paths separate."""
+    from portal_public_readings import BLOG_PATH, public_article
+    if get is None:
+        import requests
+        def get(path):
+            return requests.get("https://" + host + path, timeout=(3, 5), allow_redirects=False)
+
+    seen = Counter(r["_entry"][1]["session_id"] for r in rows if r.get("_entry"))
+    resolved, groups = {}, defaultdict(Counter)
+    for row in rows:
+        attr = row["attr"]
+        if attr.get("landing_pages") != "blog":
+            continue
+        entry = row.get("_entry")
+        key, status = "", "unknown"
+        proof = "unconfirmed"
+        if entry and seen[entry[1]["session_id"]] == 1 and not row.get("_blog_conflict"):
+            proof = entry[0][2]
+            path = re.split(r"[?#]", entry[1]["landing_path"], maxsplit=1)[0]
+            if path in ("/blog", "/blog/", "/blog/index.html"):
+                status = "index"
+            elif BLOG_PATH.fullmatch(path):
+                if path not in resolved:
+                    resolved[path] = public_article(path, "https://" + host, catalog, get)
+                if resolved[path]:
+                    key, status = path, "article"
+        source = attr["registration_sources"]
+        group = groups[(source, status, key)]
+        group["n"] += 1
+        group["active"] += int(row["active"])
+        if source == "chatgpt":
+            group[proof] += 1
+    return [dict(source=source, status=status, **counts, **(resolved.get(path) or {}))
+            for (source, status, path), counts in sorted(groups.items())]

@@ -220,13 +220,24 @@ class LatestSite(PublicSite):
             return ""
         if response.status_code != 200:
             raise ValueError("Catalog metadata unavailable")
-        return response.headers.get("ETag", "")
+        revision = response.headers.get("ETag", "")
+        if revision:
+            try:
+                blog = self.site.head(self.origin + "/blog/", timeout=(3, 5), allow_redirects=False)
+                if blog.status_code == 200:
+                    revision += "|" + blog.headers.get("ETag", "")
+            except Exception:
+                pass  # The discovery list must stay available independently of the blog.
+        return revision
 
     def live(self, rid):
         # Requests sessions are local to each worker, never shared across threads.
         if not hasattr(self.thread, "site"):
             self.thread.site = PublicSite(self.origin)
-        return self.thread.site.live(rid)
+        valid = self.thread.site.live(rid)
+        if valid and rid in self.thread.site.reading_pages:
+            self.reading_pages[rid] = self.thread.site.reading_pages[rid]
+        return valid
 
 
 class LatestStore(Storage):
@@ -253,7 +264,8 @@ class LatestStore(Storage):
 
 def summary(rows, changed, reused):
     return {
-        "active_count": len(rows), "related_count": sum(len(row["related"]) for row in rows),
+        "active_count": len(rows), "reading_count": sum("reading" in row for row in rows),
+            "comparison_count": sum("comparison" in row for row in rows), "related_count": sum(len(row["related"]) for row in rows),
         "changed": str(changed).lower(), "reused": str(reused).lower(),
     }
 
@@ -269,13 +281,16 @@ def refresh(storage, site, now, check_only=False):
     # Recheck immediately after a catalog, date, visibility floor or code change.
     # Keep this fingerprint in private object metadata, outside the public rows.
     digest = sha256(Path(__file__).read_bytes())
+    for name in ("portal_recent_guides.py", "portal_public_readings.py", "portal_reading_pairs.py"):
+        digest.update(Path(__file__).with_name(name).read_bytes())
     digest.update(json.dumps([source, today.isoformat(), sorted(floor)]).encode())
     revision = digest.hexdigest()
     if current and source and revision == cached_revision:
         return summary(previous["items"], changed=False, reused=True)
 
     rows = generate(site.catalog(), today, floor, site.live)
-    if source and source != site.revision():
+    site.add_readings(rows)
+    if source and source.split("|", 1)[0] != site.revision().split("|", 1)[0]:
         raise RuntimeError("Catalog changed during refresh")
     changed = previous.get("version") != 1 or rows != previous.get("items")
     if not check_only:

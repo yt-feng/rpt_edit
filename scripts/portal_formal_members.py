@@ -18,7 +18,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-from portal_entry_evidence import channel_proof, entry_summary, public_reports, report_key
+from portal_entry_evidence import article_entries, channel_proof, entry_summary, public_reports, report_key
 from portal_growth_users_r2_bridge import client_from_env
 from portal_analytics_records import decode_analytics_records
 
@@ -209,6 +209,7 @@ def attribution(account, events, site):
     owners = defaultdict(set)
     matches = set()
     evidence = {}
+    blog_paths = set()
     for event in events:
         when = instant(event.get("ts"))
         if not when or not created <= when < created + SEARCH or when > account["grant"]:
@@ -230,6 +231,8 @@ def attribution(account, events, site):
             return event[key] if event.get(key) in allowed else "unknown"
         touch = controlled("hot_touch", HOT)
         code = event.get("hot_touch_id") or ""
+        if landing(event.get("landing_path")) == "blog":
+            blog_paths.add(re.split(r"[?#]", event["landing_path"], maxsplit=1)[0])
         key = report_key(event.get("landing_path"))
         current = report_key(event.get("path"))
         at = ("same_report" if key and current and key[0] == current[0] else
@@ -246,6 +249,7 @@ def attribution(account, events, site):
         return {"match": "conflict"}
     _, channel, page, placement, first_source, first_page, hot, latest, code = matches.pop()
     # Keep broad counts if duplicate records disagree at URL level.
+    account["_blog_conflict"] = len(blog_paths) > 1
     account["_entry"] = next(iter(evidence.items())) if len(evidence) == 1 else None
     return dict(match="matched", registration_sources=channel, landing_pages=page,
                 registration_placements=placement, first_touch_sources=first_source,
@@ -314,7 +318,9 @@ def report(snapshot, history, event_lookup, site, public_ids, stop, catalog=None
                   new_still_active_28d=[r for r in new if r["active"]],
                   registered_and_granted_63d=registered(granted, begin, stop))
     entries = entry_summary(groups["registered_and_granted_63d"], catalog or {}, event_lookup, instant)
-    return dict(report_entries_63d=entries, schema="portal-formal-members-v1", through=str((stop - DAY).date()), timezone="Asia/Shanghai",
+    blogs = (article_entries(groups["registered_and_granted_63d"], catalog, site)
+             if catalog and any(r["attr"].get("landing_pages") == "blog" for r in granted) else [])
+    return dict(report_entries_63d=entries, article_entries_63d=blogs, schema="portal-formal-members-v1", through=str((stop - DAY).date()), timezone="Asia/Shanghai",
                 snapshot_at=instant(snapshot["generated_at"]).isoformat(),
                 definition="First audited active unlimited all-site grant. No payment inference. Active at snapshot.",
                 evidence="Authenticated register success with explicit session within 30 seconds of account creation.",
