@@ -213,6 +213,31 @@ class FormalTest(unittest.TestCase):
             self.assertEqual(m.channel_proof(dict(referrer_host=host, utm_source="chatgpt")), answer)
         self.assertEqual(m.channel_proof(dict(utm_source="https://bad.chatgpt.com")), "unconfirmed")
 
+    def test_blog_index_conflicts_tags_and_unknown_are_separate(self):
+        rows = []
+        path = "/blog/20260825-1234567890abcdef.html"
+        for i, links in enumerate([["/blog/"],[path+"?secret=1"],["/blog/other"],[path,"/blog/"]]):
+            row = dict(created=STOP-m.DAY, grant=STOP, uid=str(i), email=EMAIL,active=True)
+            row["attr"] = m.attribution(row, [event(row, landing_path=url, session_id="s"+str(i)) for url in links], "")
+            rows.append(row)
+        with patch("portal_public_readings.public_article",return_value=dict(path=path,title="Public")) as verify:
+            groups = m.article_entries(rows, {}, "example.org", get=lambda _: None)
+            self.assertEqual(verify.call_count,1)
+            self.assertEqual(verify.call_args.args[0], path)
+            self.assertEqual({r["status"]:r["n"] for r in groups},dict(index=1, article=1,unknown=2))
+            self.assertNotIn("secret",json.dumps(groups))
+            self.assertNotIn("/blog/other",json.dumps(groups))
+
+    def test_age_never_conflates_date_types_or_manufactures_precision(self):
+        from portal_entry_evidence import age_band, title_day
+        self.assertEqual(title_day(dict(title="主题跟踪-260201",original="Survey-20260201.pdf")), "2026-02-01")
+        self.assertEqual(title_day(dict(title="主题跟踪-260201",original="Survey-20260202")), "")
+        self.assertEqual(title_day(dict(title="主题跟踪-260231")), "")
+        for offset, expected in ((-1,"later"),(0,"0-14"),(14,"0-14"),(15,"15-90"),(90,"15-90"),
+                                 (91,"91-180"),(180,"91-180"),(181,"181+")):
+            self.assertEqual(age_band(STOP.date(),str((STOP-m.DAY*offset).date())), expected)
+        self.assertEqual(age_band(STOP.date(),None), "unknown")
+
     def test_report_entry_conflicts(self):
         row = dict(created=STOP-m.DAY, grant=STOP, uid="target", email=EMAIL)
         row["attr"] = m.attribution(row, [event(row), event(row, landing_path="/reports/"+"1"*24+".html")], "")

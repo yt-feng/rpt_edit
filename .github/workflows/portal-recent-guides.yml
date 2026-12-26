@@ -46,6 +46,9 @@ jobs:
             scripts/portal_lazy_assets.py
             scripts/portal_report_visibility.py
             scripts/portal_recent_guides.py
+            scripts/portal_public_readings.py
+            scripts/portal_reading_pairs.py
+            scripts/test_portal_public_readings.py
             scripts/test_portal_recent_guides.py
             scripts/portal_notify_recent.py
             scripts/test_portal_notify_recent.py
@@ -61,6 +64,7 @@ jobs:
       - name: Verify publication rules offline
         run: |
           python3 -B scripts/test_portal_recent_guides.py
+          python3 -B scripts/test_portal_public_readings.py
           python3 -B scripts/test_portal_notify_recent.py
 
       - name: Refresh isolated reading list
@@ -112,6 +116,9 @@ jobs:
             scripts/portal_lazy_assets.py
             scripts/portal_report_visibility.py
             scripts/portal_recent_guides.py
+            scripts/portal_public_readings.py
+            scripts/portal_reading_pairs.py
+            scripts/test_portal_public_readings.py
             scripts/portal_latest_reports.py
             scripts/test_portal_latest_reports.py
             scripts/portal_notify_recent.py
@@ -128,6 +135,7 @@ jobs:
       - name: Verify publication rules offline
         run: |
           python3 -B scripts/test_portal_latest_reports.py
+          python3 -B scripts/test_portal_public_readings.py
           python3 -B scripts/test_portal_notify_recent.py
 
       - name: Refresh latest public research

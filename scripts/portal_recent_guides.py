@@ -2,7 +2,7 @@
 """Refresh a separate public-safe reading list after completed admin uploads.
 
 Only provenance and availability checks touch admin/hot storage. Editorial inputs
-are public titles and institutions. No PDF bodies, upload filenames, descriptions,
+are public metadata and verified published readings. No PDF bodies, upload filenames,
 account data or private research text enter the guide. The sole write is OUTPUT.
 """
 from __future__ import annotations
@@ -21,6 +21,8 @@ from build_portal_suite_site import (
     item_published_date, public_source_text, report_seo_path,
 )
 from portal_discovery_quality import document_name_key, title_quality_flags
+from portal_public_readings import readings_from_page
+from portal_reading_pairs import add_comparisons
 from portal_report_visibility import FLOOR_PATH, member_only_report, retired_report_ids, retirement_floor
 
 UPLOADS = "_admin-uploads/v1/items/"
@@ -354,6 +356,7 @@ class PublicSite:
             allowed_methods={"GET"}, respect_retry_after_header=False,
         )))
         self.pages = {}
+        self.reading_pages = {}
 
     def get(self, path):
         return self.site.get(self.origin + path, timeout=(5, 35), allow_redirects=False)
@@ -381,7 +384,21 @@ class PublicSite:
             if response.status_code == 200 and "text/html" in response.headers.get("Content-Type", ""):
                 page.feed(response.content.decode("utf-8"))
             self.pages[rid] = page.valid(rid, self.origin + path, response.headers.get("X-Robots-Tag", ""))
+            if (self.pages[rid] and b'"subjectOf"' in response.content and len(response.content) <= 524288
+                    and not re.search(r"nosnippet|nofollow|noarchive|max-snippet:\s*0", response.headers.get("X-Robots-Tag", ""), re.I)):
+                self.reading_pages[rid] = response.content
         return self.pages[rid]
+
+    def add_readings(self, rows):
+        add_comparisons(rows)
+        # Only primary cards are eligible, never a similar title or a hot-only upload.
+        for row in rows:
+            rid = row.get("report_id", row["id"])
+            content = self.reading_pages.get(rid)
+            if content and row["path"] == public_path(rid):
+                article = readings_from_page(content, self.origin, rid, lambda path: PublicSite(self.origin).get(path))
+                if article:
+                    row["reading"] = article
 
 
 class Storage:
@@ -471,12 +488,14 @@ def refresh(storage, site, now, check_only=False):
     if events:
         hot = storage.public_hot() if any(not e.report for e in events) else {}
         rows = generate(events, site.catalog(), hot, storage.read, storage.head, site.live, retirement_floor(FLOOR_PATH))
+    site.add_readings(rows)
     previous = previous or {}
     generated = timestamp(previous.get("generated_at"))
     changed = previous.get("version") != 1 or previous.get("items") != rows
     if not check_only and (changed or not generated or not now - HEARTBEAT < generated <= now):
         storage.put({"version": 1, "generated_at": iso(now), "items": rows}, etag)
-    return {"changed": str(changed).lower(), "active_count": len(rows),
+    return {"changed": str(changed).lower(), "active_count": len(rows), "reading_count": sum("reading" in row for row in rows),
+            "comparison_count": sum("comparison" in row for row in rows),
             "recent_count": sum(timestamp(r["added_at"]) > now - timedelta(hours=72) for r in rows)}
 
 
