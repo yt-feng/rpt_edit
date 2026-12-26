@@ -414,8 +414,8 @@ class PublicSite:
                 self.reading_pages[rid] = response.content
         return self.pages[rid]
 
-    def add_readings(self, rows):
-        add_comparisons(rows, self.originals)
+    def add_readings(self, rows, subjects=None):
+        add_comparisons(rows, self.originals, subjects)
         # Use exactly the English heading already visible on the published page.
         # Limit it to focused bilingual research questions, never filenames.
         for row in rows:
