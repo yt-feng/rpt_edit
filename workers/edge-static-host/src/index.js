@@ -427,6 +427,33 @@ function guideText(value, limit) {
   return value.trim();
 }
 
+// Enrich only the two reading lists, using the verified public projection.
+// A malformed supplement is discarded independently of the underlying report.
+function supplementText(value, limit) {
+  const text = guideText(value, limit);
+  if (!text || /[\p{Cf}\p{Cc}]/u.test(text)) return "";
+  const normalized = text.normalize("NFKC");
+  return guideText(normalized, limit) && !/(?:^|\D)1[3-9]\d{9}(?!\d)|\b[a-f0-9]{24,}\b/i.test(normalized) ? text : "";
+}
+
+function readingExtras(item, related, today) {
+  const extra = {};
+  const article = item.reading;
+  const match = typeof article?.path === "string" &&
+    /^\/blog\/(20\d{2})(\d{2})(\d{2})-[0-9a-f]{16}\.html$/.exec(article.path);
+  if (match && latestDay(match[1] + "-" + match[2] + "-" + match[3], today)) {
+    const title = supplementText(article.title, 160);
+    const description = supplementText(article.description, 480);
+    if (title && description) extra.reading = { path: article.path, title, description };
+  }
+  if (related.length && item.comparison) {
+    const question = supplementText(item.comparison.question, 180);
+    const note = supplementText(item.comparison.note, 480);
+    if (question && note) extra.comparison = { question, note };
+  }
+  return extra;
+}
+
 function publicGuide(item, now) {
   if (!item || typeof item !== "object" || !/^hot:[0-9a-f]{16}$/.test(item.id)) return null;
   const added = Date.parse(item.added_at);
@@ -441,6 +468,7 @@ function publicGuide(item, now) {
   const slug = (value) => typeof value === "string" && /^[a-z0-9-]{1,90}$/.test(value) ? value : "";
   return {
     title, path, id: item.id, added, related, fresh: now - added < 72 * HOUR_MS,
+    ...readingExtras(item, related, new Date(now + 8 * HOUR_MS).toISOString().slice(0, 10)),
     institution: guideText(item.institution, 100), question: guideText(item.question, 180), guide: guideText(item.guide, 480),
     topic: slug(item.topic_slug), bank: slug(item.institution_slug),
     published: /^\d{4}-\d\d-\d\d$/.test(item.published_date) ? item.published_date : "",
@@ -473,6 +501,18 @@ function guideHTML(value) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
+function interpretationHTML(reading) {
+  if (!reading) return "";
+  return '<h4>中文解读　<a data-interpretation="' + guideHTML(reading.path.slice(6, -5)) + '" href="'
+    + guideHTML(reading.path) + '">' + guideHTML(reading.title) + '</a></h4><p>'
+    + guideHTML(reading.description) + '</p>';
+}
+
+function comparisonHTML(comparison) {
+  if (!comparison) return "";
+  return '<h4>对照阅读 · ' + guideHTML(comparison.question) + '</h4><p>' + guideHTML(comparison.note) + '</p>';
+}
+
 function guideCard(row) {
   const date = new Date(row.added + 8 * HOUR_MS).toISOString().slice(0, 10);
   const context = [row.institution, row.published && "原报告 " + row.published, "本站补录 " + date].filter(Boolean);
@@ -480,8 +520,10 @@ function guideCard(row) {
     + '<h3><a data-guide="' + row.id + '" href="' + row.path + '"' + (PUBLIC_REPORT_PATH.test(row.path) ? "" : ' rel="nofollow"')
     + '>' + guideHTML(row.title) + '</a></h3>'
     + (row.question && row.guide ? '<h4>' + guideHTML(row.question) + '</h4><p>' + guideHTML(row.guide) + '</p>' : "")
+    + interpretationHTML(row.reading)
     + (row.related.length ? '<aside>同题阅读<ul>' + row.related.map((r) =>
-      '<li><a href="' + r.path + '">' + guideHTML(r.title) + '</a></li>').join("") + '</ul></aside>' : "") + '</article>';
+      '<li><a href="' + r.path + '">' + guideHTML(r.title) + '</a></li>').join("") + '</ul>'
+      + comparisonHTML(row.comparison) + '</aside>' : "") + '</article>';
 }
 
 const READING_CSS = [
@@ -580,6 +622,7 @@ function publicArrival(item, now) {
     && latestDay(r.catalog_date, today) && r.catalog_date < recorded).slice(0, 2) : [];
   const slug = (value) => typeof value === "string" && /^[a-z0-9-]{1,90}$/.test(value) ? value : "";
   return { title, institution, recorded, published, dated, related, id: item.id, path: item.path,
+    ...readingExtras(item, related, today),
     topic: slug(item.topic_slug), bank: slug(item.institution_slug) };
 }
 
@@ -590,7 +633,9 @@ function arrivalCard(row) {
     + guideHTML(r.title) + '</a>　<time>' + r.catalog_date + '</time> 收录</li>').join("");
   return '<article id="r-' + row.id + '"><p class="dates">' + guideHTML(context.join("　·　")) + '</p>'
     + '<h3><a data-report="' + row.id + '" href="' + row.path + '">' + guideHTML(row.title) + '</a></h3>'
-    + (archive ? '<aside>对照早期研究<ul>' + archive + '</ul></aside>' : "") + '</article>';
+    + interpretationHTML(row.reading)
+    + (archive ? '<aside>对照早期研究<ul>' + archive + '</ul>' + comparisonHTML(row.comparison) + '</aside>' : "")
+    + '</article>';
 }
 
 function arrivalsPage(rows, origin, headOnly) {
