@@ -8362,7 +8362,11 @@ async function persistAnalyticsEvent(request, env, payload, userOverride = undef
 // Only coarse categories reach the first-party analytics cookies. They never
 // determine access, identify an account or override the registration session.
 const FIRST_TOUCH_KEY = "__Secure-portal_entry_v1";
-const HOT_TOUCH_KEY = "__Secure-portal_recent_v1";
+const TOUCH_KEYS = {
+  recent_page: "__Secure-portal_recent_v1",
+  guide_link: "__Secure-portal_guide_v1",
+  hot_report: "__Secure-portal_hot_v1",
+};
 const ENTRY_CATEGORIES = /^(chatgpt|perplexity|claude|gemini|copilot|other_ai|google|bing|baidu|other_search|social|email|referral|campaign|direct|self|unknown)\.(home|report|institution|topic|index|blog|recent|detail|other|unknown)$/;
 
 function entryPage(rawPath) {
@@ -8413,9 +8417,19 @@ function registrationTouches(request, payloads, headers) {
   const write = (key, value, days) => headers.append("Set-Cookie",
     key + "=" + value + "; Path=/api/analytics; Secure; HttpOnly; SameSite=Lax; Max-Age=" + days * 86400);
   let entry = ENTRY_CATEGORIES.exec(read(FIRST_TOUCH_KEY));
-  let hot = read(HOT_TOUCH_KEY);
-  if (!/^(recent_page|(?:guide_link|hot_report)\.hot:[0-9a-f]{16})$/.test(hot)) hot = "";
-  const before = hot;
+  // Separate expirations prevent a repeat view from extending an older click.
+  // Never store a user identifier, URL, incoming query or exact timestamp.
+  const touches = {};
+  const refresh = new Set();
+  const publicId = (value) => typeof value === "string" && /^hot:[0-9a-f]{16}$/.test(value) ? value : "";
+  for (const [kind, key] of Object.entries(TOUCH_KEYS)) {
+    const value = read(key);
+    touches[kind] = kind === "recent_page" ? (value === "seen" ? value : "") : publicId(value);
+  }
+  const observe = (kind, value) => {
+    touches[kind] = value;
+    refresh.add(kind);
+  };
   for (const item of payloads) {
     const data = item.data && typeof item.data === "object" ? item.data : {};
     const registration = item.type === "account_auth" && data.action === "register" && data.status === "success";
@@ -8427,21 +8441,23 @@ function registrationTouches(request, payloads, headers) {
       if (entry) write(FIRST_TOUCH_KEY, entry[0], 28);
     }
     const recent = sanitizeAnalyticsPath(item.path) === "/reports/recent/";
-    const id = typeof data.report_id === "string" && /^hot:[0-9a-f]{16}$/.test(data.report_id) ? data.report_id : "";
-    if (recent && item.type === "page_view" && !hot) hot = "recent_page";
+    const id = publicId(data.report_id);
+    if (recent && item.type === "page_view") observe("recent_page", "seen");
     if (id && (item.type === "report_open" || item.type === "page_view")) {
-      if (recent && data.action === "recent_guide_open") hot = "guide_link." + id;
-      else if (data.source === "hot" && hot !== "guide_link." + id) hot = "hot_report." + id;
+      if (recent && data.action === "recent_guide_open" && item.type === "report_open") observe("guide_link", id);
+      else if (data.source === "hot") observe("hot_report", id);
     }
     if (registration) {
-      const [kind, id = ""] = hot.split(".");
+      // Prefer an explicit click from the collection over generic opens or views.
+      const kind = ["guide_link", "hot_report", "recent_page"].find((key) => touches[key]) || "none";
+      const id = touches.guide_link || touches.hot_report || "";
       result.set(item, {
         first_touch_source: entry?.[1] || "unknown", first_touch_landing: entry?.[2] || "unknown",
         hot_touch: kind || "none", hot_touch_id: id,
       });
     }
   }
-  if (hot && hot !== before) write(HOT_TOUCH_KEY, hot, 7);
+  for (const kind of refresh) write(TOUCH_KEYS[kind], touches[kind], 7);
   return result;
 }
 

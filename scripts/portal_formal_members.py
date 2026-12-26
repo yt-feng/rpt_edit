@@ -30,7 +30,7 @@ GUIDES = "_discovery/recent-guides/v1.json"
 SOURCES = set("chatgpt perplexity claude gemini copilot other_ai google bing baidu other_search social email referral campaign direct self unknown".split())
 LANDINGS = set("home report institution topic index blog recent detail other unknown".split())
 HOT = {"recent_page", "guide_link", "hot_report", "none", "unknown"}
-PLACEMENTS = set(("navigation home_hero research_intro research_limit report_detail daily_goal account_modal "
+PLACEMENTS = set(("index navigation home_hero research_intro research_limit report_detail daily_goal account_modal "
                   "research_tab home_research blog_article public_cache account membership access support "
                   "privacy refund deep_link post_download course_full feedback report_discussion english_commentary").split())
 DOMAINS = {

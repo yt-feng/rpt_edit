@@ -411,11 +411,22 @@ test("registration keeps coarse first entry and recent guide independently from 
   const opened = await send({ ...first, type: "report_open", data: { ...first.data, source: "hot",
     action: "recent_guide_open", report_id: "hot:0123456789abcdef" } }, initial);
   const stored = cookies[0].split(";")[0] + "; " + opened.headers.get("set-cookie").split(";")[0];
+  const returned = await send(first, stored);
+  assert.equal(returned.headers.getSetCookie().length, 1);
+  assert.match(returned.headers.get("set-cookie"), /portal_recent_v1=seen.*Max-Age=604800/);
+  const repeated = await send({ ...first, type: "report_open", data: { ...first.data, source: "hot",
+    action: "recent_guide_open", report_id: "hot:0123456789abcdef" } }, stored);
+  assert.match(repeated.headers.get("set-cookie"), /portal_guide_v1=hot:0123456789abcdef.*Max-Age=604800/);
+  const hot = await send({ ...first, path: "/doc.html", type: "report_open",
+    data: { ...first.data, source: "hot", report_id: "hot:aaaaaaaaaaaaaaaa" } }, stored);
+  assert.equal(hot.headers.getSetCookie().length, 1);
+  assert.match(hot.headers.get("set-cookie"), /portal_hot_v1=hot:aaaaaaaaaaaaaaaa/);
+  const generic = hot.headers.get("set-cookie").split(";")[0];
   const signup = { type: "account_auth", path: "/doc.html", data: {
     action: "register", status: "success", first_touch_source: "forged", session_id: "second", is_returning: true,
     referrer: "https://www.bing.com/", landing_path: "/doc.html",
   } };
-  const signed = await send(signup, stored, true);
+  const signed = await send(signup, stored + "; " + generic, true);
   assert.equal(signed.headers.has("set-cookie"), false);
   const last = () => [...bucket.writes.values()].at(-1);
   assert.equal(last().first_touch_source, "chatgpt");
@@ -423,6 +434,9 @@ test("registration keeps coarse first entry and recent guide independently from 
   assert.equal(last().hot_touch, "guide_link");
   assert.equal(last().hot_touch_id, "hot:0123456789abcdef");
   assert.equal(last().referrer_host, "www.bing.com");
+  await send(signup, generic, true);
+  assert.equal(last().hot_touch, "hot_report");
+  assert.equal(last().hot_touch_id, "hot:aaaaaaaaaaaaaaaa");
   await send(signup, "__Secure-portal_entry_v1=bogus.home; __Secure-portal_recent_v1=guide_link.private", true);
   assert.equal(last().first_touch_source, "unknown");
   assert.equal(last().hot_touch_id, "");
