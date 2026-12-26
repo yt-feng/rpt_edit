@@ -656,3 +656,66 @@ test("retired publisher hubs and internal translation checkpoints are never serv
     }
   }
 });
+
+function guideFixture({ age = 0, items = [] } = {}) {
+  const env = fixture();
+  env.CANONICAL_HOST = "static.example.invalid";
+  env.STATIC_BUCKET.seed("reports/index.html", "<h1>Reports</h1><p>Original</p>", { contentType: "text/html" });
+  const guide = {
+    id: "hot:0123456789abcdef", report_id: "a".repeat(24), title: "AI & capex", institution: "Research",
+    added_at: new Date(Date.now() - 3600000).toISOString(), published_date: "2024-01-01",
+    path: "/reports/" + "a".repeat(24) + ".html", question: "What matters?", guide: "Compare periods.",
+    topic_slug: "artificial-intelligence", related: [{ path: "javascript:alert(1)", title: "unsafe" }],
+  };
+  env.STATIC_BUCKET.seed("guides", JSON.stringify({
+    version: 1, generated_at: new Date(Date.now() - age * 3600000).toISOString(),
+    items: items.map((row) => ({ ...guide, ...row })),
+  }));
+  env.STATIC_BUCKET.rows.set("_discovery/recent-guides/v1.json", env.STATIC_BUCKET.rows.get(PREFIX + "guides"));
+  return (path, opts) => worker.fetch(new Request("https://static.example.invalid" + path, opts), env);
+}
+
+test("recent collections are server-rendered, separate additions from publication and reject invalid paths", async () => {
+  const get = guideFixture({ items: [
+    {}, { id: "hot:0000000000000001", report_id: "", path: "/doc.html?id=hot%3A0000000000000001",
+      added_at: new Date(Date.now() - 100 * 3600000).toISOString() },
+    { title: "<img onerror=x>" }, { path: "https://invalid.example" }, { institution: "富瑞" },
+    { added_at: new Date(Date.now() + 3600000).toISOString() }, { added_at: "2020-01-01" },
+  ] });
+  const response = await get("/reports/recent/?ref=abc");
+  const html = await response.text();
+  assert.equal(response.headers.get("x-recent-guides"), "v1");
+  assert.equal(response.headers.get("x-robots-tag"), null);
+  assert.match(html, /data-recent-count="2"/);
+  assert.match(html, /AI &amp; capex/);
+  assert.match(html, /原报告 2024-01-01/);
+  assert.match(html, /近 72 小时补录 · 1 篇/);
+  assert.match(html, /rel="nofollow"/);
+  assert.doesNotMatch(html, /javascript:|onerror|富瑞|ref=abc|unsafe/);
+  const schema = JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1]);
+  assert.equal(schema.mainEntity.itemListElement[0].url, "https://static.example.invalid/reports/" + "a".repeat(24) + ".html");
+  assert.equal((await get("/reports/recent")).status, 301);
+  assert.equal(await (await get("/reports/recent/", {method: "HEAD"})).text(), "");
+  assert.equal((await get("/ja/reports/recent/")).status, 404);
+});
+
+test("hub additions cannot return a stale static 304 or change locale, release probes and old report paths", async () => {
+  const get = guideFixture({items: [{}]});
+  const page = await get("/reports/", {headers: {"if-none-match": '"reports/index.html-v1"'}});
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.has("etag"), false);
+  assert.match(await page.text(), /<h1>Reports<\/h1><aside .*?href="\/reports\/recent\/".*?<\/aside><p>Original<\/p>/);
+  assert.equal(await (await get("/ko/reports/topics/artificial-intelligence/")).text(), "ko-ai-hub");
+  assert.equal(await (await get("/")).text(), "home");
+  assert.equal(await (await get("/.well-known/edge-release/" + RELEASE + "/reports/")).text(), "<h1>Reports</h1><p>Original</p>");
+  assert.equal((await get("/reports/", {headers: {range: "bytes=0-5"}})).status, 206);
+});
+
+test("stale or absent projection omits hub links and marks the collection noindex", async () => {
+  for (const get of [guideFixture({age:37, items:[{}]}), guideFixture()]) {
+    assert.equal(await (await get("/reports/")).text(), "<h1>Reports</h1><p>Original</p>");
+    const response = await get("/reports/recent/");
+    assert.match(response.headers.get("x-robots-tag"), /noindex/);
+    assert.match(await response.text(), /data-recent-count="0"/);
+  }
+});

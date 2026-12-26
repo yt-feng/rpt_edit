@@ -2,6 +2,11 @@ name: Manual edge canonical redirect hotfix
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_recent_guides:
+        description: "Verify recent reports and discovery links after deploying"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +45,13 @@ jobs:
             scripts/edge_route_cutover.py
             scripts/test_edge_route_cutover.py
             scripts/test_manual_edge_canonical_redirect_hotfix_workflow.py
+            scripts/render_private_config.py
+            scripts/verify_edge_runtime_hotfix.py
+            scripts/test_verify_edge_runtime_hotfix.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Test edge runtime and hotfix workflow contract
         run: |
@@ -49,6 +61,26 @@ jobs:
           python3 -B scripts/test_capture_edge_worker_deployment.py
           python3 -B scripts/test_edge_route_cutover.py
           python3 -B scripts/test_manual_edge_canonical_redirect_hotfix_workflow.py
+          python3 -B scripts/test_verify_edge_runtime_hotfix.py
+
+      - name: Reject outdated edge inputs after waiting for the production queue
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fetched=false
+          for delay in 1 2 4; do
+            if git fetch --quiet --no-tags --depth=1 --filter=blob:none origin refs/heads/main; then
+              fetched=true
+              break
+            fi
+            sleep "$delay"
+          done
+          test "$fetched" = true
+          git diff --quiet --no-ext-diff --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+            workers/edge-static-host/ .github/workflows/manual-edge-canonical-redirect-hotfix.yml \
+            scripts/render_private_config.py scripts/capture_edge_worker_deployment.py \
+            scripts/edge_route_cutover.py scripts/verify_edge_runtime_hotfix.py
 
       - name: Read and validate current live edge state
         env:
@@ -121,11 +153,12 @@ jobs:
               handle.write(f"STATIC_PREFIX=edge-static/slots/{slot}/\n")
               handle.write(f"STATIC_RELEASE={release}\n")
               handle.write(f"STATIC_TREE_SHA256={tree}\n")
-          print(f"validated_live_edge_state slot={slot} release={release} tree={tree}")
+          print("validated_live_edge_state")
           PY
 
       - name: Prepare current edge runtime without rebuilding static content
         env:
+          PORTAL_PRIVATE_CONFIG_B64: ${{ secrets.PORTAL_PRIVATE_CONFIG_B64 }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           set -euo pipefail
@@ -162,6 +195,9 @@ jobs:
           [observability]
           enabled = false
           EOF
+          python3 -B scripts/render_private_config.py --github-add-mask \
+            --skip-generated-files --root .edge_canonical_hotfix/wrangler.toml
+          python3 -B scripts/verify_edge_runtime_hotfix.py register
 
       - name: Capture exact edge rollback target
         timeout-minutes: 2
@@ -170,43 +206,64 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
         run: >-
           python3 -B scripts/capture_edge_worker_deployment.py
-          --script-name svc-04df8d213b73
+          --script-name "$EDGE_PRIVATE_SCRIPT_NAME"
           --output-env "$GITHUB_ENV"
+
+      - name: Match the rendered bindings and static pointer to the serving version
+        timeout-minutes: 3
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/verify_edge_runtime_hotfix.py preflight
+          python3 -B scripts/capture_edge_worker_deployment.py \
+            --script-name "$EDGE_PRIVATE_SCRIPT_NAME" --expect-version "$EDGE_PREVIOUS_VERSION_ID"
 
       - name: Deploy current edge Worker code only
         id: edge_deploy
         timeout-minutes: 5
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
           workingDirectory: .edge_canonical_hotfix
           command: deploy
-          wranglerVersion: "4.69.0"
+          wranglerVersion: "4.125.0"
 
       - name: Verify fixed no-query canonical URLs and API
         id: edge_routes_verify
         timeout-minutes: 8
         env:
-          EDGE_SCRIPT_NAME: svc-04df8d213b73
+          VERIFY_RECENT_GUIDES: ${{ inputs.verify_recent_guides }}
           EDGE_VERIFY_ATTEMPTS: "18"
           EDGE_VERIFY_CONSECUTIVE: "3"
-        run: python3 -B scripts/edge_route_cutover.py verify
+        run: |
+          set -euo pipefail
+          export EDGE_SCRIPT_NAME="$EDGE_PRIVATE_SCRIPT_NAME"
+          python3 -B scripts/edge_route_cutover.py verify
+          for attempt in $(seq 1 5); do
+            if python3 -B scripts/verify_edge_runtime_hotfix.py verify; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
 
       - name: Roll back failed edge hotfix
         id: edge_rollback
         if: >-
           ${{ failure() &&
-              steps.edge_deploy.outcome != 'skipped' &&
+              steps.edge_deploy.outcome != 'skipped' && steps.edge_deploy.outcome != '' &&
               steps.edge_routes_verify.outcome != 'success' }}
         timeout-minutes: 5
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
           workingDirectory: .edge_canonical_hotfix
           command: rollback ${{ env.EDGE_PREVIOUS_VERSION_ID }} --message "Automated rollback after edge hotfix verification failure"
-          wranglerVersion: "4.69.0"
+          wranglerVersion: "4.125.0"
 
       - name: Verify rollback restored service availability
         if: ${{ failure() && steps.edge_rollback.outcome == 'success' }}
@@ -234,7 +291,7 @@ jobs:
               --output "$state_path" --write-out '%{http_code}' \
               -- "$origin/.well-known/edge-state?rollback=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$attempt" || true)"
             if python3 -B scripts/capture_edge_worker_deployment.py \
-              --script-name svc-04df8d213b73 \
+              --script-name "$EDGE_PRIVATE_SCRIPT_NAME" \
               --expect-version "$EDGE_PREVIOUS_VERSION_ID" \
               && [ "$root_status" = "200" ] && [ -z "$root_location" ] \
               && [ "$api_status" = "200" ] && [ "$state_status" = "200" ] \
