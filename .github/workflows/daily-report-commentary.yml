@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
-          ref: cf52e6ac7e6fe2684db8a5496e5ea9209137f439
+          ref: 24d00a54e4d1d153a77a8a0f9e4b133c80d63549
           token: ${{ secrets.GH_DISPATCH_TOKEN }}
           path: renderer
           persist-credentials: false
@@ -118,7 +118,7 @@ jobs:
           python scripts/select_daily_commentary.py --day "$DAY" \
             --history commentary-history.json --output-dir renderer/tmp
 
-      - name: Write and independently audit the narration
+      - name: Write and edit the full episode, then audit each passage
         if: steps.gate.outputs.produce == 'true'
         working-directory: renderer
         env:
