@@ -431,6 +431,26 @@ class GrowthReviewTest(unittest.TestCase):
         self.assertNotIn("private-invalid-timestamp", json.dumps(review))
         self.assertIn("历史缺失回访标记", growth.markdown_summary(review))
 
+    def test_locale_reading_guides_separate_research_entry_and_usage(self) -> None:
+        day = "2026-12-25"
+        rows = [
+            event(str(i), day, "private-session", "private-browser", path=f"/{lang}/",
+                  event_type="report_chat_interaction", action=action, context="report",
+                  placement="earnings_guide_" + lang)
+            for i, (lang, action) in enumerate([
+                ("de", "entry_impression"), ("it", "entry_click"), ("fr", "entry_click"),
+                ("fr", "entry_click"), ("private-id", "entry_click"),
+            ])
+        ]
+        journey = growth.build_growth_review(rows, day, day)["journey_diagnostics"]
+        actions = {(r["placement"], r["action"]): r for r in journey["client_actions"]}
+        self.assertIn(("earnings_guide_de", "entry_impression"), actions)
+        self.assertNotIn(("earnings_guide_de", "entry_click"), actions)
+        self.assertEqual(actions["earnings_guide_it", "entry_click"]["events"], 1)
+        self.assertEqual(actions["earnings_guide_fr", "entry_click"]["client_sessions"], 1)
+        self.assertNotIn("private-id", json.dumps(journey))
+        self.assertFalse(any(action in {"submit", "success"} for _, action in actions))
+
     def test_journey_actions_separate_server_audits_and_preserve_privacy(self) -> None:
         page = event("page", "2026-09-07", "private-session", "private-browser")
         submit = event(

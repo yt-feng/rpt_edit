@@ -109,6 +109,7 @@ JOURNEY_STATUSES = {
 }
 JOURNEY_PLACEMENTS = {
     "navigation", "home_hero", "research_intro", "research_limit", "report_detail",
+    "earnings_guide_it", "earnings_guide_de", "earnings_guide_fr",
     "daily_goal", "account_modal", "research_tab", "home_research", "blog_article", "public_cache",
     "guest", "registered", "member", "admin", "free", "paid", "premium",
     "account", "membership", "access", "support", "privacy", "refund", "deep_link", "post_download",
