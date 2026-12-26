@@ -770,3 +770,78 @@ test("latest page exposes dated reports, distinct archive links, and only matchi
   assert.match(await (await get("/reports/institutions/example/")).text(), /最新研报.*New report.*original/);
   assert.equal(await (await get("/reports/institutions/other/")).text(), "<h1>Research</h1><div>original</div>");
 });
+
+function supplementaryList(list, now, additions = {}) {
+  const env = fixture();
+  const latest = list === "latest";
+  const day = (days) => new Date(now - days * 86400000).toISOString().slice(0, 10);
+  const id = "b".repeat(24);
+  const row = {
+    id: latest ? id : "hot:fedcba9876543210", title: "Original report", path: "/reports/" + id + ".html",
+    report_id: id, catalog_date: day(0), title_date: day(1), added_at: new Date(now - 3600000).toISOString(),
+    related: [{ path: "/reports/" + "c".repeat(24) + ".html", title: "Prior study", catalog_date: day(45) }],
+    ...additions,
+  };
+  env.STATIC_BUCKET.seed(row.path.slice(1), "untouched report", { contentType: "text/html" });
+  env.STATIC_BUCKET.seed("projection", JSON.stringify({ version: 1, generated_at: new Date(now).toISOString(), items: [row] }));
+  const key = latest ? "_discovery/latest-reports/v1.json" : "_discovery/recent-guides/v1.json";
+  env.STATIC_BUCKET.rows.set(key, env.STATIC_BUCKET.rows.get(PREFIX + "projection"));
+  return async (target = "/reports/" + list + "/") =>
+    (await worker.fetch(new Request("https://static.example.invalid" + target), env)).text();
+}
+
+const reading = {
+  path: "/blog/20240229-0123456789abcdef.html", title: '中文研究 "甲" & 乙',
+  description: "比较 A & B 的实际成本。", private_note: "never render",
+};
+const comparison = { question: "增长来自 A & B 吗？", note: "检查两期的 '投入' 口径。", internal: "never render" };
+
+for (const list of ["recent", "latest"]) {
+  test(list + " adds escaped public interpretation and comparison, preserving notification and tracking anchors", async () => {
+    const now = Date.now();
+    const baseline = await supplementaryList(list, now)();
+    const get = supplementaryList(list, now, { reading, comparison });
+    const html = await get();
+    assert.match(html, /<a data-interpretation="20240229-0123456789abcdef" href="\/blog\/20240229-0123456789abcdef\.html">中文研究 &quot;甲&quot; &amp; 乙<\/a>/);
+    assert.match(html, /比较 A &amp; B 的实际成本。/);
+    assert.match(html, /对照阅读 · 增长来自 A &amp; B 吗？/);
+    assert.match(html, /检查两期的 &#39;投入&#39; 口径。/);
+    assert.doesNotMatch(html, /never render/);
+    assert.equal(await get("/reports/" + "b".repeat(24) + ".html"), "untouched report");
+    for (const pattern of [/<a (?!data-interpretation)[^>]*>/g, /<script\b.*?<\/script>/gs, /<body .*?>/g]) {
+      assert.deepEqual(html.match(pattern), baseline.match(pattern));
+    }
+  });
+
+  test(list + " ignores unsafe or incomplete supplements without dropping or changing the original list", async () => {
+    const now = Date.now();
+    const baseline = await supplementaryList(list, now)();
+    for (const path of [
+      "https://static.example.invalid" + reading.path, "/" + reading.path, reading.path + "?token=secret",
+      reading.path + "#id", reading.path + "\n", "/blog/../" + reading.path, "/blog/20230229-0123456789abcdef.html",
+      "/blog/20990101-0123456789abcdef.html", "/blog/20240229-0123456789abcde.html", "/blog/page-2.html",
+      "/blog/20240229-0123456789abcd%65f.html", "/doc.html?id=x", "javascript:alert(1)", [reading.path],
+    ]) {
+      assert.equal(await supplementaryList(list, now, { reading: { ...reading, path } })(), baseline);
+    }
+    for (const text of ["", "  ", "<script>bad()</script>", "name@example.invalid", "https://example.invalid",
+      "token=secret", "富瑞", "bad\u202Etext", "x".repeat(481), null, {}]) {
+      const extra = { reading: { ...reading, description: text }, comparison: { ...comparison, note: text } };
+      assert.equal(await supplementaryList(list, now, extra)(), baseline);
+    }
+    const partial = { reading: { ...reading, title: "" }, comparison: { ...comparison, question: " " } };
+    assert.equal(await supplementaryList(list, now, partial)(), baseline);
+  });
+
+  test(list + " only adds comparison for an eligible older link, independent of interpretation availability", async () => {
+    const now = Date.now();
+    for (const related of [[], [{ title: "Bad link", path: "/admin" }], null]) {
+      const html = await supplementaryList(list, now, { reading, comparison, related })();
+      assert.match(html, /data-interpretation/);
+      assert.doesNotMatch(html, /对照阅读|增长来自|Bad link/);
+    }
+    const html = await supplementaryList(list, now, { reading: { ...reading, path: "/draft" }, comparison })();
+    assert.match(html, /对照阅读/);
+    assert.doesNotMatch(html, /中文解读|data-interpretation/);
+  });
+}
