@@ -95,6 +95,50 @@ class Links(unittest.TestCase):
         self.assertEqual(index(latest_row, matched, blocked=[matched["id"]])[0]["related"], [])
         self.assertEqual(index(latest_row, matched, live=lambda rid: rid != matched["id"])[0]["related"], [])
 
+    def test_optional_signal_breaks_only_a_second_link_tie(self):
+        head = make(1, "半导体 MATCH 法案设备出口研究")
+        first = make(2, "美国芯片 MATCH 法案版本比较", "260110", "2026-01-11")
+        second = make(3, "半导体 MATCH 法案供应链影响", "251001", "2025-10-02")
+        prior = make(4, "US chip industry analysis of MATCH Act", "250801", "2025-08-02")
+        off = make(5, "芯片年度产能与需求展望", "260203", "2026-02-04")
+        def generate(ids, live=lambda _:True):
+            rows = latest.generate(dict(items=[head,first,second,prior,off]), TODAY, set(), live, set(ids))
+            self.assertEqual([r["id"] for r in rows],[head["id"]])
+            self.assertNotIn("prior", json.dumps(rows))
+            return [r["title"] for r in rows[0]["related"]]
+        self.assertEqual(generate([]), [first["title"],second["title"]])
+        self.assertEqual(generate([prior["id"],off["id"]]),[first["title"],prior["title"]])
+        def outage(rid):
+            if rid == prior["id"]:
+                raise TimeoutError()
+            return True
+        self.assertEqual(generate([prior["id"]],outage),[first["title"]])
+
+    def test_recent_evidence_requires_private_schema_day_and_page_proof(self):
+        store = Mock()
+        def sample(i, view=1, early=1):
+            return dict(id=f"{i:024x}",n=1,view=dict(confirmed=view),since_catalog={"0-14":early})
+        raw = dict(schema="portal-formal-members-v1",through="2026-03-19",
+            privacy=dict(raw_events=False,private_paths=False,account_identifiers=False),
+            report_entries_63d=dict(items=[sample(1),sample(2,0),sample(3,1,0)]))
+        store.read.return_value = raw
+        self.assertEqual(latest.earlier_entries(store,TODAY), {sample(1)["id"]})
+        for key, value in (("through","2026-03-01"),("privacy",{}),("schema","old")):
+            store.read.return_value = {**raw,key:value}
+            self.assertEqual(latest.earlier_entries(store,TODAY),set())
+        store.read.side_effect = TimeoutError()
+        self.assertEqual(latest.earlier_entries(store,TODAY),set())
+
+    def test_specificity_precedes_question_shape(self):
+        for left,right in (("What happened and what next?", "Markets review, what next?"),
+                           ("中国股市 2027 年展望和策略更新","China 2027 Outlook - macro conditions"),
+                           ("外资年度仓位报告与风险偏好", "股票仓位跟踪与回顾报告")):
+            self.assertFalse(latest.signals(make(1,left)) & latest.signals(make(2,right)))
+        for left,right in (("中国2027年展望，内需和贸易", "China 2026 Outlook and key drivers"),
+                           ("全球大型云厂商融资研究", "Hyperscaler capex and credit"),
+                           ("GOAL Positioning update", "跨资产仓位周度调查")):
+            self.assertTrue(latest.signals(make(1,left)) & latest.signals(make(2,right)))
+
     def test_subject_company_or_ticker_can_connect_old_research(self):
         for left, right in (
             ("中国互联网企业的人工智能投资研究", "中国互联网行业与 AI 商业模式"),

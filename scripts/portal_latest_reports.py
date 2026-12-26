@@ -22,6 +22,7 @@ from portal_recent_guides import (
     LENSES, REPORT_ID, TOPICS, PublicSite, Storage, clean, editions, good_title, iso,
     public_path, timestamp,
 )
+from portal_reading_pairs import specific_topics
 from portal_report_visibility import FLOOR_PATH, retired_report_ids, retirement_floor
 
 OUTPUT = "_discovery/latest-reports/v1.json"
@@ -119,6 +120,7 @@ def signals(row):
     text = " ".join(str(row.get(k) or "") for k in ("title", "title_zh"))
     companies, topics = research_entities(text)
     keys = {f"company:{key}" for key in companies}
+    keys.update(specific_topics(text))
     keys.update("ticker:" + k.casefold() for k in TICKER.findall(text))
     keys.update("fine:" + k for k in topics - {"memory", "inflation", "freight"})
     keys.update(f"pair:{i}" for i, (a, b) in enumerate(PAIRS) if re.search(a, text, re.I) and re.search(b, text, re.I))
@@ -126,7 +128,7 @@ def signals(row):
     return keys
 
 
-def archives_for(items, public, older):
+def archives_for(items, public, older, prior=frozenset(), secondary=False, index=None):
     """Rank at most one earlier, different edition for each selected report."""
     wanted = {item["id"]: signals(public[item["id"]]) for item in items}
     all_keys = set().union(*wanted.values())
@@ -134,8 +136,12 @@ def archives_for(items, public, older):
         return {}
     blocked = set().union(*(editions(public[item["id"]]) for item in items))
     best = {}
+    if index is None:
+        index = {}
     for row, catalog, day in older:
-        shared = signals(row) & all_keys
+        if row["id"] not in index:
+            index[row["id"]] = signals(row) & all_keys
+        shared = index[row["id"]]
         if not shared or editions(row) & blocked:
             continue
         title = ready(item_display_title(row))
@@ -145,14 +151,20 @@ def archives_for(items, public, older):
             match = shared & requested
             if not match:
                 continue
-            score = sum(2 if key.startswith(("company:", "ticker:", "pair:")) else 1 for key in match)
-            priority = (score, day, catalog, row["id"])
+            score = sum(2 if key.startswith(("company:", "ticker:", "pair:", "specific:")) else 1 for key in match)
+            # Only break an equal-relevance tie. No acquisition metric, channel
+            # or membership label is part of the public record.
+            exact = any(k.startswith(("ticker:", "company:", "specific:", "pair:")) for k in match)
+            if secondary and not exact:
+                continue
+            preferred = secondary and row["id"] in prior
+            priority = (score, preferred, day, catalog, row["id"])
             if rid not in best or priority > best[rid][0]:
                 best[rid] = (priority, row["id"], {"path": public_path(row["id"]), "title": title, "catalog_date": catalog})
     return best
 
 
-def generate(catalog, today, floor, live):
+def generate(catalog, today, floor, live, prior=frozenset()):
     last_day = today.isoformat()
     cutoff = (today - timedelta(days=DAYS - 1)).isoformat()
     retired = retired_report_ids(catalog) | floor
@@ -196,7 +208,14 @@ def generate(catalog, today, floor, live):
             if len(main) >= LIMIT:
                 break
         main = main[:LIMIT]
-        related = archives_for(main, public, older)
+        index = {}
+        related = archives_for(main, public, older, index=index)
+        # No primary cards or previously selected references are displaced.
+        used = {value[1] for value in related.values()}
+        # Secondary links can also come from ordinary earlier studies. A link
+        # therefore never discloses whether that work appeared in an aggregate.
+        alternatives = (entry for entry in older if entry[0]["id"] not in used)
+        extra = archives_for(main, public, alternatives, prior, secondary=True, index=index) if related else {}
         # One earlier link belongs to the strongest match on the page.
         owners = {}
         for rid in sorted(related, key=lambda key: related[key][0], reverse=True):
@@ -206,6 +225,27 @@ def generate(catalog, today, floor, live):
         for entry in main:
             if entry["id"] in verified:
                 entry["related"] = [related[entry["id"]][2]]
+        # Only add equally relevant, different-edition comparisons. The total
+        # request ceiling and the existing order of primary links still apply.
+        additions = {}
+        for rid in sorted(extra, key=lambda k: extra[k][0], reverse=True):
+            (score, *_), old, link = extra[rid]
+            if rid in verified and score >= related[rid][0][0]:
+                if not editions(public[old]) & editions(public[related[rid][1]]):
+                    additions.setdefault(old, (rid, link))
+        ids = list(additions)[:max(0, RELATED_CHECKS - len(checks))]
+        by_id = {row["id"]:row for row in main}
+
+        def optional_live(rid):
+            try:
+                return live(rid)
+            except Exception:
+                return False
+
+        for old, ok in zip(ids, workers.map(optional_live, ids)):
+            if ok:
+                rid, link = additions[old]
+                by_id[rid]["related"].append(link)
     return main
 
 
@@ -235,9 +275,32 @@ class LatestSite(PublicSite):
         if not hasattr(self.thread, "site"):
             self.thread.site = PublicSite(self.origin)
         valid = self.thread.site.live(rid)
+        if valid and public_path(rid) in self.thread.site.originals:
+            self.originals[public_path(rid)] = self.thread.site.originals[public_path(rid)]
         if valid and rid in self.thread.site.reading_pages:
             self.reading_pages[rid] = self.thread.site.reading_pages[rid]
         return valid
+
+
+def earlier_entries(storage, today):
+    # Read only the private, de-identified aggregate for a completed day.
+    # Missing or malformed evidence must never block the normal new-release list.
+    try:
+        for offset in (1, 2):
+            day = (today - timedelta(days=offset)).isoformat()
+            data = storage.read("_analytics/formal-members/v1/" + day + ".json")
+            if data is None:
+                continue
+            if (not isinstance(data, dict) or data.get("schema") != "portal-formal-members-v1"
+                    or data.get("through") != day or data.get("privacy") != dict(
+                        raw_events=False, private_paths=False, account_identifiers=False)):
+                return set()
+            return {r["id"] for r in data["report_entries_63d"]["items"] if REPORT_ID.fullmatch(r["id"])
+                    and r["n"] > 0 and r["view"].get("confirmed") == r["n"]
+                    and r["since_catalog"].get("0-14") == r["n"]}
+    except Exception:
+        pass
+    return set()
 
 
 class LatestStore(Storage):
@@ -265,7 +328,7 @@ class LatestStore(Storage):
 def summary(rows, changed, reused):
     return {
         "active_count": len(rows), "reading_count": sum("reading" in row for row in rows),
-            "comparison_count": sum("comparison" in row for row in rows), "related_count": sum(len(row["related"]) for row in rows),
+        "comparison_count": sum("comparison" in row for row in rows), "related_count": sum(len(row["related"]) for row in rows),
         "changed": str(changed).lower(), "reused": str(reused).lower(),
     }
 
@@ -278,17 +341,18 @@ def refresh(storage, site, now, check_only=False):
     floor = retirement_floor(FLOOR_PATH)
     source = site.revision()
     today = now.astimezone(BJT).date()
+    prior = earlier_entries(storage, today)
     # Recheck immediately after a catalog, date, visibility floor or code change.
     # Keep this fingerprint in private object metadata, outside the public rows.
     digest = sha256(Path(__file__).read_bytes())
     for name in ("portal_recent_guides.py", "portal_public_readings.py", "portal_reading_pairs.py"):
         digest.update(Path(__file__).with_name(name).read_bytes())
-    digest.update(json.dumps([source, today.isoformat(), sorted(floor)]).encode())
+    digest.update(json.dumps([source, today.isoformat(), sorted(floor), sorted(prior)]).encode())
     revision = digest.hexdigest()
     if current and source and revision == cached_revision:
         return summary(previous["items"], changed=False, reused=True)
 
-    rows = generate(site.catalog(), today, floor, site.live)
+    rows = generate(site.catalog(), today, floor, site.live, prior)
     site.add_readings(rows)
     if source and source.split("|", 1)[0] != site.revision().split("|", 1)[0]:
         raise RuntimeError("Catalog changed during refresh")

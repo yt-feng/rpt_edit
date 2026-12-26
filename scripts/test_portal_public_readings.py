@@ -68,6 +68,7 @@ class PublicReadingsTest(unittest.TestCase):
     def test_mapped_cards_only_and_no_source_fields_copied(self):
         site = object.__new__(PublicSite)
         site.origin = ORIGIN
+        site.originals = {}
         site.reading_pages = {RID: report()}
         rows = [dict(id=RID, path="/reports/" + RID + ".html"),
                 dict(id="hot:"+"2"*16, report_id=RID, path="/reports/" + RID + ".html"),
@@ -80,6 +81,22 @@ class PublicReadingsTest(unittest.TestCase):
             self.assertEqual(row["reading"]["path"], PATH)
         for row in rows[2:]:
             self.assertNotIn("reading",row)
+
+    def test_public_english_title_must_be_present_on_the_report_itself(self):
+        site = object.__new__(PublicSite)
+        site.origin = ORIGIN
+        site.pages, site.originals, site.reading_pages = {}, {}, {}
+        alt = "China 2027 Outlook and Growth"
+        title = "中国经济展望与增长路径"
+        body = report().replace(b'"subjectOf"',b'"ignored"').replace(b"</body>",
+            f"<h2>英文标题</h2><p>{alt}</p><p>unrelated</p></body>".encode())
+        site.get = Mock(return_value=response(content=body))
+        self.assertTrue(site.live(RID))
+        rows = [dict(id=RID, title=title, path="/reports/"+RID+".html")]
+        site.add_readings(rows)
+        self.assertEqual(rows[0]["title"],title+" · "+alt)
+        site.add_readings(rows)
+        self.assertEqual(rows[0]["title"].count(alt),1)
 
     def test_questions_require_both_titles_and_are_unique(self):
         def pair(related):
