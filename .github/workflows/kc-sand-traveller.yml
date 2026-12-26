@@ -10,10 +10,86 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SAND_REVISION: 4c2177e37dc651cf47335ba60b643d901e7c04e4
+  SAND_REVISION: 9f247d8b5b5956a753b928addd5849995c543153
 
 jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    outputs:
+      count: ${{ steps.split.outputs.count }}
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: yt-feng/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
+      - name: Test translation engine
+        working-directory: sand
+        run: python -B -m scripts.research_hy --smoke
+      - name: Prepare verified snapshot without submitting PDFs again
+        id: split
+        working-directory: sand
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          python -B - <<'PY'
+          from scripts.research_publish import Store,stage
+          import os
+          store=Store()
+          items=sum([store.get(f'runs/51979669850/source/{i}') for i in range(6)],[])
+          assert len(items)==30
+          stage(store, os.environ["GITHUB_RUN_ID"], items)
+          PY
+  translate:
+    needs: collect
+    if: needs.collect.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.collect.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: yt-feng/kc-sand
+          ref: ${{ env.SAND_REVISION }}
+          path: sand
+          sparse-checkout: |
+            scripts
+            test
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install CPU machine translation
+        run: pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
+      - name: Translate to Simplified Chinese on hosted CPU
+        working-directory: sand
+        env:
+          SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SHARD: ${{ matrix.shard }}
+        run: python -B -u -m scripts.research_publish translate --shard "$SHARD"
   bundle:
+    needs: translate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,7 +118,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           SAND_EDITORIAL_TITLES: ${{ secrets.SAND_EDITORIAL_TITLES }}
-          SOURCE_RUN: "51979669850"
+          SOURCE_RUN: ${{ inputs.resume_run || github.run_id }}
         run: python -B -m scripts.research_publish bundle --run "$SOURCE_RUN" --root "$RUNNER_TEMP/edition"
       - name: Encrypt private reading copy
         env:
