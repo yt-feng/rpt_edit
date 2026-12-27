@@ -6,6 +6,7 @@ An optional historical checkpoint compares surviving file bytes by server
 modification time. It is a consistency check, not proof of account identity.
 Only aggregate state labels may reach the build log.
 """
+import base64
 import json
 import os
 import re
@@ -28,7 +29,10 @@ def post(url, payload, token=None):
         headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
     else:
         body = urlencode(payload).encode()
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        pair = os.environ["DROPBOX_APP_KEY"] + ":" + os.environ["DROPBOX_APP_SECRET"]
+        basic = base64.b64encode(pair.encode()).decode("ascii")
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic " + basic}
+    headers["User-Agent"] = "CatalogMetadataCheck/1.0"
     for attempt in range(3):
         try:
             with build_opener(NoRedirect).open(Request(url, body, headers), timeout=40) as response:
@@ -44,27 +48,44 @@ def post(url, payload, token=None):
         time.sleep(delay)
 
 
-def metadata(root):
-    auth = post("https://api.dropboxapi.com/oauth2/token", {
-        "grant_type": "refresh_token",
-        "client_id": os.environ["DROPBOX_APP_KEY"],
-        "client_secret": os.environ["DROPBOX_APP_SECRET"],
-        "refresh_token": os.environ["DROPBOX_REFRESH_TOKEN"],
-        "scope": "files.metadata.read",
-    })
+def access_token():
+    url = "https://api.dropboxapi.com/oauth2/token"
+    params = {"grant_type": "refresh_token", "refresh_token": os.environ["DROPBOX_REFRESH_TOKEN"]}
+    try:
+        auth = post(url, {**params, "scope": "files.metadata.read"})
+    except HTTPError as error:
+        if error.code != 400:
+            raise
+        # Some grants cannot request a reduced scope on renewal. Use the
+        # existing catalog client grant, with the same two read-only routes.
+        auth = post(url, params)
     token = auth["access_token"]
     if not token:
         raise ValueError
+    return token
+
+
+def metadata(root, token):
     endpoint = "https://api.dropboxapi.com/2/files/list_folder"
     page = post(endpoint, {
         "path": root, "recursive": True, "include_deleted": False,
         "include_non_downloadable_files": False,
     }, token)
     seen = set()
+    latest = {}
     while True:
-        yield from page["entries"]
+        # A paginated recursive response can update earlier entries.
+        for entry in page["entries"]:
+            key = entry["path_lower"]
+            if not key.startswith(root.lower() + "/"):
+                raise ValueError
+            if entry[".tag"] == "deleted":
+                for stale in [k for k in latest if k == key or k.startswith(key + "/")]:
+                    del latest[stale]
+            else:
+                latest[key] = entry
         if page["has_more"] is False:
-            return
+            return latest.values()
         cursor = page["cursor"]
         if not cursor or cursor in seen:
             raise ValueError
@@ -159,11 +180,17 @@ def assess(config, entries):
 
 
 def main():
+    stage = "policy"
     try:
         config = policy(os.environ["STAGING_CAPACITY_POLICY"])
-        result = assess(config, metadata(config["root"]))
+        stage = "authorization"
+        token = access_token()
+        stage = "listing"
+        entries = metadata(config["root"], token)
+        stage = "schema"
+        result = assess(config, entries)
     except Exception:
-        print("status=unavailable")
+        print("status=" + stage + "-unavailable")
         return 1
     for key, value in result.items():
         word = key + "=" + value
