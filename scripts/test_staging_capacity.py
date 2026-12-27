@@ -55,12 +55,32 @@ class ValidatorTests(unittest.TestCase):
                                   "DROPBOX_REFRESH_TOKEN": "c"})
     def test_metadata_only_and_pagination(self):
         replies = [{"access_token": "test"}, {"entries": [row("010101")],
-                   "has_more": True, "cursor": "c"}, {"entries": [], "has_more": False}]
+                   "has_more": True, "cursor": "c"}, {"entries": [], "has_more": False},
+                   {"entries": [row("010101")], "has_more": False}]
         with patch.object(check, "post", side_effect=replies) as call:
             self.assertEqual(list(check.metadata("/fixture", check.access_token())), [row("010101")])
             self.assertEqual(call.call_args_list[0].args[1]["scope"], "files.metadata.read")
             self.assertTrue(call.call_args_list[1].args[0].endswith("/files/list_folder"))
             self.assertTrue(call.call_args_list[2].args[0].endswith("/list_folder/continue"))
+
+            self.assertFalse(call.call_args_list[1].args[1]["recursive"])
+            self.assertTrue(call.call_args_list[3].args[1]["recursive"])
+
+    def test_scan_all_groups(self):
+        data = [dict(entries=[row("010101"), row("side"), row("x", 1)], has_more=False),
+                dict(entries=[row("010101"), row("010101/child", 2)], has_more=False),
+                dict(entries=[row("side/d", 3), dict(row("side/z", 4), is_downloadable=False)], has_more=False)]
+        with patch.object(check, "post", side_effect=data):
+            result = check.metadata("/fixture", "test")
+            self.assertEqual(sum(x.get("size", 0) for x in result), 6)
+            self.assertEqual(len(result), 5)
+
+    def test_metadata_retry(self):
+        refusal = check.HTTPError("", 403, "sensitive", {}, None)
+        data = [refusal, dict(entries=[row("a", 3)], has_more=False)]
+        with patch.object(check, "post", side_effect=data), patch.object(check, "access_token", return_value="b"):
+            self.assertEqual(check.metadata("/fixture", "a"), [row("a", 3)])
+        self.assertEqual(check.error_kind(refusal), "http-403")
 
     def test_paginated_updates(self):
         data = [dict(entries=[row("a", 1), row("b", 2)], has_more=True, cursor="a"),
