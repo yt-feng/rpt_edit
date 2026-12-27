@@ -32,7 +32,7 @@ def request():
 
 
 def run(run_id=1, *, status='completed', conclusion='success', sha=BASE, **changes):
-    value = {'id': run_id, 'path': publication.WORKFLOW, 'head_branch': 'main', 'head_sha': sha,
+    value = {'id': run_id, 'run_attempt': 1, 'path': publication.WORKFLOW, 'head_branch': 'main', 'head_sha': sha,
              'repository': {'full_name': 'owner/repo'}, 'head_repository': {'full_name': 'owner/repo'},
              'event': 'workflow_dispatch', 'status': status, 'conclusion': conclusion}
     value.update(changes)
@@ -59,6 +59,9 @@ class FakeGitHub:
 
     def contains(self, base, head):
         return base == BASE and head in {BASE, HEAD}
+
+    def published(self, row):
+        return row.get('cutover', True)
 
     def dispatch(self):
         self.dispatched += 1
@@ -93,6 +96,71 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result['article_count'], 1)
         self.assertEqual(github.dispatched, 1)
         verify.assert_called_once_with(request())
+
+    def test_skipped_cutover_waits_through_failed_build_and_resumes_without_redispatch(self):
+        original = run(cutover=False)
+        github = FakeGitHub({1: original}, [run(2, sha=HEAD, conclusion='failure'),
+            run(3, sha=HEAD, status='in_progress', conclusion=None), run(4, sha='d' * 40)])
+        verify = Mock(return_value=True)
+        checkpoint = self.watch(github, phase='wait', verify=verify)
+        self.assertEqual(checkpoint['status'], 'pending_timeout')
+        self.assertEqual(checkpoint['run_ids'], [1])
+        verify.assert_not_called()
+        github.runs[3] = run(3, sha=HEAD)
+        github.candidates = [run(5, sha=HEAD, cutover=False), github.runs[3]]
+        result = self.watch(github, phase='verify', verify=verify)
+        self.assertEqual(result['run_ids'], [1, 3])
+        self.assertEqual(result['release_run_id'], 3)
+        self.assertEqual(github.dispatched, 1)
+        self.assert_admissible_state(result)
+        verify.assert_called_once_with(request())
+
+    def test_read_crossing_deadline_can_only_checkpoint_in_wait_phase(self):
+        github = FakeGitHub({1: run()})
+        def slow_read(run_id):
+            self.sleep(181)
+            return run(run_id)
+        github.run = slow_read
+        verify = Mock(return_value=True)
+        self.assertEqual(self.watch(github, phase='wait', verify=verify)['status'], 'pending_timeout')
+        with self.assertRaisesRegex(publication.PublicationError, 'pending_resume_required'):
+            self.watch(github, phase='verify', verify=verify)
+        self.assertEqual(github.dispatched, 1)
+        verify.assert_not_called()
+
+    def test_wait_never_accepts_content_and_verify_requires_saved_run(self):
+        github = FakeGitHub({1: run()})
+        verify = Mock(return_value=False)
+        with self.assertRaisesRegex(publication.PublicationError, 'checkpoint_missing'):
+            self.watch(github, phase='verify', verify=verify)
+        self.assertEqual(github.dispatched, 0)
+        self.assertEqual(self.watch(github, phase='wait', verify=verify)['status'], 'awaiting_live_content')
+        verify.assert_not_called()
+        with self.assertRaisesRegex(publication.PublicationError, 'pending_resume_required'):
+            self.watch(github, phase='verify', verify=verify)
+        self.assertEqual(github.dispatched, 1)
+        self.assertTrue(verify.called)
+
+    def test_exact_attempt_requires_real_cutover_and_no_rehearsal_rollback(self):
+        github = publication.GitHub('owner/repo')
+        rollback = dict(name='Roll back failed release or completed rehearsal', conclusion='skipped')
+        job = dict(name='cutover', run_id=1, run_attempt=2, status='completed', conclusion='success',
+                   head_sha=BASE, steps=[rollback])
+        github.api = Mock(return_value={'jobs': [job], 'total_count': 1})
+        row = run(run_attempt=2)
+        self.assertTrue(github.published(row))
+        github.api.assert_called_once_with('actions/runs/1/attempts/2/jobs?per_page=100')
+        rollback['conclusion'] = 'success'
+        self.assertFalse(github.published(row))
+        job.update(conclusion='skipped', steps=[])
+        self.assertFalse(github.published(row))
+        for changes in [dict(run_id=2), dict(run_attempt=1), dict(head_sha=HEAD), dict(conclusion='success')]:
+            github.api.return_value = {'jobs': [{**job, **changes}], 'total_count': 1}
+            with self.assertRaises(publication.PublicationError):
+                github.published(row)
+        github.api.return_value = {'jobs': [job], 'total_count': 2}
+        with self.assertRaisesRegex(publication.PublicationError, 'jobs_incomplete'):
+            github.published(row)
 
     def test_older_unrelated_fork_and_wrong_workflow_green_cannot_replace_cancelled_run(self):
         candidates = [run(0), run(2, sha='d' * 40), run(3, path='other.yml'),

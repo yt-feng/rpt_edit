@@ -376,15 +376,25 @@ jobs:
       # Source and article handoffs remain available to the independent PDF,
       # translation and chart consumers. This workflow never deletes them.
 
-  publish:
+  # The release queue plus a replacement build can outlast one hosted job.
+  # Hand off the bound run IDs, even if the wait window expires.
+  await_release:
     needs: [deliver]
     if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && inputs.frozen_generation_attempt == '' && !inputs.drafts_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    steps:
+    permissions:
+      contents: read
+      actions: write
+    env:
+      PUBLICATION_PHASE: wait
+    steps: &publication_steps
       - uses: actions/checkout@v4
         with:
           ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
           fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
@@ -413,6 +423,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python scripts/watch_recovered_article_publication.py watch \
+            --phase "$PUBLICATION_PHASE" \
             --request "$RUNNER_TEMP/recovered-publication/recovered-publication-request.json" \
             --state "$RUNNER_TEMP/recovered-publication/publication-state.json"
       - name: Preserve publication state and acceptance without repeating drafts
@@ -421,6 +432,18 @@ jobs:
         with:
           name: recovered-publication-state-${{ github.run_id }}
           path: ${{ runner.temp }}/recovered-publication/publication-state.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
           overwrite: true
+
+  publish:
+    needs: [deliver, await_release]
+    if: ${{ inputs.upload_wechat && needs.deliver.result == 'success' && needs.await_release.result == 'success' && inputs.frozen_generation_attempt == '' && !inputs.drafts_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PUBLICATION_PHASE: verify
+    steps: *publication_steps

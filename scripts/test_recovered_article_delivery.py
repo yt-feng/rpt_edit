@@ -786,9 +786,25 @@ class DeliveryWorkflowTests(unittest.TestCase):
                           "!endsWith(github.event.workflow_run.display_title, ' [drafts only]')) &&", condition)
 
     def test_website_publish_wait_runs_on_hosted_runner_after_successful_delivery(self):
+        import yaml
         path = Path(__file__).resolve().parents[1] / '.github/workflows/recover-report-article-delivery.yml'
         workflow = path.read_text()
-        deliver, publish = workflow.split('\n  deliver:\n', 1)[1].split('\n  publish:\n', 1)
+        deliver, publish = workflow.split('\n  deliver:\n', 1)[1].split('\n  await_release:\n', 1)
+        jobs = yaml.safe_load(workflow)['jobs']
+        wait, verify = jobs['await_release'], jobs['publish']
+        self.assertEqual(verify['needs'], ['deliver', 'await_release'])
+        self.assertIn("needs.await_release.result == 'success'", verify['if'])
+        self.assertEqual(wait['steps'], verify['steps'])
+        self.assertIn('--phase "$PUBLICATION_PHASE"', publish)
+        for job, phase, permission in [(wait, 'wait', 'write'), (verify, 'verify', 'read')]:
+            self.assertEqual(job['env']['PUBLICATION_PHASE'], phase)
+            self.assertEqual(job['permissions'], {'actions': permission, 'contents': 'read'})
+            self.assertEqual(job['runs-on'], 'ubuntu-latest')
+            self.assertEqual(job['timeout-minutes'], 360)
+            self.assertIn("!inputs.drafts_only", job['if'])
+            self.assertIn("inputs.frozen_generation_attempt == ''", job['if'])
+            self.assertNotIn('always()', job['if'])
+            self.assertEqual(job['steps'][-1]['with']['if-no-files-found'], 'error')
         self.assertIn('runs-on: [self-hosted, wechat-draft]', deliver)
         self.assertNotRegex(deliver, r'\bgh\s+(?:api|workflow|run)\b')
         self.assertIn('validate-delivery --workspace', deliver)
