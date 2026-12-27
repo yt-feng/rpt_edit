@@ -396,7 +396,7 @@ class ContinuationTests(unittest.TestCase):
         self.assertIsNone(read_origin(self.store, corpus['documents_sha256']))
         pending_before = handoff.read_publication_batches(self.store)
         args = ['handoff', '--day', '2026-10-02', '--locales', 'fr', '--enabled-locales', 'fr']
-        response = Mock(content=b'{}')
+        response = Mock(content=b'{}', status_code=200)
         response.json.return_value = {}
         session = MagicMock()
         session.__enter__.return_value = session
@@ -694,6 +694,64 @@ class ContinuationTests(unittest.TestCase):
             'content_key': incremental.content_key(doc), 'generation': 'b'*64, 'candidate_id': 'c'*64}
             for doc in docs}}, DAY)
 
+    def test_full_cursor_keeps_receipts_and_leaves_healthy_admissions_independent(self):
+        self.partial(); self.finish()
+        self.admitted_docs(2)
+        before = copy.deepcopy(queue(self.store, 'fr'))
+        mismatch = [{'generation': self.gen, 'candidates': {'fr': '0'*64}}]
+        with patch('portal_extended_continuation.MAX_PENDING_GENERATIONS', 1), \
+             patch('portal_extended_handoff.verified_active_batches', return_value=mismatch):
+            result = self.prepare_main()
+        self.assertEqual(queue(self.store, 'fr'), before)
+        self.assertEqual(result['capacity_deferred_count'], 1)
+        self.assertEqual(json.loads(result['pending_counts_json']), {'fr': 2, 'pt': 2})
+        self.assertEqual(json.loads(result['locales_json']), ['pt'])
+        self.assertEqual(queue(self.store, 'pt')[result['generation']]['status'], 'started')
+        self.assertIn('requested_locales=fr,pt', (self.root/'merge-outputs.txt').read_text())
+
+    def test_exact_live_ack_opens_capacity_before_admission_and_keeps_origin(self):
+        self.partial(); ready = self.finish()
+        self.admitted_docs(2)
+        before = read_origin(self.store, self.gen)
+        live = [{'generation': self.gen, 'candidates': {'fr': ready['candidate_id']}}]
+        with patch('portal_extended_continuation.MAX_PENDING_GENERATIONS', 1), \
+             patch('portal_extended_handoff.verified_active_batches', return_value=live):
+            result = self.prepare_main('fr')
+        self.assertEqual(result['capacity_deferred_count'], 0)
+        self.assertNotEqual(result['generation'], self.gen)
+        self.assertEqual(list(queue(self.store, 'fr')), [result['generation']])
+        self.assertEqual(read_origin(self.store, self.gen), before)
+
+    def test_all_full_keeps_the_handoff_scope_and_starts_no_new_work(self):
+        self.partial(); self.finish()
+        self.admitted_docs(2)
+        before = copy.deepcopy(queue(self.store, 'fr'))
+        with patch('portal_extended_continuation.MAX_PENDING_GENERATIONS', 1), \
+             patch('portal_extended_handoff.verified_active_batches', return_value=[]), \
+             patch('portal_extended_daily_queue.prepare_queued', side_effect=AssertionError('No capacity')):
+            result = self.prepare_main('fr')
+        self.assertEqual(queue(self.store, 'fr'), before)
+        self.assertFalse(result['has_work'])
+        self.assertEqual(result['locale_jobs_json'], '[]')
+        self.assertIn('requested_locales=fr', (self.root/'merge-outputs.txt').read_text())
+
+    def test_a_full_queue_keeps_existing_claim_priority_without_live_reads(self):
+        self.partial()
+        self.admitted_docs(2)
+        with patch('portal_extended_continuation.MAX_PENDING_GENERATIONS', 1):
+            result = self.prepare_main('fr')
+        self.assertEqual(result['generation'], self.gen)
+        self.assertEqual(queue(self.store, 'fr')[self.gen]['status'], 'claimed')
+
+    def test_full_completed_queues_get_first_eligible_handoff_in_date_order(self):
+        from portal_extended_handoff import handoff_order
+        keys = [(DAY, f'{i:064x}') for i in range(3)]
+        inventory = {keys[2]: {'fr'}, keys[0]: {'pt'}, keys[1]: {'fr'}}
+        with patch('portal_extended_continuation.MAX_PENDING_GENERATIONS', 2):
+            self.assertEqual([key for key, _ in handoff_order(inventory, {'fr', 'pt'})],
+                             [keys[1], keys[2], keys[0]])
+            self.assertEqual([key for key, _ in handoff_order(inventory, {'pt'})], keys)
+
     def test_admitted_cold_start_keeps_each_independent_cursor_generation(self):
         from portal_extended_daily_queue import read_corpus
         docs, saved = self.admitted_docs()
@@ -825,8 +883,8 @@ class ContinuationTests(unittest.TestCase):
         path = Path(__file__).resolve().parent.parent / '.github/workflows/portal-extended-locales-r2.yml'
         source = yaml.safe_load(path.read_text())['jobs']['source']
         step = next(step for step in source['steps'] if step.get('id') == 'source')
-        self.assertEqual(source['timeout-minutes'], 60)
-        self.assertEqual(step['timeout-minutes'], 50)
+        self.assertEqual(source['timeout-minutes'], 75)
+        self.assertEqual(step['timeout-minutes'], 65)
         self.assertIn('set -euo pipefail', step['run'])
 
     def test_stopped_but_corrupt_checkpoint_is_fatal_not_an_isolated_diagnostic(self):
