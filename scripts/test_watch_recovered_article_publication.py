@@ -115,6 +115,19 @@ class PublicationTests(unittest.TestCase):
         self.assert_admissible_state(result)
         verify.assert_called_once_with(request())
 
+    def test_read_crossing_deadline_can_only_checkpoint_in_wait_phase(self):
+        github = FakeGitHub({1: run()})
+        def slow_read(run_id):
+            self.sleep(181)
+            return run(run_id)
+        github.run = slow_read
+        verify = Mock(return_value=True)
+        self.assertEqual(self.watch(github, phase='wait', verify=verify)['status'], 'pending_timeout')
+        with self.assertRaisesRegex(publication.PublicationError, 'pending_resume_required'):
+            self.watch(github, phase='verify', verify=verify)
+        self.assertEqual(github.dispatched, 1)
+        verify.assert_not_called()
+
     def test_wait_never_accepts_content_and_verify_requires_saved_run(self):
         github = FakeGitHub({1: run()})
         verify = Mock(return_value=False)

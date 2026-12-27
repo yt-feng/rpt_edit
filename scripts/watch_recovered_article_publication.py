@@ -32,6 +32,10 @@ class PublicationError(ValueError):
     pass
 
 
+class _DeadlineReached(Exception):
+    """The current runner's wait window expired, including during an API read."""
+
+
 def require(condition, category):
     if not condition:
         raise PublicationError(category)
@@ -307,7 +311,18 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
     if current not in state['run_ids']:
         state['run_ids'].append(current)
     write_json(state_path, state)
-    deadline = clock() + budget
+    try:
+        return _poll(request, github, state_path, state, current, clock() + budget,
+                     interval, clock, sleep, verify, phase)
+    except _DeadlineReached:
+        state['status'] = 'pending_timeout'
+        write_json(state_path, state)
+        if phase == 'wait':
+            return state
+        raise PublicationError('publication_pending_resume_required') from None
+
+
+def _poll(request, github, state_path, state, current, deadline, interval, clock, sleep, verify, phase):
     ancestry = {}
     cutovers = {}
 
@@ -318,7 +333,8 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
         return cutovers[key]
 
     def contains(base, head):
-        require(clock() < deadline, 'publication_pending_resume_required')
+        if clock() >= deadline:
+            raise _DeadlineReached
         if head not in ancestry:
             ancestry[head] = github.contains(base, head)
         return ancestry[head]
@@ -391,11 +407,7 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
             raise PublicationError('publication_release_not_executed')
         write_json(state_path, state)
         sleep(min(interval, max(0, deadline - clock())))
-    state['status'] = 'pending_timeout'
-    write_json(state_path, state)
-    if phase == 'wait':
-        return state
-    raise PublicationError('publication_pending_resume_required')
+    raise _DeadlineReached
 
 
 def main(argv=None):
