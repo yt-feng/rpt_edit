@@ -1,48 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-27T00:00:00+08:00",
+  "retry_at": "2026-12-28T00:00:00+08:00",
   "items": {
-    "1201496": {
-      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
-      "published": "2026-12-23",
-      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
-    },
-    "1201706": {
-      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
-      "published": "2026-12-23",
-      "title": "Rethinking Technology Choices for a Sustainable Future",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
-    },
-    "1201096": {
-      "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
-      "published": "2026-12-21",
-      "title": "Transforming Agrifood Systems for Environmental Sustainability in Central Asia and the Caucasus",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201071": {
-      "source_url": "https://www.adb.org/publications/private-sector-engagement-greater-mekong-subregion",
-      "published": "2026-12-21",
-      "title": "Private Sector Engagement in the Greater Mekong Subregion",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201156": {
-      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
-      "published": "2026-12-21",
-      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
     "1201086": {
       "source_url": "https://www.adb.org/adbi/publications/professionalization-of-on-site-sanitation-and-wastewater-management",
       "published": "2026-12-21",
@@ -111,6 +71,46 @@
       "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
       "published": "2026-12-21",
       "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201496": {
+      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
+      "published": "2026-12-23",
+      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
+    },
+    "1201706": {
+      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
+      "published": "2026-12-23",
+      "title": "Rethinking Technology Choices for a Sustainable Future",
+      "observed_at": "2026-12-24T02:10:11.781736+00:00",
+      "since_days": 7,
+      "run_id": "51488469945"
+    },
+    "1201096": {
+      "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
+      "published": "2026-12-21",
+      "title": "Transforming Agrifood Systems for Environmental Sustainability in Central Asia and the Caucasus",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201071": {
+      "source_url": "https://www.adb.org/publications/private-sector-engagement-greater-mekong-subregion",
+      "published": "2026-12-21",
+      "title": "Private Sector Engagement in the Greater Mekong Subregion",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201156": {
+      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
+      "published": "2026-12-21",
+      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
       "observed_at": "2026-12-22T03:00:42.111998+00:00",
       "since_days": 7,
       "run_id": "50958678653"
