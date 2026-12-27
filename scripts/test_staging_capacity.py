@@ -128,6 +128,32 @@ class ValidatorTests(unittest.TestCase):
             self.assertEqual(check.main(), 0)
             audit.assert_not_called()
 
+    @patch.dict(check.os.environ, {"DROPBOX_REFRESH_TOKEN": "synthetic"})
+    def test_manual_subset_probe_uses_only_the_token_route(self):
+        for scope, outcome in (("", "unspecified"), ("files.metadata.read", "absent"),
+                               ("files.content.write files.metadata.read", "present")):
+            with patch.object(check, "post", return_value=dict(access_token="discard", scope=scope)) as call:
+                self.assertEqual(check.capability_status({}), outcome)
+                self.assertEqual(call.call_count, 1)
+                self.assertTrue(call.call_args.args[0].endswith("/oauth2/token"))
+                self.assertEqual(call.call_args.args[1]["scope"], "files.metadata.read files.content.write")
+        with patch.object(check, "post", side_effect=check.URLError("opaque")):
+            self.assertEqual(check.capability_status({}), "unconfirmed")
+
+    def test_exact_receipt_and_no_identity_output(self):
+        salt = "a" * 64
+        message = json.dumps(["binding-v1", salt, "one", "two"], separators=(",", ":")).encode()
+        receipt = dict(schema=1, salt=salt, identity=check.hashlib.sha256(message).hexdigest())
+        folder = {".tag": "folder", "path_lower": "/fixture", "id": "two"}
+        auth = dict(access_token="opaque", scope="files.metadata.read")
+        with patch.object(check, "authorization", return_value=auth), \
+                patch.object(check, "post", side_effect=[folder, {"account_id": "one"}]) as reads:
+            self.assertEqual(check.binding_status(dict(config(), binding_receipt=receipt)),
+                             dict(binding="match", capability="absent"))
+            self.assertTrue(reads.call_args.args[0].endswith("/users/get_current_account"))
+        self.assertEqual(check.compare_receipt(receipt, {"account_id": "other"}, folder), "different")
+        self.assertEqual(check.compare_receipt({}, auth, folder), "unverified")
+
     def test_output_is_fixed_even_on_error(self):
         output = io.StringIO()
         with patch.dict(check.os.environ, {"STAGING_CAPACITY_POLICY": json.dumps(config())}), \
