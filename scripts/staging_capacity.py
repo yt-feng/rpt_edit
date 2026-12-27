@@ -7,6 +7,7 @@ modification time. It is a consistency check, not proof of account identity.
 Only aggregate state labels may reach the build log.
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -69,6 +70,53 @@ def access_token(*, reduced=True):
     return authorization(reduced=reduced)["access_token"]
 
 
+def capability_status(grant):
+    """Examine declared scopes only. Never use the probe token on files."""
+    scope = grant.get("scope")
+    required = {"files.metadata.read", "files.content.write"}
+    if isinstance(scope, str) and scope.strip():
+        return "present" if required <= set(scope.split()) else "absent"
+    refresh = os.environ.get("DROPBOX_REFRESH_TOKEN")
+    if not refresh:
+        return "unknown"
+    try:
+        # Request a subset of the existing grant, never a new authorization.
+        probe = post("https://api.dropboxapi.com/oauth2/token", {
+            "grant_type": "refresh_token", "refresh_token": refresh,
+            "scope": "files.metadata.read files.content.write",
+        })
+    except (HTTPError, URLError, TimeoutError):
+        return "unconfirmed"
+    if not probe.get("access_token"):
+        return "unknown"
+    declared = probe.get("scope")
+    if not isinstance(declared, str) or not declared.strip():
+        return "unspecified"
+    return "present" if required <= set(declared.split()) else "absent"
+
+
+def compare_receipt(receipt, grant, folder):
+    """Compare a short-lived private receipt without logging identities."""
+    if not isinstance(receipt, dict) or receipt.get("schema") != 1 or not all(
+        isinstance(receipt.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", receipt[k])
+        for k in ("salt", "identity")
+    ):
+        return "unverified"
+    account = grant.get("account_id")
+    if not account:
+        try:
+            account = post("https://api.dropboxapi.com/2/users/get_current_account",
+                           None, grant["access_token"]).get("account_id")
+        except (HTTPError, URLError, TimeoutError):
+            return "unverified"
+    parts = (account, folder.get("id"))
+    if not all(isinstance(part, str) and part.strip() for part in parts):
+        return "unverified"
+    message = json.dumps(["binding-v1", receipt["salt"], *parts],
+                         ensure_ascii=True, separators=(",", ":")).encode()
+    return "match" if hashlib.sha256(message).hexdigest() == receipt["identity"] else "different"
+
+
 def binding_status(config):
     """Compare an independently supplied identity using metadata only.
 
@@ -77,12 +125,7 @@ def binding_status(config):
     identifies a particular account or folder.
     """
     grant = authorization(reduced=False)
-    scopes = grant.get("scope")
-    declared = set(scopes.split()) if isinstance(scopes, str) else set()
-    capability = "unknown"
-    if declared:
-        capability = "present" if "files.content.write" in declared else "absent"
-    state = {"capability": capability, "binding": "unverified"}
+    state = {"capability": capability_status(grant), "binding": "unverified"}
     try:
         folder = post("https://api.dropboxapi.com/2/files/get_metadata",
                       {"path": config["root"]}, grant["access_token"])
@@ -92,6 +135,9 @@ def binding_status(config):
     actual = (grant.get("account_id"), folder.get("id"))
     if folder.get(".tag") != "folder" or folder.get("path_lower") != config["root"].lower():
         state["binding"] = "different"
+    elif "binding_receipt" in config:
+        if expected == (None, None):
+            state["binding"] = compare_receipt(config["binding_receipt"], grant, folder)
     elif not all(isinstance(part, str) and part.strip() for part in expected):
         state["binding"] = "unpinned"
     elif all(isinstance(part, str) and part.strip() for part in actual):
