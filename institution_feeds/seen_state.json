@@ -1,86 +1,6 @@
 {
   "version": 1,
   "items": {
-    "imf:97a4c01bec7bb8743d39ed164f1da6ddcc80acedb5efe37e7c822528d084": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:1775d876a86c4f075e93fbc35d2ae2ef3d46326a77bc5d73859f474fd5c6": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:4835f3ca8a0925cf2a6b6bed68e140b74780bedbc6cdb70c11e59d31d50a": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:6dc56394e4f328beb73656c575951551fa8971e7a28095148757005cfa6d": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:7c1fc753b39adf5ae1415c83b1aae94358747d2abda5d5e351981471b106": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:6ea22a931e921f725ba5cf250541154b85a28ecd79a50af9834c72817af6": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "imf:9fb15de79c2ba9dc8175f0f6a6caf7bfe95eccaaaa05c24ad13f17095941": {
-      "first_seen": "2026-08-27",
-      "status": "duplicate_pdf"
-    },
-    "bis:https://www.bis.org/publ/bisbull134.htm": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "bis:https://www.bis.org/publ/work1373.htm": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/mobilising-public-and-private-finance-for-biodiversity_e2b996a1-en.html": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "oecd:https://www.oecd.org/en/publications/oecd-tax-policy-reviews-peru-2026_47e6c63e-en.html": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "adb:1172961": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "adb:1172611": {
-      "first_seen": "2026-08-27",
-      "status": "downloaded"
-    },
-    "adb:1171566": {
-      "first_seen": "2026-08-27",
-      "status": "too_old"
-    },
-    "imf:1bdb5407272bffc31faa2df60a8e1546e3cd82957aca872538e8c1b1c9bd": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
-    "imf:2500262aca5759e2d4ff1f155e516ed04480eff4b53348c1bf7093a17654": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
-    "imf:cbe8f7f0da2388520f06c6a074304605f0457c7e84f5cf1d38d6dca88b3c": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
-    "imf:74c3fd5d5ceb6401442cc25f3a932bd28124a79155931ac5d61ecb980171": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
-    "imf:a454f61f6ca3923c36996a94cac79471dd594d77c6fe7825a4578b52565b": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
-    "imf:7de0441b9eb1a57c07c4b8326ce205830f846582512ac6b5fdda8cb53e94": {
-      "first_seen": "2026-08-28",
-      "status": "downloaded"
-    },
     "imf:624188cf2354ab17ccbab3f784e85b4c30fe1a243a3d0142d76210b5eda3": {
       "first_seen": "2026-08-29",
       "status": "downloaded"
@@ -3827,6 +3747,66 @@
     },
     "adb:1201161": {
       "first_seen": "2026-12-24",
+      "status": "downloaded"
+    },
+    "oecd:https://www.oecd.org/en/publications/demographic-change-and-mental-health_e0f54c25-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/satellite-observed-tree-cover-trends-and-breaks_6336b620-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/a-global-skill-taxonomy-for-the-health-and-care-sector_606af2eb-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/greenhouse-gas-emissions-mapping_53a2c5cd-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/business-investment-in-the-digital-age-and-the-role-of-policies_e61d5d15-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/nexus-hotspots-in-central-asia_00944834-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/person-centred-care-for-people-having-a-cancer-diagnosis_16f67d1a-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/internal-migration-and-intergenerational-mobility-in-korea_7e43f21c-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/better-data-for-stronger-disaster-risk-management-in-emerging-asia_6280e2a5-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/monetary-policy-uncertainty-and-corporate-borrowing-costs_cead56c8-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "oecd:https://www.oecd.org/en/publications/the-implications-of-select-eu-regulations-for-manufacturing-smes-in-sweden_d306d329-en.html": {
+      "first_seen": "2026-12-27",
+      "status": "too_old"
+    },
+    "adb:1201496": {
+      "first_seen": "2026-12-27",
+      "status": "downloaded"
+    },
+    "adb:1201706": {
+      "first_seen": "2026-12-27",
+      "status": "downloaded"
+    },
+    "adb:1201096": {
+      "first_seen": "2026-12-27",
+      "status": "downloaded"
+    },
+    "adb:1201071": {
+      "first_seen": "2026-12-27",
       "status": "downloaded"
     }
   }
