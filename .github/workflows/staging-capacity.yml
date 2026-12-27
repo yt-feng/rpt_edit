@@ -33,12 +33,18 @@ jobs:
           sparse-checkout: |
             /scripts/staging_capacity.py
             /scripts/test_staging_capacity.py
+            /scripts/staging_guard.py
+            /scripts/staging_retention.py
+            /scripts/test_staging_guard.py
+            /scripts/test_staging_retention.py
       - name: Exercise synthetic inputs
-        run: python3 -BS scripts/test_staging_capacity.py
+        run: python3 -BS -m unittest discover -s scripts -p 'test_staging*.py'
       - name: Validate input metadata
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           STAGING_CAPACITY_POLICY: ${{ secrets.STAGING_CAPACITY_POLICY }}
-        run: python3 -IBS scripts/staging_capacity.py
+        run: |
+          python3 -IBS scripts/staging_capacity.py
+          python3 -IBS scripts/staging_guard.py
