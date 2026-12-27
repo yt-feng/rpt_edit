@@ -88,6 +88,46 @@ class ValidatorTests(unittest.TestCase):
         with patch.object(check, "post", side_effect=data):
             self.assertEqual(list(check.metadata("/fixture", "test")), [row("a", 3)])
 
+    def test_binding_needs_both_independent_pins_and_exact_root(self):
+        pinned = dict(config(), account_id="acct", folder_id="folder")
+        auth = dict(access_token="opaque", account_id="acct", scope="files.metadata.read")
+        live = {".tag": "folder", "path_lower": "/fixture", "id": "folder"}
+        with patch.object(check, "authorization", return_value=auth) as renewal, \
+                patch.object(check, "post", return_value=live) as read:
+            self.assertEqual(check.binding_status(config()),
+                             dict(capability="absent", binding="unpinned"))
+            self.assertEqual(check.binding_status(pinned)["binding"], "match")
+            self.assertEqual(check.binding_status(dict(pinned, folder_id="x"))["binding"], "different")
+            self.assertEqual(check.binding_status(dict(pinned, account_id="x"))["binding"], "different")
+            live["path_lower"] = "/different"
+            self.assertEqual(check.binding_status(pinned)["binding"], "different")
+            self.assertTrue(all(call.args[0].endswith("/files/get_metadata") for call in read.call_args_list))
+            self.assertEqual(renewal.call_args.kwargs, {"reduced": False})
+
+    def test_no_capability_or_identity_inferred_from_missing_fields(self):
+        pinned = dict(config(), account_id="acct", folder_id="folder")
+        live = {".tag": "folder", "path_lower": "/fixture", "id": "folder"}
+        with patch.object(check, "authorization", return_value=dict(access_token="opaque")), \
+                patch.object(check, "post", return_value=live):
+            self.assertEqual(check.binding_status(pinned),
+                             dict(capability="unknown", binding="unverified"))
+
+    def test_metadata_failure_does_not_expose_grant_or_error_text(self):
+        grant = dict(access_token="opaque", scope="files.content.write files.metadata.read")
+        with patch.object(check, "authorization", return_value=grant), \
+                patch.object(check, "post", side_effect=check.URLError("sensitive")):
+            self.assertEqual(check.binding_status(config()),
+                             dict(capability="present", binding="unverified"))
+
+    def test_scheduled_scan_does_not_acquire_an_extra_grant(self):
+        with patch.dict(check.os.environ, {"STAGING_CAPACITY_POLICY": json.dumps(config()),
+                                         "GITHUB_EVENT_NAME": "workflow_run"}), \
+                patch.object(check, "access_token", return_value="sample"), \
+                patch.object(check, "metadata", return_value=[]), \
+                patch.object(check, "binding_status") as audit, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check.main(), 0)
+            audit.assert_not_called()
+
     def test_output_is_fixed_even_on_error(self):
         output = io.StringIO()
         with patch.dict(check.os.environ, {"STAGING_CAPACITY_POLICY": json.dumps(config())}), \
