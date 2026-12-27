@@ -186,8 +186,9 @@ jobs:
       }}
     runs-on: ubuntu-22.04
     # Verify retained per-locale proofs plus the separately bounded 5-minute
-    # quality scan before any matrix runs. Keep setup/diagnostic headroom.
-    timeout-minutes: 60
+    # quality scan and live acknowledgements before new admissions. Keep
+    # setup headroom separate from the bounded source step.
+    timeout-minutes: 75
     outputs:
       has_work: ${{ steps.source.outputs.has_work }}
       generation: ${{ steps.source.outputs.generation }}
@@ -212,7 +213,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check "boto3>=1.34,<2" "requests>=2.31,<3"
       - name: Continue registered original generations before selecting today new detail pages
         id: source
-        timeout-minutes: 50
+        timeout-minutes: 65
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

@@ -351,7 +351,13 @@ def main() -> int:
             if result is None:
                 from portal_extended_daily_queue import all_queued, prepare_queued, read_corpus
                 if all_queued(store):
-                    result = prepare_queued(store, locales)
+                    # Keep the original requested scope for ACK, handoff and
+                    # progress accounting even when a cursor must wait.
+                    from portal_extended_handoff import available_cursors
+                    available = available_cursors(store, locales) if producer else locales
+                    result = (prepare_queued(store, available) if available else
+                              {'has_work': False, 'generation': '', 'locales_json': '[]', 'day': day})
+                    result['capacity_deferred_count'] = len(locales) - len(available)
                     if result['has_work'] and producer:
                         # Independent admitted locale cursors may use different
                         # immutable corpora. Register each exact group separately.

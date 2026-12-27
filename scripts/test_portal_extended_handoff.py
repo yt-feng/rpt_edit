@@ -38,6 +38,16 @@ class HandoffTests(unittest.TestCase):
         return pending_batch(self.store, self.corpus, requested, enabled,
                              self.active if active is None else active, self.root/'restored')
 
+    def test_unverified_release_cannot_free_capacity(self):
+        with patch.object(handoff.requests, 'Session') as factory, \
+             patch.object(handoff, 'read_active_batches') as ledger:
+            session = factory.return_value.__enter__.return_value
+            for code, size in ((302, 2), (200, 65537)):
+                session.get.return_value = Mock(status_code=code, content=b'x'*size)
+                with self.assertRaises(ExpansionError):
+                    handoff.verified_active_batches(self.store)
+            ledger.assert_not_called()
+
     def test_complete_requires_enabled_and_already_published_locale(self):
         candidate = self.complete()
         self.assertEqual(self.pending(enabled='')['candidates'], {})
@@ -155,7 +165,7 @@ class ExactRepairHandoffTests(unittest.TestCase):
 
     def test_prepared_no_cpu_resume_dispatches_only_exact_registered_complete_generation(self):
         self.partial(); result = self.finish()
-        response = Mock(content=b'{}'); response.json.return_value = {}
+        response = Mock(content=b'{}', status_code=200); response.json.return_value = {}
         session = Mock(); session.get.return_value = response
         with patch('sys.argv', self.argv('false', 'skipped')), \
              patch.object(handoff.R2Store, 'from_env', return_value=self.store), \
@@ -177,7 +187,7 @@ class ExactRepairHandoffTests(unittest.TestCase):
             batch, _ = handoff.next_registered_batch(self.store, 'fr', 'fr', self.active,
                 self.root/'exact', generation=self.gen)
             self.assertEqual(batch, {'generation':self.gen, 'candidates':{'fr':result['candidate_id']}})
-        response = Mock(content=b'{}'); response.json.return_value = {}
+        response = Mock(content=b'{}', status_code=200); response.json.return_value = {}
         session = Mock(); session.get.return_value = response
         # A successful producer with no exact registered complete result also
         # cannot select a pre-ledger result from the legacy completed receipts.

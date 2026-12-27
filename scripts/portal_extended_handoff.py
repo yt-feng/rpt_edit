@@ -288,6 +288,42 @@ def next_ready_batch(store, day, requested, enabled, active, workspace, *, admit
     return None
 
 
+def verified_active_batches(store):
+    """Read the same pinned, verified live ledger for admission and handoff."""
+    with requests.Session() as session:
+        response = session.get(ORIGIN+'/.well-known/edge-state', timeout=(10, 30), allow_redirects=False)
+        response.raise_for_status()
+        if response.status_code != 200 or len(response.content) > 65536:
+            raise ExpansionError('Expected a bounded active release identity')
+        return checked_batches(read_active_batches(store, response.json()))
+
+
+def available_cursors(store, locales):
+    """Restrict new admissions only, after all existing claims were considered."""
+    from portal_extended_continuation import MAX_PENDING_GENERATIONS, acknowledge_published, queue
+    full = tuple(locale for locale in locales if len(queue(store, locale)) >= MAX_PENDING_GENERATIONS)
+    if not full:
+        return locales
+    # A full queue used to prevent reaching handoff, the only place freeing
+    # live receipts. Never evict an unpublished outcome to make space.
+    active = verified_active_batches(store)
+    acknowledge_published(store, full, active)
+    waiting = {locale for locale in full if len(queue(store, locale)) >= MAX_PENDING_GENERATIONS}
+    print(json.dumps({'event': 'admission-capacity', 'full': len(full),
+                      'reopened': len(full) - len(waiting), 'deferred': len(waiting)}),
+          file=sys.stderr, flush=True)
+    return tuple(locale for locale in locales if locale not in waiting)
+
+
+def handoff_order(inventory, eligible):
+    """Prefer a full completed queue, keeping oldest-first order within a tier."""
+    from collections import Counter
+    from portal_extended_continuation import MAX_PENDING_GENERATIONS
+    counts = Counter(locale for ready in inventory.values() for locale in ready & eligible)
+    full = {locale for locale, count in counts.items() if count >= MAX_PENDING_GENERATIONS}
+    return sorted(inventory.items(), key=lambda item: (full.isdisjoint(item[1]), item[0]))
+
+
 def next_registered_batch(store, requested, enabled, active, workspace, *, generation=None):
     """Drain only explicitly registered generations, including cross-day results."""
     from portal_extended_continuation import acknowledge_published, queue, tracked_generations
@@ -298,7 +334,8 @@ def next_registered_batch(store, requested, enabled, active, workspace, *, gener
     live = {locale for row in active for locale in row['candidates']}
     if generation is not None:
         safe_part(generation, label='repair handoff generation', pattern=HEX64)
-    for (_day, ready_generation), ready_locales in sorted(tracked_generations(store, locales).items()):
+    inventory = tracked_generations(store, locales)
+    for (_day, ready_generation), ready_locales in handoff_order(inventory, allowed & live):
         if generation is not None and ready_generation != generation:
             continue
         selected = sorted(ready_locales & allowed & live)
@@ -384,14 +421,8 @@ def main():
             corpus = json.loads((workspace/'source.json').read_text())
             if daily_corpus_day(corpus) != args.day:
                 raise ExpansionError('Source day changed after daily selection')
-        # Respect the environment's normal networking; never alter proxy state.
         print(json.dumps({'event': 'handoff-progress', 'stage': 'read-active-release'}), file=sys.stderr, flush=True)
-        with requests.Session() as session:
-            response = session.get(ORIGIN+'/.well-known/edge-state', timeout=(10, 30), allow_redirects=False)
-            response.raise_for_status()
-            if len(response.content) > 65536:
-                raise ExpansionError('Active release identity exceeds bound')
-            active = read_active_batches(store, response.json())
+        active = verified_active_batches(store)
         print(json.dumps({'event': 'handoff-progress', 'stage': 'verify-completed-candidates',
                           'requested_locales': len(select_locales(args.locales))}), file=sys.stderr, flush=True)
         ready = next_registered_batch(store, args.locales, args.enabled_locales, active, workspace,
