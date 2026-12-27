@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "f092beaa7a3e1bcc6f5bc508c65cfb0d78ec88f85486741b2bef7c958b2f4449",
+  "slug": "bbg-20261226-f092beaa7a3e1bcc",
+  "date": "2026-12-26",
+  "title": "《纽约客》刘易斯-克劳斯：摩尔定律是自我实现的预言，业内人根本不信",
+  "speaker": "Gideon Lewis-Kraus",
+  "category": "shows",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-26/bloomberg-this-weekend-12-26-2026-video",
+  "start": 4098.8,
+  "end": 4197.0,
+  "segments": [
+    {
+      "start": 4098.8,
+      "end": 4109.76,
+      "en": "Well, so the silly mass back to the 1964 prediction, that was Gordon Moore. That was the origin of Moore's law. That somebody says to Gordon Moore, you know, what's the, what's this going",
+      "zh": "回到1964年的预测，那是戈登·摩尔提出的，也是摩尔定律的起源。有人问戈登·摩尔，未来十年会怎样？"
+    },
+    {
+      "start": 4109.76,
+      "end": 4118.64,
+      "en": "to be like in 10 years? And Gordon Moore just does some kind of back in the napkin math and says, well, we've actually seen a doubling in transistor density every year for the past few years.",
+      "zh": "戈登·摩尔在餐巾纸上算了算，说过去几年晶体管密度每年翻一番。"
+    },
+    {
+      "start": 4118.64,
+      "end": 4130.08,
+      "en": "Again, this was 1964. A chip had about 60 transistors and he says, yeah, you know, I reckon that this is more or less going to keep doubling, which was a completely insane thing to say given that",
+      "zh": "那是1964年，一块芯片约有60个晶体管。他说，这大概会继续翻倍。在当时，这话听起来很疯狂，因为"
+    },
+    {
+      "start": 4130.08,
+      "end": 4141.12,
+      "en": "that meant that by 1975, a chip, you know, which is about the size of your fingernail was now going to have 65,000 transistors. And when it came in, he was almost exactly right, like almost on, you know,",
+      "zh": "这意味着到1975年，指甲盖大小的芯片将拥有6.5万个晶体管。结果他几乎完全说对了，"
+    },
+    {
+      "start": 4141.12,
+      "end": 4146.56,
+      "en": "just like a couple hundred percent. Yeah, like, like, you know, very low order magnitude. He was off.",
+      "zh": "误差只有百分之几百，数量级上非常接近。"
+    },
+    {
+      "start": 4146.56,
+      "end": 4155.92,
+      "en": "And then he said, you know, he has these quotes in the piece where this was around 1978, where he says, you know, if any other industry was following the same kind of observed regularity, like we",
+      "zh": "然后他在1978年左右说过，如果其他行业也遵循同样的规律，"
+    },
+    {
+      "start": 4155.92,
+      "end": 4164.24,
+      "en": "would be driving 100,000 miles an hour and getting 50,000 miles to the gallon. And this was another thing that I thought was so interesting in talking to people who work in the chip industry about Moore's",
+      "zh": "我们就能以每小时10万英里的速度行驶，每加仑油跑5万英里。我和芯片行业的人聊摩尔定律时，觉得有趣的是，"
+    },
+    {
+      "start": 4164.24,
+      "end": 4173.12,
+      "en": "law and like, you know, kind of outside perspectives on it, which is, first of all, they really don't care about it. One guy said to me, like, Moore's law is for people to do marketing. It's not for people",
+      "zh": "首先，他们根本不在乎。一位业内人士告诉我，摩尔定律是给做营销的人用的，不是给真正做技术的人用的。"
+    },
+    {
+      "start": 4173.12,
+      "end": 4180.48,
+      "en": "who ever worked on it. But also, you know, this is something that began as an observed regularity.",
+      "zh": "而且，这最初只是一种观察到的规律。"
+    },
+    {
+      "start": 4180.48,
+      "end": 4185.92,
+      "en": "Then sort of, like, took on the patina of, like, a law of physics, like gravitation or something.",
+      "zh": "后来却渐渐被赋予物理定律般的光环，就像万有引力一样。"
+    },
+    {
+      "start": 4185.92,
+      "end": 4196.96,
+      "en": "And certainly we treat it that way. But that actually, like, over the course of reporting the story, the best way to describe it, I think, is of a kind of delusionally self-fulfilling prophecy.",
+      "zh": "我们确实也这么看。但报道下来，最好的描述是：一种自我实现的错觉预言。"
+    },
+    {
+      "start": 4196.96,
+      "end": 4197.0,
+      "en": "So, you know, I follow this company, ASMR, a Dutch company that's, it's the, has the largest",
+      "zh": "我追踪了这家荷兰公司ASML，它是最大的"
+    }
+  ]
+}

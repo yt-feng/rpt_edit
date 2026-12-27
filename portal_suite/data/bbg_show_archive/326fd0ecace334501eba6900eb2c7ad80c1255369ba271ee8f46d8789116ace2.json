@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "326fd0ecace334501eba6900eb2c7ad80c1255369ba271ee8f46d8789116ace2",
+  "slug": "bbg-20261226-326fd0ecace33450",
+  "date": "2026-12-26",
+  "title": "《纽约客》刘易斯-克劳斯：阿斯麦EUV光刻机，听起来不该存在的机器",
+  "speaker": "Gideon Lewis-Kraus",
+  "category": "shows",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-26/bloomberg-this-weekend-12-26-2026-video",
+  "start": 4276.0,
+  "end": 4396.9,
+  "segments": [
+    {
+      "start": 4276.0,
+      "end": 4285.44,
+      "en": "So you get access to ASMR, you get access to TSMC. Let's start with ASMR. And I was struck by how much almost sophistry is involved in all of this? There's kind of a wonka-esque facet of it too.",
+      "zh": "你能接触到阿斯麦，也能接触到台积电。先从阿斯麦说起。我惊讶于这其中竟有如此多的诡辩。它还有点威利·旺卡式的奇幻色彩。"
+    },
+    {
+      "start": 4285.44,
+      "end": 4294.8,
+      "en": "I mean, just describe the machine that they're using. And as you talk about their suppliers, I mean, it's in a way more art than science. It's kind of like old school. We need a glass manufacturer",
+      "zh": "我的意思是，就描述一下他们使用的机器。当你谈到他们的供应商时，这更多是艺术而非科学。有点像老派做法。我们需要一家玻璃制造商"
+    },
+    {
+      "start": 4294.8,
+      "end": 4304.48,
+      "en": "can do this very specific thing. Well, I mean, the ASMR EUV machine is really like the kernel of this piece. For me, this is what got me interested when I just, when I first was looking into this",
+      "zh": "能做这种非常具体的事情。嗯，阿斯麦的EUV机器确实是这篇文章的核心。对我来说，这正是最初研究时让我感兴趣的地方"
+    },
+    {
+      "start": 4304.48,
+      "end": 4312.64,
+      "en": "and I just read this description of this machine and I thought like, this just doesn't sound like a machine that should plausibly exist. They, they have a, what they call a droplet generator,",
+      "zh": "我读到对这台机器的描述时，心想：这听起来不像一台应该合理存在的机器。他们有一个所谓的液滴发生器，"
+    },
+    {
+      "start": 4312.64,
+      "end": 4323.84,
+      "en": "which shoots micro spheres of 10, 60,000 and shoots them out into a vacuum chamber because the whole thing has to take place in a vacuum. At the center of this vacuum chamber, they're shot",
+      "zh": "它喷射出锡微球，射入真空腔室，因为整个过程必须在真空中进行。在真空腔室的中心，它们被"
+    },
+    {
+      "start": 4323.84,
+      "end": 4330.48,
+      "en": "three times in succession by lasers that shoot them 60, 60,000 times a second and never miss.",
+      "zh": "激光连续射击三次，每秒6万次，从不失手。"
+    },
+    {
+      "start": 4330.48,
+      "end": 4343.44,
+      "en": "This creates a series of miniature supernovas. Like it turned out, you know, one of the physicists that ASMR looked at the math and said, this is actually exactly the math separated by 20 orders",
+      "zh": "这会产生一系列微型超新星。结果，阿斯麦的一位物理学家看了数学计算后说，这实际上与超新星的数学相差20个数量级"
+    },
+    {
+      "start": 4343.44,
+      "end": 4355.92,
+      "en": "of magnitude or whatever from a supernova. And then that light has to be collected by these mirrors that are the smoothest man-made objects in the known universe. If you expanded them to the size",
+      "zh": "然后那束光必须被这些镜子收集，它们是已知宇宙中最光滑的人造物体。如果把它们放大到"
+    },
+    {
+      "start": 4355.92,
+      "end": 4366.16,
+      "en": "of the globe, the highest elevation would be a face-down playing card. And then that has to bounce through another hall of mirrors and eventually bounce off of it off of what's called a reticle",
+      "zh": "地球那么大，最高起伏将是一张面朝下的扑克牌。然后它必须经过另一个镜厅，最终从所谓的掩模版上反射"
+    },
+    {
+      "start": 4366.16,
+      "end": 4378.72,
+      "en": "onto that has the chip design onto the chip. And this part of the machine, it moves with like, you know, it's a magnetic levitation device that's controlled by superconducting coils that",
+      "zh": "掩模版上有芯片设计，反射到芯片上。机器的这一部分移动时，是由超导线圈控制的磁悬浮装置"
+    },
+    {
+      "start": 4378.72,
+      "end": 4384.8,
+      "en": "can trace like the strand of DNA. And it's inside a robot that moves with like 20 G's of fours.",
+      "zh": "能像DNA链一样追踪。它位于一个以约20G加速度运动的机器人内部。"
+    },
+    {
+      "start": 4384.8,
+      "end": 4393.84,
+      "en": "And that's only the first half of the machine. I mean, like every aspect of this from the beginning, when they thought about making this was like, this is all going to be possible. And then they",
+      "zh": "而这只是机器的前半部分。从一开始，他们考虑制造这台机器时，就觉得每个环节都不可能实现。然后他们"
+    },
+    {
+      "start": 4393.84,
+      "end": 4396.9,
+      "en": "didn't count on all the other things that were going to be possible along the way. And of course, they also misjudge what the hard parts were going to be. Yeah. It's also interesting.",
+      "zh": "没料到沿途还有那么多其他环节也都实现不了。当然，他们也误判了哪些部分会很难。是的，这也很有意思。"
+    }
+  ]
+}
