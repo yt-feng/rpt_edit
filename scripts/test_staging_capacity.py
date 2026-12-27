@@ -57,18 +57,24 @@ class ValidatorTests(unittest.TestCase):
         replies = [{"access_token": "test"}, {"entries": [row("010101")],
                    "has_more": True, "cursor": "c"}, {"entries": [], "has_more": False}]
         with patch.object(check, "post", side_effect=replies) as call:
-            self.assertEqual(list(check.metadata("/fixture")), [row("010101")])
+            self.assertEqual(list(check.metadata("/fixture", check.access_token())), [row("010101")])
             self.assertEqual(call.call_args_list[0].args[1]["scope"], "files.metadata.read")
             self.assertTrue(call.call_args_list[1].args[0].endswith("/files/list_folder"))
             self.assertTrue(call.call_args_list[2].args[0].endswith("/list_folder/continue"))
 
+    def test_paginated_updates(self):
+        data = [dict(entries=[row("a", 1), row("b", 2)], has_more=True, cursor="a"),
+                dict(entries=[row("a", 3), dict(row("b"), **{".tag": "deleted"})], has_more=False)]
+        with patch.object(check, "post", side_effect=data):
+            self.assertEqual(list(check.metadata("/fixture", "test")), [row("a", 3)])
+
     def test_output_is_fixed_even_on_error(self):
         output = io.StringIO()
         with patch.dict(check.os.environ, {"STAGING_CAPACITY_POLICY": json.dumps(config())}), \
-                patch.object(check, "metadata", side_effect=RuntimeError("sensitive")), \
+                patch.object(check, "access_token", side_effect=RuntimeError("sensitive")), \
                 contextlib.redirect_stdout(output):
             self.assertEqual(check.main(), 1)
-        self.assertEqual(output.getvalue(), "status=unavailable\n")
+        self.assertEqual(output.getvalue(), "status=authorization-unavailable\n")
 
 
 if __name__ == "__main__":
