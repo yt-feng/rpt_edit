@@ -32,6 +32,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: '1'
       PYTHONDONTWRITEBYTECODE: '1'
+      TTS_SHA256: 6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62
+      ASR_SHA256: f3ad1814fea34c407eab0cc3df6f6b625419ac9a60d8aebd8efe772a8e85ef67
       REDUB: ${{ inputs.redub_key }}
       PREVIEW: ${{ inputs.preview_slug }}
     steps:
@@ -95,20 +97,31 @@ jobs:
           fi
           python -m pip install --disable-pip-version-check 'sherpa-onnx==2.0.4' 'numpy>=2.1,<3' 'requests>=2.32,<3' 'websocket-client>=1.8,<2'
           python -m unittest discover -s scripts -p 'test_macronotes*.py'
+      # Release filenames can be reused. Keep only public archives and
+      # verify the pinned bytes even on an exact cache hit.
+      - name: Cache pinned speech model archives
+        if: steps.ledger.outputs.day
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: models/*.tar.bz2
+          key: speech-models-${{ env.TTS_SHA256 }}-${{ env.ASR_SHA256 }}
       - name: Fetch and verify pinned Mandarin models
         if: steps.ledger.outputs.day
+        shell: bash
         run: |
           mkdir -p models
           cd models
           fetch_model() {
             local archive="$2.tar.bz2"
-            curl --fail --location --silent --show-error --retry 3 --retry-delay 3 --max-time 180 \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/$1/$archive" -o "$archive"
-            echo "$3  $archive" | sha256sum --check
+            if [[ ! -f "$archive" ]] || ! echo "$3  $archive" | sha256sum -c -; then
+              curl --fail --location --silent --show-error --retry 3 --retry-delay 3 --max-time 180 \
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/$1/$archive" -o "$archive"
+              echo "$3  $archive" | sha256sum -c -
+            fi
             tar -xjf "$archive"
           }
-          fetch_model tts-models kokoro-multi-lang-v1_1 b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed
-          fetch_model asr-models sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03 f3ad1814fea34c407eab0cc3df6f6b625419ac9a60d8aebd8efe772a8e85ef67
+          fetch_model tts-models kokoro-multi-lang-v1_1 "$TTS_SHA256"
+          fetch_model asr-models sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03 "$ASR_SHA256"
       - name: Produce and transcribe the encoded episode
         id: audio
         if: steps.ledger.outputs.day
