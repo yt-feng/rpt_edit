@@ -199,6 +199,27 @@ class GitHub:
     def recent(self):
         return self.api('actions/workflows/neutral-edge-cutover.yml/runs?branch=main&per_page=100')['workflow_runs']
 
+    def published(self, run):
+        """A superseded source and a rolled-back rehearsal can both finish green."""
+        attempt = run.get('run_attempt')
+        require(type(attempt) is int and attempt > 0, 'publication_attempt_invalid')
+        result = self.api(f"actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100")
+        jobs = result.get('jobs')
+        require(isinstance(jobs, list) and len(jobs) == result.get('total_count') <= 100,
+                'publication_jobs_incomplete')
+        matches = [job for job in jobs if job.get('name') == 'cutover']
+        require(len(matches) == 1, 'publication_cutover_ambiguous')
+        job = matches[0]
+        require(job.get('run_id') == run['id'] and job.get('run_attempt') == attempt
+                and job.get('head_sha') == run['head_sha'] and job.get('status') == 'completed',
+                'publication_cutover_identity_changed')
+        if job.get('conclusion') != 'success':
+            return False
+        rollback = [step.get('conclusion') for step in job.get('steps', [])
+                    if step.get('name') == 'Roll back failed release or completed rehearsal']
+        require(len(rollback) == 1, 'publication_rollback_evidence_missing')
+        return rollback == ['skipped']
+
     def contains(self, base, head):
         require(SHA.fullmatch(base) and SHA.fullmatch(head), 'publication_commit_invalid')
         if base == head:
@@ -262,7 +283,7 @@ def verify_live(request, fetch=None, *, deadline=None, clock=time.monotonic):
 
 
 def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
-          interval=60, clock=time.monotonic, sleep=time.sleep, verify=None):
+          interval=60, clock=time.monotonic, sleep=time.sleep, verify=None, phase='watch'):
     validate_request(request)
     require(0 < budget <= 350 * 60 and 0 < interval <= 60, 'publication_wait_budget_invalid')
     state_path = Path(state_path)
@@ -278,6 +299,7 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
         return state
     current = initial_run_id or (state['run_ids'][-1] if state['run_ids'] else None)
     if current is None:
+        require(phase != 'verify', 'publication_checkpoint_missing')
         require(state.get('status') != 'dispatch_pending', 'publication_dispatch_confirmation_required')
         state['status'] = 'dispatch_pending'
         write_json(state_path, state)
@@ -287,6 +309,13 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
     write_json(state_path, state)
     deadline = clock() + budget
     ancestry = {}
+    cutovers = {}
+
+    def published(row):
+        key = (row['id'], row.get('run_attempt'), row['head_sha'])
+        if key not in cutovers:
+            cutovers[key] = github.published(row)
+        return cutovers[key]
 
     def contains(base, head):
         require(clock() < deadline, 'publication_pending_resume_required')
@@ -299,7 +328,30 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
         require(run.get('id') == current and eligible(run, github.repository, request['archive_commit'], contains),
                 'publication_run_identity_changed')
         conclusion = run.get('conclusion') if run.get('status') == 'completed' else None
-        if conclusion == 'success':
+        if conclusion == 'success' and not published(run):
+            # The queued source may be obsolete by the time its turn arrives.
+            # Wait through intervening failed builds without dispatching again.
+            rows = github.recent()
+            require(isinstance(rows, list) and len(rows) <= 100, 'publication_successor_inventory_invalid')
+            later = [row for row in rows if isinstance(row, dict) and type(row.get('id')) is int
+                     and row['id'] > current and row['id'] not in state['run_ids']
+                     and row.get('status') == 'completed' and row.get('conclusion') == 'success']
+            successor = next((row['id'] for row in sorted(later, key=lambda row: row['id'])
+                              if eligible(row, github.repository, request['archive_commit'], contains)
+                              and published(row)), None)
+            if successor is not None:
+                require(len(state['run_ids']) < 100, 'publication_successor_limit_exceeded')
+                current = successor
+                state['run_ids'].append(current)
+                state['status'] = 'following_successor'
+                write_json(state_path, state)
+                continue
+            state['status'] = 'awaiting_successor'
+        elif conclusion == 'success':
+            if phase == 'wait':
+                state['status'] = 'awaiting_live_content'
+                write_json(state_path, state)
+                return state
             accepted = verify(request) if verify is not None else verify_live(request, deadline=deadline, clock=clock)
             if accepted:
                 state.update(status='complete', release_run_id=current, article_count=len(request['records']))
@@ -341,6 +393,8 @@ def watch(request, github, state_path, *, initial_run_id=None, budget=350 * 60,
         sleep(min(interval, max(0, deadline - clock())))
     state['status'] = 'pending_timeout'
     write_json(state_path, state)
+    if phase == 'wait':
+        return state
     raise PublicationError('publication_pending_resume_required')
 
 
@@ -358,6 +412,7 @@ def main(argv=None):
     wait.add_argument('--state', required=True)
     wait.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
     wait.add_argument('--initial-run-id', type=int)
+    wait.add_argument('--phase', choices=('watch', 'wait', 'verify'), default='watch')
     args = parser.parse_args(argv)
     try:
         if args.command == 'request':
@@ -366,7 +421,10 @@ def main(argv=None):
             write_json(args.output, value)
         else:
             value = watch(json.loads(Path(args.request).read_text()), GitHub(args.repository),
-                          args.state, initial_run_id=args.initial_run_id)
+                          args.state, initial_run_id=args.initial_run_id, phase=args.phase)
+            if value['status'] != 'complete':
+                print(json.dumps({'status': value['status'], 'stage': args.phase}))
+                return 0
         print(json.dumps({'status': 'complete', 'stage': args.command,
                           'article_count': len(value['records']) if args.command == 'request' else value['article_count']}))
         return 0
