@@ -48,13 +48,13 @@ def post(url, payload, token=None):
         time.sleep(delay)
 
 
-def access_token():
+def access_token(*, reduced=True):
     url = "https://api.dropboxapi.com/oauth2/token"
     params = {"grant_type": "refresh_token", "refresh_token": os.environ["DROPBOX_REFRESH_TOKEN"]}
     try:
-        auth = post(url, {**params, "scope": "files.metadata.read"})
+        auth = post(url, {**params, "scope": "files.metadata.read"} if reduced else params)
     except HTTPError as error:
-        if error.code != 400:
+        if not reduced or error.code != 400:
             raise
         # Some grants cannot request a reduced scope on renewal. Use the
         # existing catalog client grant, with the same two read-only routes.
@@ -65,32 +65,79 @@ def access_token():
     return token
 
 
-def metadata(root, token):
+def list_partition(path, token, *, recursive):
     endpoint = "https://api.dropboxapi.com/2/files/list_folder"
     page = post(endpoint, {
-        "path": root, "recursive": True, "include_deleted": False,
-        "include_non_downloadable_files": False,
+        "path": path, "recursive": recursive, "include_deleted": False,
     }, token)
     seen = set()
     latest = {}
+    prefix = path.lower() + "/"
     while True:
-        # A paginated recursive response can update earlier entries.
         for entry in page["entries"]:
-            key = entry["path_lower"]
-            if not key.startswith(root.lower() + "/"):
+            tag = entry[".tag"]
+            key = (entry.get("path_lower") or entry.get("path_display") or "").lower()
+            if not key and not recursive:
+                key = prefix + entry["name"].lower()
+            if key == path.lower() and tag == "folder":
+                continue
+            if not key.startswith(prefix) or any(
+                piece in ("", ".", "..") for piece in key[len(prefix):].split("/")
+            ):
                 raise ValueError
-            if entry[".tag"] == "deleted":
+            if not recursive and "/" in key[len(prefix):]:
+                raise ValueError
+            if tag == "deleted":
                 for stale in [k for k in latest if k == key or k.startswith(key + "/")]:
                     del latest[stale]
+            elif tag == "file" and entry.get("is_downloadable") is False:
+                latest.pop(key, None)
             else:
-                latest[key] = entry
-        if page["has_more"] is False:
-            return latest.values()
+                latest[key] = {**entry, "path_lower": key}
+        if not page["has_more"]:
+            return list(latest.values())
         cursor = page["cursor"]
         if not cursor or cursor in seen:
             raise ValueError
         seen.add(cursor)
         page = post(endpoint + "/continue", {"cursor": cursor}, token)
+
+
+def read_partition(path, token, *, recursive):
+    try:
+        return list_partition(path, token, recursive=recursive), token
+    except HTTPError as error:
+        if error.code not in (400, 401, 403):
+            raise
+        # Reuse the grant accepted by the catalog reader. Neither credential
+        # is sent to any service other than the original metadata provider.
+        token = access_token(reduced=False)
+        return list_partition(path, token, recursive=recursive), token
+
+
+def metadata(root, token):
+    children, token = read_partition(root, token, recursive=False)
+    records = list(children)
+    for child in children:
+        if child[".tag"] != "folder":
+            continue
+        nested, token = read_partition(child["path_lower"], token, recursive=True)
+        records.extend(nested)
+    return records
+
+
+def error_kind(error):
+    if isinstance(error, HTTPError):
+        if error.code in (400, 401, 403, 404, 409, 429, 500, 502, 503, 504):
+            return "http-" + str(error.code)
+        return "http"
+    if isinstance(error, (TimeoutError, URLError)):
+        return "transport"
+    if isinstance(error, KeyError):
+        return "field"
+    if isinstance(error, ValueError):
+        return "format"
+    return "unavailable"
 
 
 def policy(raw):
@@ -189,8 +236,8 @@ def main():
         entries = metadata(config["root"], token)
         stage = "schema"
         result = assess(config, entries)
-    except Exception:
-        print("status=" + stage + "-unavailable")
+    except Exception as error:
+        print("status=" + stage + "-" + error_kind(error))
         return 1
     for key, value in result.items():
         word = key + "=" + value
