@@ -1,0 +1,75 @@
+"""Synthetic tests. No cloud calls or private inputs."""
+import contextlib
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+import staging_capacity as check
+
+
+def config():
+    return dict(root="/fixture", suffix=".dat", low=6, high=9, keep=1,
+                checkpoint=dict(through="2001-01-02T00:00:00Z", bytes=5))
+
+
+def row(name, size=None, day=1):
+    item = {"path_lower": "/fixture/" + name, ".tag": "folder"}
+    if size is not None:
+        item.update({".tag": "file", "size": size,
+                     "server_modified": f"2001-01-{day:02}T00:00:00Z"})
+    return item
+
+
+class ValidatorTests(unittest.TestCase):
+    def test_inclusive_cutoff_and_limit(self):
+        data = [row("010101"), row("010101/a.dat", 5, 2), row("010103"),
+                row("010103/sub/b.dat", 4, 3)]
+        self.assertEqual(check.assess(config(), data), dict(
+            checkpoint="match", capacity="reached", coverage="complete", protected="clear"))
+        self.assertEqual(check.assess(config(), data[:-1])["coverage"], "incomplete")
+
+    def test_age_and_folder_order_differ(self):
+        data = [row("010103"), row("010103/a.dat", 1), row("other", 8, 3)]
+        self.assertEqual(check.assess(config(), data)["protected"], "overlap")
+        self.assertEqual(check.assess(config(), data)["checkpoint"], "different")
+
+    def test_calendar_and_suffix(self):
+        for group, leaf in [("010132", "x.dat"), ("20010102", "x.bin")]:
+            data = [row(group), row(group + "/" + leaf, 2)]
+            self.assertEqual(check.assess(config(), data)["coverage"], "incomplete")
+
+    def test_repeat_and_out_of_root_rejected(self):
+        entry = row("a.dat", 5)
+        with self.assertRaises(ValueError):
+            check.assess(config(), [entry, entry])
+        with self.assertRaises(ValueError):
+            check.assess(config(), [{"path_lower": "/other/item"}])
+
+    def test_invalid_policy(self):
+        for change in [dict(low=9), dict(keep=False), dict(root="/"), dict(suffix="")]:
+            with self.assertRaises(ValueError):
+                check.policy(json.dumps({**config(), **change}))
+
+    @patch.dict(check.os.environ, {"DROPBOX_APP_KEY": "a", "DROPBOX_APP_SECRET": "b",
+                                  "DROPBOX_REFRESH_TOKEN": "c"})
+    def test_metadata_only_and_pagination(self):
+        replies = [{"access_token": "test"}, {"entries": [row("010101")],
+                   "has_more": True, "cursor": "c"}, {"entries": [], "has_more": False}]
+        with patch.object(check, "post", side_effect=replies) as call:
+            self.assertEqual(list(check.metadata("/fixture")), [row("010101")])
+            self.assertEqual(call.call_args_list[0].args[1]["scope"], "files.metadata.read")
+            self.assertTrue(call.call_args_list[1].args[0].endswith("/files/list_folder"))
+            self.assertTrue(call.call_args_list[2].args[0].endswith("/list_folder/continue"))
+
+    def test_output_is_fixed_even_on_error(self):
+        output = io.StringIO()
+        with patch.dict(check.os.environ, {"STAGING_CAPACITY_POLICY": json.dumps(config())}), \
+                patch.object(check, "metadata", side_effect=RuntimeError("sensitive")), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(check.main(), 1)
+        self.assertEqual(output.getvalue(), "status=unavailable\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
