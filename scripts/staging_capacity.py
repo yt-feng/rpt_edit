@@ -48,7 +48,7 @@ def post(url, payload, token=None):
         time.sleep(delay)
 
 
-def access_token(*, reduced=True):
+def authorization(*, reduced=True):
     url = "https://api.dropboxapi.com/oauth2/token"
     params = {"grant_type": "refresh_token", "refresh_token": os.environ["DROPBOX_REFRESH_TOKEN"]}
     try:
@@ -62,7 +62,41 @@ def access_token(*, reduced=True):
     token = auth["access_token"]
     if not token:
         raise ValueError
-    return token
+    return auth
+
+
+def access_token(*, reduced=True):
+    return authorization(reduced=reduced)["access_token"]
+
+
+def binding_status(config):
+    """Compare an independently supplied identity using metadata only.
+
+    Inspect the existing catalog grant as issued. Request no new permissions,
+    retain no credentials or identifiers, and never assume a matching path
+    identifies a particular account or folder.
+    """
+    grant = authorization(reduced=False)
+    scopes = grant.get("scope")
+    declared = set(scopes.split()) if isinstance(scopes, str) else set()
+    capability = "unknown"
+    if declared:
+        capability = "present" if "files.content.write" in declared else "absent"
+    state = {"capability": capability, "binding": "unverified"}
+    try:
+        folder = post("https://api.dropboxapi.com/2/files/get_metadata",
+                      {"path": config["root"]}, grant["access_token"])
+    except (HTTPError, URLError, TimeoutError):
+        return state
+    expected = (config.get("account_id"), config.get("folder_id"))
+    actual = (grant.get("account_id"), folder.get("id"))
+    if folder.get(".tag") != "folder" or folder.get("path_lower") != config["root"].lower():
+        state["binding"] = "different"
+    elif not all(isinstance(part, str) and part.strip() for part in expected):
+        state["binding"] = "unpinned"
+    elif all(isinstance(part, str) and part.strip() for part in actual):
+        state["binding"] = "match" if actual == expected else "different"
+    return state
 
 
 def list_partition(path, token, *, recursive):
@@ -236,6 +270,9 @@ def main():
         entries = metadata(config["root"], token)
         stage = "schema"
         result = assess(config, entries)
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            stage = "binding"
+            result.update(binding_status(config))
     except Exception as error:
         print("status=" + stage + "-" + error_kind(error))
         return 1
