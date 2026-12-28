@@ -28,6 +28,7 @@ except Exception:  # pragma: no cover - optional dependency in local shells
     PdfReader = None  # type: ignore
 
 from build_bank_report_catalog import (
+    source_root,
     DATE_FOLDER_RE,
     DROPBOX_REQUEST_MAX_ATTEMPTS,
     TRANSIENT_DROPBOX_ERRORS,
@@ -127,8 +128,7 @@ def choose_date_folders(token: str, root: str, days: int) -> list[dict[str, Any]
     entries = list_folder(token, root, recursive=False)
     folders = [e for e in entries if e.get(".tag") == "folder" and DATE_FOLDER_RE.match(str(e.get("name", "")))]
     if not folders:
-        names = ", ".join(str(e.get("name")) for e in entries[:20])
-        raise RuntimeError(f"No date-named child folders found under {root}. First entries: {names}")
+        raise RuntimeError("No date-named child folders found")
     folders = sorted(folders, key=lambda e: int(e["name"]), reverse=True)
     if days > 0:
         return latest_date_folders(entries, days)
@@ -587,7 +587,7 @@ def collect_current_reports(
     for folder in folders:
         date_folder = str(folder["name"])
         folder_path = str(folder.get("path_display") or folder.get("path_lower") or f"{root.rstrip('/')}/{date_folder}")
-        log(f"Listing PDFs under {folder_path}")
+        log("Reading a date partition")
         entries = list_folder(token, folder_path, recursive=True)
         pdfs = [e for e in entries if e.get(".tag") == "file" and str(e.get("name", "")).lower().endswith(".pdf")]
         log(f"  {date_folder}: {len(pdfs)} PDFs")
@@ -772,7 +772,7 @@ def exclude_retired_from_sync(old, current, previous):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dropbox-root", default="/zip_backup")
+    parser.add_argument("--dropbox-root", default="")
     parser.add_argument("--days", type=int, default=0, help="Latest date folders to scan. 0 scans all current date folders.")
     parser.add_argument("--catalog-path", default="portal_suite/data/catalog.json")
     parser.add_argument("--password-rules", default="portal_suite/password_rules.json")
@@ -804,7 +804,7 @@ def main() -> int:
         # then pass only the normalized prefix through the rest of the run.
         args.r2_prefix = validated_catalog_r2_prefix(args.r2_prefix)
 
-        root = args.dropbox_root.rstrip("/") or ""
+        root = source_root(args.dropbox_root)
         catalog_path = Path(args.catalog_path)
         password_rules = load_password_rules(Path(args.password_rules))
         old_catalog = load_json(catalog_path, {"schema_version": 1, "items": []})
@@ -893,7 +893,7 @@ def main() -> int:
         log(f"Wrote {catalog_path}: {catalog.get('item_count', 0)} total reports, {len(current)} seen, {uploaded} uploaded, {inspected} metadata inspected")
         return 0
     except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"Catalog sync failed: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 

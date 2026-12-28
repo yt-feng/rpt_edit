@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build per-bank TXT catalogs for the latest Dropbox report folders.
 
-The script reads Dropbox /zip_backup date folders without downloading PDFs,
+The script reads configured date folders without downloading PDFs,
 selects the latest N date-named folders, groups PDF filenames by sanitized
 investment-bank short code, and writes one TXT file per bank.
 """
@@ -153,7 +153,7 @@ def dropbox_post_with_retry(label: str, url: str, **kwargs: Any) -> requests.Res
         except TRANSIENT_DROPBOX_ERRORS as exc:
             if attempt >= DROPBOX_REQUEST_MAX_ATTEMPTS:
                 raise RuntimeError(
-                    f"{label} failed after {attempt} attempts: {type(exc).__name__}: {exc}"
+                    f"{label} failed after {attempt} attempts: {type(exc).__name__}"
                 ) from exc
             delay = dropbox_retry_delay(attempt)
             log(
@@ -180,12 +180,11 @@ def dropbox_post_with_retry(label: str, url: str, **kwargs: Any) -> requests.Res
             continue
 
         status = response.status_code
-        body = response.text[:800]
         suffix = f" after {attempt} attempts" if attempt > 1 else ""
         response.close()
         raise RuntimeError(
             f"{label} failed{suffix}: HTTP {status}, "
-            f"request_id={request_id}, {body}"
+            f"request_id={request_id}"
         )
 
     raise AssertionError("Dropbox retry loop exhausted without a result")
@@ -237,8 +236,7 @@ def list_folder(token: str, path: str, recursive: bool = False) -> list[dict[str
 def latest_date_folders(entries: list[dict[str, Any]], days: int) -> list[dict[str, Any]]:
     folders = [e for e in entries if e.get(".tag") == "folder" and DATE_FOLDER_RE.match(str(e.get("name", "")))]
     if not folders:
-        names = ", ".join(str(e.get("name")) for e in entries[:20])
-        raise RuntimeError(f"No date-named child folders found. First entries: {names}")
+        raise RuntimeError("No date-named child folders found")
     return sorted(folders, key=lambda e: int(e["name"]), reverse=True)[:days]
 
 
@@ -283,10 +281,9 @@ def collect_reports(token: str, root: str, folders: list[dict[str, Any]]) -> dic
     for folder in folders:
         date_name = str(folder["name"])
         folder_path = str(folder.get("path_lower") or folder.get("path_display") or f"{root.rstrip('/')}/{date_name}")
-        log(f"Listing PDFs under {folder_path}")
+        log("Reading a date partition")
         entries = list_folder(token, folder_path, recursive=True)
         pdfs = [e for e in entries if e.get(".tag") == "file" and str(e.get("name", "")).lower().endswith(".pdf")]
-        log(f"  {date_name}: {len(pdfs)} PDFs")
         for entry in sorted(pdfs, key=lambda e: str(e.get("name", "")).lower()):
             name = str(entry.get("name", "report.pdf"))
             path_display = str(entry.get("path_display") or entry.get("path_lower") or "")
@@ -314,16 +311,30 @@ def render_bank_txt(code: str, cn_name: str, dates: dict[str, list[dict[str, str
     return "\n".join(lines).rstrip() + "\n"
 
 
+def source_root(override: str) -> str:
+    value = override or os.getenv("DROPBOX_ROOT", "")
+    if not value:
+        policy = json.loads(require_env("STAGING_CAPACITY_POLICY"))
+        value = policy["root"]
+    if (not isinstance(value, str) or not value.startswith("/")
+            or any(part in ("", ".", "..") for part in value.rstrip("/").split("/")[1:])
+            or any(ord(char) < 32 for char in value) or value.rstrip("/") == ""):
+        raise ValueError("Source directory is missing or invalid")
+    return value.rstrip("/")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dropbox-root", default="/zip_backup")
+    parser.add_argument("--dropbox-root", default="")
     parser.add_argument("--days", type=int, default=5)
     parser.add_argument("--output-root", default="bank_report_catalogs")
     parser.add_argument("--output-date", default="")
     args = parser.parse_args()
 
     try:
-        root = args.dropbox_root.rstrip("/") or ""
+        if args.days < 1:
+            raise ValueError("Select at least one partition")
+        root = source_root(args.dropbox_root)
         token = dropbox_access_token()
         root_entries = list_folder(token, root, recursive=False)
         folders = latest_date_folders(root_entries, args.days)
@@ -336,7 +347,6 @@ def main() -> int:
         grouped = collect_reports(token, root, folders)
         summary: dict[str, Any] = {
             "generated_at_bjt": generated_at,
-            "dropbox_root": root,
             "days": args.days,
             "date_order": date_order,
             "output_dir": str(output_dir),
@@ -360,17 +370,16 @@ def main() -> int:
                 "report_count": count,
                 "file": str(path),
             }
-            log(f"Wrote {path}: {count} reports")
 
         summary_path = output_dir / "summary.json"
         summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         write_github_output("output_dir", str(output_dir))
         write_github_output("latest_folder", date_order[0])
         write_github_output("bank_count", str(len(summary["banks"])))
-        log(f"Done. Output directory: {output_dir}")
+        log("Catalog built.")
         return 0
     except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"Catalog build failed: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 
