@@ -65,7 +65,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
         post.side_effect = [failed, success]
 
         with patch.object(catalog, "log") as logger:
-            result = catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+            result = catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         self.assertEqual(result, {"entries": [], "has_more": False})
         self.assertEqual(post.call_count, 2)
@@ -88,7 +88,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
         post.return_value = response
 
         with self.assertRaisesRegex(RuntimeError, "HTTP 403.*request-scope"):
-            catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+            catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         post.assert_called_once()
         sleep.assert_not_called()
@@ -105,7 +105,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
         post.return_value = response
 
         with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
-            catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+            catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         post.assert_called_once()
         sleep.assert_not_called()
@@ -119,7 +119,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
             FakeResponse(200, json_data={"entries": []}),
         ]
 
-        catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+        catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         sleep.assert_called_once_with(45.0)
 
@@ -129,7 +129,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
         success = FakeResponse(200, json_data={"entries": []})
         post.side_effect = [requests.exceptions.Timeout("timed out"), success]
 
-        result = catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+        result = catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         self.assertEqual(result, {"entries": []})
         sleep.assert_called_once_with(5.0)
@@ -163,7 +163,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
             ),
         ]
 
-        result = catalog.list_folder("token", "/zip_backup")
+        result = catalog.list_folder("token", "/fixture")
 
         self.assertEqual(result, [{"id": "first"}, {"id": "second"}])
         self.assertEqual(post.call_count, 3)
@@ -180,7 +180,7 @@ class DropboxRequestRetryTests(unittest.TestCase):
         post.side_effect = responses
 
         with self.assertRaisesRegex(RuntimeError, "after 5 attempts.*HTTP 503"):
-            catalog.api_post("token", "/files/list_folder", {"path": "/zip_backup"})
+            catalog.api_post("token", "/files/list_folder", {"path": "/fixture"})
 
         self.assertEqual(post.call_count, catalog.DROPBOX_REQUEST_MAX_ATTEMPTS)
         self.assertEqual(

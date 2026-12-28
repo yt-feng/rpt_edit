@@ -775,15 +775,17 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_OBJECT_PREFIX: ${{ vars.R2_OBJECT_PREFIX || 'reports' }}
           CATALOG_PDF_CLEANUP_ENABLED: "false"
+          STAGING_CAPACITY_POLICY: ${{ secrets.STAGING_CAPACITY_POLICY }}
         run: |
           set -euo pipefail
           test "$CATALOG_PDF_CLEANUP_ENABLED" = "false"
           test -s portal_suite/data/catalog.json
           test -s portal_suite/data/archive_catalog.json
           test -s portal_suite/data/history_catalog.json
+          python3 -B scripts/catalog_snapshot.py restore --root bank_report_catalogs
           python3 scripts/portal_suite_catalog.py \
             --retirements "$RUNNER_TEMP/previous-member-text.json" \
-            --dropbox-root "/zip_backup" --days 0 \
+            --days 0 \
             --catalog-path portal_suite/data/catalog.json \
             --password-rules portal_suite/password_rules.json \
             --r2-prefix "$R2_OBJECT_PREFIX" --storage-limit-gb 100 --sync-r2
