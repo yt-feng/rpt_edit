@@ -7,6 +7,10 @@ on:
         description: "Latest date folders to keep in each generated output root"
         required: true
         default: "3"
+      preview:
+        description: "Check retention without changing files"
+        type: boolean
+        default: false
   schedule:
     # UTC 04:00 = Asia/Shanghai 12:00.
     - cron: "0 4 * * *"
@@ -23,16 +27,30 @@ env:
 
 jobs:
   prune:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Check out the current generated paths
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
-
-      - name: Pull latest main
-        run: git pull --rebase origin main || git pull origin main
+          ref: main
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/prune_generated_date_dirs.py
+            /scripts/stage_pruned_generated_paths.sh
+            /scripts/push_main_with_rebase_retry.sh
+            /scripts/test_stage_pruned_generated_paths.sh
+            /scripts/test_push_main_with_rebase_retry.sh
+            /xhs_notes/dropbox/
+            /xhs_notes/institutions/
+            /xhs_notes/consulting/
+            /publish_ready_zips/
+            /bank_report_catalogs/
+            /bilingual_podcast_videos/
+            /portal_translated_reports/
+            /wechat_drafts/
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -45,11 +63,19 @@ jobs:
           bash scripts/test_push_main_with_rebase_retry.sh
 
       - name: Prune old generated date folders
+        env:
+          KEEP: ${{ inputs.keep || '3' }}
+          PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
         run: |
-          python scripts/prune_generated_date_dirs.py \
-            --keep "${{ github.event.inputs.keep || '3' }}"
+          set -euo pipefail
+          args=(--keep "$KEEP")
+          if [[ "$PREVIEW" == true ]]; then
+            args+=(--dry-run)
+          fi
+          python scripts/prune_generated_date_dirs.py "${args[@]}" | tail -n 1
 
       - name: Commit cleanup
+        if: github.event_name == 'schedule' || !inputs.preview
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -66,5 +92,5 @@ jobs:
             echo "No generated date folders to prune."
             exit 0
           fi
-          git commit -m "Prune old generated date folders"
+          git commit --quiet -m "Prune old generated date folders"
           bash scripts/push_main_with_rebase_retry.sh 5
