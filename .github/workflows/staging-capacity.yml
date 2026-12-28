@@ -23,9 +23,9 @@ jobs:
         github.event.workflow_run.event == 'schedule' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 18
     steps:
-      - name: Check out only the validator and fixtures
+      - name: Check out the staging tools and fixtures
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -39,12 +39,10 @@ jobs:
             /scripts/test_staging_retention.py
       - name: Exercise synthetic inputs
         run: python3 -BS -m unittest discover -s scripts -p 'test_staging*.py'
-      - name: Validate input metadata
+      - name: Verify staging and apply retention only after a scheduled build
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           STAGING_CAPACITY_POLICY: ${{ secrets.STAGING_CAPACITY_POLICY }}
-        run: |
-          python3 -IBS scripts/staging_capacity.py
-          python3 -IBS scripts/staging_guard.py
+        run: python3 -IBS scripts/staging_guard.py
