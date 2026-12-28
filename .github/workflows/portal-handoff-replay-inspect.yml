@@ -48,6 +48,8 @@ jobs:
           sparse-checkout: |
             .github
             scripts
+            portal_suite/site_src/assets
+            portal_suite/locale_assets
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
