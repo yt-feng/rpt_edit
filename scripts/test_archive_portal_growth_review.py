@@ -22,6 +22,9 @@ class FakeClient:
         self.calls: list[dict[str, object]] = []
         self.objects: dict[str, bytes] = {}
 
+    def get_object(self, *, Bucket: str, Key: str) -> dict:
+        return {"Body": io.BytesIO(self.objects[Key])}
+
     def put_object(self, **kwargs: object) -> None:
         if self.error:
             raise self.error
@@ -123,11 +126,39 @@ class ArchiveGrowthReviewTest(unittest.TestCase):
                 self.assertEqual(archive.main(), 1)
         self.assertEqual(stderr.getvalue(), "growth-review-archive: failed\n")
 
-    def test_workflow_archives_after_validation_before_short_lived_artifact(self) -> None:
+    def test_verified_archive_uses_exact_supporting_allowlist_and_readback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = write_review(root)
+            for name in ("member-cohort.json", "previous-growth-reviews.json", "research-coverage.json"):
+                (root / name).write_text(json.dumps({"privacy": {"identifiers": False}}))
+            (root / "member-cohort.md").write_text("review")
+            (root / "unexpected.json").write_text("ignore")
+            client = FakeClient()
+            result = archive.archive_growth_review(client, "private", *paths, include_supporting=True)
+            self.assertEqual(result[-1], 6)
+            self.assertEqual(set(Path(k).name for k in client.objects), {
+                "growth-review.json", "growth-review.md", "member-cohort.json", "member-cohort.md",
+                "previous-growth-reviews.json", "research-coverage.json"})
+            self.assertEqual(Path(client.calls[-1]["Key"]).name, "growth-review.json")
+            corrupted = FakeClient()
+            with mock.patch.object(corrupted, "get_object", return_value={"Body": io.BytesIO(b"changed")}):
+                with self.assertRaises(archive.ArchiveError):
+                    archive.archive_growth_review(corrupted, "private", *paths, include_supporting=True)
+            self.assertNotIn("growth-review.json", [Path(k).name for k in corrupted.objects])
+            (root / "member-cohort.json").write_text(json.dumps({"privacy": {"identifiers": True}}))
+            blocked = FakeClient()
+            with self.assertRaises(archive.ArchiveError):
+                archive.archive_growth_review(blocked, "private", *paths, include_supporting=True)
+            self.assertFalse(blocked.calls)
+
+    def test_workflow_archives_after_validation_before_receipt(self) -> None:
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/portal-growth-review.yml").read_text(encoding="utf-8")
         verify = workflow.index("name: Verify aggregate-only output")
         persistent = workflow.index("name: Archive aggregate review to private R2")
-        artifact = workflow.index("name: Upload short-lived aggregate review")
+        artifact = workflow.index("name: Report verification status only")
+        self.assertIn("--include-supporting", workflow)
+        self.assertNotIn("Upload short-lived aggregate review", workflow)
         self.assertLess(verify, persistent)
         self.assertLess(persistent, artifact)
         archive_step = workflow[persistent:artifact]

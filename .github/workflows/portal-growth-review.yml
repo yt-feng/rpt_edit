@@ -19,7 +19,7 @@ on:
         default: false
         type: boolean
       recipient_certificate:
-        description: Optional public X.509 certificate to receive an encrypted keyword report
+        description: Optional public X.509 certificate for an encrypted keyword report or archive context
         type: string
         required: false
       archive_context_only:
@@ -45,6 +45,7 @@ jobs:
         with:
           sparse-checkout: |
             .github/workflows/portal-growth-review.yml
+            scripts/test_archive_portal_growth_review.py
             scripts/archive_portal_growth_review.py
             scripts/portal_keyword_opportunities.py
             scripts/collect_portal_search_console.py
@@ -99,6 +100,7 @@ jobs:
           python -B scripts/test_portal_catalog_entities.py
           python -B scripts/test_collect_portal_search_console.py
           python -B scripts/test_portal_analytics_records.py
+          python -B scripts/test_archive_portal_growth_review.py
           python -B scripts/test_summarize_portal_growth_range.py
           python -B scripts/test_summarize_portal_member_cohort.py
 
@@ -123,7 +125,7 @@ jobs:
         run: |
           umask 077
           mkdir -p private-input
-          node scripts/export_portal_growth_users.mjs --output private-input/current-users.json
+          node scripts/export_portal_growth_users.mjs --output private-input/current-users.json >/dev/null
 
       - name: Read private Search Console query and page aggregates
         if: ${{ !inputs.archive_context_only }}
@@ -141,11 +143,12 @@ jobs:
           if [[ -n "${PORTAL_GSC_SERVICE_ACCOUNT_JSON}" ]]; then
             python -m pip install --disable-pip-version-check --quiet 'google-auth[requests]>=2.40,<3'
           fi
-          python -B scripts/collect_portal_search_console.py --r2-cache --output private-input/gsc-keyword-signals.json
+          python -B scripts/collect_portal_search_console.py --r2-cache --output private-input/gsc-keyword-signals.json >/dev/null
 
       - name: Build aggregate growth review
         env:
           PORTAL_ANALYTICS_DAY_CACHE: "1"
+          PORTAL_ANALYTICS_DAY_WORKERS: "3"
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -158,6 +161,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           mkdir -p private-input private-summary
           if [[ "${ARCHIVE_CONTEXT_ONLY}" == "true" ]]; then
             python scripts/summarize_portal_growth_range.py --archive-context-only --archive-context-limit 4 \
@@ -225,7 +229,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
-        run: python scripts/portal_keyword_opportunities.py --publish private-summary/keyword-opportunities.json --catalog private-input/catalog.json
+        run: python scripts/portal_keyword_opportunities.py --publish private-summary/keyword-opportunities.json --catalog private-input/catalog.json >/dev/null
 
       - name: Read research and chart index coverage
         if: ${{ !inputs.archive_context_only && !inputs.keyword_opportunities_only }}
@@ -237,7 +241,7 @@ jobs:
         run: |
           python scripts/audit_portal_research_coverage.py \
             --catalog private-input/catalog.json \
-            --output private-summary/research-coverage.json
+            --output private-summary/research-coverage.json >/dev/null
 
       - name: Verify aggregate-only output
         if: ${{ !inputs.keyword_opportunities_only || inputs.archive_context_only }}
@@ -278,17 +282,14 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
-          python scripts/archive_portal_growth_review.py \
+          python scripts/archive_portal_growth_review.py --include-supporting \
             --json private-summary/growth-review.json \
             --markdown private-summary/growth-review.md
 
-      - name: Publish authenticated run summary
+      - name: Report verification status only
         shell: bash
         run: |
-          if [[ -f private-summary/growth-review.md ]]; then cat private-summary/growth-review.md >> "$GITHUB_STEP_SUMMARY"; fi
-          if [[ -f private-summary/member-cohort.md ]]; then
-            cat private-summary/member-cohort.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          echo 'Private review checks completed.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Encrypt keyword report for the requesting owner
         if: ${{ inputs.recipient_certificate && !inputs.archive_context_only }}
@@ -316,17 +317,22 @@ jobs:
           Path("private-input/current-users.json").unlink(missing_ok=True)
           PY
 
-      - name: Upload short-lived aggregate review
-        if: ${{ !inputs.keyword_opportunities_only || inputs.archive_context_only }}
+      - name: Encrypt requested archive context
+        if: ${{ inputs.recipient_certificate && inputs.archive_context_only }}
+        env:
+          RECIPIENT: ${{ inputs.recipient_certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$RECIPIENT" | openssl x509 -out "$RUNNER_TEMP/context-recipient.pem"
+          tar -C private-summary -cf - growth-review.json growth-review.md | \
+            openssl cms -encrypt -binary -aes256 -outform DER -out "$RUNNER_TEMP/context.cms" "$RUNNER_TEMP/context-recipient.pem"
+
+      - name: Upload requested encrypted context
+        if: ${{ inputs.recipient_certificate && inputs.archive_context_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: portal-growth-review-${{ github.run_id }}
-          path: |
-            private-summary/growth-review.json
-            private-summary/growth-review.md
-            private-summary/research-coverage.json
-            private-summary/member-cohort.json
-            private-summary/member-cohort.md
-            private-summary/previous-growth-reviews.json
+          name: encrypted-context-${{ github.run_id }}
+          path: ${{ runner.temp }}/context.cms
           if-no-files-found: error
           retention-days: 1
