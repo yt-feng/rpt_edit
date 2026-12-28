@@ -57,6 +57,8 @@ def archive_growth_review(
     bucket: str,
     json_path: Path,
     markdown_path: Path,
+    *,
+    include_supporting: bool = False,
 ) -> tuple[str, str, int]:
     json_bytes = json_path.read_bytes()
     markdown_bytes = markdown_path.read_bytes()
@@ -72,10 +74,38 @@ def archive_growth_review(
         raise ArchiveError("aggregate-only assertion missing")
     start, end = review_window(report)
     keys = archive_keys(start, end)
-    uploads = (
-        (keys["json"], json_bytes, "application/json; charset=utf-8"),
+    uploads = []
+    if include_supporting:
+        # Only the reviewed aggregate files are eligible. Never glob an
+        # input or output directory; both can contain sensitive material.
+        root = keys["json"].rsplit("/", 1)[0]
+        for name in ("member-cohort.json", "member-cohort.md", "research-coverage.json",
+                     "previous-growth-reviews.json"):
+            path = json_path.parent / name
+            if path.is_symlink() or not path.is_file():
+                raise ArchiveError("Missing supporting file")
+            body = path.read_bytes()
+            if not body.strip():
+                raise ArchiveError("Empty supporting file")
+            content_type = "text/markdown; charset=utf-8"
+            if name.endswith(".json"):
+                content_type = "application/json; charset=utf-8"
+                value = json.loads(body)
+                if not isinstance(value, dict):
+                    raise ArchiveError("Invalid supporting report")
+                if name != "research-coverage.json":
+                    if not isinstance(value.get("privacy"), dict) or not value["privacy"] or any(value["privacy"].values()):
+                        raise ArchiveError("Aggregate assertion missing")
+            else:
+                body.decode("utf-8")
+            uploads.append((f"{root}/{name}", body, content_type))
+    # Publish the discovery key last, after verifying all supporting objects.
+    uploads.extend([
         (keys["markdown"], markdown_bytes, "text/markdown; charset=utf-8"),
-    )
+        (keys["json"], json_bytes, "application/json; charset=utf-8"),
+    ])
+    if not include_supporting:
+        uploads.reverse()  # Preserve the legacy two-file API's upload order.
     for key, body, content_type in uploads:
         client.put_object(
             Bucket=bucket,
@@ -84,6 +114,13 @@ def archive_growth_review(
             ContentType=content_type,
             CacheControl="private, no-store",
         )
+        if include_supporting:
+            stream = client.get_object(Bucket=bucket, Key=key)["Body"]
+            try:
+                if stream.read(len(body) + 1) != body:
+                    raise ArchiveError("Private archive readback mismatch")
+            finally:
+                stream.close()
     return start, end, len(uploads)
 
 
@@ -114,6 +151,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--markdown", type=Path, required=True)
+    parser.add_argument("--include-supporting", action="store_true")
     return parser.parse_args()
 
 
@@ -121,11 +159,15 @@ def main() -> int:
     args = parse_args()
     try:
         client, bucket = build_r2_client()
-        start, end, object_count = archive_growth_review(client, bucket, args.json, args.markdown)
+        start, end, object_count = archive_growth_review(
+            client, bucket, args.json, args.markdown, include_supporting=args.include_supporting)
     except Exception:
         print(f"{LOG_PREFIX} failed", file=sys.stderr)
         return 1
-    print(f"{LOG_PREFIX} {start}_{end} objects={object_count}")
+    if args.include_supporting:
+        print("Private archive readback verified.")
+    else:
+        print(f"{LOG_PREFIX} {start}_{end} objects={object_count}")
     return 0
 
 

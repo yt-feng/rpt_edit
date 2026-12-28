@@ -311,11 +311,18 @@ class StorageAndWorkflowTest(unittest.TestCase):
         self.assertIn("--skip-generated-files", source)
         self.assertIn("umask 077", source)
         self.assertIn("--archive-context-only --archive-context-limit 4", source)
-        uploaded = source[source.index("name: Upload short-lived aggregate review"):]
-        self.assertNotIn("private-input", uploaded)
-        self.assertNotIn("current-users", uploaded)
-        self.assertNotIn("workers/", uploaded)
-        self.assertIn("retention-days: 1", uploaded)
+        uploads = [block for block in source.split("      - name: ") if "uses: actions/upload-artifact" in block]
+        self.assertEqual(len(uploads), 2)
+        for uploaded in uploads:
+            self.assertIn("inputs.recipient_certificate", uploaded)
+            self.assertIn(".cms", uploaded)
+            self.assertNotIn("private-input", uploaded)
+            self.assertNotIn("private-summary", uploaded)
+            self.assertNotIn("current-users", uploaded)
+            self.assertNotIn("workers/", uploaded)
+            self.assertIn("retention-days: 1", uploaded)
+        self.assertNotIn("cat private-summary", source)
+        self.assertIn("PORTAL_ANALYTICS_DAY_WORKERS", source)
 
 
 if __name__ == "__main__":

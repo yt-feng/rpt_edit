@@ -141,5 +141,44 @@ class AnalyticsRecordsTests(unittest.TestCase):
         self.assertFalse(any(key.startswith(cache.CACHE_ROOT) for key in self.store.gets))
 
 
+class OrderedPartitionTests(unittest.TestCase):
+    def test_reverse_completion_retains_original_order_and_cross_day_sessions(self):
+        from threading import Event
+        ready = Event()
+        history = []
+
+        def delayed(client, bucket, day, progress):
+            if day == DAY:
+                self.assertTrue(ready.wait(3))
+                return [FIRST]
+            ready.set()
+            return [SECOND, THIRD]
+
+        with patch.dict(os.environ, {"R2_BUCKET": "private", "PORTAL_ANALYTICS_DAY_WORKERS": "2"}), \
+             patch.object(growth, "r2_client"), patch.object(growth, "load_day", side_effect=delayed):
+            rows, days = growth.load_r2_range_events(DAY, NEXT, progress=history.append)
+        self.assertEqual(rows, [FIRST, SECOND, THIRD])
+        self.assertEqual(days, [str(DAY), str(NEXT)])
+        self.assertEqual([row["total_read"] for row in history], [1, 3])
+        review = growth.build_growth_review(rows, str(DAY), str(NEXT))
+        self.assertEqual(review["totals"]["download_success_sessions"], 1)
+
+    def test_partial_partition_never_returns_a_shortened_range(self):
+        def load(client, bucket, day, progress):
+            if day == NEXT:
+                raise RuntimeError("unreadable")
+            return [FIRST]
+        with patch.dict(os.environ, {"R2_BUCKET": "private", "PORTAL_ANALYTICS_DAY_WORKERS": "3"}), \
+             patch.object(growth, "r2_client"), patch.object(growth, "load_day", side_effect=load):
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                growth.load_r2_range_events(DAY, NEXT)
+
+    def test_limit(self):
+        for value in ["-1", "0", "4", "bad"]:
+            with patch.dict(os.environ, {"PORTAL_ANALYTICS_DAY_WORKERS": value}):
+                with self.assertRaises(ValueError):
+                    growth.read_parallelism()
+
+
 if __name__ == "__main__":
     unittest.main()

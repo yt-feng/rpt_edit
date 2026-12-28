@@ -13,7 +13,9 @@ import argparse
 import json
 import os
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -1935,6 +1937,15 @@ def load_catalog_institutions(path: Path | None) -> dict[str, set[str]]:
     return dict(result)
 
 
+def read_parallelism() -> int:
+    # Each day already has a bounded pool of object readers. Limit pressure
+    # on the storage service even if a caller supplies a larger value.
+    value = int(os.environ.get("PORTAL_ANALYTICS_DAY_WORKERS", "1"))
+    if not 1 <= value <= 3:
+        raise ValueError("Invalid day concurrency")
+    return value
+
+
 def r2_client() -> Any:
     try:
         import boto3
@@ -1952,7 +1963,7 @@ def r2_client() -> Any:
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
         region_name="auto",
-        config=Config(signature_version="s3v4", max_pool_connections=32,
+        config=Config(signature_version="s3v4", max_pool_connections=32 * read_parallelism(),
                       connect_timeout=10, read_timeout=45,
                       retries={"total_max_attempts": 4, "mode": "standard"}),
     )
@@ -1976,12 +1987,33 @@ def load_r2_range_events(start: date, end: date, *, progress: Callable[[dict[str
     if not bucket:
         raise RuntimeError("Missing R2_BUCKET")
     loaded: list[dict[str, Any]] = []
-    # Reuse inputs, never add up partially overlapping day-level aggregates.
-    for day in date_range(start, end):
-        rows = load_day(client, bucket, day, progress=progress)
-        loaded.extend(rows)
+    # Load independent partitions in parallel, but commit in chronological
+    # order. Never merge per-day summaries or change cross-day deduplication.
+    days = iter(date_range(start, end))
+    workers = read_parallelism()
+    lock = Lock()
+
+    def notify(row: dict[str, Any]) -> None:
         if progress:
-            progress({"date": day.isoformat(), "phase": "complete", "read": len(rows), "total_read": len(loaded)})
+            with lock:
+                progress(row)
+
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        def submit_day() -> None:
+            day = next(days, None)
+            if day is not None:
+                pending.append((day, pool.submit(load_day, client, bucket, day, progress=notify)))
+
+        for _ in range(workers):
+            submit_day()
+        while pending:
+            day, result = pending.popleft()
+            rows = result.result()
+            loaded.extend(rows)
+            notify({"date": day.isoformat(), "phase": "complete", "read": len(rows), "total_read": len(loaded)})
+            del rows, result
+            submit_day()
     if not loaded:
         raise RuntimeError(f"No readable analytics events found from {start.isoformat()} through {end.isoformat()}")
     covered = sorted({
@@ -2114,7 +2146,16 @@ def main() -> int:
         first = start if args.keywords_only else max(start, end - timedelta(days=6))
         prior = first - (end - first + timedelta(days=1))
         read_start = min(start, prior)
-    events, covered = load_r2_range_events(read_start, end, progress=lambda row: print("analytics-read: " + json.dumps(row), flush=True))
+    def progress(row: dict[str, Any]) -> None:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            if row.get("phase") == "complete":
+                print("Verified an input partition.", flush=True)
+            elif row.get("phase") == "cache_write_skipped":
+                print("::warning::Input cache unavailable. Using verified source records.", flush=True)
+        else:
+            print("analytics-read: " + json.dumps(row), flush=True)
+
+    events, covered = load_r2_range_events(read_start, end, progress=progress)
     if args.keyword_output:
         from portal_keyword_opportunities import build_opportunities, live_page_check, validate_report
         distinct, _ = deduplicate_events(e for e in events if (d := event_date(e)) and prior <= d <= end)
@@ -2134,6 +2175,9 @@ def main() -> int:
         args.keyword_output.write_text(json.dumps(keywords, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if args.keywords_only:
             return 0
+        # Release both session maps and the parsed catalog before rebuilding
+        # the full review and cohort, which need only the original events.
+        del distinct, sessions, previous, catalog, keywords
         if read_start < start:
             events = [e for e in events if (d := event_date(e)) and start <= d <= end]
             covered = [d for d in covered if start.isoformat() <= d <= end.isoformat()]
