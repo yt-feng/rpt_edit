@@ -1,8 +1,48 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-28T00:00:00+08:00",
+  "retry_at": "2026-12-29T00:00:00+08:00",
   "items": {
+    "1201421": {
+      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
+      "published": "2026-12-23",
+      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201361": {
+      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
+      "published": "2026-12-22",
+      "title": "East Coast Economic Corridor in West Bengal",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201366": {
+      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
+      "published": "2026-12-22",
+      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
+      "published": "2026-12-21",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201156": {
+      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
+      "published": "2026-12-21",
+      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
     "1201086": {
       "source_url": "https://www.adb.org/adbi/publications/professionalization-of-on-site-sanitation-and-wastewater-management",
       "published": "2026-12-21",
@@ -42,78 +82,6 @@
       "observed_at": "2026-12-20T00:22:30.032304+00:00",
       "since_days": 7,
       "run_id": "50558595355"
-    },
-    "1201421": {
-      "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
-      "published": "2026-12-23",
-      "title": "Trade Shocks, Shipping Quality, and the Hidden Costs of Global Reallocation",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201361": {
-      "source_url": "https://www.adb.org/publications/east-coast-economic-corridor-west-bengal",
-      "published": "2026-12-22",
-      "title": "East Coast Economic Corridor in West Bengal",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201366": {
-      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
-      "published": "2026-12-22",
-      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201151": {
-      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
-      "published": "2026-12-21",
-      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201496": {
-      "source_url": "https://www.adb.org/publications/shaping-livable-futures-kyrgyz-republic",
-      "published": "2026-12-23",
-      "title": "Shaping Livable Futures: National Urban Assessment for a Resilient and Inclusive Kyrgyz Republic",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
-    },
-    "1201706": {
-      "source_url": "https://www.adb.org/adbi/publications/rethinking-technology-choices-for-a-sustainable-future",
-      "published": "2026-12-23",
-      "title": "Rethinking Technology Choices for a Sustainable Future",
-      "observed_at": "2026-12-24T02:10:11.781736+00:00",
-      "since_days": 7,
-      "run_id": "51488469945"
-    },
-    "1201096": {
-      "source_url": "https://www.adb.org/adbi/publications/transforming-agrifood-systems-for-environmental-sustainability-in-central-asia-and-the-caucasus",
-      "published": "2026-12-21",
-      "title": "Transforming Agrifood Systems for Environmental Sustainability in Central Asia and the Caucasus",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201071": {
-      "source_url": "https://www.adb.org/publications/private-sector-engagement-greater-mekong-subregion",
-      "published": "2026-12-21",
-      "title": "Private Sector Engagement in the Greater Mekong Subregion",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201156": {
-      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
-      "published": "2026-12-21",
-      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
     }
   }
 }
