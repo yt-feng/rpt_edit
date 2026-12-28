@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "cf739a8f7bfcc02ac872664964a8dfc2fd337cf97dbc82532469938f512acdf9",
+  "slug": "bbg-20261228-cf739a8f7bfcc02a",
+  "date": "2026-12-28",
+  "title": "ChatGPT记忆功能引隐私担忧",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-27/chatgpt-s-memory-feature-raises-privacy-concerns-video",
+  "start": 0.0,
+  "end": 90.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 11.4,
+      "en": "OpenAI estimates chat GPT responds to more than 2.5 billion prompts every day around the world. With more and more users posing more and more personal questions to the platform,",
+      "zh": "OpenAI估计ChatGPT每天在全球响应超过25亿次提示。随着越来越多用户向平台提出越来越多涉及个人隐私的问题，"
+    },
+    {
+      "start": 11.4,
+      "end": 23.24,
+      "en": "privacy has become a growing concern. OpenAI also says chat GPT will store some information provided as memory to make it easier for users who keep coming back.",
+      "zh": "隐私问题日益受到关注。OpenAI还表示，ChatGPT会存储部分信息作为记忆，以便回访用户使用更便捷。"
+    },
+    {
+      "start": 23.24,
+      "end": 32.92,
+      "en": "Now new research done for Bloomberg's big take shows many users have no idea that personal information they've revealed is being stored. David Gurren and I sat down with Bloomberg",
+      "zh": "彭博Big Take的新研究显示，许多用户并不知道自己透露的个人信息正被存储。David Gurren和我与彭博"
+    },
+    {
+      "start": 32.92,
+      "end": 37.28,
+      "en": "News Technology reporter Davey Alba to talk about what she found.",
+      "zh": "新闻科技记者Davey Alba坐下来聊了聊她的发现。"
+    },
+    {
+      "start": 37.28,
+      "end": 47.52,
+      "en": "Davey thanks for being here. Let's just start with what OpenAI is collecting. The notion of this kind of memory that exists within this ecosystem. What did you find? What is OpenAI",
+      "zh": "Davey感谢到来。我们先从OpenAI收集什么开始。这种记忆功能在生态系统中存在。你发现了什么？OpenAI"
+    },
+    {
+      "start": 47.52,
+      "end": 55.16,
+      "en": "trying to do? So what we found was that OpenAI is sort of in the course of conversing with its chat",
+      "zh": "试图做什么？我们发现OpenAI在与ChatGPT对话过程中，"
+    },
+    {
+      "start": 55.16,
+      "end": 65.92,
+      "en": "but saving certain details about people. They say that they do this in order for their product to be helpful, right? So if you start a new chat, you don't want to start all over",
+      "zh": "会保存关于人们的某些细节。他们说这样做是为了让产品更有帮助，对吧？如果你开始新对话，你不想从头开始"
+    },
+    {
+      "start": 65.92,
+      "end": 81.8,
+      "en": "and say, okay, well, my name was Davey. It can bring in details from previous conversations into what you're asking it to do in the moment. However, what we found was that many very sensitive",
+      "zh": "说，好吧，我叫Davey。它可以把之前对话的细节带入你当前的要求中。然而，我们发现许多非常敏感的"
+    },
+    {
+      "start": 81.8,
+      "end": 90.0,
+      "en": "pieces of information carried over from previous conversations to current ones and that chat GPT was actually saving a ton of these sensitive memories, including about health, personal",
+      "zh": "信息从之前的对话延续到当前对话，而且ChatGPT实际上保存了大量这类敏感记忆，包括健康、个人"
+    }
+  ]
+}
