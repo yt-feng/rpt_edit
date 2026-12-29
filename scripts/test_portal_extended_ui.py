@@ -1,4 +1,5 @@
 """Presentation regressions; synthetic text is not a translation assessment."""
+import json
 import re
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from portal_extended_locales import COPY, ORIGIN, ExpansionError, render_document, select_locales
 from portal_extended_ui import UI_VERSION, PUBLIC_ASSET_NAMES, page_parts, standard_detail, standard_homepage, ui_assets, public_asset_hashes
+from portal_extended_ui import reference_groups, reference_key
 from portal_lazy_assets import fingerprint_reader_loaders
 from audit_portal_extended_live import check_page
 from portal_research_home import strip_research_home
@@ -19,6 +21,81 @@ def fixture(locale='fr', title='Layout & markup <test>'):
                   'blocks': [{'tag': 'h2', 'text': 'Section'}, {'tag': 'p', 'text': 'Exact accepted text: 22%, $100, 2026-09-30.'},
                              {'tag': 'tr', 'text': 'A | 100 | 22%'}, {'tag': 'li', 'text': '<script>alert(1)</script>'}], 'links': []}
     return render_document(doc, translated, locale, {URL}).replace('noindex,follow', 'index,follow').encode()
+
+
+class OptionalReferencesTests(unittest.TestCase):
+    def setUp(self):
+        suffix = fixture().decode().split('</title>')[0].rsplit(' | ', 1)[1]
+        self.raw = fixture('fr', 'A & B | ' + suffix)
+        self.key = reference_key(page_parts(self.raw, 'fr', URL))
+        self.target = '/reports/' + 'a' * 24 + '.html'
+        self.index = '/fr/collection/'
+        self.record = [self.target, 'A & B']
+        self.directory = [self.index, 'Other entries']
+        self.links = [self.record, self.directory]
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.local = self.root / self.target[1:]
+        self.local.parent.mkdir()
+
+    def render(self, mapping, source=None, excluded=None):
+        return standard_detail(source or self.raw, 'fr', URL, alternates={}, root=self.root, excluded=excluded,
+                               references=reference_groups(json.dumps(mapping)))
+
+    def test_optional_links_cannot_change_a_different_page_or_an_edited_story(self):
+        before = standard_detail(self.raw, 'fr', URL, alternates={})
+        self.assertEqual(self.render({}), before)
+        self.assertEqual(self.render({'e' * 64: self.links}), before)
+        for alternate in [self.raw.replace(b'A &amp; B', b'A B'), self.raw.replace(b'Exact', b'Updated')]:
+            self.assertEqual(self.render({self.key: self.links}, alternate),
+                             standard_detail(alternate, 'fr', URL, alternates={}))
+        other = URL.replace('layout', 'sample')
+        changed = self.raw.replace(URL.split('/')[-1].encode(), other.split('/')[-1].encode())
+        self.assertEqual(standard_detail(changed, 'fr', other, alternates={}, references={self.key: self.links}),
+                         standard_detail(changed, 'fr', other, alternates={}))
+        self.assertIn(b' | ', before)
+
+    def test_nav_is_outside_the_body_and_preserves_actions_and_metadata(self):
+        self.local.write_text('public')
+        before = self.render({})
+        after = self.render({self.key: self.links})
+        self.assertIn(b'<nav class="edition-references">', after)
+        self.assertIn(b'A &amp; B</a>', after)
+        for path in [self.index, self.target]:
+            self.assertIn(f'href="{path}"'.encode(), after)
+        self.assertEqual(after.split(b'<body')[1].split(b'<nav class="edition-references">')[0],
+                         before.split(b'<body')[1].split(b'</article>')[0])
+        self.assertEqual(re.sub(b'<title>.*?</title>', b'', after.split(b'<body')[0]),
+                         re.sub(b'<title>.*?</title>', b'', before.split(b'<body')[0]))
+        self.assertEqual(re.search(b'<title>(.*?)</title>', after)[1].count(b' | '), 1)
+        check_page(after, ORIGIN + '/fr' + URL[len(ORIGIN):], 'fr', require_standard_ui=True)
+
+    def test_bad_or_nonlocal_data_does_not_create_links(self):
+        self.local.write_text('public')
+        for row in ([], [3], [None], 'x', [self.directory] * 3, [self.directory] * 2, [[self.index, ' ']],
+                    [[self.index, '<tag>']], [[self.index, '\n']], [[self.index, '\ud800']]):
+            self.assertEqual(self.render({self.key: row}), self.render({}))
+        for path in ('//elsewhere.invalid/', 'https://example.invalid/', '/fr/a?x=1/', '/fr/%2e%2e/',
+                     '/fr/../', '/en/some/', '/api/action', '/user', '/fr//', '/fr/sample/#', self.target + '?x=1'):
+            self.assertEqual(self.render({self.key: [[path, 'test']]}), self.render({}))
+        for text in ('', '[]', '1', 'x' * 32769, '{"a" : [', '{"old":[]}',
+                     '{"' + self.key + '":[],"' + self.key + '":[]}'):
+            self.assertEqual(reference_groups(text), {})
+
+    def test_missing_symlink_and_restricted_record(self):
+        binding = {self.key: self.links}
+        self.assertNotIn(self.target.encode(), self.render(binding))
+        self.assertIn(self.index.encode(), self.render(binding))
+        self.local.touch()
+        self.assertNotIn(self.target.encode(), self.render(binding))
+        self.local.write_text('public')
+        self.assertEqual(self.render(binding, excluded={ORIGIN + self.target}), self.render({}))
+        other = self.root / 'unrelated'
+        other.write_text('unrelated')
+        self.local.unlink()
+        self.local.symlink_to(other)
+        self.assertNotIn(self.target.encode(), self.render(binding))
 
 
 class SharedUITests(unittest.TestCase):

@@ -91,6 +91,7 @@ def page_parts(raw: bytes, locale: str, url: str, *, origin=ORIGIN) -> dict:
         raise ExpansionError('Shared presentation requires one matching content identity')
     node = nodes[0]
     return dict(html=text, title=match[1], notice=match[2], content=match[3],
+                article_body=node.get('articleBody', ''),
                 home=header[1], access=footer[1], source=footer[2], canonical=parsed.canonical,
                 description=parsed.metadata.get('description', ''), date=str(node.get('datePublished') or '')[:10],
                 kind='blog' if '/blog/' in urlsplit(url).path else 'reports', url=url)
@@ -138,14 +139,78 @@ def chrome(locale: str, home_label: str, source_label: str, *, source: str,
     return top, bottom
 
 
+def reference_groups(raw: str) -> dict:
+    """Read a bounded, optional set of editorial links. Never echo private inputs."""
+    if not raw or len(raw) > 32768:
+        return {}
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('Repeated field')
+        return obj
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return {}
+    if (not isinstance(value, dict) or len(value) > 64 or
+            not all(re.fullmatch('[0-9a-f]{64}', key) for key in value)):
+        return {}
+    return value
+
+
+def reference_key(parts: dict) -> str:
+    # An edit to either the article or the address invalidates its references.
+    return digest('\n'.join((parts['canonical'], unescape(parts['title']), parts['article_body'])).encode())
+
+
+def article_references(parts: dict, locale: str, groups: dict | None, root: Path | None,
+                       excluded: set[str] | None, origin: str) -> str:
+    if (not groups or parts['kind'] != 'blog' or
+            not isinstance(parts['article_body'], str) or not parts['article_body']):
+        return ''
+    links = groups.get(reference_key(parts))
+    if not isinstance(links, list) or not 1 <= len(links) <= 2:
+        return ''
+    result = []
+    seen = set()
+    for link in links:
+        if (not isinstance(link, list) or len(link) != 2 or
+                not all(isinstance(field, str) for field in link)):
+            return ''
+        path, label = link
+        if (path in seen or not re.fullmatch(r'[^\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069\ud800-\udfff]{1,80}', label)
+                or not label.strip() or origin + path in (excluded or ())):
+            return ''
+        seen.add(path)
+        if re.fullmatch(r'/reports/[a-f0-9]{24}\.html', path):
+            if root is None:
+                return ''
+            record = root / path.lstrip('/')
+            if (record.parent.is_symlink() or record.is_symlink() or not record.is_file()
+                    or not record.stat().st_size):
+                continue
+        elif not re.fullmatch('/' + re.escape(locale) + r'/[a-z][a-z0-9-]{1,48}/', path):
+            return ''
+        result.append(f'<a href="{escape(path, quote=True)}">{escape(label)}</a>')
+    if not result:
+        return ''
+    return '<nav class="edition-references"><p>' + ' · '.join(result) + '</p></nav>'
+
+
 def standard_detail(raw: bytes, locale: str, url: str, *, alternates: dict[str, str], origin=ORIGIN,
-                    asset_hashes: dict[str, str] | None = None) -> bytes:
+                    asset_hashes: dict[str, str] | None = None, references: dict | None = None,
+                    root: Path | None = None, excluded: set[str] | None = None) -> bytes:
     parts = page_parts(raw, locale, url, origin=origin)
     top, footer = chrome(locale, parts['home'], parts['source'], source=url, alternates=alternates, origin=origin)
     head = parts['html'].split('</head>', 1)[0]
     head = re.sub(r'<style>.*?</style>', '', head, flags=re.S) + asset_markup(origin=origin, asset_hashes=asset_hashes)
     if parts['kind'] == 'reports':
         head += '<script defer src="/api/report-contributor-client.js?v=1"></script>'
+    reading = article_references(parts, locale, references, root, excluded, origin)
+    if reading:
+        # The upstream headline can already carry the same publisher suffix.
+        head = re.sub(r'(<title>[^<]*?)( \| [^|<]{1,60})\2</title>', r'\1\2</title>', head, count=1)
     home = origin + '/' + locale + '/'
     # All content blocks, source links and notice copy survive verbatim.
     return (head + f'''</head><body class="blog-page blog-article-page extended-page" data-page="blog-article" data-extended-ui="{UI_VERSION}">
@@ -156,7 +221,7 @@ def standard_detail(raw: bytes, locale: str, url: str, *, alternates: dict[str, 
 <h1>{parts['title']}</h1></header>
 {parts['notice']}<div class="blog-article-content">{parts['content']}</div>
 <aside class="blog-next-step"><p>{parts['access']}</p><a class="btn" href="{escape(url, quote=True)}">{parts['source']}</a></aside>
-</article></main>{footer}</body></html>\n''').encode()
+{reading}</article></main>{footer}</body></html>\n''').encode()
 
 
 def standard_homepage(locale: str, pages: list[tuple[str, bytes]], *, origin=ORIGIN,

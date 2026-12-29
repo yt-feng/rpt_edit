@@ -1354,6 +1354,7 @@ jobs:
           EXTENDED_SOURCE_GENERATION: ${{ inputs.extended_source_generation || '' }}
           EXTENDED_CANDIDATE_IDS: ${{ inputs.extended_candidate_ids || '' }}
           EXTENDED_HANDOFF: ${{ inputs.extended_handoff || '' }}
+          EDITION_REFERENCES_JSON: ${{ secrets.EDITION_REFERENCES_JSON || '' }}
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/extended-locales-review-identity.json"
