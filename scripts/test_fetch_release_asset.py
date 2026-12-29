@@ -4,6 +4,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fetch_release_asset import FetchError, fetch_release_asset, main
+import verify_edge_activation as activation
 
 
 class FetchReleaseAssetTests(unittest.TestCase):
@@ -279,6 +282,105 @@ class FetchReleaseAssetTests(unittest.TestCase):
         self.assertIn("HTTP 403", stderr.getvalue())
         self.assertNotIn("secret", stderr.getvalue())
         self.assert_previous_preserved()
+
+
+class ActivationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.previous = dict(schema_version=1, slot="a", release_id="1"*32, tree_sha256="a"*64)
+        self.expected = dict(schema_version=1, slot="b", release_id="2"*32, tree_sha256="b"*64)
+        self.clock = 0
+        self.logs = []
+        self.calls = []
+
+    def pause(self, seconds):
+        self.clock += seconds
+
+    def verify(self, responses, elapsed=0):
+        end = self.clock + 120
+        values = iter(responses)
+        def fetch(url, output, **kw):
+            self.assertEqual(url, "https://example.invalid/.well-known/edge-state")
+            self.assertTrue(kw["validate_json"])
+            self.assertEqual(kw["attempts"], 1)
+            self.assertLessEqual(kw["max_total_time"], min(20, end - self.clock))
+            self.calls.append(self.clock)
+            self.pause(elapsed)
+            item = next(values)
+            if isinstance(item, Exception):
+                raise item
+            output.write_text(json.dumps(item))
+        activation.wait_until_active("https://example.invalid", self.previous, self.expected,
+                                     self.root/"probe", fetch=fetch, clock=lambda:self.clock,
+                                     sleep=self.pause, log=self.logs.append)
+
+    def test_waits_for_propagation_and_requires_a_stable_result(self):
+        self.verify([self.previous]*9 + [self.expected]*2 + [self.previous] + [self.expected]*3)
+        self.assertGreater(self.clock, 24)
+        self.assertLess(self.clock, 120)
+        self.assertEqual(len(self.calls), 15)
+        self.assertTrue(self.logs[-1].endswith("state=candidate consecutive=3"))
+        for key in ("example.invalid",self.previous["release_id"],self.expected["tree_sha256"]):
+            self.assertNotIn(key," ".join(self.logs))
+
+    def test_reads_do_not_reuse_the_last_success_on_transient_failure(self):
+        self.verify([self.expected]*2 + [FetchError("private",http_status=503)] + [self.expected]*3)
+        self.assertEqual(len(self.calls),6)
+        self.assertIn("state=unavailable consecutive=0",self.logs[2])
+        self.assertNotIn("private",str(self.logs))
+
+    def test_foreign_revision_including_changed_tree_never_passes(self):
+        for changes in (dict(tree_sha256="c"*64),dict(release_id="3"*32),dict(slot="a"),
+                        dict(schema_version=True),dict(extra=1)):
+            with self.subTest(changes=changes), self.assertRaises(activation.ActivationError):
+                self.verify([dict(self.expected,**changes)] + [self.expected]*3)
+        self.assertEqual(len(self.calls),5)
+
+    def test_old_revision_and_persistent_transport_errors_stop(self):
+        with self.assertRaises(activation.ActivationError):
+            self.verify([self.previous]*25)
+        self.assertLess(self.clock,120)
+        self.calls.clear()
+        with self.assertRaises(activation.ActivationError):
+            self.verify([FetchError("private",http_status=503)]*10)
+        self.assertEqual(len(self.calls),8)
+        with self.assertRaises(activation.ActivationError):
+            self.verify([FetchError("private",http_status=403)] + [self.expected]*3)
+        self.assertEqual(len(self.calls),9)
+
+    def test_late_responses_and_invalid_or_identical_versions_do_not_pass(self):
+        with self.assertRaises(activation.ActivationError):
+            self.verify([self.previous]*4+[self.expected]*3,elapsed=15)
+        self.expected["release_id"]=self.previous["release_id"]
+        with self.assertRaises(activation.ActivationError):
+            self.verify([])
+        raw=self.root/"invalid"
+        raw.write_text(json.dumps(self.previous)[:-1]+', "slot":"a"}')
+        with self.assertRaises(activation.ActivationError):
+            activation.load_state(raw)
+
+    def test_malformed_input_does_not_disclose_private_details(self):
+        with patch.dict(os.environ, {"RUNNER_TEMP":str(self.root),"STATIC_SLOT":"b",
+                   "STATIC_RELEASE":"2"*32,"STATIC_TREE_SHA256":"b"*64,"LIVE_ORIGIN":"https://example.invalid"}):
+            (self.root/"live-state-before.json").write_text("private")
+            captured=io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                self.assertEqual(activation.main(),1)
+            self.assertNotIn("private",captured.getvalue())
+            self.assertNotIn(str(self.root),captured.getvalue())
+
+    def test_both_publication_paths_require_exact_activation_before_existing_checks(self):
+        for name in ("neutral-edge-cutover.yml","neutral-locale-resume.yml"):
+            path=Path(__file__).resolve().parents[1]/".github"/"workflows"/name
+            workflow=path.read_text()
+            self.assertIn('cmp _release_validation/previous/edge-state.json "$RUNNER_TEMP/live-state-before.json"',workflow)
+            body=workflow.split("Accept prepared release through the live edge",1)[1].split("      - name:",1)[0]
+            self.assertIn("set -euo pipefail",body)
+            self.assertIn("python3 -B scripts/verify_edge_activation.py\n"
+                          "          python3 -B scripts/edge_route_cutover.py verify",body)
+            self.assertIn("steps.release_acceptance.outcome != 'success'",workflow)
 
 
 if __name__ == "__main__":
