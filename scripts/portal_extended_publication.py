@@ -10,6 +10,7 @@ exact-HTML assembler. No inference or deployment occurs in this module.
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 import sys
@@ -27,7 +28,7 @@ from portal_locale_home_sitemap import plan_locale_home_sitemap
 from portal_extended_locales import (
     ORIGIN, HREFLANG, MAX_EXTENDED_ASSEMBLY_BYTES, ExpansionError, PublicParser, daily_corpus_day, digest,
     document_from_html, file_for_url, locale_url, make_corpus, select_locales,
-    stable_bytes, validate_corpus,
+    stable_bytes, validate_corpus, walk_ld,
 )
 from portal_extended_r2 import HEX64, MAX_CHECKPOINT_BYTES, checkpoint_is_valid, safe_part
 from portal_extended_ui import UI_VERSION, standard_detail, standard_homepage, ui_assets, public_asset_hashes
@@ -83,6 +84,47 @@ class CacheOnly:
     def translate(self, *args, **kwargs):
         # Not a validation exception: source-fallback must NOT catch this.
         raise OfflineTranslationError('Approved publication unit is absent', code='offline-approval-cache-miss')
+
+
+def reading_reference(root: Path, source: str, html: str, excluded: set[str]) -> tuple[str, str] | None:
+    """Only inherit a verified, visible first-party citation from new source pages.
+
+    The navigation is resolved against this release, outside the immutable
+    translation. A missing or withdrawn record cannot become an outgoing link.
+    """
+    if 'data-issue-binding="1"' not in html or source in excluded:
+        return None
+    try:
+        parser = PublicParser()
+        parser.feed(html)
+        parser.close()
+        article, = (v for value in parser.jsonld for v in walk_ld(value)
+                    if v.get('@type') == 'BlogPosting' and v.get('url') == source)
+        citation = article['citation']
+        url = citation['url']
+        if (parser.canonical != source or not re.fullmatch(re.escape(ORIGIN) + r'/reports/[0-9a-f]{24}\.html', url)
+                or url in excluded or citation.get('@type') != 'Report' or citation.get('@id') != url + '#report'
+                or article.get('isBasedOn', {}).get('@id') != citation['@id']
+                or not isinstance(citation.get('name'), str) or not 0 < len(citation['name'].strip()) <= 600):
+            return None
+        cards = re.findall(r'<aside class="blog-source-card" data-issue-binding="1"[^>]*>(.*?)</aside>', html, re.S)
+        if len(cards) != 1 or re.findall(r'<a href="([^"]+)"', cards[0]) != [url]:
+            return None
+        path = root / file_for_url(url)
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 2_000_000:
+            return None
+        target = PublicParser()
+        target.feed(path.read_text(encoding='utf-8'))
+        target.close()
+        report, = (v for value in target.jsonld for v in walk_ld(value)
+                   if v.get('@type') == 'Report' and v.get('@id') == citation['@id'])
+        if (target.canonical != url or report.get('url') != url
+                or url != ORIGIN + '/reports/' + report['identifier'] + '.html'
+                or re.search(r'\b(noindex|none)\b', target.metadata.get('robots', ''), re.I)):
+            return None
+        return url, citation['name'].strip()
+    except (TypeError, AttributeError, KeyError, ValueError, OSError, RecursionError):
+        return None
 
 
 def current_document(root: Path, original: dict) -> dict:
@@ -330,12 +372,14 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
                 cluster[HREFLANG[locale]] = locale_url(url, locale)
         clusters[url] = cluster
         original = (root/relative).read_text()
+        reference = reading_reference(root, url, original, excluded)
         planned[relative.as_posix()] = head_alternates(original, cluster).encode()
         for locale, html in established.items():
             planned[(Path(locale)/relative).as_posix()] = head_alternates(html, cluster).encode()
         for locale in locales:
             if (locale, url) in pages:
-                html = standard_detail(pages[locale, url], locale, url, alternates=cluster, asset_hashes=asset_hashes).decode()
+                html = standard_detail(pages[locale, url], locale, url, alternates=cluster,
+                                       asset_hashes=asset_hashes, reference=reference).decode()
                 planned[(Path(locale)/relative).as_posix()] = (head_alternates(html, cluster) if locale in HREFLANG else html).encode()
     index = ET.Element(f'{{{NS}}}sitemapindex')
     counts = {}

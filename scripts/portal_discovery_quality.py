@@ -6,6 +6,7 @@ All institution definitions are supplied by the caller's existing entity registr
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import date
 from functools import lru_cache
 from html import unescape
 from html.parser import HTMLParser
@@ -132,13 +133,67 @@ def document_name_key(value: str) -> str:
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
+ISSUE_BINDING = "dated-issue-v1"
+
+
+def _title_key(value: str) -> str:
+    text = unicodedata.normalize("NFKC", unescape(value)).casefold()
+    return re.sub(r"[\W_]+", " ", text).strip()
+
+
+def _issuer_labels(definitions: Iterable[dict]) -> tuple:
+    registry = defaultdict(set)
+    for definition in definitions:
+        for alias in definition["aliases"]:
+            key = _title_key(alias)
+            if key:
+                registry[key].add(definition["slug"])
+    # Resolve punctuation variants of a leading, explicitly delimited label
+    # only. Do not identify the publisher from companies named in the title.
+    return tuple(sorted(((key, next(iter(slugs))) for key, slugs in registry.items() if len(slugs) == 1),
+                        key=lambda pair: (-len(pair[0]), pair[0])))
+
+
+def _issue_identity(name: str, registry: tuple, *, intake: bool = False) -> tuple | None:
+    text = unicodedata.normalize("NFKC", unescape(name)).strip()
+    text = re.sub(r"\.pdf$", "", text, flags=re.I)
+    packed = bool(re.match(r"^0[0-9]{3}-[0-9]{2}-", text))
+    if intake:
+        # One or two packing sequences are permitted on incoming file names.
+        # Do not remove calendar years, edition numbers or any internal digits.
+        text = re.sub(r"^(?:0[0-9]{3}-)?[0-9]{2}-(?=[^\W\d_])", "", text)
+    match = re.fullmatch(r"(.{6,590}?)[\s_–—-]+([0-9]{6})", text)
+    if not match:
+        return None
+    heading, day = match.groups()
+    try:
+        date(2000 + int(day[:2]), int(day[2:4]), int(day[4:]))
+    except ValueError:
+        return None
+    # Preserve a literal key for a publisher outside the known registry.
+    # The issue date and full heading still have to match.
+    parts = re.split(r"[-–—:：_]", heading, maxsplit=1)
+    token = _title_key(parts[0])
+    slug = next((slug for label, slug in registry if label == token), None)
+    if len(parts) == 2 and slug:
+        rest = parts[1].strip()
+        if len(_title_key(rest)) < 5:
+            return None
+        return (slug, _title_key(rest), day, tuple(re.findall(r"\d+(?:\.\d+)?%?", rest)))
+    if len(heading) >= 12 and (not intake or packed):
+        return ("", _title_key(heading), day, tuple(re.findall(r"\d+(?:\.\d+)?%?", heading)))
+    return None
+
+
 class ReportSourceIndex:
     """Exact normalized source-name or validated-ID matching, built once.
 
     Dates/numbers are retained. Multiple matching reports stay ambiguous: an
     article's publication date is not evidence of a report's publication date.
     """
-    def __init__(self, items: list[dict[str, Any]]) -> None:
+    def __init__(self, items: list[dict[str, Any]], definitions: Iterable[dict] = ()) -> None:
+        self.issuers = _issuer_labels(definitions)
+        self.by_issue: dict[tuple, set[str]] | None = None
         self.by_id: dict[str, dict[str, Any]] = {}
         self.by_name: dict[str, set[str]] = defaultdict(set)
         self.duplicate_ids: set[str] = set()
@@ -154,12 +209,28 @@ class ReportSourceIndex:
                 if key:
                     self.by_name[key].add(report_id)
 
+    def _same_issue(self, value: str) -> set[str]:
+        key = _issue_identity(value, self.issuers, intake=True)
+        if not key:
+            return set()
+        if self.by_issue is None:
+            self.by_issue = defaultdict(set)
+            for rid, item in self.by_id.items():
+                for field in ("filename", "title"):
+                    identity = _issue_identity(str(item.get(field) or ""), self.issuers)
+                    if identity:
+                        self.by_issue[identity].add(rid)
+        return self.by_issue.get(key, set())
+
     def resolve(self, article: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         names = original_report_names(article)
         explicit_id = str(article.get("source_report_id") or "")
         if len(names) > 1 and len({document_name_key(name) for name in names}) > 1:
             return "ambiguous", None
         candidates = set().union(*(self.by_name.get(document_name_key(name), set()) for name in names))
+        if (article.get("source_binding") == ISSUE_BINDING and len(names) == 1
+                and names[0] == article.get("source_report_name")):
+            candidates.update(self._same_issue(names[0]))
         if explicit_id:
             if explicit_id in self.duplicate_ids:
                 return "ambiguous", None
