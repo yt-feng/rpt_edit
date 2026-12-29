@@ -187,7 +187,8 @@ class PublicParser(HTMLParser):
             self.flush(); self.has_main = self.in_main = True; self.main_level = len(self.stack)
         hidden = ('hidden' in values or values.get('aria-hidden') == 'true'
                   or bool(re.search(r'display\s*:\s*none|visibility\s*:\s*hidden', values.get('style') or '', re.I)))
-        if self.exclude_related and any('related' in cls for cls in (values.get('class') or '').split()):
+        if self.exclude_related and (any('related' in cls for cls in (values.get('class') or '').split())
+                or (tag == 'aside' and values.get('class') == 'blog-source-card' and values.get('data-issue-binding') == '1')):
             hidden = True
         if tag not in VOID: self.stack.append((tag, hidden))
         if self.suppressed(): return

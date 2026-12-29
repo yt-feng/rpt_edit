@@ -139,13 +139,19 @@ def chrome(locale: str, home_label: str, source_label: str, *, source: str,
 
 
 def standard_detail(raw: bytes, locale: str, url: str, *, alternates: dict[str, str], origin=ORIGIN,
-                    asset_hashes: dict[str, str] | None = None) -> bytes:
+                    asset_hashes: dict[str, str] | None = None,
+                    reference: tuple[str, str] | None = None) -> bytes:
     parts = page_parts(raw, locale, url, origin=origin)
     top, footer = chrome(locale, parts['home'], parts['source'], source=url, alternates=alternates, origin=origin)
     head = parts['html'].split('</head>', 1)[0]
     head = re.sub(r'<style>.*?</style>', '', head, flags=re.S) + asset_markup(origin=origin, asset_hashes=asset_hashes)
     if parts['kind'] == 'reports':
         head += '<script defer src="/api/report-contributor-client.js?v=1"></script>'
+    record = ''
+    if (parts['kind'] == 'blog' and reference and reference[1].strip()
+            and re.fullmatch(re.escape(origin) + r'/reports/[0-9a-f]{24}\.html', reference[0])):
+        record = (f'<nav class="edition-source"><p><a href="{escape(reference[0], quote=True)}" '
+                  f'hreflang="zh-Hans">{escape(reference[1])}</a></p></nav>')
     home = origin + '/' + locale + '/'
     # All content blocks, source links and notice copy survive verbatim.
     return (head + f'''</head><body class="blog-page blog-article-page extended-page" data-page="blog-article" data-extended-ui="{UI_VERSION}">
@@ -154,7 +160,7 @@ def standard_detail(raw: bytes, locale: str, url: str, *, alternates: dict[str, 
 <nav aria-label="Breadcrumb"><a href="{home}">{parts['home']}</a> › <span>{escape(NATIVE[locale])}</span></nav>
 <div class="blog-card-meta"><time datetime="{escape(parts['date'], quote=True)}">{escape(parts['date'])}</time><span>{escape(NATIVE[locale])}</span></div>
 <h1>{parts['title']}</h1></header>
-{parts['notice']}<div class="blog-article-content">{parts['content']}</div>
+{parts['notice']}{record}<div class="blog-article-content">{parts['content']}</div>
 <aside class="blog-next-step"><p>{parts['access']}</p><a class="btn" href="{escape(url, quote=True)}">{parts['source']}</a></aside>
 </article></main>{footer}</body></html>\n''').encode()
 

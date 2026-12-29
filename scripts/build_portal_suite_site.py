@@ -7,7 +7,7 @@ from portal_report_visibility import member_only_report, public_catalog_projecti
 from portal_home_landing import INSTITUTION_HUBS, patch_institution_footer
 from portal_lazy_assets import fingerprint_newsfeed_loader, fingerprint_reader_loaders
 from portal_discovery_quality import (
-    ReportSourceIndex, editorial_topic_labels, original_report_names,
+    ISSUE_BINDING, ReportSourceIndex, editorial_topic_labels, original_report_names,
     repair_institution_prefix, research_entities, sentence_excerpt, title_quality_flags,
 )
 from functools import lru_cache
@@ -3436,6 +3436,7 @@ def blog_archive_record(article: dict[str, Any]) -> dict[str, Any]:
         }),
         **({"source_report_id": str(article["source_report_id"])} if article.get("source_report_id") else {}),
         **({"source_report_name": str(article["source_report_name"])} if article.get("source_report_name") else {}),
+        **({"source_binding": ISSUE_BINDING} if article.get("source_binding") == ISSUE_BINDING else {}),
         "title": str(article.get("title") or ""),
         "author": str(article.get("author") or BLOG_PUBLIC_BRAND),
         "digest": str(article.get("digest") or ""),
@@ -3508,6 +3509,7 @@ def validate_blog_archive_record(data: Any, path: Path, start_date: date) -> dic
     return {
         **({"source_report_id": str(data["source_report_id"])} if data.get("source_report_id") else {}),
         **({"source_report_name": str(data["source_report_name"])} if data.get("source_report_name") else {}),
+        **({"source_binding": ISSUE_BINDING} if data.get("source_binding") == ISSUE_BINDING else {}),
         "fingerprint": fingerprint,
         "slug": expected_slug,
         "legacy_slugs": sorted(legacy_slugs),
@@ -3563,6 +3565,10 @@ def merge_blog_articles(
         existing = merged.get(fingerprint)
         if existing is None:
             merged[fingerprint] = dict(draft)
+            # Enroll a newly archived source once. Replaying a legacy article
+            # with the same fingerprint must preserve its earlier contract.
+            if draft.get("source_report_name"):
+                merged[fingerprint]["source_binding"] = ISSUE_BINDING
             continue
         for field in ("source_report_name", "source_report_id"):
             incoming = draft.get(field)
@@ -4185,7 +4191,7 @@ def discovery_editorial_overrides() -> dict[str, Any]:
 
 def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[dict[str, Any]], withheld_slugs: set[str] | None = None,
                            retired_ids: set[str] | None = None) -> list[dict[str, Any]]:
-    source_index = ReportSourceIndex(report_items)
+    source_index = ReportSourceIndex(report_items, INSTITUTION_HUBS)
     overrides = discovery_editorial_overrides()
     result = []
     for raw in articles:
@@ -4209,7 +4215,7 @@ def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[di
             if withheld_slugs is not None:
                 withheld_slugs.update(slugs)
             continue
-        if len(names) == 1:
+        if len(names) == 1 and article.get("source_binding") != ISSUE_BINDING:
             article["source_report_name"] = public_source_text(names[0])
         override = overrides.get(str(article.get("slug") or ""), {})
         body = blog_html_text(str(article.get("content") or ""))
@@ -4252,9 +4258,10 @@ def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[di
 
 def render_blog_source_card(article: dict[str, Any], base_url: str) -> tuple[str, dict[str, Any] | None]:
     report = article.get("_source_report")
+    binding = ' data-issue-binding="1"' if article.get("source_binding") == ISSUE_BINDING else ""
     if not isinstance(report, dict) or article.get("_source_status") != "matched":
         if article.get("_source_status") in {"ambiguous", "conflict", "unmatched"}:
-            return ('<aside class="blog-source-card"><h2>来源核对</h2><p>正文保留原始报告名称；尚未与目录中的唯一报告建立关联，请按原始标题核对。</p></aside>', None)
+            return (f'<aside class="blog-source-card"{binding}><h2>来源核对</h2><p>正文保留原始报告名称；尚未与目录中的唯一报告建立关联，请按原始标题核对。</p></aside>', None)
         return "", None
     canonical = url_join(base_url, report_seo_path(str(report["id"])))
     original = item_source_title(report) or item_display_title(report)
@@ -4268,7 +4275,7 @@ def render_blog_source_card(article: dict[str, Any], base_url: str) -> tuple[str
     if published:
         schema["datePublished"] = published
     card = (
-        '<aside class="blog-source-card" aria-label="本篇依据的报告"><h2>本篇依据的报告</h2>'
+        f'<aside class="blog-source-card"{binding} aria-label="本篇依据的报告"><h2>本篇依据的报告</h2>'
         f'<p><a href="{html_escape(canonical, quote=True)}">{html_escape(original)}</a></p>'
         f'<p>机构：{html_escape(item_institution(report))} · {date_label}：{html_escape(date_value)}</p>'
         '<p class="subtle">上方摘要和下文属于中文解读；文中 KC评论 为本站评论。原始研究结论、数据口径及使用条件请以来源报告为准。</p>'

@@ -22,6 +22,47 @@ from test_portal_extended_locales import FakeTranslator
 from test_portal_extended_incremental import daily_doc, raw_page, URL, DAY
 
 
+class InheritedRecordTests(unittest.TestCase):
+    def test_record_is_canonical_current_visible_and_on_the_same_issue(self):
+        from portal_extended_publication import reading_reference
+        from portal_extended_locales import document_from_html
+        from portal_extended_incremental import content_key
+        rid = 'a' * 24
+        url = ORIGIN + '/reports/' + rid + '.html'
+        source = ORIGIN + '/blog/20260930-test.html'
+        citation = {'@type': 'Report', 'url': url, '@id': url + '#report', 'name': 'Edition 1'}
+        def doc(url, data, card=''):
+            return ('<html><head><link rel="canonical" href="' + url + '">'
+                    '<script type="application/ld+json">' + json.dumps(data) + '</script></head>'
+                    '<body><main><h1>Heading</h1>' + card + '<p>Other text</p></main></body></html>')
+        blog = {'@type':'BlogPosting','url':source,'citation':citation,'isBasedOn':{'@id':citation['@id']}}
+        card = '<aside class="blog-source-card" data-issue-binding="1"><p><a href="' + url + '">Original</a></p></aside>'
+        page = doc(source, blog, card)
+        record = doc(url, dict(citation, identifier=rid))
+        waiting = doc(source, {'@type':'BlogPosting','url':source}, card.replace('Original', 'Pending'))
+        parse = lambda body: content_key(document_from_html(source, body.encode(), exclude_related=True))
+        self.assertEqual(parse(waiting), parse(page))
+        self.assertNotEqual(parse(page), parse(page.replace('Other text', 'Edited text')))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def read(html=page, excluded=None):
+                return reading_reference(root, source, html, excluded or set())
+            self.assertIsNone(read())
+            dest = root / file_for_url(url)
+            dest.parent.mkdir()
+            dest.write_text(record)
+            self.assertEqual(read(), (url, 'Edition 1'))
+            self.assertIsNone(read(excluded={url}))
+            self.assertIsNone(read(waiting))
+            self.assertIsNone(read(page.replace('data-issue-binding', 'data-other')))
+            self.assertIsNone(read(page.replace(card, card.replace(url, source))))
+            self.assertIsNone(read(page.replace('isBasedOn', 'none')))
+            dest.write_text(record.replace('<head>', '<head><meta name="robots" content="noindex">'))
+            self.assertIsNone(read())
+            dest.write_text(record.replace('"identifier": "' + rid, '"identifier": "' + 'e'*24))
+            self.assertIsNone(read())
+
+
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)

@@ -21,6 +21,21 @@ def fixture(locale='fr', title='Layout & markup <test>'):
     return render_document(doc, translated, locale, {URL}).replace('noindex,follow', 'index,follow').encode()
 
 
+class InheritedReferenceTests(unittest.TestCase):
+    def test_public_navigation_is_optional_and_escapes_labels(self):
+        raw = fixture()
+        def render(ref=None):
+            return standard_detail(raw, 'fr', URL, alternates={}, reference=ref)
+        before = render()
+        for href in ('https://example.invalid/', ORIGIN+'/api/', ORIGIN+'/reports/../x', URL):
+            self.assertEqual(render((href, 'Title')), before)
+        url = ORIGIN + '/reports/' + 'a'*24 + '.html'
+        bound = render((url, '<label> & title'))
+        self.assertIn(b'&lt;label&gt; &amp; title', bound)
+        self.assertIn(('href="' + url + '"').encode(), bound)
+        self.assertEqual(re.sub(b'<nav class="edition-source">.*?</nav>', b'', bound), before)
+
+
 class SharedUITests(unittest.TestCase):
     def test_traditional_and_other_extended_homes_keep_the_existing_catalog(self):
         source = (Path(__file__).resolve().parent.parent / 'portal_suite/site_src/index.html').read_text()

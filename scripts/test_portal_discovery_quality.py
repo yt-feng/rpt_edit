@@ -210,6 +210,99 @@ class SourceMatchingTests(unittest.TestCase):
                 builder.load_blog_draft_articles(drafts, date(2026, 7, 27))
 
 
+class IntakeBindingTests(unittest.TestCase):
+    prefix = '0001-12-' + report()['bank_name'] + '-'
+    name = prefix + report()['filename'].split('-', 1)[1]
+
+    def fresh(self, **kwargs):
+        a = article(source_report_name=self.name, fingerprint='x' * 64)
+        a.update(kwargs)
+        return builder.merge_blog_articles([], [a])[0]
+
+    def test_only_first_intake_can_opt_in_and_replay_does_not_reclassify_history(self):
+        new = self.fresh()
+        self.assertEqual(new['source_binding'], quality.ISSUE_BINDING)
+        legacy = dict(new)
+        del legacy['source_binding']
+        snapshot = builder.blog_archive_record(legacy)
+        replay = builder.merge_blog_articles([legacy], [new])[0]
+        self.assertEqual(builder.blog_archive_record(replay), snapshot)
+        self.assertNotIn('source_binding', replay)
+        old = builder.prepare_blog_discovery([replay], [report()])[0]
+        self.assertEqual(old['_source_status'], 'unmatched')
+        self.assertNotIn('data-issue-binding', builder.render_blog_article(old, BASE))
+
+    def test_forward_and_reverse_links_use_the_same_public_record(self):
+        rid = 'a' * 24
+        issue = report(rid)
+        source = self.fresh()
+        rows = builder.prepare_blog_discovery([source], [issue])
+        self.assertEqual(rows[0]['source_report_id'], rid)
+        link = BASE + '/reports/' + rid + '.html'
+        article_html = builder.render_blog_article(rows[0], BASE)
+        node = nodes(article_html)['BlogPosting']
+        self.assertEqual(node['citation']['url'], link)
+        self.assertEqual(node['isBasedOn']['@id'], link + '#report')
+        self.assertIn('data-issue-binding="1"', article_html)
+        self.assertIn('href="' + link + '"', article_html)
+        again = builder.prepare_blog_discovery(rows, [issue])
+        reverse = builder.render_report_seo_page(issue, BASE, '2026-09-23', source_articles=again)
+        self.assertEqual(nodes(reverse)['Report']['subjectOf'][0]['url'], node['url'])
+        self.assertIn('href="' + node['url'] + '"', reverse)
+        self.assertNotIn('source_report_id', source)
+        self.assertNotIn(self.prefix, article_html)
+
+    def test_delayed_and_withdrawn_sources_do_not_expose_restricted_records(self):
+        entry = self.fresh()
+        pending = builder.prepare_blog_discovery([entry], [])[0]
+        self.assertNotIn('citation', nodes(builder.render_blog_article(pending, BASE))['BlogPosting'])
+        self.assertEqual(builder.prepare_blog_discovery([entry], [report()])[0]['_source_status'], 'matched')
+        blocked = set()
+        self.assertEqual(builder.prepare_blog_discovery([entry], [report()], blocked, {'report-a'}), [])
+        self.assertIn(entry['slug'], blocked)
+        self.assertEqual(builder.prepare_blog_discovery([entry], [report(bank_code='JEF')]), [])
+
+    def test_require_unique_issuer_complete_issue_date_and_every_number(self):
+        index = quality.ReportSourceIndex([report()], builder.INSTITUTION_HUBS)
+        self.assertEqual(index.resolve(self.fresh())[0], 'matched')
+        self.assertEqual(index.resolve(self.fresh(source_report_name=self.name[5:]))[0], 'matched')
+        for a, b in [('260922','260923'), ('260922','260932'), ('260922',''), ('Memory', 'Memory 2'),
+                     (report()['bank_name'], 'MS'), ('0001-', '2026-'), ('MU.US', 'MU.UK')]:
+            self.assertEqual(index.resolve(self.fresh(source_report_name=self.name.replace(a,b)))[0], 'unmatched')
+        for extra in (report('report-b'), report('report-a', page_count=25)):
+            other = quality.ReportSourceIndex([report(), extra], builder.INSTITUTION_HUBS)
+            self.assertEqual(other.resolve(self.fresh())[0], 'ambiguous')
+        wrong = quality.ReportSourceIndex([report(), report('other', title='B', filename='B.pdf')],
+                                          builder.INSTITUTION_HUBS)
+        self.assertEqual(wrong.resolve(self.fresh(source_report_id='other'))[0], 'conflict')
+
+    def test_literal_title_match_requires_the_confirmed_wrapper(self):
+        title = 'Publisher (T.US) Update 22.5%-260922'
+        item = report('public', title=title, filename=title+'.pdf')
+        index = quality.ReportSourceIndex([item], builder.INSTITUTION_HUBS)
+        name = '0003-04-Publisher -T.US- Update 22.5%-260922.pdf'
+        self.assertEqual(index.resolve(self.fresh(source_report_name=name))[0], 'matched')
+        for changed in (name[5:], name.replace('22.5%', '22.5'), name.replace('22.5%', '22-5%')):
+            self.assertEqual(index.resolve(self.fresh(source_report_name=changed))[0], 'unmatched')
+        self.assertEqual(index.resolve(article(content='<p>Original report: ' + name + '</p>'))[0], 'unmatched')
+
+    def test_marker_survives_archive_without_changing_slug_or_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            draft = root / 'drafts' / 'root' / '260922' / 'draft_payload_01.json'
+            draft.parent.mkdir(parents=True)
+            raw = {k:article()[k] for k in ('title', 'content', 'digest', 'author')}
+            draft.write_text(json.dumps(dict(articles=[raw],source_reports=[{'source_report_name':self.name}])))
+            since = date(2026, 7, 27)
+            entries = builder.load_blog_draft_articles(root/'drafts', since)
+            queued = builder.merge_blog_articles([], entries)
+            builder.persist_blog_archive(root/'archive', queued, since)
+            archived, = builder.load_blog_archive(root/'archive', since)
+            for key in ('fingerprint','slug','content','source_report_name'):
+                self.assertEqual(entries[0][key], archived[key])
+            self.assertEqual(archived['source_binding'], quality.ISSUE_BINDING)
+
+
 class DisplayQualityTests(unittest.TestCase):
     def test_sentence_excerpt_keeps_decimals_and_never_manufactures_a_period(self):
         value = 'Earnings were 4.10 dollars. The next sentence is much too long for this budget.'
