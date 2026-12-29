@@ -45,6 +45,11 @@ query Distribution($org: OrganizationId!, $ids: [ChannelId!]!, $since: DateTime!
   }
 }
 """.replace("FIELDS", POST_FIELDS)
+LIMITED_SNAPSHOT = SNAPSHOT.replace(
+    "isQueuePaused allowedActions",
+    "isQueuePaused allowedActions weeklyPostingLimit { limit scheduled sent }",
+)
+ORGANIZATIONS = "query Limits { account { organizations { id limits { scheduledPosts } } } }"
 CREATE = """
 mutation Distribute($input:CreatePostInput!) {
   createPost(input:$input) {
@@ -77,13 +82,28 @@ def log(message):
 
 
 class Buffer:
-    def __init__(self, key, config):
-        self.org = config["organizationId"]
-        self.channels = {s: config[s] for s in CADENCE}
-        if not key or not self.org or not all(self.channels.values()) or len(set(self.channels.values())) != 3:
+    def __init__(self, key, config, *, services=None):
+        self.channels = {s: config[s] for s in (CADENCE if services is None else services)}
+        ids = set(self.channels.values())
+        if not key or not ids or not all(ids) or len(ids) != len(self.channels):
             raise DistributionError("incomplete channel configuration")
         self.headers = {"Authorization": "Bearer " + key}
         self.remaining = None
+        self.capacity = QUEUE_LIMIT
+        self.weekly = {}
+        self.query = SNAPSHOT
+        self.org = config.get("organizationId")
+        if services is not None:
+            # Only resolve a missing organization when the credential has exactly one.
+            self.query = LIMITED_SNAPSHOT
+            orgs = self.graphql(ORGANIZATIONS, {})["account"]["organizations"]
+            matches = [org for org in orgs if not self.org or org["id"] == self.org]
+            if len(matches) != 1:
+                raise DistributionError("ambiguous organization")
+            self.org = matches[0]["id"]
+            self.capacity = min(QUEUE_LIMIT, matches[0]["limits"]["scheduledPosts"])
+        if not self.org or self.capacity < 1:
+            raise DistributionError("incomplete channel configuration")
 
     def request(self, url, *, read=False, upload_headers=None, **kwargs):
         # Only read queries can be automatically retried. A timed-out create may
@@ -106,7 +126,7 @@ class Buffer:
     def graphql(self, query, variables):
         if self.remaining is not None and self.remaining < 3:
             raise DistributionError("Buffer request budget exhausted")
-        data = self.request("https://api.buffer.com", read=query == SNAPSHOT,
+        data = self.request("https://api.buffer.com", read=query in (SNAPSHOT, LIMITED_SNAPSHOT, ORGANIZATIONS),
                             json={"query": query, "variables": variables})
         if data.get("errors") or not data.get("data"):
             raise DistributionError("Buffer GraphQL request rejected")
@@ -117,7 +137,7 @@ class Buffer:
                      "since": stamp(now - (LOOKBACK + 1) * DAY), "after": None}
         history = {}
         for _ in range(12):
-            page = self.graphql(SNAPSHOT, variables)
+            page = self.graphql(self.query, variables)
             if any(page[group]["pageInfo"]["hasNextPage"] for group in ("queue", "approvals")):
                 raise DistributionError("incomplete Buffer queue")
             for edge in page["history"]["edges"]:
@@ -133,6 +153,8 @@ class Buffer:
         for edge in page["queue"]["edges"] + page["approvals"]["edges"]:
             post = edge["node"]
             history[post["id"]] = post
+        self.weekly = {c["id"]: c["weeklyPostingLimit"] for c in page["channels"]
+                       if c.get("weeklyPostingLimit") is not None}
         allowed = {c["service"] for c in page["channels"]
                    if c["id"] == self.channels.get(c["service"])
                    and "scheduleUpdates" in c["allowedActions"]
@@ -173,6 +195,9 @@ class Buffer:
                 "privacy": "public", "madeForKids": False, "embeddable": True,
                 "isAiGenerated": True, "license": "youtube", "notifySubscribers": True,
             }}
+        return self.submit(payload, due, article.slug)
+
+    def submit(self, payload, due, public_reference=None):
         # Rendering can take longer on shared runners. Never submit a past slot.
         if due <= datetime.now(SHANGHAI) + timedelta(seconds=45):
             raise DistributionError("schedule too close, replan next run")
@@ -181,7 +206,8 @@ class Buffer:
             # Expose only the public archive slug and a fixed diagnostic.
             message = str(result.get("message", "")).casefold()
             length = " (character limit)" if "character" in message and "280" in message else ""
-            raise DistributionError(f"createPost rejected: InvalidInputError{length} for {article.slug}")
+            reference = f" for {public_reference}" if public_reference else ""
+            raise DistributionError(f"createPost rejected: InvalidInputError{length}{reference}")
         if result["__typename"] != "PostActionSuccess":
             raise DistributionError("createPost rejected: " + result["__typename"])
         post = result["post"]
