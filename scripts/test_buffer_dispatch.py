@@ -91,6 +91,75 @@ class DispatchTests(unittest.TestCase):
         self.assertCountEqual([row["id"] for row in rows], ["one", "two", "three", "four"])
         self.assertEqual(self.api.remaining, 97)
 
+    def test_preview_counts_only_matching_video_titles_and_attached_video(self):
+        valid = post("one", "youtube", assets=[{"mimeType": "video/mp4"}], metadata={"title": ARTICLE.video_title})
+        rows = [valid, dict(valid, assets=[]), dict(valid, metadata={"title": "manual"}),
+                dict(valid, text="manual copy")]
+        bd.log_label_counts("youtube", rows)
+        self.log.assert_any_call("- youtube title, description and video verified 1/4")
+        self.assertNotIn(ARTICLE.video_title, str(self.log.call_args_list))
+        self.assertEqual(bd.INSPECT_SNAPSHOT.count("assets { mimeType }"), 1)
+
+    def test_credit_revision_requires_the_original_slot_source_and_complete_copy(self):
+        slot = self.due.strftime("%Y-%m-%dT%H:%M")
+        pins = {"previous": "Former", "slots": {"twitter": {slot: ARTICLE.slug}}}
+        original = ARTICLE.text("twitter", label="Former")
+        queued = post("held", text=original, dueAt=bd.stamp(self.due))
+        for changes in ({"text": original + " manual edit"}, {"schedulingType": "notification"},
+                        {"status": "sent"}, {"sentAt": bd.stamp(self.now)},
+                        {"dueAt": bd.stamp(self.due + bd.DAY)}, {"channelId": "other"}):
+            with self.subTest(changes=changes):
+                self.http.return_value = response({"data": snapshot(queue=[{**queued, **changes}])})
+                with self.assertRaises(bd.DistributionError):
+                    bd.correct_queue(self.api, self.now, [ARTICLE], pins, apply=True, verify=lambda _: True)
+        self.http.return_value = response({"data": snapshot(queue=[queued])})
+        with self.assertRaises(bd.DistributionError):
+            bd.correct_queue(self.api, self.now, [ARTICLE], pins, apply=True, verify=lambda _: False)
+        with self.assertRaises(bd.DistributionError):
+            bd.correct_queue(self.api, self.now, [ARTICLE],
+                             dict(pins, slots={"youtube": {slot: ARTICLE.slug}}), apply=True)
+        self.assertTrue(all(c.kwargs["json"]["query"] == bd.SNAPSHOT for c in self.http.call_args_list))
+
+    def test_credit_edits_do_not_create_or_reschedule_and_recheck_cleanly(self):
+        for service in ("linkedin", "twitter"):
+            with self.subTest(service=service):
+                pin = {self.due.strftime("%Y-%m-%dT%H:%M"): ARTICLE.slug}
+                pins = {"previous": "Former", "slots": {service: pin}}
+                original = ARTICLE.text(service, label="Former")
+                queued = post("kept", service, text=original, dueAt=bd.stamp(self.due))
+                corrected = dict(queued, text=original.replace("Former", bd.BRAND))
+                state = [queued]
+                writes = []
+
+                def handle(url, *, json, **kwargs):
+                    if json["query"] == bd.SNAPSHOT:
+                        return response({"data": snapshot(queue=state)})
+                    self.assertEqual(json["query"], bd.EDIT)
+                    writes.append(json["variables"]["input"])
+                    state[:] = [corrected]
+                    return response({"data": {"editPost": {"__typename": "PostActionSuccess", "post": corrected}}})
+
+                self.http.side_effect = handle
+                for apply, count in [(False, 0), (True, 1), (True, 1)]:
+                    self.assertTrue(bd.correct_queue(self.api, self.now, [ARTICLE], pins,
+                                                     apply=apply, verify=lambda _: True))
+                    self.assertEqual(len(writes), count)
+                self.assertEqual(writes, [{"id": "kept", "text": corrected["text"]}])
+                self.render.assert_not_called()
+
+    def test_credit_readback_rejects_rescheduling(self):
+        pin = {self.due.strftime("%Y-%m-%dT%H:%M"): ARTICLE.slug}
+        pins = {"previous": "Former", "slots": {"linkedin": pin}}
+        queued = post("kept", "linkedin", text=ARTICLE.text("linkedin", label="Former"), dueAt=bd.stamp(self.due))
+        moved = dict(queued, text=ARTICLE.text("linkedin"), dueAt=bd.stamp(self.due + bd.DAY))
+        self.http.side_effect = [
+            response({"data": snapshot(queue=[queued])}),
+            response({"data": {"editPost": {"__typename": "PostActionSuccess", "post": moved}}}),
+            response({"data": snapshot(queue=[moved])}),
+        ]
+        with self.assertRaisesRegex(bd.DistributionError, "readback mismatch"):
+            bd.correct_queue(self.api, self.now, [ARTICLE], pins, apply=True, verify=lambda _: True)
+
     def test_incomplete_snapshot_stops_before_creating_any_posts(self):
         for group in ("queue", "approvals", "history"):
             with self.subTest(group=group):
@@ -165,7 +234,7 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(payload["dueAt"], bd.stamp(self.due))
             meta = payload["metadata"]["youtube"]
             self.assertEqual((meta["title"], meta["privacy"], meta["type"]), (ARTICLE.video_title, "public", "short"))
-            self.assertIn("研报解读 · KC 桌面", meta["title"])
+            self.assertTrue(meta["title"].endswith("研报解读 · " + bd.BRAND))
             self.assertTrue(meta["isAiGenerated"])
             self.assertFalse(meta["madeForKids"])
             receipt = post("new", "youtube", dueAt=payload["dueAt"])

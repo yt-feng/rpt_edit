@@ -21,10 +21,10 @@ on:
       profile:
         description: Operate only the selected queue
         type: choice
-        options: [primary, auxiliary]
+        options: [primary, auxiliary, primary-correction]
         default: primary
       publish:
-        description: Schedule real posts to the selected queue
+        description: Apply the selected queue operation (otherwise preview only)
         type: boolean
         default: false
       acknowledge:
@@ -113,6 +113,8 @@ jobs:
           BUFFER_CHANNELS_JSON: ${{ secrets.BUFFER_CHANNELS_JSON }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
           ACKNOWLEDGE: ${{ inputs.acknowledge }}
+          CORRECT_QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile == 'primary-correction' }}
+          CORRECTION_CONFIG: ${{ inputs.profile == 'primary-correction' && secrets.BUFFER_CORRECTION_CONFIG || '' }}
         run: |
           args=(--alert-ledger buffer-delivery-alerts.txt)
           if [[ "$PUBLISH" == "true" ]]; then args+=(--apply); fi

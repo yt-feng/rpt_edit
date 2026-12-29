@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from buffer_articles import Article
 import buffer_profile as bp
-from buffer_dispatch import Buffer, DistributionError, SHANGHAI, DAY, stamp, instant, used
+from buffer_dispatch import EDIT, Buffer, DistributionError, SHANGHAI, DAY, stamp, instant, used
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=SHANGHAI)
 ROUTE = dict(id="one", format="summary", times=["08:30", "20:30"], lead=5,
@@ -190,6 +190,23 @@ class LabelTest(TestCase):
         self.queued = row(self.at, id="kept", channelId="one", schedulingType="automatic",
                           text=self.original["text"])
 
+    @patch("buffer_profile.log")
+    def test_preview_checks_attached_media_live_sources_and_public_receipts(self, log):
+        api = Fake()
+        api.query = bp.INSPECT_SNAPSHOT
+        active = dict(CLIP, label="example", footer="#example")
+        copy = bp.compose(POOL[0], "beta", active, self.at)
+        scheduled = dict(copy, status="scheduled", assets=[{"mimeType": "video/mp4"}])
+        delivered = dict(copy, status="sent", sentAt=stamp(self.at - DAY), externalLink="private-link")
+        api.posts = [scheduled, delivered]
+        for change, count in [({}, 1), (dict(assets=[]), 0), (dict(text=copy["text"] + " edited"), 0)]:
+            api.posts[0] = dict(scheduled, **change)
+            bp.refill(api, {"beta": active}, self.at - DAY, POOL, verify=lambda _: True)
+            log.assert_any_call(f"Route 2: verified copy and source {count}, recent public receipts 1")
+            self.assertNotIn("private-link", str(log.call_args_list))
+            log.reset_mock()
+        api.upload.assert_not_called()
+
     def revisions(self, p):
         return list(bp.revisions([p], POOL, self.route, "alpha", self.at - DAY, {}, lambda a: True))
 
@@ -207,7 +224,7 @@ class LabelTest(TestCase):
         reply = dict(row, text=payload["text"])
         api.graphql.return_value = {"editPost": {"__typename": "PostActionSuccess", "post": reply}}
         self.assertEqual(bp.enqueue(api, article, payload, at, self.route, existing=row), reply)
-        api.graphql.assert_called_once_with(bp.EDIT, {"input": {"id": "kept", "text": payload["text"]}})
+        api.graphql.assert_called_once_with(EDIT, {"input": {"id": "kept", "text": payload["text"]}})
         api.submit.assert_not_called()
         self.assertFalse(self.revisions(reply))
 
