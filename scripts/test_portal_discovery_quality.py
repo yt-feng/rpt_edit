@@ -232,6 +232,15 @@ class IntakeBindingTests(unittest.TestCase):
         self.assertEqual(old['_source_status'], 'unmatched')
         self.assertNotIn('data-issue-binding', builder.render_blog_article(old, BASE))
 
+    def test_public_intake_summary_separates_pending_and_historical(self):
+        self.assertEqual(builder.source_intake_summary([]), {
+            'policy': quality.ISSUE_BINDING, 'total': 0, 'links': {}})
+        records = [*builder.prepare_blog_discovery([self.fresh()], [report()]),
+                   *builder.prepare_blog_discovery([self.fresh()], []),
+                   {'_source_status': 'matched'}, {'source_binding': 'old'}]
+        self.assertEqual(builder.source_intake_summary(records), {
+            'policy': quality.ISSUE_BINDING, 'total': 2, 'links': {'matched': 1, 'unmatched': 1}})
+
     def test_forward_and_reverse_links_use_the_same_public_record(self):
         rid = 'a' * 24
         issue = report(rid)

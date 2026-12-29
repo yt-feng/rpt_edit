@@ -16,6 +16,7 @@ LATEST_PAGE = "/reports/latest/"
 LATEST_OUTPUT = "_discovery/latest-reports/v1.json"
 LATEST_RECEIPT = "_discovery/latest-reports/indexnow-v1.json"
 RECEIPT = "_discovery/recent-guides/indexnow-v1.json"
+DELIVERY = "_discovery/release-coverage/v1.json"
 
 
 class LivePage(HTMLParser):
@@ -76,31 +77,19 @@ def notify(storage, site, key, latest=False):
     seen = []
     if latest:
         seen = prior.get("submitted_ids", [])
+        deliveries = (storage.read(DELIVERY) or {}).get("recent", {})
         for row in items:
             rid = row["id"]
             if not re.fullmatch(r"[0-9a-f]{24}", rid) or row["path"] != "/reports/" + rid + ".html":
                 raise ValueError("Non-public report path")
-            if rid not in seen:
+            # A catalog entry can appear on this list after the release scan.
+            # Never replay a confirmed or uncertain delivery to fill a list slot.
+            if rid not in seen and deliveries.get(row["path"], {}).get("stage") not in ("accepted", "sending", "unknown"):
                 if not site.live(rid):
                     raise ValueError("Report not visible")
                 urls.append(site.origin + row["path"])
-        seen = list(dict.fromkeys([r["id"] for r in items] + seen))[:300]
-    # The deployed slot can use the builder's public proof even when a
-    # separately configured notification key has been rotated. Only a matching
-    # live file on this exact HTTPS host is authoritative. No key is changed.
-    for candidate in dict.fromkeys((key.strip(), SITE_BUILD_KEY)):
-        if not re.fullmatch("[a-zA-Z0-9-]{8,128}", candidate):
-            continue
-        key_path = "/" + candidate + ".txt"
-        proof = site.get(key_path)
-        if proof.status_code == 200 and proof.content.decode("utf-8-sig").strip() == candidate:
-            key = candidate
-            break
-    else:
-        raise ValueError("Public site verification pending")
-    result = site.site.post("https://api.indexnow.org/indexnow", timeout=(5, 20), allow_redirects=False, json={
-        "host": urlsplit(site.origin).hostname, "key": key, "keyLocation": site.origin + key_path, "urlList": urls,
-    })
+        seen = list(dict.fromkeys([r["id"] for r in items if site.origin + r["path"] in urls] + seen))[:300]
+    result = send_verified_urls(site, proof_key(site, key), urls)
     if result.status_code not in (200, 202):
         print("Notification HTTP status", result.status_code)
         raise RuntimeError("IndexNow did not acknowledge")
@@ -112,6 +101,28 @@ def notify(storage, site, key, latest=False):
     if receipt != storage.read(receipt_key):
         raise ValueError("Missing receipt")
     return "acknowledged_" + str(result.status_code)
+
+
+def proof_key(site, key):
+    # The deployed slot can use the builder's public proof even when a
+    # separately configured notification key has been rotated. Only a matching
+    # live file on this exact HTTPS host is authoritative. No key is changed.
+    for candidate in dict.fromkeys((key.strip(), SITE_BUILD_KEY)):
+        if not re.fullmatch("[a-zA-Z0-9-]{8,128}", candidate):
+            continue
+        key_path = "/" + candidate + ".txt"
+        proof = site.get(key_path)
+        if proof.status_code == 200 and proof.content.decode("utf-8-sig").strip() == candidate:
+            return candidate
+    raise ValueError("Public site verification pending")
+
+
+def send_verified_urls(site, key, urls):
+    if not urls or not all(url.startswith(site.origin + "/") for url in urls):
+        raise ValueError("Missing or foreign URL")
+    return site.site.post("https://api.indexnow.org/indexnow", timeout=(5, 20), allow_redirects=False, json={
+        "host": urlsplit(site.origin).hostname, "key": key, "keyLocation": site.origin + "/" + key + ".txt", "urlList": urls,
+    })
 
 
 if __name__ == "__main__":
