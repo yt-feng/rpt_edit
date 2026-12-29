@@ -145,6 +145,68 @@ class IntakeResultsTests(unittest.TestCase):
         self.assertEqual([w['first_seen']for w in result['intake_outcomes']], [1,0])
         self.assertIn('新入库首 7 天', growth.markdown_summary(result))
         self.assertNotIn(self.rid,json.dumps(result['intake_outcomes']))
+        week, = result['complete_intake_week']
+        self.assertEqual(week['observation_dates'], {
+            '7':['2026-01-02','2026-01-08'], '2':['2026-01-07','2026-01-13']})
+        self.assertEqual(week['complete_intakes'], {'2':0, '7':0})
+
+    def test_full_week_uses_complete_intake_dates_with_follow_through(self):
+        start, end = self.first, date(2026,1,14)
+        dates = {format(i,'024x'):date(2026,1,i) for i in range(1,15)}
+        sessions = [self.make(str(i), rid=format(i,'024x'), day=f'2026-01-{i+6:02d}') for i in range(1,9)]
+        data, = growth.intake_results(sessions,set(),start,end,dates,2,closed_week=True)
+        self.assertEqual(data['complete_intakes'], {'2':7, '7':7})
+        row, = [r for r in data['rows'] if (r['channel'],r['scope'],r['bucket'])==('combined','cohort','7')]
+        self.assertEqual((row['records_reached'],row['sessions']), (7,7))
+
+    def test_inline_receipts_match_only_the_landing_and_never_leak_a_record(self):
+        rows = [self.make(str(n)) for n in range(5)]
+        for i, sess in enumerate(rows):
+            sess.events.append(event('r', '2026-01-01', str(i) if i != 4 else '', 'v',
+                                     event_type='membership_request', action='submitted', status='success',
+                                     placement='report_landing', measurement_version='membership-v1',
+                                     path=sess.landing_path if i != 1 else '/reports/'+self.other+'.html',
+                                     request_kind='membership' if i != 3 else 'access',
+                                     report_id=self.other if i == 2 else ''))
+        out, groups = self.get(rows, {self.rid:self.first})
+        row = groups['landing','all']
+        self.assertEqual((row['membership_accepted'], row['membership_same_record']), (3,1))
+        self.assertNotIn(self.rid, json.dumps(out))
+
+    def test_outside_largest_suppresses_ties_and_small_remainders(self):
+        rows = [self.make(str(i),self.rid if i<3 else self.other, ready=self.other) for i in range(6)]
+        def rest(n):
+            _, grouped = self.get(rows[:n], {self.rid:self.first,self.other:self.first})
+            return grouped['cohort','2']['excluding_largest']
+        self.assertEqual(rest(4), {})
+        self.assertEqual(rest(6), {})
+        self.assertEqual(rest(5)['sessions'],2)
+        self.assertEqual(rest(5)['ready_same_record'],2)
+
+    def test_visitor_comparison_counts_first_mount_and_strictly_ordered_same_record(self):
+        def trial(i, arm='shortcut', after=True, other=False):
+            v = '00000000-0000-4000-8000-' + format(i, '012x')
+            session = self.make(str(i), ready=self.other if other else self.rid)
+            for e in session.events:
+                e['visitor_id'] = v
+            def signal(action, second):
+                return event(action, '2026-01-01', str(i), v, event_type='journey_interaction',
+                             path=session.landing_path, status='guest', placement='report_entry',
+                             measurement_version='journey-v1', action=action,
+                             client_ts=f'2026-01-01T09:00:0{second}+08:00')
+            session.events += [signal(arm+'_render', 1 if after else 5),signal(arm+'_click', 2)]
+            return session
+        sessions = [trial(1),trial(1),trial(2,other=True),trial(3,after=False),trial(8,'standard'),trial(9,'standard')]
+        def result():
+            return {row['arm']:row for row in growth.reader_entry_results(sessions,set(),self.first,self.last,2)}
+        rows = result()
+        self.assertEqual((rows['shortcut']['rendered'], rows['standard']['rendered']), (3,2))
+        self.assertEqual((rows['shortcut']['detail_click'], rows['shortcut']['ready_same_record']), (2,1))
+        self.assertEqual((rows['shortcut']['registered'], rows['shortcut']['ready_then_registration']), (2,1))
+        self.assertNotIn(self.rid,json.dumps(rows))
+        self.assertNotIn('00000000-0000-',json.dumps(rows))
+        sessions.append(trial(9,'shortcut'))
+        self.assertNotIn('standard',result())
 
 
 class GrowthReviewTest(unittest.TestCase):

@@ -241,6 +241,21 @@ class IntakeBindingTests(unittest.TestCase):
         self.assertEqual(builder.source_intake_summary(records), {
             'policy': quality.ISSUE_BINDING, 'total': 2, 'links': {'matched': 1, 'unmatched': 1}})
 
+    def test_guest_option_is_prospective_and_preserves_the_exact_target(self):
+        def render(**kw):
+            return builder.render_report_seo_page(report("a" * 24, **kw), BASE, '2027-01-04')
+        marker = ' data-detail-entry="1"'
+        since = '2026-12-30 00:02:00 +0800'
+        old = render()
+        new = render(first_seen_at_bjt=since)
+        self.assertEqual(new.count(marker), 1)
+        self.assertEqual(new.replace(marker, ''), old)
+        for changed in [dict(available=False), dict(pdf_archived=True), dict(available='0')]:
+            self.assertNotIn(marker, render(first_seen_at_bjt=since, **changed))
+        for stamp in ['', '2026-12-29 23:59:59 +0800', '2026-12-30 27:10:00 +0800',
+                      '2026-12-30', '2027-01-06 00:10:11 +0800', '2027-02-31 00:10:11 +0800']:
+            self.assertNotIn(marker, render(first_seen_at_bjt=stamp))
+
     def test_forward_and_reverse_links_use_the_same_public_record(self):
         rid = 'a' * 24
         issue = report(rid)

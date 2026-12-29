@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { reportLandingMembership } from "../../workers/portal-suite-worker/src/report-landing-membership.js";
+import { journeyAnalyticsPayload } from "../../workers/portal-suite-worker/src/journey-analytics.js";
 
 const id = "03560fbc5dc0295961ae652b";
 const title = "UBS-Alibaba Group (BABA) 2QFY27 beat";
@@ -23,6 +24,7 @@ class Node {
   }
   setAttribute(key, value) { this[key] = value; }
   addEventListener(key, cb, options) { this.handlers[key] = { cb, once: options?.once }; }
+  removeEventListener(key, cb) { if (this.handlers[key]?.cb === cb) delete this.handlers[key]; }
   focus() { this.focused = true; }
   closest(tag) { return this.tag === tag ? this : this.parentElement?.closest(tag); }
   get isConnected() { return Boolean(this.closest("article")); }
@@ -40,7 +42,7 @@ class Node {
 }
 
 function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = "", browserLanguage = "en",
-  account = null, access = false, http = 200, tab = new Map() } = {}) {
+  account = null, access = false, http = 200, tab = new Map(), detail = "", visitor = "", persist = true } = {}) {
   let stored = account, observer, submitStatus = 202, duplicate = false;
   const events = [], calls = [];
   const body = new Node("article"), heading = new Node("h1"), summary = new Node("summary");
@@ -49,7 +51,10 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
   const document = new Node("document");
   document.documentElement = { lang };
   document.referrer = referrer;
-  document.querySelector = key => key === "main article h1" ? heading : null;
+  const original = new Node("a");
+  original.href = detail;
+  document.querySelector = key => key === "main article h1" ? heading
+    : detail && key === 'main article a.primary-link[data-detail-entry="1"]' ? original : null;
   document.createElement = tag => new Node(tag);
   const window = new Node("window");
   const IntersectionObserver = class {
@@ -58,11 +63,12 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
     disconnect() { this.disconnected = true; }
   };
   Object.assign(window, { navigator: { language: browserLanguage }, IntersectionObserver, PortalSuiteAnalytics: { track: (type, payload) => events.push({ type, ...payload }) } });
+  window.PortalSuiteAnalytics.visitorId = () => visitor;
   const location = new URL(path, "https://example.test");
   vm.runInNewContext(reportLandingMembership, {
     document, window, location, URL, IntersectionObserver,
     sessionStorage: { getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value) },
-    localStorage: { getItem: () => JSON.stringify(stored) },
+    localStorage: { getItem: key => key === "portal_visitor_id" ? (persist ? visitor : null) : JSON.stringify(stored) },
     fetch: async (url, options) => {
       calls.push({ url, options });
       if (url === "/api/entitlement") return Response.json({ user: { id: "u1" }, effective_access: { active: access } }, { status: http });
@@ -71,13 +77,65 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
     },
   });
   return {
-    body, calls, events, document, window,
+    body, calls, events, document, window, original, location,
     field: name => body.find(node => node.name === name), byTag: tag => body.find(node => node.tag === tag),
     enterViewport() { if (observer && !observer.disconnected) observer.cb([{ isIntersecting: true }]); },
     setStatus(value, deduplicated = false) { submitStatus = value; duplicate = deduplicated; },
     setAccount(user) { stored = user; },
   };
 }
+
+const detail = "../report.html?id=" + id + "&available=1&title=An+edition";
+const first = "00000000-0000-4000-8000-000000000004";
+const second = "00000000-0000-4000-8000-00000000000c";
+
+test("a new guest may use the identical native detail URL without displacing membership", async () => {
+  const h = load({ detail, visitor: first });
+  const shortcut = h.body.find(n => n.textContent === "先看报告详情");
+  assert.equal(shortcut.href, new URL(detail, h.location.href).href);
+  assert.equal((await shortcut.fire("click")).prevented, undefined);
+  assert.equal((await h.original.fire("click")).prevented, undefined);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.events.map(e => e.action), ["shortcut_render", "shortcut_click", "standard_click"]);
+  for (const data of h.events) {
+    assert.equal(data.type, "journey_interaction");
+    const event = journeyAnalyticsPayload({ type: data.type, data: { ...data, email: "hidden", report_id: id } });
+    assert.equal(event.data.action, data.action);
+    assert.equal(event.data.placement, "report_entry");
+    assert.equal(JSON.stringify(event).includes("hidden"), false);
+    assert.equal(JSON.stringify(event).includes(id), false);
+  }
+  const member = h.body.find(n => n.href?.includes("request=membership"));
+  await member.fire("click");
+  assert.ok(h.byTag("form"));
+  assert.equal(h.calls.length, 0);
+  h.setAccount({ token: "signed-in", user: { id: "u1" } });
+  await h.window.fire("storage", { key: "portal_auth_session" }); await flush();
+  assert.equal(h.body.find(n => n.textContent === "先看报告详情"), undefined);
+  assert.equal(h.original.handlers.click, undefined);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].url, "/api/entitlement");
+});
+
+test("existing placement stays native and no new exposure is recorded for other pages or accounts", async () => {
+  const control = load({ detail, visitor: second });
+  assert.ok(control.byTag("a").href.endsWith("request=membership"));
+  await control.original.fire("click");
+  assert.deepEqual(control.events.map(e => e.action), ["standard_render", "standard_click"]);
+  const account = { token: "current", user: { id: "u1" } };
+  for (const options of [
+    { account, access: true }, { account }, { account, http: 503 }, { account: {} },
+    { detail: "" }, { detail: detail + "&request=membership" }, { detail: detail + "&id=a" },
+    { detail: detail.replace(id, "a".repeat(24)) }, { detail: detail.replace("available=1", "available=0") },
+    { detail: "https://other.invalid/report.html?id=" + id + "&available=1" },
+    { visitor: "unsupported" }, { persist: false }, { path: "/ko/reports/" + id + ".html" },
+  ]) {
+    const h = load({ detail, visitor: first, ...options }); await flush();
+    assert.equal(h.body.find(n => n.textContent === "先看报告详情"), undefined);
+    assert.equal(h.original.handlers.click, undefined);
+    assert.equal(h.events.length, 0);
+  }
+});
 
 test("a legacy search landing opens a real inline membership application and submits it only on demand", async () => {
   const h = load();
