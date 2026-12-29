@@ -55,7 +55,18 @@ def check_expiry(value: str, *, now: datetime) -> dict[str, str]:
     }
 
 
+def monitor(env, now):
+    if env.get("BUFFER_PROFILE") != "auxiliary":
+        return check_expiry(env.get(EXPIRY_VARIABLE, ""), now=now)
+    result = check_expiry(env.get("BUFFER_AUX_API_KEY_EXPIRES_AT", ""), now=now)
+    if result["should_alert"] == "true":
+        result["dedupe_key"] = "aux-" + result["dedupe_key"]
+        result["subject"] += " (auxiliary)"
+        result["text"] = result["text"].replace("BUFFER_API_KEY", "BUFFER_AUX_API_KEY")
+    return result
+
+
 if __name__ == "__main__":
-    result = check_expiry(os.getenv(EXPIRY_VARIABLE, ""), now=datetime.now(SHANGHAI))
+    result = monitor(os.environ, datetime.now(SHANGHAI))
     for name, field in result.items():
         print(f"{name}={field}")

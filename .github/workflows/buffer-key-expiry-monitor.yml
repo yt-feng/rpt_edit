@@ -15,7 +15,11 @@ concurrency:
 
 jobs:
   monitor:
-    if: vars.PORTAL_AUTOMATION_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.PORTAL_AUTOMATION_ENABLED == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(vars.BUFFER_AUX_ENABLED == 'true' && '["primary","auxiliary"]' || '["primary"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -40,7 +44,9 @@ jobs:
       - name: Check expected expiry date
         id: monitor
         env:
+          BUFFER_PROFILE: ${{ matrix.profile }}
           BUFFER_API_KEY_EXPIRES_AT: ${{ vars.BUFFER_API_KEY_EXPIRES_AT }}
+          BUFFER_AUX_API_KEY_EXPIRES_AT: ${{ vars.BUFFER_AUX_API_KEY_EXPIRES_AT }}
         run: python3 -B scripts/check_buffer_key_expiry.py >> "$GITHUB_OUTPUT"
 
       - name: Summarize expiry status

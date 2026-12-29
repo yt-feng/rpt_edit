@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from check_buffer_key_expiry import SHANGHAI, check_expiry
+from check_buffer_key_expiry import SHANGHAI, check_expiry, monitor
 
 
 EXPIRY = "2027-12-13"
@@ -56,6 +56,15 @@ class BufferKeyExpiryTests(unittest.TestCase):
                 self.assertEqual(result["severity"], "warning")
                 self.assertNotIn("private-value", str(result))
                 self.assertTrue(all(len(field.splitlines()) == 1 for field in result.values()))
+
+    def test_secondary_rotation_uses_separate_date_and_alert(self):
+        env = {"BUFFER_API_KEY_EXPIRES_AT": EXPIRY, "BUFFER_PROFILE": "auxiliary"}
+        unknown = monitor(env, DEADLINE)
+        self.assertIn("BUFFER_AUX_API_KEY_EXPIRES_AT", unknown["text"])
+        env["BUFFER_AUX_API_KEY_EXPIRES_AT"] = EXPIRY
+        second = monitor(env, DEADLINE)
+        self.assertIn("Secret BUFFER_AUX_API_KEY", second["text"])
+        self.assertNotEqual(second["dedupe_key"], monitor(dict(env, BUFFER_PROFILE="primary"), DEADLINE)["dedupe_key"])
 
     def test_monitor_requires_no_buffer_token_and_sends_only_when_due(self):
         path = Path(__file__).resolve().parents[1] / ".github/workflows/buffer-key-expiry-monitor.yml"
