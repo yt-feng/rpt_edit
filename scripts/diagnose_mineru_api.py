@@ -186,7 +186,9 @@ def normalize_reason(message):
         return 'provider_unavailable'
     if re.search(r'pars(?:e|ing).{0,25}fail|convert.{0,25}fail|process.{0,25}(fail|error)|internal|unexpected|解析失败|服务异常|任务失败', text):
         return 'provider_internal'
-    return error_category({'err_msg': message})
+    category = error_category({'err_msg': message})
+    # A generic unknown response gives us no confirmed cause to report.
+    return 'other_provider_failure' if category == 'provider_unknown' else category
 
 
 def historical_summary(rows):

@@ -233,6 +233,12 @@ class DiagnosticTests(unittest.TestCase):
                                   ('PDF password protected', 'encrypted_pdf'), ('Unknown text', 'other_provider_failure')]:
             self.assertEqual(d.normalize_reason(message), category)
 
+    def test_unclassified_response_does_not_assert_a_known_reason(self):
+        for message in ('Unknown text', '未知错误'):
+            summary = d.historical_summary([{'state': 'failed', 'err_msg': message}])
+            self.assertFalse(summary['failures'][0]['reason_known'])
+            self.assertNotIn(message, json.dumps(summary, ensure_ascii=False))
+
     def test_auth_network_failure_stops_other_keys_and_result_reads(self):
         calls = []
         def failure(request, timeout):
