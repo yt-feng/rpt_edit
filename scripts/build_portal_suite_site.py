@@ -1228,6 +1228,34 @@ def report_page_lastmod(item: dict[str, Any]) -> str:
     return page_template_lastmod(item_lastmod(item))
 
 
+def first_listing(item: dict[str, Any], snapshot: str) -> str:
+    """Only verified, prospective timestamps. Never invent a date from a rebuild."""
+    stamp = str(item.get("first_seen_at_bjt") or "")
+    if (stamp < "2026-12-30" or not re.fullmatch("[a-f0-9]{24}", str(item.get("id") or ""))
+            or not re.fullmatch(r"20\d\d-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d \+0800", stamp)
+            or not valid_page_date(stamp) or stamp[:10] > valid_page_date(snapshot)):
+        return ""
+    return stamp
+
+
+def listing_lastmod(item: dict[str, Any], snapshot: str, articles: list[dict[str, Any]] | None = None) -> str:
+    """The public page can be newer than the report it describes."""
+    modified = max(report_page_lastmod(item), first_listing(item, snapshot)[:10])
+    # Only a reciprocal link actually shown in the published page can move its date.
+    for article in (articles or [])[:6]:
+        if (article.get("source_binding") == ISSUE_BINDING and article.get("_source_status") == "matched"
+                and article.get("source_report_id") == item.get("id")):
+            day = blog_source_lastmod(article)
+            if modified < day <= valid_page_date(snapshot):
+                modified = day
+    return modified
+
+
+def discovery_order(item: dict[str, Any], snapshot: str, fallback: str = "") -> tuple[str, str]:
+    stamp = first_listing(item, snapshot)
+    return max(item_lastmod(item, fallback), stamp[:10]), stamp
+
+
 def blog_source_lastmod(article: dict[str, Any]) -> str:
     return (
         valid_page_date(str(article.get("last_date") or ""))
@@ -1654,17 +1682,15 @@ def render_report_seo_page(
     # Enroll only prospective first intakes with a working detail route.
     # Source modification dates and re-render time cannot enroll older pages.
     entry_flag = ""
-    seen = str(item.get("first_seen_at_bjt") or "")
-    if (not text_only and item.get("available") is True and not member_only_report(item)
-            and re.fullmatch("[0-9a-f]{24}", report_id)
-            and re.fullmatch(r"20\d\d-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d \+0800", seen)
-            and "2026-12-30" <= valid_page_date(seen) <= str(generated_date)[:10]):
+    seen = first_listing(item, generated_date)
+    if seen and not text_only and item.get("available") is True and not member_only_report(item):
         entry_flag = ' data-detail-entry="1"'
+    search_rel = ' rel="nofollow"' if seen else ""
     description = item_meta_description(item)
     citable_summary = report_citable_summary(item)
     date_iso = date_folder_to_iso(str(item.get("date_folder") or ""))
     published_date = item_published_date(item)
-    lastmod = report_page_lastmod(item)
+    lastmod = listing_lastmod(item, generated_date, source_articles)
     institution = item_institution(item)
     industry = item_industry(item)
     institution_schema = item_institution_schema(item, base_url)
@@ -1690,7 +1716,7 @@ def render_report_seo_page(
         "url": canonical,
         "mainEntityOfPage": {"@id": f"{canonical}#webpage"},
         "identifier": report_id,
-        "dateModified": lastmod,
+        "dateModified": report_page_lastmod(item),
         "inLanguage": ["zh-Hans", "en"],
         "genre": "金融研究报告",
         "keywords": report_keywords(item),
@@ -1787,12 +1813,12 @@ def render_report_seo_page(
         <aside class="text-only-search-guidance" aria-label="寻找可下载版本">
           <strong>先搜索同名可下载版本</strong>
           <p>约 90% 的 Text only 报告可在首页按完整标题找到可下载版本，建议继续查看“其他报告”等板块。</p>
-          <a class="secondary-button" href="{html_escape(search_href)}">在首页搜索同名报告</a>
+          <a class="secondary-button" href="{html_escape(search_href)}"{search_rel}>在首页搜索同名报告</a>
         </aside>"""
     related_search_link = (
         ""
         if text_only
-        else f'<a class="secondary-button" href="{html_escape(search_href)}">检索相关报告</a>'
+        else f'<a class="secondary-button" href="{html_escape(search_href)}"{search_rel}>检索相关报告</a>'
     )
     return f"""<!doctype html>
 <html lang="zh-Hans">
@@ -2803,20 +2829,31 @@ def rss_pub_date(value: str) -> str:
 
 
 def render_report_feed(catalog: dict[str, Any], base_url: str, generated_date: str) -> str:
+    snapshot = str(catalog.get("updated_at_bjt") or "")
+    build_time = rss_pub_date(generated_date)
+    if snapshot.startswith(generated_date + " ") and snapshot.endswith(" +0800"):
+        try:
+            build_time = format_datetime(datetime.strptime(snapshot, "%Y-%m-%d %H:%M:%S %z"))
+        except ValueError:
+            pass
     items = sorted(
         [item for item in catalog.get("items", []) if item.get("id")],
-        key=lambda item: (item_lastmod(item, generated_date), sort_date_value(str(item.get("date_folder") or ""))),
+        key=lambda item: (discovery_order(item, generated_date, generated_date),
+                          sort_date_value(str(item.get("date_folder") or ""))),
         reverse=True,
     )[:RSS_ITEM_LIMIT]
     rows = []
     for item in items:
         canonical = url_join(base_url, report_seo_path(str(item.get("id"))))
+        stamp = first_listing(item, generated_date)
+        published = (format_datetime(datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S %z"))
+                     if stamp else rss_pub_date(item_lastmod(item, generated_date)))
         rows.append(
             "    <item>\n"
             f"      <title>{xml_escape(item_display_title(item))}</title>\n"
             f"      <link>{xml_escape(canonical)}</link>\n"
             f"      <guid isPermaLink=\"true\">{xml_escape(canonical)}</guid>\n"
-            f"      <pubDate>{xml_escape(rss_pub_date(item_lastmod(item, generated_date)))}</pubDate>\n"
+            f"      <pubDate>{xml_escape(published)}</pubDate>\n"
             f"      <description>{xml_escape(item_meta_description(item))}</description>\n"
             f"      <category>{xml_escape(item_institution(item))}</category>\n"
             f"      <category>{xml_escape(item_industry(item))}</category>\n"
@@ -2830,7 +2867,7 @@ def render_report_feed(catalog: dict[str, Any], base_url: str, generated_date: s
         f"    <link>{xml_escape(url_join(base_url, '/'))}</link>\n"
         "    <description>中文金融研报、宏观策略、行业研究和国际智库报告的最近更新。</description>\n"
         "    <language>zh-Hans</language>\n"
-        f"    <lastBuildDate>{xml_escape(rss_pub_date(generated_date))}</lastBuildDate>\n"
+        f"    <lastBuildDate>{xml_escape(build_time)}</lastBuildDate>\n"
         f"    <atom:link href=\"{xml_escape(url_join(base_url, 'feed.xml'))}\" rel=\"self\" type=\"application/rss+xml\" />\n"
         + "\n".join(rows)
         + "\n  </channel>\n</rss>\n"
@@ -4307,10 +4344,11 @@ def render_report_article_links(articles: list[dict[str, Any]], base_url: str) -
             '<ul class="seo-report-index">' + ''.join(rows) + '</ul></section>')
 
 
-def render_home_discovery(items: list[dict[str, Any]], articles: list[dict[str, Any]], base_url: str) -> str:
+def render_home_discovery(items: list[dict[str, Any]], articles: list[dict[str, Any]], base_url: str,
+                          snapshot: str = "") -> str:
     if not items and not articles:
         return ""
-    latest = sorted(items, key=lambda row: (item_lastmod(row), str(row.get("id") or "")), reverse=True)[:24]
+    latest = sorted(items, key=lambda row: (discovery_order(row, snapshot), str(row.get("id") or "")), reverse=True)[:24]
     recent = sorted((article for article in articles if not article.get("bbg_script")),
                     key=lambda row: (str(row.get("date") or ""), str(row.get("slug") or "")), reverse=True)[:6]
     reports = ''.join(f'<li><a href="{html_escape(url_join(base_url, report_seo_path(str(item["id"]))), quote=True)}">'
@@ -4505,7 +4543,7 @@ def build_seo_outputs(
         rows = [
             sitemap_url(
                 url_join(base_url, report_seo_path(str(item.get("id")))),
-                report_page_lastmod(item),
+                listing_lastmod(item, generated_date, articles_by_report.get(str(item["id"]))),
                 "0.8" if item.get("available") else "0.6",
             )
             for item in chunk
@@ -4548,7 +4586,7 @@ def build_seo_outputs(
     cn_rows.extend(
         sitemap_url(
             url_join(base_url, report_seo_path(str(item.get("id")))),
-            report_page_lastmod(item),
+            listing_lastmod(item, generated_date, articles_by_report.get(str(item["id"]))),
             "0.8" if item.get("available") else "0.6",
         )
         for item in report_items
@@ -4649,7 +4687,7 @@ def build_seo_outputs(
             for flag in title_quality_flags(str(article.get("title") or ""))).items())),
         "notes": "Source linkage is metadata matching, not independent verification of research claims.",
     })
-    enhance_public_landing_pages(output, base_url, report_items, blog_articles)
+    enhance_public_landing_pages(output, base_url, report_items, blog_articles, generated_date)
 
 
 def source_intake_summary(articles: list[dict[str, Any]]) -> dict[str, Any]:
@@ -4661,7 +4699,8 @@ def source_intake_summary(articles: list[dict[str, Any]]) -> dict[str, Any]:
 
 def enhance_public_landing_pages(output: Path, base_url: str,
                                  report_items: list[dict[str, Any]] | None = None,
-                                 blog_articles: list[dict[str, Any]] | None = None) -> None:
+                                 blog_articles: list[dict[str, Any]] | None = None,
+                                 snapshot: str = "") -> None:
     """Apply global-Chinese entity signals after private placeholders are materialized."""
     home_path = output / "index.html"
     if home_path.is_file():
@@ -4680,6 +4719,12 @@ def enhance_public_landing_pages(output: Path, base_url: str,
             if isinstance(website, dict) and website.get("@type") == "WebSite":
                 website["@id"] = f"{home_url}#website"
                 website.pop("alternateName", None)
+                # The retired search box template has been fetched as a literal URL.
+                # Keep the WebSite identity and the actual search UI and deep links.
+                action = website.get("potentialAction")
+                if (isinstance(action, dict) and action.get("@type") == "SearchAction"
+                        and action.get("target") == home_url + "?q={search_term_string}"):
+                    del website["potentialAction"]
                 website["inLanguage"] = "zh-Hans"
                 website["publisher"] = {"@id": f"{home_url}#organization"}
                 graph = {
@@ -4718,7 +4763,7 @@ def enhance_public_landing_pages(output: Path, base_url: str,
             )
         groups = institution_hub_groups(report_items or [], "")
         home = patch_institution_footer(home, [definition["slug"] for definition, _ in groups])
-        discovery = render_home_discovery(report_items or [], blog_articles or [], base_url)
+        discovery = render_home_discovery(report_items or [], blog_articles or [], base_url, snapshot)
         marker = r"<!-- PUBLIC_DISCOVERY_START -->.*?<!-- PUBLIC_DISCOVERY_END -->"
         block = "<!-- PUBLIC_DISCOVERY_START -->" + discovery + "<!-- PUBLIC_DISCOVERY_END -->"
         if re.search(marker, home, re.S):
