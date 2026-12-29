@@ -1,8 +1,16 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-29T00:00:00+08:00",
+  "retry_at": "2026-12-30T00:00:00+08:00",
   "items": {
+    "1200741": {
+      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
+      "published": "2026-12-18",
+      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
+      "observed_at": "2026-12-20T00:22:30.032304+00:00",
+      "since_days": 7,
+      "run_id": "50558595355"
+    },
     "1201421": {
       "source_url": "https://www.adb.org/publications/trade-shocks-shipping-quality-hidden-costs",
       "published": "2026-12-23",
@@ -43,45 +51,13 @@
       "since_days": 7,
       "run_id": "50958678653"
     },
-    "1201086": {
-      "source_url": "https://www.adb.org/adbi/publications/professionalization-of-on-site-sanitation-and-wastewater-management",
-      "published": "2026-12-21",
-      "title": "Professionalization of On-Site Sanitation and Wastewater Management",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+    "1201956": {
+      "source_url": "https://www.adb.org/publications/trade-climate-initiatives-georgia",
+      "published": "2026-12-28",
+      "title": "Trade and Climate Initiatives in Georgia",
+      "observed_at": "2026-12-29T04:07:54.936784+00:00",
       "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1200796": {
-      "source_url": "https://www.adb.org/publications/climate-environmental-security-papua-new-guinea",
-      "published": "2026-12-18",
-      "title": "Climate and Environmental Security in Papua New Guinea",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1201811": {
-      "source_url": "https://www.adb.org/publications/quick-response-code-payments-pics-practical-guide",
-      "published": "2026-12-24",
-      "title": "Interoperable Quick Response Code Payments in Pacific Island Countries: A Practical Guide for Financial Authorities",
-      "observed_at": "2026-12-25T02:03:39.235111+00:00",
-      "since_days": 7,
-      "run_id": "51706030146"
-    },
-    "1201756": {
-      "source_url": "https://www.adb.org/publications/primer-green-building-development-thailand",
-      "published": "2026-12-23",
-      "title": "A Primer on Green Building Development in Thailand: Policy, Market Trends, and Financing",
-      "observed_at": "2026-12-25T02:03:39.235111+00:00",
-      "since_days": 7,
-      "run_id": "51706030146"
-    },
-    "1200741": {
-      "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
-      "published": "2026-12-18",
-      "title": "Her Drive: Accelerating Women’s Inclusion in the Electric Vehicle Value Chain in Bangladesh",
-      "observed_at": "2026-12-20T00:22:30.032304+00:00",
-      "since_days": 7,
-      "run_id": "50558595355"
+      "run_id": "52445915499"
     }
   }
 }
