@@ -1651,6 +1651,15 @@ def render_report_seo_page(
     membership_href = f"../report.html?{urlencode({'id': report_id, 'request': 'membership'})}"
     search_href = f"../?{urlencode({'q': title[:200]})}"
     text_only = not (bool(item.get("available")) and not bool(item.get("pdf_archived")))
+    # Enroll only prospective first intakes with a working detail route.
+    # Source modification dates and re-render time cannot enroll older pages.
+    entry_flag = ""
+    seen = str(item.get("first_seen_at_bjt") or "")
+    if (not text_only and item.get("available") is True and not member_only_report(item)
+            and re.fullmatch("[0-9a-f]{24}", report_id)
+            and re.fullmatch(r"20\d\d-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d \+0800", seen)
+            and "2026-12-30" <= valid_page_date(seen) <= str(generated_date)[:10]):
+        entry_flag = ' data-detail-entry="1"'
     description = item_meta_description(item)
     citable_summary = report_citable_summary(item)
     date_iso = date_folder_to_iso(str(item.get("date_folder") or ""))
@@ -1845,7 +1854,7 @@ def render_report_seo_page(
         {text_only_search_guidance}
         <p class="subtle">{BLOG_PUBLIC_BRAND}提供免费的报告元数据与检索入口，不是底层报告的作者或出版方；具体作者、版权和使用条件以原始报告为准。</p>
         <p>
-          <a class="primary-link" href="{html_escape(detail_href)}">打开报告详情</a>
+          <a class="primary-link" href="{html_escape(detail_href)}"{entry_flag}>打开报告详情</a>
           {related_search_link}
         </p>{related_block}
       </article>

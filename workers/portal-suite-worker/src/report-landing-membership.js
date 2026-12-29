@@ -68,6 +68,44 @@ export const reportLandingMembership = String.raw`(() => {
     parent.append(labelNode);
     return input;
   }
+  let releaseDetailClick;
+  function detailOption(description) {
+    if (language !== "zh" || location.pathname !== "/reports/" + id + ".html") return;
+    const link = document.querySelector('main article a.primary-link[data-detail-entry="1"]');
+    if (!link || !link.href) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin || url.username || url.password || url.pathname !== "/report.html"
+        || url.searchParams.getAll("id").length !== 1 || url.searchParams.get("id") !== id
+        || url.searchParams.has("request") || url.searchParams.get("available") !== "1"
+        || url.searchParams.get("pdf_archived") === "1") return;
+    const analytics = window.PortalSuiteAnalytics;
+    const visitor = analytics?.visitorId?.();
+    // Use the existing pseudonymous assignment. No new storage or URL tags.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitor)
+        || localStorage.getItem("portal_visitor_id") !== visitor
+        || typeof analytics.track !== "function" || session() !== null) return;
+    const shortcut = parseInt(visitor.slice(-1), 16) < 8;
+    const signal = action => {
+      if (session() !== null) return;
+      try {
+        analytics.track("journey_interaction", { measurement_version: "journey-v1", placement: "report_entry",
+          action, status: "guest", page: "seo-report" });
+      } catch (_) { /* Native navigation always remains available. */ }
+    };
+    const clicked = () => signal("standard_click");
+    link.addEventListener("click", clicked);
+    releaseDetailClick = () => link.removeEventListener("click", clicked);
+    if (shortcut) {
+      const option = element("a", "先看报告详情");
+      option.href = url.href;
+      option.style.marginInlineStart = "0.6em";
+      option.style.whiteSpace = "nowrap";
+      option.style.textDecoration = "underline";
+      option.addEventListener("click", () => signal("shortcut_click"));
+      description.append(option);
+    }
+    signal(shortcut ? "shortcut_render" : "standard_render");
+  }
   function mount(account) {
     section = element("section");
     section.className = "membership-request-card";
@@ -87,6 +125,9 @@ export const reportLandingMembership = String.raw`(() => {
     const header = heading.closest("header");
     const summary = heading.parentElement.querySelector("p.subtle:not(.report-contributor)");
     (header || summary || heading.nextElementSibling || heading).after(section);
+    if (account === null) {
+      try { detailOption(description); } catch (_) { /* An optional link cannot disrupt the application. */ }
+    }
     const actor = account?.token ? "signed_in" : "guest";
     let seen = false;
     function recordVisible() {
@@ -184,6 +225,8 @@ export const reportLandingMembership = String.raw`(() => {
   }
   async function refresh() {
     const check = ++generation;
+    releaseDetailClick?.();
+    releaseDetailClick = undefined;
     impression?.disconnect();
     section?.remove();
     const account = session();

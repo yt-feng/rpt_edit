@@ -64,12 +64,14 @@ POST_DOWNLOAD_CONTINUATIONS = {
 POST_DOWNLOAD_ACCESS_ACTIONS = {"password_download", "account_download", "account_or_password_download"}
 REPORT_LOADING_ACTIONS = {"detail_load_start", "detail_load_fallback", "detail_load_ready", "access_check_error"}
 JOURNEY_FEATURE_ACTIONS = {
+    "report_entry": {"standard_render", "shortcut_render", "standard_click", "shortcut_click"},
     "course_full": {"access_start", "access_result", "directory_start", "directory_result", "login_click", "verify_click", "request_submit", "request_result"},
     "feedback": {"open", "form_start", "submit", "result"},
     "report_discussion": {"load_result", "login_click", "form_start", "comment_submit", "comment_result", "delete_result"},
     "english_commentary": {"read_click", "login_required", "read_request", "read_success", "read_error", "read_resume"},
 }
 JOURNEY_INTENTIONAL_ACTIONS = {
+    "report_entry": {"standard_click", "shortcut_click"},
     "course_full": {"login_click", "verify_click", "request_submit"},
     "feedback": {"open", "form_start", "submit"},
     "report_discussion": {"login_click", "form_start", "comment_submit", "delete_result"},
@@ -115,7 +117,7 @@ JOURNEY_PLACEMENTS = {
     "daily_goal", "account_modal", "research_tab", "home_research", "blog_article", "public_cache",
     "guest", "registered", "member", "admin", "free", "paid", "premium",
     "account", "membership", "access", "support", "privacy", "refund", "deep_link", "post_download",
-    "course_full", "feedback", "report_discussion", "english_commentary", "report_landing", "research_result",
+    "course_full", "feedback", "report_discussion", "english_commentary", "report_landing", "research_result", "report_entry",
 }
 JOURNEY_CONTEXTS = {"report", "course"}
 ENGAGEMENT_EVENT_TYPES = {
@@ -1305,7 +1307,7 @@ def catalog_first_days(path: Path | None) -> dict[str, date]:
     return result
 
 
-def intake_results(sessions, site_hosts, start, end, first_days, min_count):
+def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, closed_week=False):
     """Separate exposure of the full intake, landing age and ordered outcomes.
 
     A row is never a unique visitor or payment. No record identifiers leave
@@ -1314,20 +1316,28 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count):
     if not first_days:
         return []
     days = (end - start).days + 1
-    span = days // 2 if days % 14 == 0 else days
+    # A scheduled 14-day extraction contains seven fully matured intake
+    # dates for each horizon. Splitting it in half would leave just one
+    # eligible start date per weekly 7-day measure.
+    if closed_week and days != 14:
+        return []
+    span = days // 2 if not closed_week and days % 14 == 0 else days
     ranges = [(start + timedelta(days=i), start + timedelta(days=i + span - 1))
               for i in range(0, days, span)]
     result = []
     for first, last in ranges:
         counts = defaultdict(Counter)
         touched = defaultdict(Counter)
+        by_record = defaultdict(lambda: defaultdict(Counter))
         converted = defaultdict(set)
         received = {rid: d for rid, d in first_days.items() if first <= d <= last}
         # A cohort includes a fixed number of local calendar dates. The last
         # incomplete intakes stay visible but are never counted as failures.
-        windows = {length: {rid for rid, d in received.items()
-                            if d + timedelta(days=length-1) <= last}
-                   for length in (2, 7) if span >= length}
+        closed = {length: last - timedelta(days=length-1) for length in (2, 7) if span >= length}
+        begins = {length: stop - timedelta(days=6) if closed_week else first
+                  for length, stop in closed.items()}
+        windows = {length: {rid for rid, d in received.items() if begins[length] <= d <= stop}
+                   for length, stop in closed.items()}
         for session in sessions:
             if not first <= session.date <= last:
                 continue
@@ -1364,8 +1374,19 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count):
                                 if clean_text(r.get("session_id"), 160) and (a := parse_instant(r.get("client_ts")))
                                 for e in items if e.get("session_id") == r.get("session_id")
                                 and is_registration_success(e) and (b := parse_instant(e.get("client_ts"))))
-                same_request = discovery_decisions(same, session.landing_path)["membership_accepted"]
+                # The inline form intentionally strips document IDs. Credit
+                # an explicit receipt on the exact original page; never infer
+                # that a request for general membership grants document access.
+                origin_requests = [
+                    e for e in items if e.get("type") == "membership_request"
+                    and (clean_text(e.get("report_id"), 160) in ("", rid)
+                         and normalize_path(e.get("path")) == session.landing_path
+                         if e.get("placement") == "report_landing"
+                         else clean_text(e.get("report_id"), 160) == rid)]
+                same_request = discovery_decisions(origin_requests, session.landing_path)["membership_accepted"]
                 measures = dict(sessions=1, explicit_session=decisions["explicit_session"],
+                                start_same_record=any(e.get("type") == "report_open"
+                                                      and e.get("action") == "detail_load_start" for e in same),
                                 ready_same_record=bool(ready), ready_then_registration=completed,
                                 registered=registered, membership_accepted=decisions["membership_accepted"],
                                 membership_same_record=same_request,
@@ -1374,6 +1395,7 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count):
                     key = (scope, bucket, source)
                     counts[key].update(measures)
                     touched[key][rid] += 1
+                    by_record[key][rid].update(measures)
                     if decisions["registration_or_membership"]:
                         converted[key].add(rid)
         rows = []
@@ -1381,12 +1403,72 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count):
             if counter["sessions"] < max(2, min_count):
                 continue
             scope, bucket, channel = key
+            top, size = touched[key].most_common(1)[0]
+            remainder = {}
+            if (list(touched[key].values()).count(size) == 1 and size >= max(2, min_count)
+                    and counter["sessions"] - size >= max(2, min_count)):
+                remainder = {k: counter[k] - by_record[key][top][k] for k in counter}
             rows.append(dict(scope=scope, bucket=bucket, channel=channel, records_reached=len(touched[key]),
-                             largest_record_sessions=max(touched[key].values()), records_with_outcome=len(converted[key]),
-                             **counter))
+                             largest_record_sessions=size, records_with_outcome=len(converted[key]),
+                             excluding_largest=remainder, **counter))
         result.append(dict(start=first.isoformat(), end=last.isoformat(), first_seen=len(received),
+                           observation_dates={str(k):[begins[k].isoformat(), closed[k].isoformat()] for k in windows},
                            complete_intakes={str(days):len(v) for days, v in windows.items()}, rows=rows))
     return result
+
+
+def reader_entry_results(sessions, site_hosts, start, end, min_count):
+    """First eligible organic landing per pseudonymous visitor within the range.
+
+    Count both placements at render, not only successful clicks. Identity
+    and report keys are used in memory only. Never join account records.
+    """
+    first, mixed = {}, set()
+    for session in sessions:
+        match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", session.landing_path)
+        if (not match or not start <= session.date <= end
+                or channel_for_session(session, site_hosts) not in {"ai_referral", "organic_search"}):
+            continue
+        for event in session.events:
+            if (event.get("type") != "journey_interaction" or event.get("measurement_version") != "journey-v1"
+                    or event.get("placement") != "report_entry" or event.get("status") != "guest"
+                    or event.get("action") not in ("standard_render", "shortcut_render")
+                    or not event.get("session_id") or normalize_path(event.get("path")) != session.landing_path
+                    or not (day := event_date(event)) or not start <= day <= end):
+                continue
+            visitor = clean_text(event.get("visitor_id"), 96).lower()
+            stamp = parse_instant(event.get("client_ts"))
+            if not stamp or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", visitor):
+                continue
+            arm = "shortcut" if int(visitor[-1], 16) < 8 else "standard"
+            if event["action"] != arm + "_render":
+                mixed.add(visitor)
+            elif visitor not in first or stamp < first[visitor][0]:
+                first[visitor] = stamp, arm, session, event["session_id"], match[1]
+    totals = defaultdict(Counter)
+    for visitor, (stamp, arm, session, sid, rid) in first.items():
+        if visitor in mixed:
+            continue
+        later = [e for e in session.events if e.get("session_id") == sid
+                 and clean_text(e.get("visitor_id"), 96).lower() == visitor
+                 and (day := event_date(e)) and start <= day <= end
+                 and (when := parse_instant(e.get("client_ts"))) and stamp < when]
+        clicks = {e.get("action") for e in later if e.get("type") == "journey_interaction"
+                  and e.get("placement") == "report_entry" and e.get("status") == "guest"
+                  and e.get("measurement_version") == "journey-v1"
+                  and normalize_path(e.get("path")) == session.landing_path}
+        ready = [parse_instant(e.get("client_ts")) for e in later if e.get("type") == "report_open"
+                 and e.get("action") == "detail_load_ready" and e.get("status") == "success" and e.get("report_id") == rid]
+        registration = [parse_instant(e.get("client_ts")) for e in later if is_registration_success(e)]
+        actions = discovery_decisions(later, session.landing_path)
+        totals[arm].update(dict(
+            rendered=1, detail_click=bool(clicks & {"standard_click", "shortcut_click"}),
+            shortcut_click="shortcut_click" in clicks, ready_same_record=bool(ready),
+            ready_then_registration=bool(ready and registration and min(ready) < max(registration)),
+            registered=bool(registration), inline_accepted=actions["inline_accepted"],
+            registration_or_membership=actions["registration_or_membership"]))
+    return [dict(arm=arm, **totals[arm]) for arm in ("standard", "shortcut")
+            if totals[arm]["rendered"] >= max(2, min_count)]
 
 
 def discovery_outcomes(
@@ -1965,6 +2047,9 @@ def build_growth_review(
         "acquisition_channels": channels,
         "discovery_outcomes": discovery_outcomes(session_rows, site_hosts, start, end, min_count),
         "intake_outcomes": intake_results(session_rows, site_hosts, start, end, first_days, min_count),
+        "complete_intake_week": intake_results(session_rows, site_hosts, start, end, first_days,
+                                               min_count, closed_week=True),
+        "reader_entry": reader_entry_results(session_rows, site_hosts, start, end, min_count),
         "onsite_search_demand": public_search_demand(session_rows, min_count),
         "journey_diagnostics": public_journey_diagnostics(rows, start, end),
         "post_download_diagnostics": public_post_download_diagnostics(rows, start, end),
@@ -2048,7 +2133,18 @@ def markdown_summary(review: dict[str, Any]) -> str:
             f"| {row['channel']} | {row['sessions']} | {row['engaged_sessions']} | {observed(row.get('intentional_engaged_sessions'))} | "
             f"{row['report_open_sessions']} | {row['download_success_sessions']} |"
         )
-    for intake in review.get("intake_outcomes", []):
+    if review.get("reader_entry"):
+        lines.extend(["", "## 新入库报告的访客入口对照", "",
+                      "只含搜索和 AI 直接落地后看到入口的未登录访客，每个匿名浏览器在本期只取首次合格会话。"
+                      "分母按页面挂载计，未要求滚动或点击。结果限同一会话、入口挂载后。样本不足的组暂不列示。",
+                      "", "| 入口 | 挂载 | 点击详情 | 点击新增入口 | 同一报告详情就绪 | 就绪后注册 | 全部注册 | 页内申请受理 | 注册或会员受理 |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|"])
+        for trial in review["reader_entry"]:
+            arm = "原路径" if trial["arm"] == "standard" else "额外详情入口"
+            lines.append(f"| {arm} | {trial['rendered']} | {trial['detail_click']} | {trial['shortcut_click']} | "
+                         f"{trial['ready_same_record']} | {trial['ready_then_registration']} | {trial['registered']} | "
+                         f"{trial['inline_accepted']} | {trial['registration_or_membership']} |")
+    for intake in review.get("complete_intake_week") or review.get("intake_outcomes", []):
         lines.extend([
             "", f"## 新增内容与自然落地 · {intake['start']} 至 {intake['end']}", "",
             f"当前公开目录中有 {intake['first_seen']} 份在这段时间首次入库。按北京时间自然日计算，入库日计作第一天。"
@@ -2073,6 +2169,17 @@ def markdown_summary(review: dict[str, Any]) -> str:
                              f"{row['registration_or_membership']} | {row['records_with_outcome']} | {row['largest_record_sessions']} |")
             elif scope == "cohort":
                 lines.append(f"| {label} | {eligible} | — | — | — | — | — | — | — | — |")
+        for horizon, (begin, finish) in intake.get("observation_dates", {}).items():
+            row = grouped.get(("cohort", horizon))
+            lines += ["", f"首 {horizon} 天的入库日期为 {begin} 至 {finish}。"]
+            if row:
+                rest = row.get("excluding_largest")
+                lines.append(f"同一报告开始加载 {row['start_same_record']} 次会话，原页或编号可核对的会员申请受理 "
+                             f"{row['membership_same_record']} 次会话。")
+                if rest:
+                    lines.append(f"剔除该组来访最多的单篇后，其余共 {rest['sessions']} 次会话，"
+                                 f"同一报告就绪 {rest['ready_same_record']} 次，注册 {rest['registered']} 次，"
+                                 f"注册或会员申请受理 {rest['registration_or_membership']} 次。")
     for period in review.get("discovery_outcomes", []):
         lines.extend([
             "", f"## 自然访问与注册 · {period['start']} 至 {period['end']}", "",
