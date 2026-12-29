@@ -64,6 +64,54 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
 
 
 class GrowthReviewTest(unittest.TestCase):
+    def test_discovery_groups_are_independent_and_clip_cross_period_success(self):
+        a, b, last = "2026-01-07", "2026-01-08", "2026-01-14"
+        path = "/reports/" + "a" * 24 + ".html"
+        def row(uid, session, day=a, **fields):
+            return event(uid, day, session, "private-browser", path=path + "?secret=value",
+                         referrer_host="chatgpt.example", **fields)
+        rows = [row(str(i), f"private-{i}") for i in range(5)]
+        good = dict(event_type="account_auth", action="register", status="success", placement="report_detail")
+        rows += [
+            row("start", "private-0", event_type="account_auth", action="form_start", status="register"),
+            row("form", "private-0", event_type="account_auth", action="form_submit", status="register"),
+            row("ready", "private-0", event_type="report_open", action="detail_load_ready", status="success"),
+            row("ok", "private-0", **good), row("retry", "private-0", **good),
+            row("err", "private-0", event_type="account_auth", action="register", status="error"),
+            row("get", "private-1", event_type="download_success"),
+            row("cross", "private-1", b, session_started_at=a+"T23:59:15+08:00", **good),
+            row("bot", "private-bot", bot_hint="likely_bot", **good),
+            row("after", "after", b, **good), row("after2", "after2", b),
+        ]
+        review = growth.build_growth_review(rows, "2026-01-01", last)
+        early, late = review["discovery_outcomes"]
+        self.assertEqual((early["end"], late["start"]), (a, b))
+        doc = next(r for r in early["rows"] if r["dimension"] == "public_document")
+        self.assertEqual((doc["label"], doc["sessions"], doc["registration_sessions"]), (path, 5, 1))
+        for field in ("registration_from_detail", "registration_error", "ready_with_registration",
+                      "start_with_registration", "submit_with_registration", "download_success"):
+            self.assertEqual(doc[field], 1)
+        self.assertEqual(doc["download_with_registration"], 0)
+        self.assertFalse(any(r["dimension"] == "public_document" for r in late["rows"]))
+        self.assertEqual(next(r["sessions"] for r in late["rows"] if r["dimension"] == "total"), 2)
+        self.assertNotIn("private-", json.dumps(review["discovery_outcomes"]))
+        self.assertNotIn("secret", json.dumps(review["discovery_outcomes"]))
+        growth.validate_aggregate_review(review)
+
+    def test_discovery_language_and_unknown_values_remain_controlled(self):
+        day = "2026-01-01"
+        rows = [event(str(i), day, str(i), str(i), path="/zh-Hant/blog/test",
+                      referrer_host=host, device_type="private-text", query="private-query")
+                for i, host in enumerate(["", "", "bing.example", "bing.example", "chatgpt.example"])]
+        review = growth.build_growth_review(rows, day, day)
+        period, = review["discovery_outcomes"]
+        self.assertEqual({(r["channel"], r["sessions"]) for r in period["rows"] if r["dimension"] == "language"},
+                         {("other", 2), ("organic_search", 2)})
+        self.assertNotIn("private-", json.dumps(period))
+        self.assertNotIn("ai_referral", json.dumps(period))
+        self.assertIn("zh-Hant", growth.markdown_summary(review))
+        self.assertFalse(growth.build_growth_review(rows, day, day, min_count=3)["discovery_outcomes"][0]["rows"])
+
     def test_reading_lists_require_specific_pages_clicks_and_ids(self):
         day = "2026-12-25"
         latest, recent = "/reports/latest/", "/reports/recent/"
