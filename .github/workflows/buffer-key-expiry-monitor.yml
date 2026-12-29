@@ -1,4 +1,5 @@
-name: Buffer API key expiry monitor
+name: Credential review
+run-name: Credential review
 
 on:
   schedule:
@@ -10,11 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: buffer-key-expiry-monitor
+  group: credential-review
   cancel-in-progress: false
 
 jobs:
   monitor:
+    name: Review validity (${{ matrix.profile }})
     if: github.ref == 'refs/heads/main' && vars.PORTAL_AUTOMATION_ENABLED == 'true'
     strategy:
       fail-fast: false
@@ -22,6 +24,10 @@ jobs:
         profile: ${{ fromJSON(vars.BUFFER_AUX_ENABLED == 'true' && '["primary","auxiliary"]' || '["primary"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      REVIEW_PROFILE: ${{ matrix.profile }}
+      PRIMARY_DATE: ${{ vars.BUFFER_API_KEY_EXPIRES_AT }}
+      SECONDARY_DATE: ${{ vars.BUFFER_AUX_API_KEY_EXPIRES_AT }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,40 +35,29 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github/workflows/buffer-key-expiry-monitor.yml
-            scripts/check_buffer_key_expiry.py
-            scripts/test_check_buffer_key_expiry.py
+            /.github/workflows/
+            scripts/credential_review.py
+            scripts/test_credential_review.py
             scripts/send_portal_ops_alert.py
             scripts/test_send_portal_ops_alert.py
             scripts/render_private_config.py
 
-      - name: Test expiry stages and signed mail client
+      - name: Run offline checks
         run: |
-          python3 -B scripts/test_check_buffer_key_expiry.py
+          python3 -B scripts/test_credential_review.py
           python3 -B scripts/test_send_portal_ops_alert.py
 
-      - name: Check expected expiry date
+      - name: Evaluate validity
         id: monitor
-        env:
-          BUFFER_PROFILE: ${{ matrix.profile }}
-          BUFFER_API_KEY_EXPIRES_AT: ${{ vars.BUFFER_API_KEY_EXPIRES_AT }}
-          BUFFER_AUX_API_KEY_EXPIRES_AT: ${{ vars.BUFFER_AUX_API_KEY_EXPIRES_AT }}
-        run: python3 -B scripts/check_buffer_key_expiry.py >> "$GITHUB_OUTPUT"
+        run: python3 -B scripts/credential_review.py >> "$GITHUB_OUTPUT"
 
-      - name: Summarize expiry status
+      - name: Summarize status
         env:
           STAGE: ${{ steps.monitor.outputs.stage }}
-          EXPIRY: ${{ steps.monitor.outputs.expiry }}
-          DAYS: ${{ steps.monitor.outputs.days }}
         run: |
-          {
-            echo '### Buffer API 密钥到期检查'
-            echo "- 预计到期日（北京时间） ${EXPIRY:-未确定}"
-            echo "- 剩余天数 ${DAYS:-未确定}"
-            echo "- 提醒阶段 $STAGE"
-          } >> "$GITHUB_STEP_SUMMARY"
+          printf '### Credential review\n\nStatus %s\n' "$STAGE" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Materialize private email runtime values
+      - name: Prepare notification settings
         if: steps.monitor.outputs.should_alert == 'true'
         env:
           PORTAL_PRIVATE_CONFIG_B64: ${{ secrets.PORTAL_PRIVATE_CONFIG_B64 }}
@@ -71,17 +66,9 @@ jobs:
             --root scripts/send_portal_ops_alert.py \
             --github-add-mask --skip-generated-files
 
-      - name: Send deduplicated expiry email
+      - name: Process notification
         if: steps.monitor.outputs.should_alert == 'true'
         env:
           OPS_ALERT_SIGNING_KEY: ${{ secrets.OPS_ALERT_SIGNING_KEY || secrets.PASSWORD_SECRET }}
           PORTAL_WORKER_URL: ${{ secrets.PORTAL_WORKER_URL }}
-          ALERT_SUBJECT: ${{ steps.monitor.outputs.subject }}
-          ALERT_TEXT: ${{ steps.monitor.outputs.text }}
-          ALERT_DEDUPE_KEY: ${{ steps.monitor.outputs.dedupe_key }}
-          ALERT_SEVERITY: ${{ steps.monitor.outputs.severity }}
-        run: |
-          python3 -B scripts/send_portal_ops_alert.py \
-            --subject "$ALERT_SUBJECT" --text "$ALERT_TEXT" \
-            --dedupe-key "$ALERT_DEDUPE_KEY" --dedupe-hours 168 \
-            --severity "$ALERT_SEVERITY"
+        run: python3 -B scripts/credential_review.py --notify

@@ -301,9 +301,12 @@ def refill(api, routes, now, pool, *, apply=False, verify=is_public):
     return not failures
 
 
-def main():
-    key = os.environ.pop("BUFFER_AUX_API_KEY")
-    config = settings(os.environ.pop("BUFFER_AUX_CONFIG"))
+def main(*, key=None, raw=None):
+    if key is None:
+        key = os.environ.pop("BUFFER_AUX_API_KEY")
+    if raw is None:
+        raw = os.environ.pop("BUFFER_AUX_CONFIG")
+    config = settings(raw)
     routes = config["routes"]
     ids = {service: route["id"] for service, route in routes.items()}
     api = Buffer(key, {**ids, "organizationId": config.get("organizationId")}, services=routes)

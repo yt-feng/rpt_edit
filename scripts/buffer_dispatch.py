@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Top up pinned Buffer channels from already published Chinese WeChat articles."""
+"""Select eligible records and reconcile the primary queue."""
 from __future__ import annotations
 
 import argparse
@@ -89,7 +89,22 @@ class DistributionError(Exception):
     """Only fixed public diagnostics may be raised here. Never log API payloads."""
 
 
+def public_status(message):
+    """Keep the hosted summary useful without printing provider and record identifiers."""
+    for i, service in enumerate(CADENCE, 1):
+        message = re.sub(rf"\b{service}\b", f"Route {i}", message, flags=re.I)
+    message = re.sub(r"\b\d{8}-[0-9a-f]{16}\b", "[record]", message)
+    message = re.sub(r"\b\d{4}-\d{2}-\d{2} \d\d:\d\d(?: Beijing)?", "[slot]", message)
+    return (message.replace("Buffer research copy", "Source records")
+            .replace("Buffer API remaining", "Requests remaining")
+            .replace("Buffer", "Queue").replace("createPost", "write")
+            .replace("verified public pages", "verified sources")
+            .replace("title, description and video verified", "metadata and attachment verified")
+            .replace(" on automatic posts", "").replace("No new posts", "No new records"))
+
+
 def log(message):
+    message = public_status(message)
     print(message, flush=True)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
@@ -514,18 +529,22 @@ def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, ac
     return not failures and not new_errors
 
 
-def main():
+def main(argv=None, *, key=None, raw=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="actually submit posts")
     mode.add_argument("--acknowledge", help="mark one reviewed delivery error in preview")
     parser.add_argument("--alert-ledger", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.acknowledge and not args.alert_ledger:
         parser.error("--acknowledge requires --alert-ledger")
     now = datetime.now(SHANGHAI)
-    log("### Buffer · 北京时间 " + now.strftime("%Y-%m-%d %H:%M"))
-    api = Buffer(os.environ.pop("BUFFER_API_KEY"), json.loads(os.environ.pop("BUFFER_CHANNELS_JSON")))
+    log("### Queue reconciliation")
+    if key is None:
+        key = os.environ.pop("BUFFER_API_KEY")
+    if raw is None:
+        raw = os.environ.pop("BUFFER_CHANNELS_JSON")
+    api = Buffer(key, json.loads(raw))
     if os.environ.pop("CORRECT_QUEUE", "") == "true":
         if args.acknowledge:
             parser.error("correction does not acknowledge delivery errors")

@@ -1,8 +1,11 @@
 import unittest
+import io
+from contextlib import redirect_stdout
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from check_buffer_key_expiry import SHANGHAI, check_expiry, monitor
+from credential_review import SHANGHAI, check_expiry, monitor, hosted_review
 
 
 EXPIRY = "2027-12-13"
@@ -73,8 +76,23 @@ class BufferKeyExpiryTests(unittest.TestCase):
         self.assertIn("vars.BUFFER_API_KEY_EXPIRES_AT", workflow)
         self.assertNotIn("secrets.BUFFER", workflow)
         self.assertEqual(workflow.count("if: steps.monitor.outputs.should_alert == 'true'"), 2)
-        self.assertIn("python3 -B scripts/send_portal_ops_alert.py", workflow)
-        self.assertIn("--dedupe-hours 168", workflow)
+        self.assertIn("python3 -B scripts/credential_review.py --notify", workflow)
+        self.assertNotIn("outputs.subject", workflow)
+        self.assertNotIn("outputs.text", workflow)
+
+    @patch("send_portal_ops_alert.send_alert")
+    def test_private_alert_never_enters_the_summary(self, send):
+        config = dict(REVIEW_PROFILE="auxiliary", SECONDARY_DATE=EXPIRY)
+        with redirect_stdout(io.StringIO()) as output:
+            hosted_review(config, DEADLINE)
+        self.assertEqual(output.getvalue().splitlines(), ["stage=expiry_reached", "should_alert=true"])
+        hosted_review(config, DEADLINE - timedelta(days=16), notify=True)
+        send.assert_not_called()
+        with redirect_stdout(io.StringIO()) as delivered:
+            hosted_review(config, DEADLINE, notify=True)
+        self.assertEqual(send.call_args.kwargs["dedupe_hours"], 168)
+        self.assertIn("BUFFER_AUX_API_KEY", send.call_args.kwargs["text"])
+        self.assertNotIn("BUFFER", delivered.getvalue())
 
 
 if __name__ == "__main__":

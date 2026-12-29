@@ -1,4 +1,5 @@
-name: Distribute Chinese WeChat articles via Buffer
+name: Queue reconciliation
+run-name: Queue reconciliation
 
 on:
   workflow_run:
@@ -14,7 +15,7 @@ on:
     branches: [main]
     types: [completed]
   schedule:
-    # Refill after delayed site releases and on days without new drafts (Shanghai 04/10/16/22).
+    # Check for delayed inputs between source updates.
     - cron: "37 2,8,14,20 * * *"
   workflow_dispatch:
     inputs:
@@ -28,7 +29,7 @@ on:
         type: boolean
         default: false
       acknowledge:
-        description: Mark a reviewed delivery error in preview only (service@YYYY-MM-DDTHH:MM Beijing)
+        description: Acknowledge one reviewed record during preview
         type: string
         default: ""
 
@@ -37,11 +38,12 @@ permissions:
 
 # A refill always reads the latest archive and the full live queue. Coalesce pending triggers.
 concurrency:
-  group: buffer-wechat-distribution
+  group: queue-reconciliation
   cancel-in-progress: false
 
 jobs:
   distribute:
+    name: Reconcile records (${{ matrix.profile }})
     if: >-
       github.ref == 'refs/heads/main' && vars.PORTAL_AUTOMATION_ENABLED == 'true' &&
       vars.BUFFER_DISTRIBUTION_ENABLED == 'true' &&
@@ -80,7 +82,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install caption and video tools
+      - name: Install processing tools
         run: |
           # Both packages come from Ubuntu. Unrelated runner feeds can return 403.
           ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
@@ -89,40 +91,40 @@ jobs:
           sudo apt-get "${apt_options[@]}" update -qq
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg fonts-noto-cjk
           python -m pip install --disable-pip-version-check 'requests>=2.32,<3' 'Pillow>=11,<13' 'numpy>=1.26,<3' 'edge-tts>=7,<8'
-      - name: Test Chinese copy, video and delivery contracts offline
-        run: python -B -m unittest discover -s scripts -p 'test_buffer_*.py'
-      - name: Verify and reconcile the configured calendar
+      - name: Run offline checks
+        run: python -B scripts/queue_runner.py check
+      - name: Reconcile the calendar
         if: matrix.profile == 'auxiliary'
         env:
-          BUFFER_AUX_API_KEY: ${{ secrets.BUFFER_AUX_API_KEY }}
-          BUFFER_AUX_CONFIG: ${{ secrets.BUFFER_AUX_CONFIG }}
+          QUEUE_KEY: ${{ secrets.BUFFER_AUX_API_KEY }}
+          QUEUE_SETTINGS: ${{ secrets.BUFFER_AUX_CONFIG }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
-        run: python -B scripts/buffer_profile.py
-      - name: Restore previously reported delivery errors
+        run: python -B scripts/queue_runner.py auxiliary
+      - name: Restore checkpoint
         if: matrix.profile == 'primary'
         uses: actions/cache/restore@v4
         with:
-          path: buffer-delivery-alerts.txt
-          key: buffer-delivery-alerts-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: buffer-delivery-alerts-v1-
-      - name: Check live pages and fill open slots
+          path: queue-receipts.txt
+          key: queue-receipts-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: queue-receipts-v2-
+      - name: Reconcile the queue
         if: matrix.profile == 'primary'
         id: refill
         env:
-          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
-          BUFFER_CHANNELS_JSON: ${{ secrets.BUFFER_CHANNELS_JSON }}
+          QUEUE_KEY: ${{ secrets.BUFFER_API_KEY }}
+          QUEUE_SETTINGS: ${{ secrets.BUFFER_CHANNELS_JSON }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
           ACKNOWLEDGE: ${{ inputs.acknowledge }}
           CORRECT_QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile == 'primary-correction' }}
           CORRECTION_CONFIG: ${{ inputs.profile == 'primary-correction' && secrets.BUFFER_CORRECTION_CONFIG || '' }}
         run: |
-          args=(--alert-ledger buffer-delivery-alerts.txt)
+          args=(--alert-ledger queue-receipts.txt)
           if [[ "$PUBLISH" == "true" ]]; then args+=(--apply); fi
           if [[ -n "$ACKNOWLEDGE" ]]; then args+=(--acknowledge "$ACKNOWLEDGE"); fi
-          python -B scripts/buffer_dispatch.py "${args[@]}"
-      - name: Remember reported errors even when a new delivery failure triggered the alert
+          python -B scripts/queue_runner.py primary "${args[@]}"
+      - name: Save checkpoint
         if: ${{ !cancelled() && steps.refill.outputs.save_alerts == 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: buffer-delivery-alerts.txt
-          key: buffer-delivery-alerts-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: queue-receipts.txt
+          key: queue-receipts-v2-${{ github.run_id }}-${{ github.run_attempt }}
