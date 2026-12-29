@@ -323,6 +323,14 @@ class R2Store:
             and head.get("CacheControl") == cache_control
         )
 
+    def _matches_existing(self, key: str, length: int, metadata: dict[str, str],
+                          expected_type: str, cache_control: str) -> bool:
+        try:
+            head = self._read_with_retry(key)
+        except R2NotFound:
+            return False
+        return self._head_matches_write(head, length, metadata, expected_type, cache_control)
+
     def _put(self, key: str, body: bytes, *, metadata: dict[str, str], cache_control: str = "private, no-store",
              reuse_identical: bool = False) -> dict[str, Any]:
         if not body:
@@ -331,14 +339,8 @@ class R2Store:
         custom = {**metadata, "sha256": checksum}
         expected_type = content_type(key)
         result = {"key": key, "bytes": len(body), "sha256": checksum}
-        if reuse_identical:
-            try:
-                head = self._read_with_retry(key)
-            except R2NotFound:
-                pass
-            else:
-                if self._head_matches_write(head, len(body), custom, expected_type, cache_control):
-                    return result
+        if reuse_identical and self._matches_existing(key, len(body), custom, expected_type, cache_control):
+            return result
         try:
             self.client.put_object(
                 Bucket=self.bucket,
@@ -512,7 +514,8 @@ class R2Store:
         return {"present": True, "locale": locale, "generation": generation, "pointer_key": pointer_key,
                 "object_key": expected_key, "bytes": len(body), "sha256": sha256_bytes(body)}
 
-    def upload_candidate(self, directory: Path, locale: str, generation: str) -> dict[str, Any]:
+    def upload_candidate(self, directory: Path, locale: str, generation: str, *,
+                         replay_existing: bool = False) -> dict[str, Any]:
         locale = safe_part(locale, label="locale", pattern=LOCALE)
         generation = safe_part(generation, label="source generation", pattern=HEX64)
         manifest_path = directory / "candidate-manifest.json"
@@ -526,8 +529,10 @@ class R2Store:
         partial_manifest_is_valid(manifest, locale, generation)
         candidate_id = str(manifest["files_sha256"])
         rows = manifest["pages"]
-        uploaded = []
-        for row in rows:
+        page_meta = {"kind": "candidate-page", "locale": locale,
+                     "generation": generation, "candidate": candidate_id}
+
+        def verified_page(row: dict[str, Any]) -> tuple[str, bytes, str]:
             relative = safe_relative(str(row["path"]))
             if not relative.startswith(locale + "/"):
                 raise R2IntegrityError("Candidate path is outside its locale namespace")
@@ -538,13 +543,36 @@ class R2Store:
             if len(page) > MAX_CANDIDATE_PAGE_BYTES or sha256_bytes(page) != row["sha256"]:
                 raise R2IntegrityError(f"Candidate page checksum failed: {relative}")
             key = self.candidate_key(locale, generation, candidate_id, relative)
-            uploaded.append(self._put(key, page, metadata={"kind": "candidate-page", "locale": locale,
-                                                              "generation": generation, "candidate": candidate_id},
-                                      reuse_identical=True))
+            return key, page, row["sha256"]
+
+        def present(item: tuple[str, bytes, str]) -> bool:
+            key, page, checksum = item
+            return self._matches_existing(key, len(page), {**page_meta, "sha256": checksum},
+                                          content_type(key), "private, no-store")
+
+        def persist_group(pool: ThreadPoolExecutor, group: list[dict[str, Any]]) -> None:
+            batch = [verified_page(row) for row in group]
+            matches = list(pool.map(present, batch))
+            for (key, page, _), reuse in zip(batch, matches, strict=True):
+                if not reuse:
+                    self._put(key, page, metadata=page_meta)
+
+        # Only replay of already approved batches opts in. Preflight immutable page
+        # keys in small groups. Finish the reads before any writes, and retain
+        # manifest order, the existing PUT recovery contract and receipt barriers.
+        if (replay_existing and manifest["status"] == "complete-candidate" and len(rows) > 1
+                and len({safe_relative(row["path"]) for row in rows}) == len(rows)):
+            with ThreadPoolExecutor(max_workers=MAX_CANDIDATE_READERS) as pool:
+                for start in range(0, len(rows), RESTORE_READ_BATCH):
+                    persist_group(pool, rows[start:start + RESTORE_READ_BATCH])
+        else:
+            for row in rows:
+                key, page, _ = verified_page(row)
+                self._put(key, page, metadata=page_meta, reuse_identical=True)
         manifest_key = self.candidate_manifest_key(locale, generation, candidate_id)
-        uploaded.append(self._put(manifest_key, body, metadata={"kind": "candidate-manifest", "locale": locale,
-                                                                   "generation": generation, "candidate": candidate_id},
-                                  reuse_identical=True))
+        self._put(manifest_key, body, metadata={"kind": "candidate-manifest", "locale": locale,
+                                               "generation": generation, "candidate": candidate_id},
+                  reuse_identical=True)
         result: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "locale": locale,
@@ -552,7 +580,7 @@ class R2Store:
             "candidate_id": candidate_id,
             "status": manifest["status"],
             "completed_page_count": len(rows),
-            "uploaded_object_count": len(uploaded),
+            "uploaded_object_count": len(rows) + 1,
             "manifest_key": manifest_key,
             "manifest_sha256": sha256_bytes(body),
         }
