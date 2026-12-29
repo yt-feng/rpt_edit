@@ -535,7 +535,7 @@ jobs:
             exit "$code"
           fi
       - name: Persist checkpoint even when the locale budget ended
-        if: always() && inputs.operation != 'script-edition' && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: always() && inputs.operation != 'recovery-test' && inputs.operation != 'script-edition' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -557,7 +557,7 @@ jobs:
             exit 1
           fi
       - name: Persist complete or incomplete candidate pages privately
-        if: always() && inputs.operation != 'script-edition' && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: always() && inputs.operation != 'recovery-test' && inputs.operation != 'script-edition' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
