@@ -64,6 +64,31 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
 
 
 class GrowthReviewTest(unittest.TestCase):
+    def test_comparison_click_requires_matching_page_later_in_session(self):
+        day, path, rid = "2026-01-01", "/sample/", "a" * 24
+        def row(uid, sec, **other):
+            return event(uid, day, "s", "v", page="research_comparison", landing_path=path,
+                         source="reading_01_zh", client_ts=day+f"T09:00:{sec:02d}Z", **other)
+        entry = row("entry", 0, path=path)
+        click = row("click", 2, path=path, event_type="report_text_view", action="compare_record", report_id=rid)
+        view = row("view", 3, path="/reports/" + rid + ".html")
+        code, m = growth.comparison_reading([entry, view, click, click], path)
+        self.assertEqual(code, "reading_01_zh")
+        self.assertTrue(m["compare_record_view"])
+        for wrong in [dict(view, session_id="other"), dict(view, client_ts=click["client_ts"]),
+                      dict(view, path="/reports/" + "b"*24 + ".html")]:
+            _, m = growth.comparison_reading([entry, click, wrong], path)
+            self.assertTrue(m["compare_record"])
+            self.assertFalse(m["compare_record_view"])
+        self.assertIsNone(growth.comparison_reading([dict(entry, source="uncontrolled")], path))
+        rows = [dict(x, session_id=f"s{i}", id=x["id"]+str(i), referrer_host="bing.example")
+                for x in (entry, click, view) for i in range(2)]
+        report = growth.build_growth_review(rows, day, day)
+        item, = [r for r in report["discovery_outcomes"][0]["rows"] if r["dimension"] == "comparison"]
+        self.assertEqual((item["sessions"], item["compare_record_view"]), (2, 2))
+        self.assertNotIn(rid, json.dumps(item))
+        growth.validate_aggregate_review(report)
+
     def test_explicit_applications_are_deduplicated_and_bound_to_the_entry_page(self):
         path = "/reports/" + "a" * 24 + ".html"
         def request(i, action, **other):

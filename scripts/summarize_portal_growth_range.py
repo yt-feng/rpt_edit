@@ -1242,6 +1242,43 @@ def discovery_decisions(events: list[dict[str, Any]], landing: str) -> dict[str,
     }
 
 
+def comparison_reading(events: list[dict[str, Any]], landing: str) -> tuple[str, dict[str, bool]] | None:
+    """Count a document view only after a matching outbound click in the same explicit session."""
+    entries = [e for e in events if e.get("type") == "page_view" and e.get("page") == "research_comparison"
+               and normalize_path(e.get("path")) == landing and clean_text(e.get("session_id"), 160)]
+    codes = {clean_text(e.get("source"), 80) for e in entries}
+    if len(codes) != 1:
+        return None
+    label = codes.pop()
+    if not re.fullmatch(r"reading_[0-9]{2}_(?:zh|hant|en)", label):
+        return None
+    sid = entries[0]["session_id"]
+    actions = set()
+    clicks: dict[str, list[datetime]] = defaultdict(list)
+    views: dict[str, list[datetime]] = defaultdict(list)
+    for e in events:
+        if e.get("session_id") != sid:
+            continue
+        stamp = parse_instant(e.get("client_ts"))
+        path = normalize_path(e.get("path"))
+        if e.get("type") == "report_text_view" and e.get("page") == "research_comparison" and path == landing:
+            action = clean_text(e.get("action"), 80)
+            if action in {"compare_record", "compare_calculate", "compare_source", "compare_article", "compare_draft"}:
+                actions.add(action)
+            rid = clean_text(e.get("report_id"), 80)
+            if action == "compare_record" and re.fullmatch(r"[a-f0-9]{24}", rid) and stamp:
+                clicks[rid].append(stamp)
+        elif e.get("type") == "page_view" and stamp:
+            match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", path)
+            if match:
+                views[match[1]].append(stamp)
+    return label, {
+        **{key: key in actions for key in ("compare_record", "compare_calculate", "compare_source",
+                                          "compare_article", "compare_draft")},
+        "compare_record_view": any(min(clicks[k]) < max(views[k]) for k in clicks.keys() & views.keys()),
+    }
+
+
 def discovery_outcomes(
     sessions: Iterable[Session], site_hosts: set[str], start: date, end: date, min_count: int,
 ) -> list[dict[str, Any]]:
@@ -1312,6 +1349,9 @@ def discovery_outcomes(
         }
         for key in groups:
             counts[period][key].update(measurements)
+        if discovery and (reading := comparison_reading(events, path)):
+            code, extra = reading
+            counts[period][(channel, "comparison", code)].update({**measurements, **extra})
     output = []
     for (first, last), bins in zip(cuts, counts):
         visible = []
@@ -1926,6 +1966,18 @@ def markdown_summary(review: dict[str, Any]) -> str:
             lines.append(f"| {row['channel']} | {row['label']} | {row['explicit_session']} | "
                          f"{row['ready_start_registration']} | {row['registration_before_download']} | "
                          + " | ".join(map(str, metrics)) + " |")
+        comparisons = [row for row in period["rows"] if row["dimension"] == "comparison"]
+        if comparisons:
+            lines.extend([
+                "", "对读页只统计明确落地的搜索和 AI 会话。匹配浏览要求同一会话点击后实际看到同一份报告的公开页。"
+                "测算、来源和草稿点击各自去重，均不代表会员或付费。",
+                "", "| 渠道 | 主题编号 | 落地 | 测算 | 外部来源 | 站内文章 | 报告点击 | 匹配浏览 | 草稿 | 注册 |",
+                "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ])
+            for row in comparisons:
+                fields = ("channel", "label", "sessions", "compare_calculate", "compare_source", "compare_article",
+                          "compare_record", "compare_record_view", "compare_draft", "registration_sessions")
+                lines.append("| " + " | ".join(str(row[k]) for k in fields) + " |")
     if review.get("reading_list_sessions"):
         lines.extend([
             "", "## 研报导读入口", "",
