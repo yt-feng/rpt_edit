@@ -10,13 +10,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 from zoneinfo import ZoneInfo
 
 import requests
 
-from buffer_articles import candidates, is_public, social_headline
+from buffer_articles import BRAND, candidates, is_public, social_headline
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 DAY = timedelta(days=1)
@@ -49,6 +50,10 @@ LIMITED_SNAPSHOT = SNAPSHOT.replace(
     "isQueuePaused allowedActions",
     "isQueuePaused allowedActions weeklyPostingLimit { limit scheduled sent }",
 )
+# Rich readback is opt-in on dry runs. Do not print titles, links or post IDs.
+INSPECT_SNAPSHOT = LIMITED_SNAPSHOT.replace(POST_FIELDS, POST_FIELDS + " externalLink").replace(
+    POST_FIELDS, POST_FIELDS + " assets { mimeType } metadata { ... on YoutubePostMetadata { title } }", 1,
+)
 ORGANIZATIONS = "query Limits { account { organizations { id limits { scheduledPosts } } } }"
 CREATE = """
 mutation Distribute($input:CreatePostInput!) {
@@ -56,6 +61,16 @@ mutation Distribute($input:CreatePostInput!) {
     __typename
     ... on PostActionSuccess { post { FIELDS } }
     ... on MutationError { message }
+  }
+}
+""".replace("FIELDS", POST_FIELDS)
+
+
+EDIT = """
+mutation Revise($input:EditPostInput!) {
+  editPost(input:$input) {
+    __typename
+    ... on PostActionSuccess { post { FIELDS } }
   }
 }
 """.replace("FIELDS", POST_FIELDS)
@@ -126,7 +141,7 @@ class Buffer:
     def graphql(self, query, variables):
         if self.remaining is not None and self.remaining < 3:
             raise DistributionError("Buffer request budget exhausted")
-        data = self.request("https://api.buffer.com", read=query in (SNAPSHOT, LIMITED_SNAPSHOT, ORGANIZATIONS),
+        data = self.request("https://api.buffer.com", read=query in (SNAPSHOT, LIMITED_SNAPSHOT, INSPECT_SNAPSHOT, ORGANIZATIONS),
                             json={"query": query, "variables": variables})
         if data.get("errors") or not data.get("data"):
             raise DistributionError("Buffer GraphQL request rejected")
@@ -215,6 +230,120 @@ class Buffer:
                 or post["schedulingType"] != "automatic" or abs(instant(post) - due) > timedelta(seconds=60)):
             raise DistributionError("unexpected scheduling receipt")
         return post
+
+
+def edit_scheduled(api, existing, payload, at):
+    # Never change time, target or publishing mode during an in-place correction.
+    if at <= datetime.now(at.tzinfo) + timedelta(minutes=2):
+        raise DistributionError("too close to delivery to edit")
+    update = {"id": existing["id"], "text": payload["text"]}
+    if "assets" in payload:
+        update["assets"] = payload["assets"]
+    result = api.graphql(EDIT, {"input": update})["editPost"]
+    if result["__typename"] != "PostActionSuccess":
+        raise DistributionError("edit rejected: " + result["__typename"])
+    post = result["post"]
+    if post["id"] != existing["id"] or post["channelId"] != existing["channelId"]:
+        raise DistributionError("edit receipt mismatch")
+    return post
+
+
+def same_copy(expected, actual):
+    """Allow only whitespace normalization and the built-in link shortener."""
+    def normalize(value):
+        return " ".join(value.split())
+
+    expected, actual = normalize(expected), normalize(actual or "")
+    if expected == actual:
+        return True
+    prefix, sep, _ = expected.rpartition(" https://")
+    return bool(sep and actual.startswith(prefix + " ") and
+                re.fullmatch(r"https://buff[.]ly/[a-zA-Z0-9_-]+", actual[len(prefix) + 1:]))
+
+
+def has_credit(p):
+    return any(line.strip().startswith(BRAND + " ") for line in (p.get("text") or "").splitlines())
+
+
+def video_attached(post):
+    return any(a["mimeType"].startswith("video/") for a in post.get("assets", []))
+
+
+def log_label_counts(service, rows):
+    scheduled = [p for p in rows if p["status"] == "scheduled"]
+    count = sum(p.get("schedulingType") == "automatic"
+                and has_credit(p)
+                for p in scheduled)
+    log(f"- {service} current credit on automatic posts {count}/{len(scheduled)}")
+    delivered = sum(p["status"] == "sent" and p.get("schedulingType") == "automatic"
+                    and has_credit(p) for p in rows)
+    log(f"- {service} sent with current credit {delivered}")
+    if service == "youtube" and scheduled and "assets" in scheduled[0]:
+        matches = sum(video_attached(p) and ((p.get("metadata") or {}).get("title") or "").endswith(" · " + BRAND)
+                      and has_credit(p) for p in scheduled)
+        log(f"- {service} title, description and video verified {matches}/{len(scheduled)}")
+
+
+def correct_queue(api, now, pool, pins, *, apply=False, verify=is_public):
+    """Correct only previously recorded text deliveries. Never refill or touch video."""
+    old = pins["previous"]
+    slots_by_service = pins["slots"]
+    if (not isinstance(old, str) or not old.strip() or old == BRAND or not slots_by_service
+            or not set(slots_by_service) <= {"twitter", "linkedin"}):
+        raise DistributionError("invalid correction settings")
+    allowed, posts = api.snapshot(now)
+    articles = {a.slug: a for a in pool if not a.needs_review()}
+    checks, edits, receipts = {}, [], {}
+    for service, pins_by_time in slots_by_service.items():
+        if service not in allowed or not 1 <= len(pins_by_time) <= QUEUE_LIMIT:
+            raise DistributionError("correction target unavailable")
+        channel = api.channels[service]
+        rows = [p for p in posts if p["channelId"] == channel and p["status"] == "scheduled"
+                and p.get("dueAt") and not p.get("sentAt") and p.get("schedulingType") == "automatic"]
+        count = 0
+        for clock, slug in sorted(pins_by_time.items()):
+            matches = [p for p in rows if instant(p).strftime("%Y-%m-%dT%H:%M") == clock]
+            if len(matches) != 1 or slug not in articles:
+                raise DistributionError("missing or ambiguous correction target")
+            row = matches[0]
+            at = instant(row)
+            if not now + timedelta(minutes=5) < at <= now + DAY:
+                raise DistributionError("outside correction window")
+            article = articles[slug]
+            previous = article.text(service, label=old)
+            marker = f"\n\n{old} "
+            if previous.count(marker) != 1:
+                raise DistributionError("ambiguous credit")
+            text = previous.replace(marker, f"\n\n{BRAND} ")
+            if same_copy(text, row.get("text")):
+                continue
+            if not same_copy(previous, row.get("text")):
+                raise DistributionError("prior copy changed")
+            if slug not in checks:
+                checks[slug] = verify(article)
+            if not checks[slug]:
+                raise DistributionError("source unavailable for correction")
+            edits.append((row, text, at))
+            count += 1
+        log(f"- {service} matched for revision {count}")
+    if apply and edits:
+        if api.remaining is not None and api.remaining < len(edits) + 3:
+            raise DistributionError("insufficient budget for corrections")
+        for row, text, at in edits:
+            reply = edit_scheduled(api, row, {"text": text}, at)
+            receipts[reply["id"]] = (row["channelId"], text, at)
+        _, posts = api.snapshot(datetime.now(SHANGHAI))
+        current = {p["id"]: p for p in posts}
+        for pid, (channel, expected, at) in receipts.items():
+            p = current.get(pid)
+            if (not p or p["status"] != "scheduled" or p["channelId"] != channel
+                    or p.get("schedulingType") != "automatic" or p.get("sentAt")
+                    or not p.get("dueAt") or instant(p) != at or not same_copy(expected, p.get("text"))):
+                raise DistributionError("correction readback mismatch")
+    for service, channel in api.channels.items():
+        log_label_counts(service, [p for p in posts if p["channelId"] == channel])
+    log(f"- {'Revised and verified' if apply else 'Would revise'} {len(edits)}. No new posts.")
+    return True
 
 
 def slots(service, now, posts, *, stock=None):
@@ -351,7 +480,7 @@ def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, ac
             if due and not selected and not any(p["status"] in ACTIVE for p in rows):
                 raise DistributionError("no eligible published article")
             for article, at in zip(selected, due):
-                label = f"{service} {at:%Y-%m-%d %H:%M} {article.slug}"
+                label = f"{service} {at:%Y-%m-%d %H:%M}"
                 if apply:
                     post = api.create(service, article, at)
                     created[post["id"]] = (service, article)
@@ -377,6 +506,7 @@ def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, ac
         recent = [p for p in posts if p["channelId"] == channel and
                   (p["status"] in ACTIVE or instant(p) >= now - DAY)]
         counts = Counter(p["status"] for p in recent)
+        log_label_counts(service, recent)
         log(f"- {service} scheduled {counts['scheduled']}, sent over 24h {counts['sent']}, errors {counts['error']}")
         errors.extend((service, p) for p in recent if p["status"] == "error")
     new_errors = delivery_alerts(errors, ledger=ledger, apply=apply, acknowledge=acknowledge)
@@ -396,6 +526,13 @@ def main():
     now = datetime.now(SHANGHAI)
     log("### Buffer · 北京时间 " + now.strftime("%Y-%m-%d %H:%M"))
     api = Buffer(os.environ.pop("BUFFER_API_KEY"), json.loads(os.environ.pop("BUFFER_CHANNELS_JSON")))
+    if os.environ.pop("CORRECT_QUEUE", "") == "true":
+        if args.acknowledge:
+            parser.error("correction does not acknowledge delivery errors")
+        pins = json.loads(os.environ.pop("CORRECTION_CONFIG"))
+        return 0 if correct_queue(api, now, candidates(now.date(), LOOKBACK), pins, apply=args.apply) else 1
+    if not args.apply and not args.acknowledge:
+        api.query = INSPECT_SNAPSHOT
     return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply,
                            ledger=args.alert_ledger, acknowledge=args.acknowledge) else 1
 

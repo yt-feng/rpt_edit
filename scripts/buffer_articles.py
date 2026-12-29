@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from build_portal_suite_site import (
     SEO_INDUSTRY_RULES, blog_title_core, validate_blog_archive_record,
@@ -25,7 +26,7 @@ from wechat_jefferies import draft_article_reason
 
 ARCHIVE = Path(__file__).resolve().parents[1] / "portal_suite/data/blog_archive"
 ORIGIN = "https://kcdesk.com"
-BRAND = "KC 桌面"
+BRAND = urlsplit(ORIGIN).hostname.split(".", 1)[0]
 INSTITUTIONS = frozenset(name for _, name in INSTITUTION_PATTERNS)
 # Only this published revision mixes incremental subscriptions with net surplus.
 # A corrected body has a new fingerprint and can be selected normally.
@@ -136,21 +137,21 @@ class Article:
         return (self.issuer_conflict or self.slug in REVIEW_SLUGS
                 or "我们" in self.title or "我们" in opener)
 
-    def twitter_copy(self) -> str:
+    def twitter_copy(self, *, label: str = BRAND) -> str:
         # Account for the article URL separately. If the full headline crowds
         # out the evidence, use a complete opening sentence with the byline.
         heading = social_headline(self.title)
         issuer, _ = _byline(self.title)
-        credit = BRAND if issuer else f"{BRAND} · 研报解读"
+        credit = label if issuer else f"{label} · 研报解读"
         remaining = 280 - 23 - _twitter_copy_weight(f"{heading}\n\n\n\n{credit} ")
         lead = _excerpt(self.paragraphs[0], remaining, _twitter_copy_weight)
         if len(lead) >= 20:
             return f"{heading}\n\n{lead}\n\n{credit} "
-        credit = f"{BRAND} · {issuer}研报解读"
+        credit = f"{label} · {issuer}研报解读"
         lead = _excerpt(self.paragraphs[0], 280 - 23 - _twitter_copy_weight(f"\n\n{credit} "), _twitter_copy_weight)
         return f"{lead}\n\n{credit} " if len(lead) >= 20 else ""
 
-    def text(self, service: str) -> str:
+    def text(self, service: str, *, label: str = BRAND) -> str:
         if self.needs_review():
             raise ValueError("Buffer copy requires editorial review")
         if service not in {"twitter", "linkedin", "youtube"}:
@@ -159,7 +160,7 @@ class Article:
             f"{self.url}?utm_source={service}&utm_medium=social&utm_campaign=buffer"
         )
         if service == "twitter":
-            copy = self.twitter_copy()
+            copy = self.twitter_copy(label=label)
             if not copy:
                 raise ValueError("No full sentence fits the X budget")
             return copy + link
@@ -176,9 +177,9 @@ class Article:
                 break
             limit -= len(excerpt)
         if service == "youtube":
-            blocks.append(f"{BRAND} · {issuer}研报解读\n{link}")
+            blocks.append(f"{label} · {issuer}研报解读\n{link}")
         else:
-            credit = BRAND if issuer else f"{BRAND} · 研报解读"
+            credit = label if issuer else f"{label} · 研报解读"
             blocks.append(f"{credit} · 阅读全文 {link}")
         return "\n\n".join(blocks)
 

@@ -12,18 +12,11 @@ from zoneinfo import ZoneInfo
 
 from buffer_articles import BRAND, _excerpt, candidates, is_public, social_headline
 from buffer_dispatch import (
-    ACTIVE, DAY, LOOKBACK, POST_FIELDS, SHANGHAI, Buffer, DistributionError, instant, log, stamp, used,
+    ACTIVE, DAY, LOOKBACK, SHANGHAI, Buffer, DistributionError, edit_scheduled, instant,
+    INSPECT_SNAPSHOT, log, same_copy, stamp, used, video_attached,
 )
 
 MINUTE = timedelta(minutes=1)
-EDIT = """
-mutation Revise($input:EditPostInput!) {
-  editPost(input:$input) {
-    __typename
-    ... on PostActionSuccess { post { FIELDS } }
-  }
-}
-""".replace("FIELDS", POST_FIELDS)
 
 
 def settings(raw):
@@ -176,32 +169,7 @@ def enqueue(api, article, payload, at, route, *, existing=None):
         payload["assets"] = [{"video": {"id": asset}}]
     if existing is None:
         return api.submit(payload, at)
-    # Never change time, target or publishing mode during an in-place correction.
-    if at <= datetime.now(at.tzinfo) + 2 * MINUTE:
-        raise DistributionError("too close to delivery to edit")
-    update = {"id": existing["id"], "text": payload["text"]}
-    if "assets" in payload:
-        update["assets"] = payload["assets"]
-    result = api.graphql(EDIT, {"input": update})["editPost"]
-    if result["__typename"] != "PostActionSuccess":
-        raise DistributionError("edit rejected: " + result["__typename"])
-    post = result["post"]
-    if post["id"] != existing["id"] or post["channelId"] != existing["channelId"]:
-        raise DistributionError("edit receipt mismatch")
-    return post
-
-
-def same_copy(expected, actual):
-    """Allow only whitespace normalization and the built-in link shortener."""
-    def normalize(value):
-        return " ".join(value.split())
-
-    expected, actual = normalize(expected), normalize(actual or "")
-    if expected == actual:
-        return True
-    prefix, sep, _ = expected.rpartition(" https://")
-    return bool(sep and actual.startswith(prefix + " ") and
-                re.fullmatch(r"https://buff[.]ly/[a-zA-Z0-9_-]+", actual[len(prefix) + 1:]))
+    return edit_scheduled(api, existing, payload, at)
 
 
 def revisions(rows, pool, route, service, now, checks, verify):
@@ -299,6 +267,31 @@ def refill(api, routes, now, pool, *, apply=False, verify=is_public):
             matched = sum(p["channelId"] == channel and p["status"] == "scheduled"
                           and marker in (p.get("text") or "") for p in posts)
             log(f"Route {i}: current label in queue {matched}")
+            if not apply and getattr(api, "query", None) == INSPECT_SNAPSHOT:
+                credited = [p for p in posts if p["channelId"] == channel and marker in (p.get("text") or "")
+                            and p.get("schedulingType") == "automatic"]
+                live = sum(p["status"] == "sent" and bool(p.get("externalLink")) and instant(p) >= now - DAY
+                           for p in credited)
+                verified = 0
+                for p in credited:
+                    if p["status"] != "scheduled" or not p.get("dueAt"):
+                        continue
+                    if route["format"] == "portrait" and not video_attached(p):
+                        continue
+                    for article in pool:
+                        if not used(article, [p]) or article.needs_review():
+                            continue
+                        try:
+                            text = compose(article, service, route, instant(p))["text"]
+                        except ValueError:
+                            continue
+                        if not same_copy(text, p.get("text")):
+                            continue
+                        if article.slug not in checks:
+                            checks[article.slug] = verify(article)
+                        verified += int(checks[article.slug])
+                        break
+                log(f"Route {i}: verified copy and source {verified}, recent public receipts {live}")
         recent = Counter(p["status"] for p in posts if p["channelId"] == channel
                          and (p["status"] in ACTIVE or instant(p) >= now - DAY))
         if recent["error"]:
@@ -316,7 +309,10 @@ def main():
     api = Buffer(key, {**ids, "organizationId": config.get("organizationId")}, services=routes)
     now = datetime.now(ZoneInfo(config.get("timezone", SHANGHAI.key)))
     pool = candidates(now.astimezone(SHANGHAI).date(), LOOKBACK)
-    return refill(api, routes, now, pool, apply=os.environ.get("PUBLISH") == "true")
+    apply = os.environ.get("PUBLISH") == "true"
+    if not apply:
+        api.query = INSPECT_SNAPSHOT
+    return refill(api, routes, now, pool, apply=apply)
 
 
 if __name__ == "__main__":

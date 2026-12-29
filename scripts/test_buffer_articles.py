@@ -48,6 +48,15 @@ class ArchiveTest(unittest.TestCase):
         target.write_text(json.dumps(record), encoding="utf-8")
         return record, target
 
+    def test_publication_credit_stays_literal_and_isolated_from_source_text(self):
+        self.assertRegex(articles.BRAND, r"^[a-z0-9]+$")
+        self.assertTrue(articles.ORIGIN.startswith("https://" + articles.BRAND + "."))
+        item = articles.Article("ref", "id", "高盛：报告覆盖企业设备采购的变化", [LEAD, SECOND])
+        for service in ("twitter", "linkedin", "youtube"):
+            old = item.text(service, label="Former")
+            self.assertEqual(item.text(service), old.replace("Former", articles.BRAND))
+        self.assertTrue(item.video_title.endswith(" · " + articles.BRAND))
+
     def test_complete_headline_clean_copy_and_weighted_limit(self):
         self.archive(lead=LEAD + "调查" * 90 + "。")
         item, = articles.candidates(DAY)
@@ -62,7 +71,7 @@ class ArchiveTest(unittest.TestCase):
             else:
                 self.assertTrue(value.startswith(TITLE))
                 self.assertTrue(value.endswith(item.url + f"?utm_source={channel}&utm_medium=social&utm_campaign=buffer"))
-            self.assertEqual(value.count("KC 桌面"), 1)
+            self.assertEqual(value.partition(item.url)[0].count(articles.BRAND), 1)
             self.assertEqual(value.count(item.url), 1)
             self.assertNotRegex(value, r"导语|扫码|本期研报|外资精译|列表摘要|更新信息|…")
         self.assertLessEqual(articles._weight(item.text("twitter").partition(item.url)[0]) + 23, 280)
@@ -78,14 +87,14 @@ class ArchiveTest(unittest.TestCase):
                                  ("世界银行", "世界银行"), ("波士顿咨询", "波士顿咨询")):
             topic = "花旗在加拿大的设备投资预计增长14%"
             item = articles.Article("ref", "id", f"{source}：{topic}", [LEAD, SECOND])
-            self.assertEqual(item.video_title, f"{topic}｜{expected}研报解读 · KC 桌面")
+            self.assertEqual(item.video_title, f"{topic}｜{expected}研报解读 · {articles.BRAND}")
             self.assertLessEqual(len(item.video_title), 100)
             for channel in ("twitter", "linkedin", "youtube"):
                 text = item.text(channel)
                 self.assertEqual(text.count(expected + "研报解读"), 1)
                 self.assertNotIn("花旗研报解读", text)
                 self.assertIn(LEAD, text)
-                self.assertEqual(text.count("KC 桌面"), 1)
+                self.assertEqual(text.partition(item.url)[0].count(articles.BRAND), 1)
         for title in ("高盛集团股价：加拿大投资回升", "专题：高盛和伯恩斯坦的不同看法",
                       "Goldman Sachs Group Inc：季度业绩", "利率展望与企业投资"):
             self.assertEqual(articles.social_headline(title), title)
@@ -102,7 +111,7 @@ class ArchiveTest(unittest.TestCase):
         item = articles.Article("ref", "id", "伯恩斯坦：加拿大运输企业为何在今年增加设备采购预算", [lead, SECOND])
         text = item.text("twitter")
         self.assertTrue(text.startswith(lead))
-        self.assertIn("KC 桌面 · 伯恩斯坦研报解读", text)
+        self.assertIn(f"{articles.BRAND} · 伯恩斯坦研报解读", text)
         self.assertLessEqual(articles._weight(text.partition(item.url)[0]) + 23, 280)
 
     def test_x_counts_tickers_as_links_before_picking_complete_sentences(self):
@@ -112,15 +121,15 @@ class ArchiveTest(unittest.TestCase):
         extra = "同一份报告里，公司2026年四季度收入预计环比下降，原因是季节性偏弱。"
         item = articles.Article("ref", "id", title, [lead + extra, SECOND])
         copy = item.twitter_copy()
-        self.assertEqual(copy, f"{articles.social_headline(title)}\n\n{lead}\n\nKC 桌面 ")
-        self.assertEqual(articles._twitter_copy_weight(copy) + 23, 220)
+        self.assertEqual(copy, f"{articles.social_headline(title)}\n\n{lead}\n\n{articles.BRAND} ")
+        self.assertEqual(articles._twitter_copy_weight(copy) + 23, 213 + len(articles.BRAND))
         self.assertIn(extra, item.text("linkedin"))
         self.assertEqual(articles._twitter_copy_weight("TWST.US、2343.HK、3.14%"), 23 * 2 + 4 + 5)
 
     def test_x_counts_domains_in_headlines_and_compact_copy_too(self):
         lead = "根据最新调查，" + "企业本年度的设备采购支出同比增长" * 6 + "14%。"
         item = articles.Article("ref", "id", "高盛：TWST.US", [lead, SECOND])
-        self.assertEqual(item.twitter_copy(), f"{lead}\n\nKC 桌面 · 高盛研报解读 ")
+        self.assertEqual(item.twitter_copy(), f"{lead}\n\n{articles.BRAND} · 高盛研报解读 ")
         oversized = articles.Article("ref", "id", TITLE, [lead[:-1] + "（TWST.US、VLO.US）。", SECOND])
         self.assertEqual(oversized.twitter_copy(), "")
         with self.assertRaisesRegex(ValueError, "No full sentence"):
