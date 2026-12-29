@@ -30,7 +30,7 @@ BEIJING = ZoneInfo("Asia/Shanghai")
 DATED = re.compile(r"(xhs-notes|portal-translated|institution|consulting|ark-invest)-wechat-drafts-"
                    r"([0-9]{6})-([1-9][0-9]*)-attempt-([1-9][0-9]*)(-retry)?")
 RECOVERY = re.compile(r"recovered-wechat-drafts-([1-9][0-9]*)-attempt-([1-9][0-9]*)(-retry)?")
-RECOVERY_TITLE = re.compile(r"Recover (?:consulting|institution) ([0-9]{6}) from [1-9][0-9]*")
+RECOVERY_TITLE = re.compile(r"(?:Recover (?:consulting|institution)|Handoff replay) ([0-9]{6}) from [1-9][0-9]*")
 WAKEUP_WORKFLOW = ".github/workflows/daily-report-source-wakeup.yml"
 DAILY_PREFIXES = {"xhs-notes", "portal-translated"}
 
@@ -146,7 +146,8 @@ def daily_source_without_receipt(repository, day, artifacts):
         if (str(run.get("id")) == run_id and run.get("path") == DAILY_WORKFLOW
                 and run.get("repository", {}).get("full_name") == repository and run.get("head_branch") == "main"
                 and run.get("event") in {"schedule", "workflow_dispatch"}
-                and run.get("display_title") == f"Daily report articles and translations [{date_folder}]"):
+                and run.get("display_title") in {f"Batch processing [{date_folder}]",
+                                                 f"Daily report articles and translations [{date_folder}]"}):
             return run_id
     return ""
 

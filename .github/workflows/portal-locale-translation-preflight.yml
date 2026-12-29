@@ -1,4 +1,5 @@
-name: Portal offline translation preflight
+name: Language preflight
+run-name: Language preflight
 
 on:
   workflow_dispatch:

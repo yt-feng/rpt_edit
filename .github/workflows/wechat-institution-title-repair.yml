@@ -1,5 +1,5 @@
-name: Repair recovered IMF draft titles
-run-name: IMF existing title ${{ inputs.apply && 'repair' || 'audit' }} from 38698155880
+name: Title repair
+run-name: Title repair
 on:
   workflow_dispatch:
     inputs:

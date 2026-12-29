@@ -68,6 +68,13 @@ class CatchUpTests(unittest.TestCase):
                     self.assertEqual(self.run_catchup(GitHub(recent=[run]))["state"], "already_requested")
         self.assertEqual(self.sent, [])
 
+    def test_source_refresh_reuses_exact_generation(self):
+        generation = catchup.generation_for({(self.b, "261102")})
+        run = {"head_branch": "main", "display_title": f"Neutral edge source refresh ({generation}; catalog)",
+               "status": "completed", "conclusion": "success"}
+        self.assertEqual(self.run_catchup(GitHub(recent=[run]))["state"], "already_requested")
+        self.assertEqual(self.sent, [])
+
     def test_new_title_for_a_different_missing_set_does_not_suppress_refresh(self):
         run = {"head_branch": "main", "display_title": f"Neutral edge Dropbox refresh ({'f' * 64}; catalog)",
                "status": "completed", "conclusion": "success"}

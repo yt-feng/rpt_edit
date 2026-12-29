@@ -1,4 +1,5 @@
-name: Course Materials Private Publish
+name: Resource bundle release
+run-name: Resource bundle release
 
 on:
   workflow_dispatch:

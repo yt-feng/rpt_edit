@@ -1,4 +1,5 @@
-name: Generated output Git regression
+name: Output checks
+run-name: Output checks
 
 on:
   pull_request:

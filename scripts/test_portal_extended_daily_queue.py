@@ -276,7 +276,7 @@ class SourceProvenanceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         source = (root/'.github/workflows/portal-extended-locales-source.yml').read_text()
         consumer = (root/'.github/workflows/portal-extended-locales-r2.yml').read_text()
-        for text in ('source_snapshot:', 'Neutral edge catalog refresh', 'ubuntu-22.04', 'cancel-in-progress: false'):
+        for text in ('source_snapshot:', 'Release synchronization', 'ubuntu-22.04', 'cancel-in-progress: false'):
             self.assertIn(text, source)
         for text in ('max-parallel: 2', 'timeout-minutes: 270', 'matrix.generation', 'locale_jobs_json',
                      'continue_admitted_batches:', "steps.frontier.outputs.continue == 'true'"):

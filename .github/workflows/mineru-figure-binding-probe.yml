@@ -1,5 +1,5 @@
-name: Probe exact cached MinerU figure binding
-run-name: MinerU figure binding probe source ${{ inputs.source_ordinal }} from ${{ inputs.source_run_id }}
+name: Figure linkage check
+run-name: Figure linkage check
 on:
   pull_request:
     paths:

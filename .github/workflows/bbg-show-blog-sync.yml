@@ -1,4 +1,5 @@
-name: BBG Show bilingual blog archive
+name: Archive synchronization
+run-name: Archive synchronization
 
 on:
   schedule:

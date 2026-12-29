@@ -1,4 +1,5 @@
-name: Portal Ops Jianguoyun Daily Retention
+name: Retention check
+run-name: Retention check
 
 on:
   workflow_dispatch:

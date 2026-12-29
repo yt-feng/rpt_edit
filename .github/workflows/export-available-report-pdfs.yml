@@ -1,4 +1,5 @@
-name: Export available report PDFs
+name: Document export
+run-name: Document export
 on:
   workflow_dispatch:
     inputs:

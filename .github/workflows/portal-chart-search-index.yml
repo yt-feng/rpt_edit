@@ -1,5 +1,5 @@
-name: Portal chart search index
-run-name: ${{ inputs.dispatch_request_id && format('Chart request {0}', inputs.dispatch_request_id) || format('Chart search {0} {1}', inputs.date_folder, inputs.source_handoff_run_id || inputs.source_artifact_run_id) }}
+name: Index build
+run-name: ${{ inputs.dispatch_request_id && format('Chart request {0}', inputs.dispatch_request_id) || 'Index build' }}
 
 on:
   workflow_dispatch:

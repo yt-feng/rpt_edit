@@ -1,5 +1,5 @@
-name: Portal chart historical backfill
-run-name: Chart-only backfill ${{ inputs.date_folder }} from run ${{ inputs.source_artifact_run_id }}
+name: Index backfill
+run-name: Index backfill
 
 on:
   workflow_dispatch:

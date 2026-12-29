@@ -569,17 +569,17 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('cron: "30 1,5,9,13 * * *"', trigger)
         self.assertIn("workflow_run:", trigger)
         for producer in (
-            "Bank report catalog",
-            "Final PDF to XHS notes",
-            "Daily report articles and translations",
-            "Institution latest PDF to WeChat",
-            "Consulting latest PDF to WeChat",
-            "ARK Invest feed to WeChat",
-            "Upload XHS notes to WeChat drafts",
-            "Portal chart search index",
+            "Catalog build",
+            "Handoff replay",
+            "Batch processing",
+            "Collection intake",
+            "Document intake",
+            "Feed intake",
+            "Draft intake",
+            "Index build",
         ):
             self.assertIn(f"- {producer}", trigger)
-        self.assertNotIn("Portal Search Mirror", trigger)
+        self.assertNotIn("Mirror synchronization", trigger)
         self.assertIn("types: [completed]", trigger)
         self.assertIn("branches: [main]", trigger)
         self.assertRegex(trigger, r"(?m)^\s+- rehearse\s*$")

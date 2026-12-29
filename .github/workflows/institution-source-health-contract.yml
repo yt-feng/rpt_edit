@@ -1,4 +1,5 @@
-name: Institution source health contract
+name: Source health checks
+run-name: Source health checks
 on:
   pull_request:
     paths:

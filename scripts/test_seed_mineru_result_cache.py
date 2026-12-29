@@ -890,6 +890,10 @@ class SeedTests(unittest.TestCase):
                     'head_branch': 'main', 'head_sha': 'a' * 40, 'repository': {'full_name': 'owner/repo'},
                     'status': 'completed', 'conclusion': 'failure'}
         self.assertEqual(seed.check_recovery_producer(producer, '67890', 'owner/repo', '261003'), 'a' * 40)
+        current = {**producer, 'name': 'Checkpoint restore 261003'}
+        self.assertEqual(seed.check_recovery_producer(current, '67890', 'owner/repo', '261003'), 'a' * 40)
+        with self.assertRaises(seed.SeedError):
+            seed.check_recovery_producer(current, '67890', 'owner/repo', '261004')
         for change in ({'id': 67891}, {'path': 'PRIVATE.yml'}, {'name': 'Other recovery'}, {'event': 'push'}, {'head_branch': 'PRIVATE'},
                        {'head_sha': 'short'}, {'status': 'in_progress'}, {'conclusion': 'cancelled'},
                        {'name': 'Recover Market Views from exact MinerU tasks'},

@@ -1,4 +1,5 @@
-name: Bank report catalog
+name: Catalog build
+run-name: Catalog build
 
 on:
   workflow_dispatch:

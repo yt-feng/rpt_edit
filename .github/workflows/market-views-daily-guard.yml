@@ -1,12 +1,12 @@
-name: Market Views daily publication guard
-run-name: Market Views guard ${{ inputs.date_folder || 'latest fresh source' }}${{ inputs.acceptance_only && ' acceptance' || '' }}
+name: Batch readiness
+run-name: Batch readiness
 
 on:
   schedule:
     # Avoid the busy top of the hour. The script uses the Beijing 06:00 cutoff.
     - cron: '17 * * * *'
   workflow_run:
-    workflows: ['Daily report articles and translations', 'Market views daily PDF']
+    workflows: ['Batch processing', 'Document assembly']
     types: [completed]
     branches: [main]
   workflow_dispatch:

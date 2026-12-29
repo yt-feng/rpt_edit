@@ -1,14 +1,13 @@
 # Durable private source/checkpoint/candidate pipeline for the additional locales.
 # This workflow never publishes an incomplete candidate and never uploads
 # generated translations to Actions artifacts or caches.
-name: Extended locales private R2 pipeline
+name: Variant processing
 run-name: >-
   ${{ inputs.ordinary_request_sha256 != '' && inputs.operation == 'candidate' &&
       inputs.source_generation == '' && inputs.continuation_evidence == '' &&
       inputs.seconds == '14400' && inputs.allow_source_fallback == true && inputs.diagnose_runtime == false &&
-      format('Extended locale R2 ordinary {0} ({1})', inputs.ordinary_request_sha256, inputs.locales) ||
-      format('Extended locale R2 {0} ({1})', inputs.operation || 'daily incremental',
-        inputs.locales || vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES || 'all-supported') }}
+      format('Variant batch {0} ({1})', inputs.ordinary_request_sha256, inputs.locales) ||
+      'Variant processing' }}
 
 on:
   push:

@@ -1,4 +1,5 @@
-name: MinerU Cloudflare TLS Probe
+name: Connection checks
+run-name: Connection checks
 
 on:
   pull_request:

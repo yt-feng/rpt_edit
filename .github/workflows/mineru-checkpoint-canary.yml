@@ -1,5 +1,5 @@
-name: MinerU private checkpoint canary
-run-name: Synthetic MinerU checkpoint CAS verification
+name: Checkpoint validation
+run-name: Checkpoint validation
 
 on:
   workflow_dispatch:

@@ -1,5 +1,5 @@
-name: Verify exact WeChat primary and backup source figures
-run-name: Read-only figure preflight for Daily ${{ inputs.source_run_id }}
+name: Figure validation
+run-name: Figure validation
 on:
   pull_request:
     paths:

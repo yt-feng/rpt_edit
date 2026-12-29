@@ -1,5 +1,5 @@
-name: Recover complete Market Views from accepted legacy Daily tasks
-run-name: Recover legacy Market Views ${{ inputs.date_folder }} from run ${{ inputs.source_run_id }}
+name: Archive recovery
+run-name: Archive recovery
 on:
   pull_request:
     paths:

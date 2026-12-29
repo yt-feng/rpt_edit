@@ -1,4 +1,5 @@
-name: API cost controls regression
+name: Cost control checks
+run-name: Cost control checks
 
 on:
   pull_request:

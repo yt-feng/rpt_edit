@@ -1,5 +1,5 @@
-name: Compare strict MinerU result TLS clients
-run-name: Compare strict clients and public TLS certificate chains at the MinerU result CDN
+name: Transport comparison
+run-name: Transport comparison
 on:
   pull_request:
     paths:

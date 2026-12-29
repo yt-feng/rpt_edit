@@ -52,7 +52,8 @@ def delivery_receipt(github, recovery_id, daily_id, date):
             or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
             or run.get('status') != 'completed' or run.get('conclusion') != 'success'
             or any((run.get(key) or {}).get('full_name') != github.repository for key in ('repository', 'head_repository'))
-            or run.get('display_title') != f'Recover report articles {date} from Daily {daily_id}'):
+            or run.get('display_title') not in {f'Batch recovery {date} from {daily_id}',
+                                                 f'Recover report articles {date} from Daily {daily_id}'}):
         raise ValueError('Article recovery is not a successful matching main run')
     name = f'recovered-wechat-delivery-{daily_id}-{recovery_id}'
     inventory = github.api(f'actions/runs/{recovery_id}/artifacts?name={name}&per_page=100')
@@ -162,8 +163,12 @@ def generation_receipt(github, run):
             or any(item[1:3] != (daily_id, date) for item in matches)
             or row['expired'] or row['workflow_run']['id'] != run['id']):
         raise ValueError('Ambiguous or unavailable recovered PDF source')
-    titles = {f'Recover report articles {date} from Daily {daily_id}'} if run['path'] == RECOVERY else {
-        f'Recover cached OCR {mode} sources {date} from Daily {daily_id}' for mode in ('pages', 'synthesis')}
+    if run['path'] == RECOVERY:
+        titles = {f'Batch recovery {date} from {daily_id}', f'Recover report articles {date} from Daily {daily_id}'}
+    else:
+        titles = {title for mode in ('pages', 'synthesis') for title in (
+            f'Cache recovery {mode} {date} from {daily_id}',
+            f'Recover cached OCR {mode} sources {date} from Daily {daily_id}')}
     matches_origin = str(run['id']) == daily_id if run['path'] == DAILY else run['display_title'] in titles
     if not matches_origin:
         raise ValueError('Recovery does not match the original Daily')

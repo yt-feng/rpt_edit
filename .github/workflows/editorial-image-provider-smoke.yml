@@ -1,4 +1,5 @@
-name: Editorial image provider checks
+name: Image processing checks
+run-name: Image processing checks
 
 on:
   pull_request:

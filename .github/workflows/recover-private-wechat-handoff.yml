@@ -1,5 +1,5 @@
-name: Recover private WeChat handoff
-run-name: Recover ${{ inputs.source }} ${{ inputs.date_folder }} from ${{ inputs.source_handoff_run_id }}
+name: Handoff replay
+run-name: Handoff replay ${{ inputs.date_folder }} from ${{ inputs.source_handoff_run_id }}
 
 on:
   workflow_dispatch:

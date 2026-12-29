@@ -1,4 +1,5 @@
-name: Daily report commentary
+name: Audio and video build
+run-name: Audio and video build
 
 on:
   workflow_dispatch:

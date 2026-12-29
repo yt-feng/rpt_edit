@@ -1,4 +1,5 @@
-name: Portal member read-only diagnostic
+name: Account diagnostics
+run-name: Account diagnostics
 on:
   workflow_dispatch:
     inputs:

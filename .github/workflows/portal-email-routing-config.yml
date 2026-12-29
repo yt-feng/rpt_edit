@@ -1,4 +1,5 @@
-name: Portal email routing configuration
+name: Routing configuration
+run-name: Routing configuration
 
 on:
   workflow_dispatch:

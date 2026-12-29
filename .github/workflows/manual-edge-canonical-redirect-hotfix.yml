@@ -1,4 +1,5 @@
-name: Manual edge canonical redirect hotfix
+name: Redirect update
+run-name: Redirect update
 
 on:
   workflow_dispatch:

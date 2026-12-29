@@ -1,11 +1,12 @@
-name: Resume missing Daily PDFs after article recovery
+name: Batch continuation
+run-name: Batch continuation
 
 on:
   workflow_run:
     workflows:
-      - Daily report articles and translations
-      - Recover report article delivery
-      - Recover historical OCR sources from verified cache only
+      - Batch processing
+      - Batch recovery
+      - Cache recovery
     types: [completed]
     branches: [main]
 
@@ -25,7 +26,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') &&
       (github.event.workflow_run.conclusion == 'failure' ||
-       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name != 'Daily report articles and translations'))
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name != 'Batch processing'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

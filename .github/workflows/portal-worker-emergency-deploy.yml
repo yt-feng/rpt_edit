@@ -1,4 +1,5 @@
-name: Portal Suite Worker Emergency Deploy
+name: Service update
+run-name: Service update
 
 on:
   workflow_dispatch:

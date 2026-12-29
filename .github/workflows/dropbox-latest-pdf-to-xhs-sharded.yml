@@ -1,5 +1,5 @@
-name: Daily report articles and translations
-run-name: Daily report articles and translations [${{ inputs.dropbox_date_folder || 'latest' }}]
+name: Batch processing
+run-name: Batch processing [${{ inputs.dropbox_date_folder || 'latest' }}]
 
 on:
   workflow_dispatch:
@@ -2162,7 +2162,7 @@ jobs:
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/portal-ops-alert.yml
     with:
-      source_workflow: Daily report articles and translations
+      source_workflow: Batch processing
       source_results: >-
         resolve=${{ needs.resolve-inputs.result }},
         select=${{ needs.select-macro-reports.result }},

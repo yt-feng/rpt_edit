@@ -1,5 +1,5 @@
-name: Diagnose MinerU API and saved results
-run-name: Read-only MinerU API diagnostics from inspection ${{ inputs.inspection_run_id }}
+name: Parser diagnostics
+run-name: Parser diagnostics
 on:
   pull_request:
     paths:

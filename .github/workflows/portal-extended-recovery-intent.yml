@@ -1,4 +1,5 @@
-name: Register explicit legacy locale recovery intent
+name: Recovery request
+run-name: Recovery request
 on:
   workflow_dispatch:
     inputs:

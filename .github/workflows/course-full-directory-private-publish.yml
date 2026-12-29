@@ -1,4 +1,5 @@
-name: Original-name course directory private publish
+name: Directory snapshot release
+run-name: Directory snapshot release
 
 on:
   workflow_dispatch:

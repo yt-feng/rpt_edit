@@ -1,4 +1,5 @@
-name: Publish customer API content
+name: Content synchronization
+run-name: Content synchronization
 
 on:
   workflow_call:
@@ -66,7 +67,7 @@ jobs:
             const {data: run} = await github.rest.actions.getWorkflowRun({...context.repo, run_id: Number(runId)});
             // A reusable call consumes this exact Daily run before its cleanup.
             // A manually selected different run must already be completed.
-            const sameDailyRun = String(context.runId) === runId && context.workflow === 'Daily report articles and translations';
+            const sameDailyRun = String(context.runId) === runId && context.workflow === 'Batch processing';
             if (run.path.split('@')[0] !== '.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml'
                 || run.head_branch !== 'main' || run.head_repository.full_name !== `${context.repo.owner}/${context.repo.repo}`
                 || String(run.id) !== runId || (sameDailyRun && run.head_sha !== context.sha)

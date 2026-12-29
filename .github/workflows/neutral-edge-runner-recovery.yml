@@ -1,8 +1,9 @@
-name: Neutral edge runner recovery
+name: Runner recovery
+run-name: Runner recovery
 
 on:
   workflow_run:
-    workflows: [Neutral edge catalog refresh]
+    workflows: [Release synchronization]
     types: [completed]
     branches: [main]
 

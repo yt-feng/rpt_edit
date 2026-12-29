@@ -1,5 +1,5 @@
-name: Verify existing WeChat drafts
-run-name: "${{ inputs.check_accounts_only && 'Check WeChat account access' || inputs.regroup_date != '' && 'Regroup' || inputs.restore_missing && 'Restore missing' || inputs.audit_presence && 'Locate' || 'Verify' }} WeChat drafts from run ${{ inputs.source_run_id }}"
+name: Draft verification
+run-name: Draft verification
 
 on:
   workflow_dispatch:

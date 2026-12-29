@@ -1,4 +1,5 @@
-name: Probe pinned ADB figure metadata
+name: Figure metadata check
+run-name: Figure metadata check
 on:
   pull_request:
     paths:

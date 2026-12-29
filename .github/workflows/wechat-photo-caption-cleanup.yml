@@ -1,5 +1,5 @@
-name: Clean generated photo notices from current WeChat drafts
-run-name: WeChat photo notices ${{ inputs.apply && 'cleanup' || 'audit' }}
+name: Caption cleanup
+run-name: Caption cleanup
 
 on:
   workflow_dispatch:

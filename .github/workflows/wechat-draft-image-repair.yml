@@ -1,5 +1,5 @@
-name: Repair existing WeChat draft images
-run-name: WeChat image ${{ inputs.apply && 'repair' || 'audit' }} from ${{ inputs.source_run_id }}
+name: Image repair
+run-name: Image repair
 on:
   workflow_dispatch:
     inputs:

@@ -1,5 +1,5 @@
-name: Replay failed report PDF translations
-run-name: Replay PDF shards ${{ inputs.failed_shards || 'from recovered articles' }} for ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
+name: Shard replay
+run-name: Shard replay ${{ inputs.failed_shards && 'manual' || 'recovered' }} for ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
 
 on:
   workflow_dispatch:

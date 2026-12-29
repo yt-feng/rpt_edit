@@ -776,14 +776,15 @@ class DeliveryWorkflowTests(unittest.TestCase):
         import yaml
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         source = yaml.safe_load((root / 'recover-report-article-delivery.yml').read_text())
-        self.assertEqual(source['run-name'], 'Recover report articles ${{ inputs.date_folder }} from Daily '
-                         "${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [drafts only]' || '' }}")
-        for filename, job in [('buffer-wechat-distribution.yml', 'distribute'),
+        self.assertEqual(source['run-name'], 'Batch recovery ${{ inputs.date_folder }} from '
+                         "${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [partial]' || '' }}")
+        for filename, job in [('queue-reconciliation.yml', 'distribute'),
                               ('portal-extended-locales-source.yml', 'capture')]:
             config = yaml.safe_load((root / filename).read_text())
             condition = ' '.join(config['jobs'][job]['if'].split())
             self.assertIn("(github.event.workflow_run.path != '.github/workflows/recover-report-article-delivery.yml' || "
-                          "!endsWith(github.event.workflow_run.display_title, ' [drafts only]')) &&", condition)
+                          "(!endsWith(github.event.workflow_run.display_title, ' [partial]') && "
+                          "!endsWith(github.event.workflow_run.display_title, ' [drafts only]'))) &&", condition)
 
     def test_website_publish_wait_runs_on_hosted_runner_after_successful_delivery(self):
         import yaml

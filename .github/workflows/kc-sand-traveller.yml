@@ -1,4 +1,5 @@
-name: Sand research Chinese drafts
+name: Text preparation
+run-name: Text preparation
 on:
   schedule:
     # 08:12 Beijing time, after the original research archive.

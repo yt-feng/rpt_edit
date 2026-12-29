@@ -1,4 +1,5 @@
-name: Locale manifest regression
+name: Manifest checks
+run-name: Manifest checks
 on:
   workflow_dispatch:
     inputs:

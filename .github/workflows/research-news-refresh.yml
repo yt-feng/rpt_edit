@@ -1,4 +1,5 @@
-name: Research news summary snapshot
+name: Digest refresh
+run-name: Digest refresh
 
 on:
   schedule:

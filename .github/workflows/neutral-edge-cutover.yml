@@ -1,5 +1,5 @@
-name: Neutral edge catalog refresh
-run-name: Neutral edge ${{ github.event_name == 'workflow_dispatch' && format('{0} ({1}; {2})', inputs.operation, inputs.translation_scope || 'incremental', inputs.publication_mode || 'catalog') || github.event_name == 'repository_dispatch' && format('Dropbox refresh ({0}; catalog)', github.event.client_payload.source_generation || 'manual') || 'automatic incremental refresh (catalog)' }}${{ inputs.locale_followup_source && format(' [source {0}]', inputs.locale_followup_source) || '' }}
+name: Release synchronization
+run-name: Neutral edge ${{ github.event_name == 'workflow_dispatch' && format('{0} ({1}; {2})', inputs.operation, inputs.translation_scope || 'incremental', inputs.publication_mode || 'catalog') || github.event_name == 'repository_dispatch' && format('source refresh ({0}; catalog)', github.event.client_payload.source_generation || 'manual') || 'automatic incremental refresh (catalog)' }}${{ inputs.locale_followup_source && format(' [source {0}]', inputs.locale_followup_source) || '' }}
 
 on:
   repository_dispatch:
@@ -8,15 +8,14 @@ on:
     - cron: "30 1,5,9,13 * * *"
   workflow_run:
     workflows:
-      - Bank report catalog
-      - Final PDF to XHS notes
-      - Daily report articles and translations
-      - Institution latest PDF to WeChat
-      - Consulting latest PDF to WeChat
-      - ARK Invest feed to WeChat
-      - Recover private WeChat handoff
-      - Upload XHS notes to WeChat drafts
-      - Portal chart search index
+      - Catalog build
+      - Batch processing
+      - Collection intake
+      - Document intake
+      - Feed intake
+      - Handoff replay
+      - Draft intake
+      - Index build
     types: [completed]
     branches: [main]
   workflow_dispatch:

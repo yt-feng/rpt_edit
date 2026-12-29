@@ -1,5 +1,5 @@
-name: Recover Market Views from exact MinerU tasks
-run-name: Recover MinerU Market Views ${{ inputs.date_folder }}
+name: Checkpoint restore
+run-name: Checkpoint restore ${{ inputs.date_folder }}
 on:
   pull_request:
     paths:

@@ -464,7 +464,7 @@ const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 const guard = new AsyncFunction('github', 'context', 'process', 'core', SCRIPT);
 const good = {id:123, path:'.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml', head_branch:'main',
  head_repository:{full_name:'owner/repo'}, status:'in_progress', head_sha:'reviewed'};
-const daily = {runId:123, workflow:'Daily report articles and translations', sha:'reviewed', repo:{owner:'owner',repo:'repo'}};
+const daily = {runId:123, workflow:'Batch processing', sha:'reviewed', repo:{owner:'owner',repo:'repo'}};
 async function accepted(run, context) {
  try { let output; await guard({rest:{actions:{getWorkflowRun:async()=>({data:run})}}}, context, {env:{SOURCE_RUN_ID:'123'}},
    {setOutput:(name,value)=>{assert.equal(name,'source_sha');output=value;}}); assert.equal(output,run.head_sha); return true; }
@@ -473,7 +473,7 @@ async function accepted(run, context) {
 (async()=>{
  assert.equal(await accepted(good,daily),true);
  // A reusable workflow sees its caller's schedule/dispatch event; this guard never depends on event_name.
- const manual = {...daily,runId:999,workflow:'Publish customer API content'};
+ const manual = {...daily,runId:999,workflow:'Content synchronization'};
  assert.equal(await accepted(good,manual),false);
  assert.equal(await accepted({...good,status:'completed'},manual),true);
  for (const change of [{path:'.github/workflows/other.yml'},{head_branch:'feature'},

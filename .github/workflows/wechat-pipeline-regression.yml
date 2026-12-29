@@ -1,4 +1,5 @@
-name: WeChat pipeline regression
+name: Processing checks
+run-name: Processing checks
 
 on:
   pull_request:

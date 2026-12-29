@@ -32,7 +32,7 @@ def workflow_alert_text(workflow: str, source_results: str, env: dict[str, str])
         if separator:
             results[key.strip()] = value.strip()
     lines = ["自动任务有未完成的环节，请按下列交付状态检查对应步骤。", ""]
-    if workflow == "Daily report articles and translations":
+    if workflow in {"Batch processing", "Daily report articles and translations"}:
         no_work = results.get("no_work") == "true" and results.get("selected_count") == "0"
         if no_work:
             wechat = "本次无新增来源，未声称新增草稿"
@@ -68,7 +68,7 @@ def workflow_alert_text(workflow: str, source_results: str, env: dict[str, str])
         elif (results.get("market_source_recovery") == "success" and source_kind == "ocr-synthesis") or results.get("ocr_page_source_recovery") == "success":
             lines.append("来源恢复：OCR 来源已就绪；微信交付结果以上述独立状态为准。")
         lines.append("")
-    elif workflow == "Institution latest PDF to WeChat":
+    elif workflow in {"Collection intake", "Institution latest PDF to WeChat"}:
         verified = (results.get("wechat_verified") == "true" and results.get("dry_run") == "false"
                     and all(results.get(key, "").isdigit() and int(results[key]) > 0
                             for key in ("verified_article_count", "verified_draft_count")))

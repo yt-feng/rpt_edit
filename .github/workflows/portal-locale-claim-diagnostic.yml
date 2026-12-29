@@ -1,4 +1,5 @@
-name: Inspect stopped locale claim
+name: Claim review
+run-name: Claim review
 on:
   workflow_dispatch:
     inputs:

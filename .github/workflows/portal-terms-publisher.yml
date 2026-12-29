@@ -1,4 +1,5 @@
-name: Portal verified Terms publication
+name: Policy release
+run-name: Policy release
 
 on:
   workflow_dispatch:

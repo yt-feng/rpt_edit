@@ -1,4 +1,5 @@
-name: Compare offline financial translation models
+name: Model comparison
+run-name: Model comparison
 on:
   workflow_dispatch:
 

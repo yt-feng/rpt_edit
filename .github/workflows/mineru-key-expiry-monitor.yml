@@ -1,4 +1,5 @@
-name: MinerU API key expiry monitor
+name: Access validity check
+run-name: Access validity check
 
 on:
   schedule:

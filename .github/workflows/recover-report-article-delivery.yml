@@ -1,5 +1,5 @@
-name: Recover report article delivery
-run-name: Recover report articles ${{ inputs.date_folder }} from Daily ${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [drafts only]' || '' }}
+name: Batch recovery
+run-name: Batch recovery ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}${{ inputs.drafts_only && ' [partial]' || '' }}
 
 on:
   workflow_dispatch:

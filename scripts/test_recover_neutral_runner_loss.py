@@ -346,7 +346,7 @@ class RecoveryTests(unittest.TestCase):
     def test_workflow_runs_independently_with_scoped_permissions(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / '.github/workflows/neutral-edge-runner-recovery.yml').read_text()
-        self.assertIn('workflows: [Neutral edge catalog refresh]', text)
+        self.assertIn('workflows: [Release synchronization]', text)
         self.assertIn('actions: write', text)
         self.assertIn('checks: read', text)
         self.assertIn('persist-credentials: false', text)

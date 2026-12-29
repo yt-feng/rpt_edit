@@ -71,6 +71,12 @@ class WakeTests(unittest.TestCase):
             self.assertIn(self.wake(github)['state'], {'daily_active', 'batch_already_attempted'})
         self.assertEqual(submissions, [DAY])
 
+    def test_previous_title_owns_the_same_day(self):
+        self.assertEqual(wakeup.title_for(DAY), f'Batch processing [{DAY}]')
+        for title in (f'Daily report articles and translations [{DAY}]', wakeup.title_for(DAY)):
+            github = GitHub([run(title=title)])
+            self.assertEqual(self.wake(github)['state'], 'batch_already_attempted')
+
     def test_previous_batches_do_not_consume_new_day(self):
         github = GitHub([run(day='261108')])
         def submit(api, day):

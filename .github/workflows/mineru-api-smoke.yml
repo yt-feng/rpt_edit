@@ -1,5 +1,5 @@
-name: Verify MinerU with one synthetic PDF
-run-name: One-page MinerU API smoke test
+name: Parser integration check
+run-name: Parser integration check
 on:
   pull_request:
     paths:

@@ -1,4 +1,5 @@
-name: Institution fetch test (self-hosted)
+name: Runner connectivity check
+run-name: Runner connectivity check
 
 # Same fetch-only test as institution-fetch-test.yml, but runs on the self-hosted
 # wechat-draft runner (residential / fixed IP). Used to check whether IMF (which

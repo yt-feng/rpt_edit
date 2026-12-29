@@ -1,4 +1,5 @@
-name: Portal weekly growth review
+name: Weekly activity review
+run-name: Weekly activity review
 
 on:
   schedule:

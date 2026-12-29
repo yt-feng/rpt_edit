@@ -1,5 +1,5 @@
-name: Recover historical OCR sources from verified cache only
-run-name: Recover cached OCR ${{ inputs.source_mode }} sources ${{ inputs.date_folder }} from Daily ${{ inputs.source_run_id }}
+name: Cache recovery
+run-name: Cache recovery ${{ inputs.source_mode }} ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
 
 on:
   pull_request:

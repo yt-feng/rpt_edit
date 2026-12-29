@@ -1,9 +1,10 @@
-name: Extended locale translation wake-up
+name: Processing queue check
+run-name: Processing queue check
 
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: [Extended locale source admission]
+    workflows: [Variant intake]
     types: [completed]
     branches: [main]
 

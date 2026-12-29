@@ -1,5 +1,5 @@
-name: Admit complete fresh Market Views originals into durable MinerU roots
-run-name: Fresh MinerU intake ${{ inputs.date_folder }} from archive ${{ inputs.archive_run_id }}
+name: Archive intake
+run-name: Archive intake
 on:
   pull_request:
     paths:

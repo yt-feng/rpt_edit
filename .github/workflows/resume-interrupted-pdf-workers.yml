@@ -1,7 +1,8 @@
-name: Resume interrupted PDF workers
+name: Worker recovery
+run-name: Worker recovery
 on:
   workflow_run:
-    workflows: [Daily report articles and translations, Replay failed report PDF translations, Consulting latest PDF to WeChat, Institution latest PDF to WeChat]
+    workflows: [Batch processing, Shard replay, Document intake, Collection intake]
     branches: [main]
     types: [completed]
 
