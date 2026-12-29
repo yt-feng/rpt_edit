@@ -8,6 +8,7 @@ runs:
   using: composite
   steps:
     - id: selected
+      name: Check selected sources
       shell: bash
       env:
         SELECTED_INSTITUTIONS: ${{ inputs.institutions }}
@@ -22,6 +23,7 @@ runs:
             stream.write(f'enabled={str(enabled).lower()}\n')
         PY
     - id: node
+      name: Set up runtime
       uses: actions/setup-node@v4
       if: steps.selected.outputs.enabled == 'true'
       continue-on-error: true
@@ -55,4 +57,4 @@ runs:
       shell: bash
       run: |
         echo 'IMF_CLOUD_BROWSER_ENABLED=false' >> "$GITHUB_ENV"
-        echo '::warning::Optional IMF browser setup did not complete. Ordinary sources and durable pending intake remain enabled; source health still requires real downloads.'
+        echo '::warning::Optional download setup did not complete. Other sources and retries remain available. Check source health after the next download.'

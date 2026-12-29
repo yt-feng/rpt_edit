@@ -2,7 +2,7 @@ import unittest
 
 import yaml
 
-from check_workflow_labels import problems
+from check_workflow_labels import action_labels, problems, step_labels, valid_detail
 from github_latest_jobs import IncompleteJobs, named_jobs, named_steps
 
 
@@ -41,6 +41,9 @@ class LabelTests(unittest.TestCase):
                                (job["steps"][0], "name", "${{ github.actor }}"),
                                (description, "description", "Send to https://example.org"),
                                (description, "description", "Publish to @brand"),
+                               (description, "description", "Run via examplevendor"),
+                               (job, "name", "Review étude"),
+                               (job["steps"][0], "name", "12345"),
                                (description, "description", "Deploy to ExampleVendor")]:
             original = item[key]
             item[key] = raw
@@ -49,6 +52,31 @@ class LabelTests(unittest.TestCase):
             item[key] = original
         job["steps"][0].pop("name")
         self.assertTrue(check())
+
+    def test_shared_actions_review_input_output_and_nested_commands(self):
+        action = {"name": "Check data", "description": "Check common input files",
+                  "inputs": {"source": {"description": "Select a batch"}},
+                  "outputs": {"result": {"description": "Report item count"}},
+                  "runs": {"using": "composite", "steps": [{"name": "Set up tools", "run": "run_setup"}]}}
+        self.assertTrue(all(map(valid_detail, action_labels(action))))
+        for item, field in [(action, "name"), (action, "description"),
+                            (action["inputs"]["source"], "description"),
+                            (action["outputs"]["result"], "description"),
+                            (action["runs"]["steps"][0], "name")]:
+            original = item[field]
+            item[field] = "Run ExampleVendor"
+            self.assertFalse(all(map(valid_detail, action_labels(action))))
+            item[field] = original
+
+    def test_implicit_command_labels_are_limited_to_simple_setup(self):
+        for step in [{"run": "git --version"}, {"run": "python3 -m pip install 'requests>=2.32,<3'"},
+                     {"uses": "actions/checkout@v4"}]:
+            self.assertEqual([], list(step_labels([step])))
+        for step in [{"uses": "./.github/actions/example"}, {"run": "python tool.py"},
+                     {"run": "python -m pip install app && run_task"}, {"run": "echo raw"},
+                     {"run": "python -m pip install -r inputs/project.txt"},
+                     {"run": "python -m pip install app\nrun_task"}]:
+            self.assertEqual([None], list(step_labels([step])))
 
     def test_explicit_static_title_and_batch_metadata(self):
         sources = {"first.yml": entry(), "next.yaml": entry("Batch recovery")}

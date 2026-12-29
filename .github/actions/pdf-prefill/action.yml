@@ -4,6 +4,7 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
+      name: Set up Python
       with:
         python-version: '3.11'
         cache: pip
@@ -18,6 +19,7 @@ runs:
           --date-dir "$RUNNER_TEMP/$PDF_DATE" --plan-sha256 "$PDF_PLAN" --report "$PDF_REPORT"
         python scripts/pdf_cloud_worker.py restore
     - uses: ./.github/actions/setup-offline-translation
+      name: Install offline translation tools
       if: steps.restore.outputs.complete != 'true'
       with:
         targets: zh,en
