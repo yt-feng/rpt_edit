@@ -160,6 +160,14 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(bd.DistributionError, "readback mismatch"):
             bd.correct_queue(self.api, self.now, [ARTICLE], pins, apply=True, verify=lambda _: True)
 
+    def test_public_status_preserves_counts_and_excludes_providers_and_records(self):
+        source = "Buffer " + " ".join(bd.CADENCE) + " 2026-01-01 12:34 Beijing " + ARTICLE.slug
+        line = bd.public_status(source + " queued 5")
+        for term in ["Buffer", *bd.CADENCE, "12:34", ARTICLE.slug]:
+            self.assertNotIn(term, line)
+        self.assertIn("Route 1 Route 2 Route 3", line)
+        self.assertIn("queued 5", line)
+
     def test_incomplete_snapshot_stops_before_creating_any_posts(self):
         for group in ("queue", "approvals", "history"):
             with self.subTest(group=group):

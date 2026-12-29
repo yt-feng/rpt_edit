@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -66,7 +67,30 @@ def monitor(env, now):
     return result
 
 
+def hosted_review(env, now, *, notify=False):
+    # Expose only stage and gate to the runner. Recreate private alert data inside
+    # the authorized notification step, without passing it via job outputs.
+    result = monitor({
+        "BUFFER_PROFILE": env["REVIEW_PROFILE"],
+        EXPIRY_VARIABLE: env.get("PRIMARY_DATE", ""),
+        "BUFFER_AUX_API_KEY_EXPIRES_AT": env.get("SECONDARY_DATE", ""),
+    }, now)
+    if not notify:
+        for field in ("stage", "should_alert"):
+            print(f"{field}={result[field]}")
+        return
+    if result["should_alert"] != "true":
+        return
+    from send_portal_ops_alert import DEFAULT_WORKER_BASE_URL, send_alert
+    send_alert(worker_base_url=env.get("PORTAL_WORKER_URL", DEFAULT_WORKER_BASE_URL),
+               signing_key=env.get("OPS_ALERT_SIGNING_KEY", "").strip(),
+               subject=result["subject"], text=result["text"],
+               dedupe_key=result["dedupe_key"], dedupe_hours=168, severity=result["severity"])
+    print("Notification processed.")
+
+
 if __name__ == "__main__":
-    result = monitor(os.environ, datetime.now(SHANGHAI))
-    for name, field in result.items():
-        print(f"{name}={field}")
+    try:
+        hosted_review(os.environ, datetime.now(SHANGHAI), notify=sys.argv[1:] == ["--notify"])
+    except Exception as error:
+        raise SystemExit(f"Review failed ({type(error).__name__})") from None
