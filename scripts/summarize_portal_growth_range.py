@@ -1279,6 +1279,116 @@ def comparison_reading(events: list[dict[str, Any]], landing: str) -> tuple[str,
     }
 
 
+def catalog_first_days(path: Path | None) -> dict[str, date]:
+    """Use declared local admission dates from the public projection, never mtime."""
+    if not path:
+        return {}
+    from portal_report_visibility import retired_report_ids, retirement_floor
+    catalog = json.loads(path.read_bytes())
+    if isinstance(catalog, list):
+        catalog = {"items": catalog}
+    if not isinstance(catalog.get("items"), list) or catalog.get("item_count", len(catalog["items"])) != len(catalog["items"]):
+        raise ValueError("Incomplete public projection")
+    blocked = retired_report_ids(catalog) | retirement_floor()
+    seen, result = set(), {}
+    for item in catalog["items"]:
+        key = clean_text(item.get("id"), 160)
+        if not re.fullmatch(r"[0-9a-f]{24}", key) or key in blocked:
+            continue
+        if key in seen:
+            result.pop(key, None)
+            continue
+        seen.add(key)
+        day = parse_date(str(item.get("first_seen_at_bjt") or "")[:10])
+        if day:
+            result[key] = day
+    return result
+
+
+def intake_results(sessions, site_hosts, start, end, first_days, min_count):
+    """Separate exposure of the full intake, landing age and ordered outcomes.
+
+    A row is never a unique visitor or payment. No record identifiers leave
+    this function. The denominator includes records with zero observed visits.
+    """
+    if not first_days:
+        return []
+    days = (end - start).days + 1
+    span = days // 2 if days % 14 == 0 else days
+    ranges = [(start + timedelta(days=i), start + timedelta(days=i + span - 1))
+              for i in range(0, days, span)]
+    result = []
+    for first, last in ranges:
+        counts = defaultdict(Counter)
+        touched = defaultdict(Counter)
+        converted = defaultdict(set)
+        received = {rid: d for rid, d in first_days.items() if first <= d <= last}
+        # A cohort includes a fixed number of local calendar dates. The last
+        # incomplete intakes stay visible but are never counted as failures.
+        windows = {length: {rid for rid, d in received.items()
+                            if d + timedelta(days=length-1) <= last}
+                   for length in (2, 7) if span >= length}
+        for session in sessions:
+            if not first <= session.date <= last:
+                continue
+            match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", session.landing_path)
+            if not match:
+                continue
+            channel = channel_for_session(session, site_hosts)
+            if channel not in {"ai_referral", "organic_search"}:
+                continue
+            rid = match[1]
+            admitted = first_days.get(rid)
+            age = (session.date-admitted).days if admitted else -1
+            band = ("unverified" if age < 0 else "d0_1" if age <= 1 else "d2_6" if age <= 6
+                    else "d7_13" if age <= 13 else "d14_27" if age <= 27 else "d28_plus")
+            events = [e for e in session.events if (d := event_date(e)) and first <= d <= last]
+            if not events:
+                continue
+            groups = [("landing", "all", events), ("age", band, events)]
+            for length, eligible in windows.items():
+                if rid in eligible and 0 <= age < length:
+                    stop = admitted + timedelta(days=length)
+                    groups.append(("cohort", str(length), [e for e in events if admitted <= event_date(e) < stop]))
+            for scope, bucket, items in groups:
+                if not items:
+                    continue
+                registered = any(is_registration_success(e) for e in items)
+                decisions = discovery_decisions(items, session.landing_path)
+                same = [e for e in items if clean_text(e.get("report_id"), 160) == rid]
+                ready = [e for e in same if e.get("type") == "report_open"
+                         and e.get("action") == "detail_load_ready" and e.get("status") == "success"]
+                # Registration is account-level. Require the same session and
+                # an earlier ready event on the particular landing document.
+                completed = any(a < b for r in ready
+                                if clean_text(r.get("session_id"), 160) and (a := parse_instant(r.get("client_ts")))
+                                for e in items if e.get("session_id") == r.get("session_id")
+                                and is_registration_success(e) and (b := parse_instant(e.get("client_ts"))))
+                same_request = discovery_decisions(same, session.landing_path)["membership_accepted"]
+                measures = dict(sessions=1, explicit_session=decisions["explicit_session"],
+                                ready_same_record=bool(ready), ready_then_registration=completed,
+                                registered=registered, membership_accepted=decisions["membership_accepted"],
+                                membership_same_record=same_request,
+                                registration_or_membership=decisions["registration_or_membership"])
+                for source in ("combined", channel):
+                    key = (scope, bucket, source)
+                    counts[key].update(measures)
+                    touched[key][rid] += 1
+                    if decisions["registration_or_membership"]:
+                        converted[key].add(rid)
+        rows = []
+        for key, counter in sorted(counts.items()):
+            if counter["sessions"] < max(2, min_count):
+                continue
+            scope, bucket, channel = key
+            rows.append(dict(scope=scope, bucket=bucket, channel=channel, records_reached=len(touched[key]),
+                             largest_record_sessions=max(touched[key].values()), records_with_outcome=len(converted[key]),
+                             **counter))
+        result.append(dict(start=first.isoformat(), end=last.isoformat(), first_seen=len(received),
+                           complete_intakes={str(days):len(v) for days, v in windows.items()}, rows=rows))
+    return result
+
+
 def discovery_outcomes(
     sessions: Iterable[Session], site_hosts: set[str], start: date, end: date, min_count: int,
 ) -> list[dict[str, Any]]:
@@ -1808,6 +1918,7 @@ def build_growth_review(
     expected_dates: Iterable[str] = (),
     covered_dates: Iterable[str] | None = None,
     catalog_institutions: dict[str, set[str]] | None = None,
+    first_days: dict[str, date] | None = None,
 ) -> dict[str, Any]:
     start = parse_date(start_date)
     end = parse_date(end_date)
@@ -1853,6 +1964,7 @@ def build_growth_review(
         ],
         "acquisition_channels": channels,
         "discovery_outcomes": discovery_outcomes(session_rows, site_hosts, start, end, min_count),
+        "intake_outcomes": intake_results(session_rows, site_hosts, start, end, first_days, min_count),
         "onsite_search_demand": public_search_demand(session_rows, min_count),
         "journey_diagnostics": public_journey_diagnostics(rows, start, end),
         "post_download_diagnostics": public_post_download_diagnostics(rows, start, end),
@@ -1936,6 +2048,31 @@ def markdown_summary(review: dict[str, Any]) -> str:
             f"| {row['channel']} | {row['sessions']} | {row['engaged_sessions']} | {observed(row.get('intentional_engaged_sessions'))} | "
             f"{row['report_open_sessions']} | {row['download_success_sessions']} |"
         )
+    for intake in review.get("intake_outcomes", []):
+        lines.extend([
+            "", f"## 新增内容与自然落地 · {intake['start']} 至 {intake['end']}", "",
+            f"当前公开目录中有 {intake['first_seen']} 份在这段时间首次入库。按北京时间自然日计算，入库日计作第一天。"
+            "入库时间与实际上线、抓取和收录时间可能不同。范围仅含从搜索或 AI 引荐直接落到公开报告原页的会话。",
+            "同一份指详情的记录编号与落地报告一致。注册或申请按会话去重，不能替代实际授权或付费。"
+            "缺失的分组可能没有观测或未达汇总门槛。迟到的新记录不计入尚未走完的批次。", "",
+            "| 口径 | 完整观察的新增份数 | 有来访的份数 | 会话 | 同一份详情就绪 | 就绪后注册 | 全部注册 | 注册或会员受理 | 有结果的份数 | 单篇最多会话 |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        labels = {"all":"全部报告落地", "d0_1":"入库当天至次日", "d2_6":"入库第 3 至 7 天",
+                  "d7_13":"入库第 8 至 14 天", "d14_27":"入库第 15 至 28 天",
+                  "d28_plus":"入库第 29 天起", "unverified":"无法核对日期"}
+        grouped = {(r["scope"], r["bucket"]): r for r in intake["rows"] if r["channel"] == "combined"}
+        for scope, bucket in [("landing", "all"), *(("cohort", k) for k in intake["complete_intakes"]),
+                              *(("age", k) for k in labels if k != "all")]:
+            row = grouped.get((scope, bucket))
+            label = f"新入库首 {bucket} 天" if scope == "cohort" else labels[bucket]
+            eligible = intake["complete_intakes"][bucket] if scope == "cohort" else "—"
+            if row:
+                lines.append(f"| {label} | {eligible} | {row['records_reached']} | {row['sessions']} | "
+                             f"{row['ready_same_record']} | {row['ready_then_registration']} | {row['registered']} | "
+                             f"{row['registration_or_membership']} | {row['records_with_outcome']} | {row['largest_record_sessions']} |")
+            elif scope == "cohort":
+                lines.append(f"| {label} | {eligible} | — | — | — | — | — | — | — | — |")
     for period in review.get("discovery_outcomes", []):
         lines.extend([
             "", f"## 自然访问与注册 · {period['start']} 至 {period['end']}", "",
@@ -2428,6 +2565,7 @@ def main() -> int:
         expected_dates=[day.isoformat() for day in date_range(start, end)],
         covered_dates=covered,
         catalog_institutions=load_catalog_institutions(args.catalog),
+        first_days=catalog_first_days(args.catalog),
     )
     review["data_quality"]["r2_dates_with_events"] = covered
     review["data_quality"]["r2_dates_without_events"] = [

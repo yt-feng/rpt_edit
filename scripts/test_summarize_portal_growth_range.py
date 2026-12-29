@@ -63,6 +63,90 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
                  access_state=state, **extra)
 
 
+class IntakeResultsTests(unittest.TestCase):
+    first = date(2026, 1, 1)
+    last = date(2026, 1, 7)
+    rid = 'a' * 24
+    other = 'b' * 24
+
+    def make(self, key, rid=None, day='2026-01-01', channel='chatgpt.example', ready=None, reverse=False):
+        rid = rid or self.rid
+        base = '/reports/' + rid + '.html'
+        session = growth.Session(key, 'hidden', date.fromisoformat(day), base, referrer_host=channel)
+        def add(kind, action, stamp, target, **attrs):
+            session.events.append(event(str(len(session.events)), day, key, 'hidden',
+                                        event_type=kind, path=base, report_id=target, action=action,
+                                        status='success', client_ts=day+'T09:00:0'+str(stamp)+'+08:00', **attrs))
+        add('page_view', '', 0, rid)
+        if ready:
+            add('report_open', 'detail_load_ready', 2, ready)
+            add('account_auth', 'register', 1 if reverse else 3, '')
+        return session
+
+    def get(self, sessions, dates, threshold=2):
+        rows, = growth.intake_results(sessions, set(), self.first, self.last, dates, threshold)
+        return rows, {(r['scope'], r['bucket']):r for r in rows['rows'] if r['channel']=='combined'}
+
+    def test_full_intake_includes_unvisited_records_and_clips_immature_dates(self):
+        dates = {self.rid:self.first, self.other:self.first, 'c'*24:self.last}
+        sessions = [self.make(str(k),ready=self.rid) for k in range(3)]
+        sessions += [self.make('next',day='2026-01-03'), self.make('late','c'*24,day='2026-01-07'),
+                     self.make('direct',channel='')]
+        out, groups = self.get(sessions, dates)
+        self.assertEqual(out['first_seen'], 3)
+        self.assertEqual(out['complete_intakes'], {'2':2,'7':2})
+        self.assertEqual(groups['landing','all']['sessions'], 5)
+        self.assertEqual(groups['cohort','2']['sessions'], 3)
+        seven = groups['cohort','7']
+        self.assertEqual(seven['sessions'], 4)
+        self.assertEqual(seven['records_reached'], 1)
+        self.assertEqual(seven['records_with_outcome'], 1)
+        self.assertEqual(seven['largest_record_sessions'], 4)
+        self.assertNotIn(self.rid, json.dumps(out))
+        self.assertNotIn('hidden', json.dumps(out))
+
+    def test_order_same_document_and_window_are_required(self):
+        rows = [self.make('same',ready=self.rid), self.make('second',ready=self.other),
+                self.make('before',ready=self.rid,reverse=True), self.make('later',ready=self.rid)]
+        rows[-1].events[-1]['date']='2026-01-03'
+        rows[-1].events[-1]['ts']=rows[-1].events[-1]['client_ts']='2026-01-03T10:00:00+08:00'
+        _, groups = self.get(rows, {self.rid:self.first})
+        self.assertEqual(groups['cohort','2']['registered'], 3)
+        self.assertEqual(groups['cohort','2']['ready_same_record'], 3)
+        self.assertEqual(groups['cohort','2']['ready_then_registration'], 1)
+        self.assertEqual(groups['cohort','7']['ready_then_registration'], 2)
+        self.assertEqual(groups['landing','all']['registered'], 4)
+
+    def test_no_guessing_on_missing_dates_and_low_counts(self):
+        dates = {self.other:self.last}
+        rows = [self.make('x'), self.make('y',self.other)]
+        _, groups = self.get(rows, dates)
+        self.assertEqual(groups['age','unverified']['sessions'], 2)
+        self.assertNotIn(('cohort','2'),groups)
+        self.assertEqual(self.get(rows, dates, 3)[0]['rows'], [])
+        self.assertEqual(growth.intake_results(rows,set(),self.first,self.last,None,2),[])
+
+    def test_uses_only_unambiguous_dates_in_public_projection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'catalog.json'
+            sample = dict(id=self.rid, first_seen_at_bjt='2026-01-01 09:38:01 +0800')
+            rows = [sample, dict(sample,id=self.other), dict(sample,id='c'*24,bank_code='JEF'),
+                    dict(id='d'*24, published_at='2026-01-02'), dict(sample,id='e'*24),dict(sample,id='e'*24)]
+            path.write_text(json.dumps(dict(items=rows,retired_report_ids=[self.other])))
+            self.assertEqual(growth.catalog_first_days(path), {self.rid:self.first})
+            path.write_text(json.dumps(dict(items=rows,item_count=30)))
+            with self.assertRaises(ValueError):
+                growth.catalog_first_days(path)
+
+    def test_summary_retains_separate_windows_and_never_commingles_identifier(self):
+        rows = [event(str(i), '2026-01-01', str(i), 'v', path='/reports/'+self.rid+'.html',
+                      referrer_host='chatgpt.example') for i in range(3)]
+        result = growth.build_growth_review(rows,'2026-01-01','2026-01-14',first_days={self.rid:self.first})
+        self.assertEqual([w['first_seen']for w in result['intake_outcomes']], [1,0])
+        self.assertIn('新入库首 7 天', growth.markdown_summary(result))
+        self.assertNotIn(self.rid,json.dumps(result['intake_outcomes']))
+
+
 class GrowthReviewTest(unittest.TestCase):
     def test_comparison_click_requires_matching_page_later_in_session(self):
         day, path, rid = "2026-01-01", "/sample/", "a" * 24
