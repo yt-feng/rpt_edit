@@ -442,24 +442,24 @@ def write_source_health_summary(source_checks: list[dict[str, Any]]) -> None:
         return
     status_label = {"ok": "OK", "degraded": "DEGRADED", "empty": "EMPTY", "error": "ERROR", "resumed": "RESUMED"}
     lines = [
-        "## Institution source health",
+        "## Source health",
         "",
         "| Source | Status | Items checked | New PDFs | Detail |",
         "|---|---:|---:|---:|---|",
     ]
-    for check in source_checks:
-        detail = str(check.get("error", "")).replace("|", "\\|").replace("\n", " ")[:240]
+    for index, check in enumerate(source_checks, 1):
+        detail = "See failed check" if check.get("error") else ""
         lines.append(
-            f"| {check['institution']} | {status_label.get(check['status'], check['status'])} "
+            f"| Source {index} | {status_label.get(check['status'], 'UNKNOWN')} "
             f"| {check.get('item_count', 0)} | {check.get('new_pdf_count', 0)} | {detail} |"
         )
-    for check in source_checks:
+    for index, check in enumerate(source_checks, 1):
         if check.get("admitted_resume_count", 0):
-            lines.append(f"- {check['institution']}: {check['admitted_resume_count']} admitted original(s) resumed; "
+            lines.append(f"- Source {index}: {check['admitted_resume_count']} admitted original(s) resumed; "
                          f"{check['live_download_attempted']} live source download attempt(s). "
                          "Prior official receipts establish the restored bytes; no fresh HTTP success is claimed.")
         if check.get("verified_original_recovery_count", 0):
-            lines.append(f"- {check['institution']}: {check['verified_original_recovery_count']} reviewed original(s) "
+            lines.append(f"- Source {index}: {check['verified_original_recovery_count']} reviewed original(s) "
                          "recovered from private cache. Live PDF access remains unverified.")
     with open(summary_path, "a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")

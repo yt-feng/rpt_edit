@@ -316,7 +316,7 @@ def write_summary(output_dir: Path, payload: dict[str, Any]) -> None:
         summary = os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:
             with open(summary, 'a') as stream:
-                stream.write(f"Institution reports: generated **{payload.get('generated_report_count', 0)}**, "
+                stream.write(f"Documents generated **{payload.get('generated_report_count', 0)}**, "
                     f"dependency-held **{payload.get('deferred_sources', 0)}**. "
                     "Held sources remain pending and are not published.\n")
 

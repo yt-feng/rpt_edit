@@ -153,8 +153,12 @@ class DailyEdition(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": temp + "/summary"}):
             edition.write_summary(report)
             result = Path(temp, "summary").read_text()
-            self.assertIn("| KC桌面 | 3 | 2 / 2 / 2 | 已核对 |", result)
-            self.assertIn("| TT与老葛 | — | — | 未通过核对 |", result)
+            labels = {name: f"渠道 {i}" for i, name in enumerate(edition.ACCOUNT_NAMES.values(), 1)}
+            first, second = [labels[row["account"]] for row in report["accounts"]]
+            self.assertIn(f"| {first} | 3 | 2 / 2 / 2 | 已核对 |", result)
+            self.assertIn(f"| {second} | — | — | 未通过核对 |", result)
+            for name in labels:
+                self.assertNotIn(name, result)
 
     def test_reconciliation_accepts_editor_holds_and_distinguishes_verified_minimum(self):
         report = dict(publication_date=DAY.isoformat(), complete=False, applied=True, accounts=[

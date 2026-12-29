@@ -114,6 +114,9 @@ class RestoreFailedIntakeTests(unittest.TestCase):
                 'actions/runs/42/attempts/1/jobs?per_page=100': earlier,
                 'actions/runs/42/attempts/2/jobs?per_page=100': latest}.__getitem__
         self.assertEqual(recovery.verify_failed_run(repo, '42', '261201', read), name)
+        earlier_handoff['name'] = 'Upload translated reports to private R2 handoff'
+        upload['name'] = 'Upload drafts'
+        self.assertEqual(recovery.verify_failed_run(repo, '42', '261201', read), name)
         for handoff in (earlier_handoff, latest_handoff):
             with self.subTest(handoff=handoff):
                 handoff['conclusion'] = 'success'

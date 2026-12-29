@@ -80,7 +80,7 @@ def _read(client, bucket, key, day):
 
 
 def _summary(day: str, status: str, ledger: dict | None = None) -> None:
-    text = f"Market Views · {day} UTC+8 · {status}"
+    text = f"Daily budget · {day} UTC+8 · {status}"
     if ledger is not None:
         cost = ledger["settled"] / 1_000_000
         held = sum(ledger["pending"].values()) / 1_000_000

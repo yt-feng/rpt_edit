@@ -516,7 +516,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   translate-institution-report:
     continue-on-error: ${{ github.event_name == 'schedule' }}
@@ -646,7 +646,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
           echo "blocked=true" >> "$GITHUB_OUTPUT"
 
   fetch-and-build:
@@ -758,7 +758,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   # Keep retries independent of verified delivery and email notifications.
   source-health:
@@ -774,7 +774,8 @@ jobs:
           DELIVERY_VERIFIED: ${{ needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.account_draft_target_met == 'true' }}
           ALERT_SOURCES: ${{ needs.prepare-institution.outputs.source_health_alert_institutions }}
         run: |
-          echo "Required sources with incomplete intake: $FAILED_SOURCES" >> "$GITHUB_STEP_SUMMARY"
+          IFS=',' read -r -a failed_items <<< "$FAILED_SOURCES"
+          echo "Incomplete required sources: ${#failed_items[@]}" >> "$GITHUB_STEP_SUMMARY"
           echo "The next daily fetch will retry these sources." >> "$GITHUB_STEP_SUMMARY"
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "Scheduled intake will retain the source gap in the retry ledger." >> "$GITHUB_STEP_SUMMARY"
@@ -782,10 +783,10 @@ jobs:
           fi
           if [ -n "$ALERT_SOURCES" ]; then
             if [ "$DELIVERY_VERIFIED" = true ]; then
-              echo "WeChat verified at least three drafts on each account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
-              echo "::warning::Repeated source gaps after verified draft delivery: $ALERT_SOURCES"
+              echo "Verified at least three drafts per account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Repeated source gaps remain after verified draft delivery."
             else
-              echo "::error::Required sources need attention: $ALERT_SOURCES"
+              echo "::error::Required sources need attention. See the source health report."
               exit 1
             fi
           fi
@@ -979,7 +980,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   cleanup-private-handoff:
     continue-on-error: ${{ github.event_name == 'schedule' }}
@@ -1013,4 +1014,4 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"

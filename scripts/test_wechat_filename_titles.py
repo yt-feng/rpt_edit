@@ -434,6 +434,26 @@ class WeChatFilenameTitleTests(unittest.TestCase):
         self.assertIn("CCL", selected)
         self.assertEqual("fallback_missing_required_terms", decision["selection_reason"])
 
+    def test_run_summary_only_includes_counts_and_preserves_the_local_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary"
+            with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(summary)}):
+                path = write_wechat_title_log(
+                    output_dir=Path(tmp),
+                    date_folder="261229",
+                    source="private-feed",
+                    articles=[{"title": "private-draft", "source_report_name": "private-source"}],
+                    skipped=[{"title": "private-skipped"}],
+                )
+            visible = summary.read_text(encoding="utf-8")
+            self.assertIn("Checked 2 items. Uploaded 1. Skipped 1.", visible)
+            self.assertNotIn("private-", visible)
+            ledger = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("private-feed", ledger["source"])
+            self.assertEqual("private-draft", ledger["articles"][0]["final_wechat_title"])
+            self.assertEqual("private-source", ledger["articles"][0]["source_report_name"])
+            self.assertEqual("private-skipped", ledger["articles"][1]["final_wechat_title"])
+
     def test_daily_title_log_keeps_source_candidates_and_final_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)

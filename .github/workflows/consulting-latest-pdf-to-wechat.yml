@@ -353,7 +353,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   upload-wechat-drafts:
     name: Upload drafts
@@ -533,7 +533,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   cleanup-private-handoff:
     continue-on-error: ${{ github.event_name == 'schedule' }}
@@ -567,4 +567,4 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"

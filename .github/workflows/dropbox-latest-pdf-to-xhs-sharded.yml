@@ -212,15 +212,15 @@ jobs:
           echo "commit_results=${{ github.event.inputs.commit_results || 'false' }}" >> "$GITHUB_OUTPUT"
       - name: Print resolved plan
         run: |
-          echo "::notice::Dropbox readiness wakes this workflow for the exact batch. The 02:00 Asia/Shanghai check reconciles missing receipts. XHS, Xianyu, podcast copy and podcast audio/video are disabled."
+          echo "::notice::Source readiness starts an exact batch. The scheduled check reconciles missing receipts."
           if [ -n "${{ steps.vars.outputs.expected_dropbox_date_folder }}" ]; then
-            echo "::notice::Latest-source runs require the latest Dropbox batch within one calendar day of Beijing run date ${{ steps.vars.outputs.expected_dropbox_date_folder }}; older or future-dated batches fail closed."
+            echo "::notice::Latest-source runs require the latest source batch within one calendar day of Beijing run date ${{ steps.vars.outputs.expected_dropbox_date_folder }}; older or future-dated batches fail closed."
           fi
-          echo "::notice::Report selection mode=${{ steps.vars.outputs.report_selection_mode }}. Default all mode keeps stock/company reports for long-tail WeChat search."
+          echo "::notice::Selection mode=${{ steps.vars.outputs.report_selection_mode }}."
           echo "::notice::Default plan processes ALL selected candidates, sharded as 40 x 5 = up to 200 reports."
-          echo "::notice::WeChat draft upload defaults to xhs_notes, so successful MinerU report articles can enter drafts without waiting for Portal translated PDFs."
-          echo "::notice::WeChat freepublish is opt-in because it requires separate Official Account API permission."
-          echo "::notice::At the end, publish-ready split ZIPs will be created from generated report folders, excluding MinerU raw files."
+          echo "::notice::The default draft path can proceed before rendering finishes."
+          echo "::notice::Publishing requires an explicit request and separate permission."
+          echo "::notice::At the end, publish-ready split ZIPs will be created from generated report folders, excluding raw parser files."
 
   select-macro-reports:
     needs: resolve-inputs
@@ -269,9 +269,9 @@ jobs:
           REQUESTED_DATE="${{ needs.resolve-inputs.outputs.dropbox_date_folder }}"
           EXPECTED_DATE="${{ needs.resolve-inputs.outputs.expected_dropbox_date_folder }}"
           if [ -n "$REQUESTED_DATE" ]; then
-            echo "::notice::Downloading exact Dropbox date folder $REQUESTED_DATE once for report selection."
+            echo "::notice::Downloading exact source folder $REQUESTED_DATE once for report selection."
           else
-            echo "::notice::Downloading latest Dropbox PDFs once for report selection."
+            echo "::notice::Downloading latest source documents once for report selection."
           fi
           python scripts/download_dropbox_latest_pdfs.py \
             --dropbox-root "${{ needs.resolve-inputs.outputs.dropbox_root }}" \
@@ -337,7 +337,7 @@ jobs:
           set -o pipefail
           CANDIDATE_COUNT="${{ needs.resolve-inputs.outputs.max_total_reports }}"
           if [ "$CANDIDATE_COUNT" = "0" ]; then CANDIDATE_COUNT="9999"; fi
-          echo "::notice::Classifying PDFs with DeepSeek. Selection mode=${{ needs.resolve-inputs.outputs.report_selection_mode }}; candidate cap=$CANDIDATE_COUNT."
+          echo "::notice::Classifying documents. Selection mode=${{ needs.resolve-inputs.outputs.report_selection_mode }}; candidate cap=$CANDIDATE_COUNT."
           python scripts/select_macro_trend_pdfs.py \
             --input-dir "_dropbox_latest_pdfs" \
             --output-dir "_selected_macro_pdfs" \
@@ -349,7 +349,7 @@ jobs:
           cp "macro_selection_progress.log" "_selected_macro_pdfs/macro_selection_progress.log"
       - name: Print selection result
         run: |
-          echo "::notice::Latest Dropbox folder=${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}, pdf_count=${{ steps.replay.outputs.pdf_count || steps.dropbox.outputs.pdf_count }}."
+          echo "::notice::Selected folder=${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}, pdf_count=${{ steps.replay.outputs.pdf_count || steps.dropbox.outputs.pdf_count }}."
           echo "::notice::Report candidates=${{ steps.replay.outputs.candidate_count || steps.select_macro.outputs.candidate_count }}, selected=${{ steps.replay.outputs.process_count || steps.select_macro.outputs.process_count }}."
       - name: Compute shard matrix
         id: shard_matrix
@@ -572,7 +572,7 @@ jobs:
           cp "_selected_macro_pdfs/selected_macro_candidates.json" "$OUTPUT_DIR/selected_macro_candidates.json" || true
           cp "_selected_macro_pdfs/selected_to_process_manifest.json" "$OUTPUT_DIR/selected_to_process_manifest.json" || true
           cp "_selected_macro_pdfs/macro_selection_progress.log" "$OUTPUT_DIR/macro_selection_progress.log" || true
-          echo "::notice::Shard ${{ matrix.shard_index }} generating text/images from selected reports into $OUTPUT_DIR."
+          echo "::notice::Shard ${{ matrix.shard_index }} generating text and images from selected inputs."
           python scripts/run_pdf_to_xhs_in_batches.py \
             --input-dir "_selected_macro_pdfs" \
             --output-dir "$OUTPUT_DIR" \
@@ -604,7 +604,7 @@ jobs:
           from daily_market_source_status import require_provider_only_failure
           summary = json.loads((Path(os.environ['OUTPUT_DIR']) / 'batch_run_summary.json').read_text())
           count = require_provider_only_failure(summary)
-          print(f'::warning::{count} MinerU failure(s); completed tasks retained. Backup PDF may proceed.')
+          print(f'::warning::{count} extraction failure(s); completed tasks retained. Backup PDF may proceed.')
           PY
       - name: Attach original images without additional copy generation
         if: ${{ steps.gate.outputs.run == 'true' && steps.completed.outputs.complete != 'true' }}
@@ -687,7 +687,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
           if [ ! -f _selected_macro_manifest/selected_to_process_manifest.json ] || [ ! -d "$OUTPUT_DIR" ]; then
-            echo "::notice::No source-bound report directory is available for a Market Views snapshot."
+            echo "::notice::No source-bound report directory is available for a source snapshot."
             exit 0
           fi
           SNAPSHOT_DIR="$RUNNER_TEMP/market-views-available/shard_${{ matrix.shard_index }}"
@@ -826,7 +826,7 @@ jobs:
         run: |
           set -o pipefail
           DATE_DIR="xhs_notes/dropbox/${{ needs.select-macro-reports.outputs.latest_folder }}"
-          echo "::notice::Packaging publish-ready outputs from $DATE_DIR, excluding MinerU raw/source files."
+          echo "::notice::Packaging approved outputs, excluding raw parser files."
           echo "::notice::Using split ZIPs with --max-zip-mb 90 so every committed ZIP stays below GitHub's 100 MB file limit."
           python scripts/package_publish_ready_outputs.py \
             --date-dir "$DATE_DIR" \
@@ -1047,7 +1047,7 @@ jobs:
           else
             test "$OCR_SYNTHESIS" = success
             echo "source_kind=ocr-synthesis" >> "$GITHUB_OUTPUT"
-            echo "::notice::Complete original inventory attempted through OCR and DeepSeek synthesis."
+            echo "::notice::Attempted extraction and synthesis for all originals."
           fi
       - name: Summarize service usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
@@ -1153,7 +1153,7 @@ jobs:
             SOURCE_KIND="$RECOVERY_KIND"
             EXPECTED_SHARDS=1
           fi
-          echo "::notice::All bank-report shards for $DATE_FOLDER are in private R2. Dispatching the matching Market Views issue now."
+          echo "::notice::All shards for the selected batch are in private storage. Starting the matching document build."
           RUN_URL="$(gh workflow run market-views-latex-pdf.yml \
             --repo "$GITHUB_REPOSITORY" \
             --ref main \
@@ -1171,7 +1171,7 @@ jobs:
             echo "Unable to resolve dispatched Market Views run from: $RUN_URL" >&2
             exit 1
           fi
-          echo "::notice::Waiting for Market Views run $MARKET_RUN_ID."
+          echo "::notice::Waiting for document run $MARKET_RUN_ID."
           python3 -B scripts/watch_dispatched_workflow.py \
             --repo "$GITHUB_REPOSITORY" --run-id "$MARKET_RUN_ID" \
             --workflow .github/workflows/market-views-latex-pdf.yml
@@ -1203,7 +1203,7 @@ jobs:
           test "$SELECTED_COUNT" -gt 0
           test "$DELIVERY_RESULT" = success
           if [ "$PRIMARY_READY" != true ]; then
-            echo "::notice::Market Views delivered through verified recovered sources. Article delivery is checked separately."
+            echo "::notice::Document delivered from verified recovered sources. Related content is checked separately."
           fi
 
   push-xhs-notes-wechat-drafts:
@@ -1339,9 +1339,9 @@ jobs:
           PUBLISH_ARGS=()
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" = "true" ]; then
             PUBLISH_ARGS+=(--publish)
-            echo "::notice::Uploading and publishing generated xhs_notes articles from xhs_notes/dropbox/$DATE_FOLDER"
+            echo "::notice::Uploading and publishing generated content for the selected batch"
           else
-            echo "::notice::Uploading generated xhs_notes articles to WeChat drafts from xhs_notes/dropbox/$DATE_FOLDER"
+            echo "::notice::Uploading prepared content as drafts"
           fi
           UPLOADER=(python scripts/push_xhs_notes_to_wechat_drafts.py)
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" != "true" ]; then
@@ -1871,9 +1871,9 @@ jobs:
           PUBLISH_ARGS=()
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" = "true" ]; then
             PUBLISH_ARGS+=(--publish)
-            echo "::notice::Uploading and publishing $MAX_ARTICLES Portal translated reports from portal_translated_reports/$DATE_FOLDER"
+            echo "::notice::Uploading and publishing $MAX_ARTICLES translated documents from the selected batch"
           else
-            echo "::notice::Uploading $MAX_ARTICLES Portal translated reports to WeChat drafts from portal_translated_reports/$DATE_FOLDER"
+            echo "::notice::Uploading $MAX_ARTICLES translated documents as drafts"
           fi
           python scripts/push_portal_translated_to_wechat_drafts.py \
             --translated-root "portal_translated_reports" \

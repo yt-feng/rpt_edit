@@ -150,7 +150,7 @@ jobs:
           fi
           echo "date_folder=$DATE_FOLDER" >> "$GITHUB_OUTPUT"
           echo "article_count=$ARTICLE_COUNT" >> "$GITHUB_OUTPUT"
-          echo "::notice::Replaying $ARTICLE_COUNT ARK article(s) from run ${{ steps.replay.outputs.run_id }}."
+          echo "::notice::Replaying $ARTICLE_COUNT feed item(s) from run ${{ steps.replay.outputs.run_id }}."
 
       - name: Set up Python
         if: ${{ steps.replay.outputs.enabled != 'true' }}
@@ -275,7 +275,7 @@ jobs:
           fi
           echo "date_folder=$DATE_FOLDER" >> "$GITHUB_OUTPUT"
           echo "article_count=$ARTICLE_COUNT" >> "$GITHUB_OUTPUT"
-          echo "::notice::ARK handoff date=$DATE_FOLDER article_count=$ARTICLE_COUNT replay=$REPLAY_ENABLED."
+          echo "::notice::Handoff item count=$ARTICLE_COUNT replay=$REPLAY_ENABLED."
 
       - name: Store draft content and attachments privately
         if: ${{ steps.replay.outputs.enabled != 'true' && steps.fetch.outputs.article_count != '0' }}
@@ -423,7 +423,7 @@ jobs:
           DATE="${{ needs.fetch-and-build.outputs.date_folder }}"
           TRANSLATED_DIR="portal_translated_reports/ark/$DATE"
           if [ ! -d "$TRANSLATED_DIR" ]; then
-            echo "::error::Generated ARK artifact is missing $TRANSLATED_DIR."
+            echo "::error::The generated archive lacks its translation directory."
             exit 1
           fi
 

@@ -257,7 +257,7 @@ jobs:
             -f compile_latex=false)"
           MARKET_RUN_ID="${RUN_URL##*/}"
           [[ "$MARKET_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          echo "Market Views recovery: $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Recovery run $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
           gh run watch "$MARKET_RUN_ID" --repo "$GITHUB_REPOSITORY" --compact --exit-status --interval 15
       - name: Delete consumed native source handoff after the PDF succeeds
         if: ${{ inputs.generate_pdf && !inputs.archive_originals_only }}

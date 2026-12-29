@@ -98,7 +98,7 @@ jobs:
           REPORT_OFFSET="${{ github.event.inputs.report_offset || '0' }}"
           MODEL="${{ github.event.inputs.model || 'deepseek-flash' }}"
           BASE_URL="${{ github.event.inputs.deepseek_base_url || 'https://api.deepseek.com' }}"
-          echo "::notice::Building $MAX_REPORTS Portal translated report PDF(s) from xhs_notes/dropbox/$DATE_FOLDER"
+          echo "::notice::Building $MAX_REPORTS translated documents for the selected batch"
           python scripts/build_portal_translated_reports.py \
             --dropbox-output-root "xhs_notes/dropbox" \
             --date-folder "$DATE_FOLDER" \

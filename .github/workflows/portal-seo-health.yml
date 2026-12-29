@@ -54,7 +54,7 @@ jobs:
           if [[ -f private-summary/seo-health.md ]]; then
             cat private-summary/seo-health.md >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '%s\n' '# Portal SEO 健康检查' '' '- 检查程序未生成汇总文件。' >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' '# 公开页面检查' '' '- 检查程序未生成汇总文件。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload short-lived private audit

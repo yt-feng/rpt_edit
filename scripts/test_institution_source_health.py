@@ -382,7 +382,9 @@ set -e
                         self.assertTrue(result.stdout.startswith(annotation), result.stdout)
                     else:
                         self.assertEqual(result.stdout, "")
-                    self.assertIn("oecd,adb", summary.read_text())
+                    self.assertIn("Incomplete required sources: 2", summary.read_text())
+                    self.assertNotIn("oecd", summary.read_text() + result.stdout)
+                    self.assertNotIn("adb", summary.read_text() + result.stdout)
                     self.assertIn("retry", summary.read_text())
         self.assertIn("source_health == 'degraded'", source_job)
         self.assertIn('if [ -n "$ALERT_SOURCES" ]; then', source_job)

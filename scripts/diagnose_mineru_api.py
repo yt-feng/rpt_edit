@@ -353,7 +353,7 @@ def main(env=None, *, store_factory=single_attempt_store, opener=None):
         Path(env['RUNNER_TEMP'], 'mineru-api-diagnostics.json').write_text(encoded)
         if env.get('GITHUB_STEP_SUMMARY'):
             auth, old, download = report['authentication'], report['historical_tasks'], report['result_download']
-            summary = (f"MinerU authentication: {auth['configured_count']} configured slots; "
+            summary = (f"Authentication: {auth['configured_count']} configured slots; "
                        f"network_stop={auth['network_stop']}\n\n"
                        f"Historical cached tasks: {old['state_counts']}; reasons are provider diagnostics.\n\n"
                        f"Result download probe: {download['status']}; full ZIP verified=false.\n\n"

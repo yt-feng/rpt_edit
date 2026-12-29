@@ -17,7 +17,7 @@ import requests
 
 from deepseek_http import DeepSeekResponseError, request_with_key_fallback, request_with_retry
 from deepseek_usage import record_attempt
-from summarize_deepseek_usage import load_prices, markdown_report, summarize
+from summarize_deepseek_usage import load_prices, markdown_report, public_totals, summarize
 
 USAGE = {
     "prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120,
@@ -116,6 +116,11 @@ class DeepSeekUsageTests(unittest.TestCase):
         self.assertEqual(summary["totals"]["total_tokens"], 240)
         self.assertEqual(Decimal(summary["totals"]["estimated_cost_cny"]), Decimal("0.00038"))
         self.assertEqual(len(summary["groups"]), 2)
+        visible = public_totals(summary)
+        self.assertIn("Requests 2", visible)
+        self.assertIn("output tokens 40", visible)
+        for private_label in ("deepseek", "report.edit", "0.00038"):
+            self.assertNotIn(private_label, visible.lower())
         self.assertIn("within output", markdown_report(summary))
 
     @patch("deepseek_http.requests.post")

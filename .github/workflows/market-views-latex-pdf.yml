@@ -552,7 +552,7 @@ jobs:
           MODEL="deepseek-flash"
           BASE_URL="https://api.deepseek.com"
           COMPILE_LATEX="${{ github.event.inputs.compile_latex || 'false' }}"
-          echo "::notice::Building bank-led Market Views with dynamic topic planning and per-section DeepSeek coverage validation."
+          echo "::notice::Building the document and validating coverage by section."
           python scripts/build_market_views_pdf.py \
             --dropbox-output-root "xhs_notes/dropbox" \
             --extra-roots "xhs_notes/institutions,xhs_notes/consulting" \
@@ -580,7 +580,7 @@ jobs:
             echo "Expected issue date $EXPECTED_DATE_FOLDER but builder resolved $RESOLVED_DATE_FOLDER." >&2
             exit 1
           fi
-          echo "::notice::Resolved market views date folder: $RESOLVED_DATE_FOLDER"
+          echo "::notice::Resolved document date folder $RESOLVED_DATE_FOLDER"
           echo "DATE_FOLDER=$RESOLVED_DATE_FOLDER" >> "$GITHUB_ENV"
 
       - name: Render fast PDF without LaTeX install
@@ -656,7 +656,7 @@ jobs:
             echo "Expected Market Views PDF is missing before private archive: $PDF_PATH" >&2
             exit 1
           fi
-          echo "::notice::Archiving the exact $EXPECTED_DATE_FOLDER Market Views PDF in private R2."
+          echo "::notice::Archiving the exact $EXPECTED_DATE_FOLDER document in private storage."
           RECEIPT_ARGS=()
           if [ "$MARKET_EDITION" = "ocr-synthesis" ]; then
             RECEIPT_ARGS+=(--source-receipt "market_view_summaries/$DATE_FOLDER/ocr_synthesis_receipt.json")

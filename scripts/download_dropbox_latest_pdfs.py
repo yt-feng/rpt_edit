@@ -200,11 +200,11 @@ def write_input_summary(diagnostics: dict[str, Any]) -> None:
         return
     try:
         with open(summary_path, "a", encoding="utf-8") as stream:
-            stream.write("## Dropbox input selection\n\n")
+            stream.write("## Input selection\n\n")
             stream.write("```json\n" + json.dumps(diagnostics, ensure_ascii=True, indent=2) + "\n```\n")
             stream.write("Input download status is not article generation or publication status.\n\n")
     except OSError:
-        log("WARNING: Could not write Dropbox input summary; primary result is unchanged.")
+        log("WARNING: Could not write input summary. The primary result is unchanged.")
 
 
 def safe_local_relpath(dropbox_path: str, latest_path: str, fallback_name: str) -> str:
