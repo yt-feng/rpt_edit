@@ -64,6 +64,78 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
 
 
 class GrowthReviewTest(unittest.TestCase):
+    def test_comparison_click_requires_matching_page_later_in_session(self):
+        day, path, rid = "2026-01-01", "/sample/", "a" * 24
+        def row(uid, sec, **other):
+            return event(uid, day, "s", "v", page="research_comparison", landing_path=path,
+                         source="reading_01_zh", client_ts=day+f"T09:00:{sec:02d}Z", **other)
+        entry = row("entry", 0, path=path)
+        click = row("click", 2, path=path, event_type="report_text_view", action="compare_record", report_id=rid)
+        view = row("view", 3, path="/reports/" + rid + ".html")
+        code, m = growth.comparison_reading([entry, view, click, click], path)
+        self.assertEqual(code, "reading_01_zh")
+        self.assertTrue(m["compare_record_view"])
+        for wrong in [dict(view, session_id="other"), dict(view, client_ts=click["client_ts"]),
+                      dict(view, path="/reports/" + "b"*24 + ".html")]:
+            _, m = growth.comparison_reading([entry, click, wrong], path)
+            self.assertTrue(m["compare_record"])
+            self.assertFalse(m["compare_record_view"])
+        self.assertIsNone(growth.comparison_reading([dict(entry, source="uncontrolled")], path))
+        rows = [dict(x, session_id=f"s{i}", id=x["id"]+str(i), referrer_host="bing.example")
+                for x in (entry, click, view) for i in range(2)]
+        report = growth.build_growth_review(rows, day, day)
+        item, = [r for r in report["discovery_outcomes"][0]["rows"] if r["dimension"] == "comparison"]
+        self.assertEqual((item["sessions"], item["compare_record_view"]), (2, 2))
+        self.assertNotIn(rid, json.dumps(item))
+        growth.validate_aggregate_review(report)
+
+    def test_explicit_applications_are_deduplicated_and_bound_to_the_entry_page(self):
+        path = "/reports/" + "a" * 24 + ".html"
+        def request(i, action, **other):
+            fields = dict(event_type="membership_request", request_kind="membership", status="success",
+                          placement="report_landing", path=path, measurement_version="membership-v1")
+            fields.update(other)
+            return event(str(i), "2026-01-01", "s", "v", action=action, **fields)
+        rows = [request(1, "cta_impression", status="guest"), request(2, "cta_click", status="guest"),
+                request(3, "form_start"), request(4, "submitted"), request(5, "deduplicated"),
+                request(6, "submitted", request_kind="access", placement="research_result")]
+        first = growth.discovery_decisions(rows, path)
+        for flag in ("membership_accepted", "inline_cta_impression", "inline_cta_click", "inline_accepted",
+                     "inline_without_registration", "access_accepted", "membership_without_registration"):
+            self.assertTrue(first[flag], flag)
+        self.assertFalse(growth.discovery_decisions(rows, path.replace("a", "b"))["inline_measured"])
+        bad = [request(7, "submitted", measurement_version="unknown"), request(8, "submitted", status="error")]
+        self.assertFalse(growth.discovery_decisions(bad, path)["membership_accepted"])
+        rows.append(request(9, "register", event_type="account_auth"))
+        result = growth.discovery_decisions(rows, path)
+        self.assertTrue(result["registration_or_membership"])
+        self.assertFalse(result["inline_without_registration"])
+        self.assertFalse(result["membership_without_registration"])
+        report = growth.build_growth_review(rows, "2026-01-01", "2026-01-01")
+        actions = report["journey_diagnostics"]["client_actions"]
+        self.assertTrue(any(x["placement"] == "report_landing" and x["action"] == "cta_click" for x in actions))
+        self.assertTrue(any(x["placement"] == "research_result" for x in actions))
+        growth.validate_aggregate_review(report)
+
+    def test_discovery_decisions_require_increasing_client_times_and_one_session(self):
+        def action(kind, name, status, second, identity="s"):
+            return event(name, "2026-01-01", identity, "same-visitor", event_type=kind,
+                         action=name, status=status, client_ts=f"2026-01-01T09:00:{second:02d}+08:00")
+        ready = action("report_open", "detail_load_ready", "success", 1)
+        start = action("account_auth", "form_start", "register", 2)
+        done = action("account_auth", "register", "success", 3)
+        downloaded = action("download_success", "download", "success", 4)
+        forward = growth.discovery_decisions([downloaded, done, start, ready], "/")
+        self.assertTrue(forward["ready_start_registration"])
+        self.assertTrue(forward["registration_before_download"])
+        self.assertFalse(forward["download_before_registration"])
+        for altered in [dict(start, client_ts=ready["client_ts"]), dict(start, client_ts=None),
+                        dict(start, session_id=""), dict(start, client_ts=downloaded["client_ts"])]:
+            self.assertFalse(growth.discovery_decisions([ready, altered, done], "/")["ready_start_registration"])
+        with self.assertRaises(ValueError):
+            growth.discovery_decisions([ready, dict(done, session_id="other")], "/")
+        self.assertFalse(growth.discovery_decisions([dict(ready, session_id="")], "/")["explicit_session"])
+
     def test_discovery_groups_are_independent_and_clip_cross_period_success(self):
         a, b, last = "2026-01-07", "2026-01-08", "2026-01-14"
         path = "/reports/" + "a" * 24 + ".html"
@@ -92,6 +164,11 @@ class GrowthReviewTest(unittest.TestCase):
                       "start_with_registration", "submit_with_registration", "download_success"):
             self.assertEqual(doc[field], 1)
         self.assertEqual(doc["download_with_registration"], 0)
+        self.assertEqual(doc["registration_or_membership"], 1)
+        self.assertEqual(doc["ready_start_registration"], 0)
+        self.assertEqual(next(row["sessions"] for row in early["rows"]
+                              if row["dimension"] == "provider_family"), 5)
+        self.assertFalse(any(r["dimension"] == "provider_family" for r in late["rows"]))
         self.assertFalse(any(r["dimension"] == "public_document" for r in late["rows"]))
         self.assertEqual(next(r["sessions"] for r in late["rows"] if r["dimension"] == "total"), 2)
         self.assertNotIn("private-", json.dumps(review["discovery_outcomes"]))

@@ -79,7 +79,7 @@ JOURNEY_ERROR_CATEGORIES = {"auth", "quota", "forbidden", "network", "timeout", 
 FORM_CONFIRMATION_KINDS = {"registration", "report", "course", "membership", "research", "newsfeed", "feedback", "unknown"}
 FORM_CONFIRMATION_STATUSES = {"provider_accepted", "failed", "outcome_unknown", "unavailable", "no_email"}
 JOURNEY_ACTIONS: dict[str, set[str]] = {
-    "membership_request": MEMBERSHIP_ACTIONS,
+    "membership_request": MEMBERSHIP_ACTIONS | {"cta_impression", "cta_click"},
     "account_auth": {
         "cta_impression", "cta_click", "modal_open", "mode_selected", "form_start",
         "form_submit", "form_abandon", "modal_close", "intent_resumed", "register",
@@ -115,7 +115,7 @@ JOURNEY_PLACEMENTS = {
     "daily_goal", "account_modal", "research_tab", "home_research", "blog_article", "public_cache",
     "guest", "registered", "member", "admin", "free", "paid", "premium",
     "account", "membership", "access", "support", "privacy", "refund", "deep_link", "post_download",
-    "course_full", "feedback", "report_discussion", "english_commentary",
+    "course_full", "feedback", "report_discussion", "english_commentary", "report_landing", "research_result",
 }
 JOURNEY_CONTEXTS = {"report", "course"}
 ENGAGEMENT_EVENT_TYPES = {
@@ -1172,6 +1172,113 @@ def reading_list_sessions(sessions: Iterable[Session], site_hosts: set[str], min
     return output
 
 
+def discovery_decisions(events: list[dict[str, Any]], landing: str) -> dict[str, bool]:
+    """Only explicit sessions. A request receipt is not a subscription.
+
+    Ordered paths use distinct client times. Never reconstruct an order from
+    network arrival, visitor keys or timestamps on different sessions.
+    """
+    active = [e for e in events if clean_text(e.get("session_id"), 160)]
+    if len({clean_text(e.get("session_id"), 160) for e in active}) > 1:
+        raise ValueError("Mixed explicit sessions")
+    stamps: dict[str, list[datetime]] = defaultdict(list)
+    seen: set[str] = set()
+    for event in active:
+        event_type = event.get("type")
+        action = event.get("action")
+        status = event.get("status")
+        step = ""
+        if event_type == "membership_request" and event.get("measurement_version") == MEMBERSHIP_MEASUREMENT_VERSION:
+            kind = event.get("request_kind")
+            if kind in ("access", "membership"):
+                seen.add(kind + "_measured")
+                accepted = action in MEMBERSHIP_SUCCESS_ACTIONS and status == "success"
+                if accepted:
+                    seen.add(kind + "_accepted")
+                if (kind == "membership" and event.get("placement") == "report_landing"
+                        and re.fullmatch(r"/(?:[a-z]{2,3}(?:-[a-zA-Z]{2,4})?/)?reports/[a-f0-9]{16,64}\.html", landing)
+                        and normalize_path(event.get("path")) == landing):
+                    seen.add("inline_measured")
+                    if action in ("cta_impression", "cta_click", "form_start"):
+                        seen.add("inline_" + action)
+                    if accepted:
+                        seen.add("inline_accepted")
+        if event_type == "report_open" and action == "detail_load_ready" and status == "success":
+            step = "ready"
+        elif event_type == "account_auth" and action == "form_start" and status == "register":
+            step = "start"
+        elif is_registration_success(event):
+            step = "registered"
+        elif event_type == "download_success":
+            step = "download"
+        if step:
+            seen.add(step)
+            instant = parse_instant(event.get("client_ts"))
+            if instant is not None:
+                stamps[step].append(instant)
+
+    def ordered(*steps: str) -> bool:
+        prior = None
+        for step in steps:
+            prior = min((stamp for stamp in stamps.get(step, ()) if prior is None or stamp > prior), default=None)
+            if prior is None:
+                return False
+        return True
+
+    return {
+        **{key: key in seen for key in (
+            "membership_measured", "membership_accepted", "access_measured", "access_accepted",
+            "inline_measured", "inline_cta_impression", "inline_cta_click", "inline_form_start", "inline_accepted",
+        )},
+        "explicit_session": bool(active),
+        "membership_without_registration": "membership_accepted" in seen and "registered" not in seen,
+        "inline_without_registration": "inline_accepted" in seen and "registered" not in seen,
+        "registration_or_membership": bool({"registered", "membership_accepted"} & seen),
+        "ready_before_start": ordered("ready", "start"),
+        "ready_before_registration": ordered("ready", "registered"),
+        "ready_start_registration": ordered("ready", "start", "registered"),
+        "registration_before_download": ordered("registered", "download"),
+        "download_before_registration": ordered("download", "registered"),
+    }
+
+
+def comparison_reading(events: list[dict[str, Any]], landing: str) -> tuple[str, dict[str, bool]] | None:
+    """Count a document view only after a matching outbound click in the same explicit session."""
+    entries = [e for e in events if e.get("type") == "page_view" and e.get("page") == "research_comparison"
+               and normalize_path(e.get("path")) == landing and clean_text(e.get("session_id"), 160)]
+    codes = {clean_text(e.get("source"), 80) for e in entries}
+    if len(codes) != 1:
+        return None
+    label = codes.pop()
+    if not re.fullmatch(r"reading_[0-9]{2}_(?:zh|hant|en)", label):
+        return None
+    sid = entries[0]["session_id"]
+    actions = set()
+    clicks: dict[str, list[datetime]] = defaultdict(list)
+    views: dict[str, list[datetime]] = defaultdict(list)
+    for e in events:
+        if e.get("session_id") != sid:
+            continue
+        stamp = parse_instant(e.get("client_ts"))
+        path = normalize_path(e.get("path"))
+        if e.get("type") == "report_text_view" and e.get("page") == "research_comparison" and path == landing:
+            action = clean_text(e.get("action"), 80)
+            if action in {"compare_record", "compare_calculate", "compare_source", "compare_article", "compare_draft"}:
+                actions.add(action)
+            rid = clean_text(e.get("report_id"), 80)
+            if action == "compare_record" and re.fullmatch(r"[a-f0-9]{24}", rid) and stamp:
+                clicks[rid].append(stamp)
+        elif e.get("type") == "page_view" and stamp:
+            match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", path)
+            if match:
+                views[match[1]].append(stamp)
+    return label, {
+        **{key: key in actions for key in ("compare_record", "compare_calculate", "compare_source",
+                                          "compare_article", "compare_draft")},
+        "compare_record_view": any(min(clicks[k]) < max(views[k]) for k in clicks.keys() & views.keys()),
+    }
+
+
 def discovery_outcomes(
     sessions: Iterable[Session], site_hosts: set[str], start: date, end: date, min_count: int,
 ) -> list[dict[str, Any]]:
@@ -1208,6 +1315,7 @@ def discovery_outcomes(
         groups = []
         if discovery:
             groups += [(channel, "total", "all"), (channel, "family", family),
+                       (channel, "provider_family", provider + "/" + family),
                        (channel, "provider", provider), (channel, "device", device),
                        (channel, "day", session.date.isoformat())]
             if re.fullmatch(r"/reports/[0-9a-f]{24}\.html", path):
@@ -1237,14 +1345,18 @@ def discovery_outcomes(
             "download_success": downloaded,
             "download_with_registration": downloaded and bool(registrations),
             "login_success": ("account_auth", "login", "success") in actions,
+            **discovery_decisions(events, path),
         }
         for key in groups:
             counts[period][key].update(measurements)
+        if discovery and (reading := comparison_reading(events, path)):
+            code, extra = reading
+            counts[period][(channel, "comparison", code)].update({**measurements, **extra})
     output = []
     for (first, last), bins in zip(cuts, counts):
         visible = []
         for (channel, dimension, label), measures in sorted(bins.items()):
-            threshold = max(5 if dimension == "public_document" else 2, min_count)
+            threshold = max(5 if dimension in {"public_document", "provider_family"} else 2, min_count)
             if measures["sessions"] >= threshold:
                 visible.append({"channel": channel, "dimension": dimension, "label": label, **measures})
         output.append({"start": first.isoformat(), "end": last.isoformat(), "rows": visible})
@@ -1836,6 +1948,36 @@ def markdown_summary(review: dict[str, Any]) -> str:
                 lines.append(f"| {row['channel']} | {row['dimension']} | {row['label']} | {row['sessions']} | "
                              f"{row['detail_ready']} | {row['registration_start']} | {row['registration_submit']} | "
                              f"{row['registration_sessions']} | {row['download_with_registration']} |")
+        lines.extend([
+            "", "下表只看有明确会话标识的记录。顺序仅按严格递增的客户端时间确认。会员和权限申请分别统计，"
+            "受理含去重成功，不代表开通。未观测到相应版本用破折号，部分覆盖时只看已记录的动作。"
+            "页内申请限落地的同一篇静态研报。未注册指该会话中未记录到注册成功。",
+            "", "| 渠道 | 入口 | 明确会话 | 详情就绪后开始并注册 | 注册后下载 | 会员受理 | 会员受理且未注册 | 权限受理 | 页内可见 | 页内点击 | 页内受理 |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in period["rows"]:
+            if row["dimension"] not in {"total", "family"} or "explicit_session" not in row:
+                continue
+            metrics = [row[field] if row[coverage] else "—" for field, coverage in (
+                ("membership_accepted", "membership_measured"), ("membership_without_registration", "membership_measured"),
+                ("access_accepted", "access_measured"), ("inline_cta_impression", "inline_measured"),
+                ("inline_cta_click", "inline_measured"), ("inline_accepted", "inline_measured"),
+            )]
+            lines.append(f"| {row['channel']} | {row['label']} | {row['explicit_session']} | "
+                         f"{row['ready_start_registration']} | {row['registration_before_download']} | "
+                         + " | ".join(map(str, metrics)) + " |")
+        comparisons = [row for row in period["rows"] if row["dimension"] == "comparison"]
+        if comparisons:
+            lines.extend([
+                "", "对读页只统计明确落地的搜索和 AI 会话。匹配浏览要求同一会话点击后实际看到同一份报告的公开页。"
+                "测算、来源和草稿点击各自去重，均不代表会员或付费。",
+                "", "| 渠道 | 主题编号 | 落地 | 测算 | 外部来源 | 站内文章 | 报告点击 | 匹配浏览 | 草稿 | 注册 |",
+                "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ])
+            for row in comparisons:
+                fields = ("channel", "label", "sessions", "compare_calculate", "compare_source", "compare_article",
+                          "compare_record", "compare_record_view", "compare_draft", "registration_sessions")
+                lines.append("| " + " | ".join(str(row[k]) for k in fields) + " |")
     if review.get("reading_list_sessions"):
         lines.extend([
             "", "## 研报导读入口", "",
