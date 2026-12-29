@@ -101,7 +101,7 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,6 +124,8 @@ jobs:
             scripts/test_portal_latest_reports.py
             scripts/portal_notify_recent.py
             scripts/test_portal_notify_recent.py
+            scripts/portal_release_discovery.py
+            scripts/test_portal_release_discovery.py
             workers/portal-suite-worker/src/retired-report-ids.json
 
       - uses: actions/setup-python@v5
@@ -134,6 +136,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --quiet boto3==1.40.1 requests==2.32.5
 
       - name: Verify publication rules offline
+        id: verified
         run: |
           python3 -B scripts/test_portal_latest_reports.py
           python3 -B scripts/test_portal_public_readings.py
@@ -160,3 +163,20 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
           INDEXNOW_KEY: ${{ secrets.PORTAL_INDEXNOW_KEY }}
         run: python3 scripts/portal_notify_recent.py --latest
+
+      - name: Verify release tracking offline
+        id: release_rules
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' }}
+        run: python3 -B scripts/test_portal_release_discovery.py
+
+      - name: Reconcile newly published canonical pages
+        if: ${{ !cancelled() && steps.release_rules.outcome == 'success' }}
+        timeout-minutes: 6
+        env:
+          PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          INDEXNOW_KEY: ${{ secrets.PORTAL_INDEXNOW_KEY }}
+        run: python3 -B scripts/portal_release_discovery.py

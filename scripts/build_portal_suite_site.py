@@ -4635,11 +4635,19 @@ def build_seo_outputs(
     write_json(output / "data" / "discovery_quality.json", {
         "schema_version": 1, "template_revision": SEO_PAGE_TEMPLATE_REVISION_DATE,
         "reports": len(report_items), "articles": len(blog_articles), "source_links": dict(sorted(counts.items())),
+        "intake": source_intake_summary(blog_articles),
         "title_flags": dict(sorted(Counter(flag for article in blog_articles
             for flag in title_quality_flags(str(article.get("title") or ""))).items())),
         "notes": "Source linkage is metadata matching, not independent verification of research claims.",
     })
     enhance_public_landing_pages(output, base_url, report_items, blog_articles)
+
+
+def source_intake_summary(articles: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count the actual enrolled population, including unresolved sources."""
+    counts = Counter(str(a.get("_source_status") or "not_provided")
+                     for a in articles if a.get("source_binding") == ISSUE_BINDING)
+    return {"policy": ISSUE_BINDING, "total": sum(counts.values()), "links": dict(sorted(counts.items()))}
 
 
 def enhance_public_landing_pages(output: Path, base_url: str,
