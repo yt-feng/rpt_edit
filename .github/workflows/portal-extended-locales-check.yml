@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'scripts/*extended*'
+      - 'scripts/*portal_script_edition.py'
+      - 'scripts/portal_orthography.py'
       - 'scripts/*r2_transport*'
       - 'scripts/*validate_portal_locale_checkpoint*'
       - 'scripts/*neutral_refresh_resilience_workflow*'
@@ -53,6 +55,8 @@ on:
     branches: [main, codex/extended-locales-r2-20260924]
     paths:
       - 'scripts/*extended*'
+      - 'scripts/*portal_script_edition.py'
+      - 'scripts/portal_orthography.py'
       - 'scripts/*r2_transport*'
       - 'scripts/*validate_portal_locale_checkpoint*'
       - 'scripts/*neutral_refresh_resilience_workflow*'
@@ -134,6 +138,7 @@ jobs:
           python -B scripts/test_portal_extended_locales.py
           python -B scripts/test_portal_extended_hardening.py
           python -B scripts/test_portal_extended_source_fallback.py
+          python -B scripts/test_portal_script_edition.py
           python -B scripts/test_portal_extended_r2.py
           python -B scripts/test_portal_extended_r2_sdk.py
           python -B scripts/test_r2_transport.py

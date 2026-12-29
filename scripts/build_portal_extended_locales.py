@@ -225,7 +225,10 @@ def validate_text(source: str, translated: str, locale: str, source_language: st
 class Memo:
     def __init__(self, path: Path, locale: str, translator: Translator, deadline: float, *, source_generation: str | None = None,
                  allow_source_fallback: bool = False, seed_checkpoint: Path | None = None, quantity_validator=None,
-                 quantity_policy=None):
+                 quantity_policy=None, script_convert=None):
+        if script_convert is not None and locale != 'zh-Hant':
+            raise ExpansionError('Script conversion requires the matching target')
+        self.script_convert = script_convert
         reject_symlinks(path)
         self.path, self.locale, self.translator, self.deadline = path, locale, translator, deadline
         self.quantity_validator = quantity_validator
@@ -272,6 +275,14 @@ class Memo:
         if not source.strip(): return source
         key = self.key(source, language, markdown=markdown)
         row = self.rows.get(key, self.seed_rows.get(key))
+        # A historical memo may contain fluent output in the wrong script.
+        # This path is opt-in for a new daily build only. Approved replays
+        # use their exact previous bytes, without loading any dictionary.
+        if self.script_convert is not None and key not in self.rows:
+            if language == 'zh':
+                row = None
+            elif isinstance(row, dict) and row.get('source') == source and row.get('language') == language and row.get('text'):
+                row = {**row, 'text': self.script_convert(row['text'])}
         if isinstance(row, dict) and row.get('source') == source and row.get('language') == language:
             try:
                 warning = validate_text(source, row.get('text'), self.locale, language,
@@ -289,6 +300,8 @@ class Memo:
                 discard = getattr(self.translator, 'discard_translation', None)
                 if callable(discard): discard(source, self.locale, language, markdown=markdown)
         fallback = self.source_fallbacks.get(key, self.seed_fallbacks.get(key))
+        if self.script_convert is not None and language == 'zh' and key not in self.source_fallbacks:
+            fallback = None
         if (self.allow_source_fallback and isinstance(fallback, dict)
             and fallback.get('source') == source and fallback.get('language') == language
             and fallback.get('policy') == SOURCE_FALLBACK_VERSION):
@@ -302,8 +315,13 @@ class Memo:
         diagnostics = getattr(self.translator, 'failure_diagnostics', [])
         diagnostic_start = len(diagnostics) if isinstance(diagnostics, list) else 0
         try:
-            self.calls += 1
-            translated = self.translator.translate(source, target=self.locale, source=language, markdown=markdown)
+            if self.script_convert is not None and language == 'zh':
+                translated = self.script_convert(source)
+            else:
+                self.calls += 1
+                translated = self.translator.translate(source, target=self.locale, source=language, markdown=markdown)
+                if self.script_convert is not None:
+                    translated = self.script_convert(translated)
             warning = validate_text(source, translated, self.locale, language,
                                     quantity_validator=self.quantity_validator, quantity_policy=self.quantity_policy)
             if validate_result is not None: validate_result(translated)
@@ -383,7 +401,7 @@ def translate_document(doc: dict, memo: Memo) -> dict:
 
 def build(corpus: dict, locale: str, output: Path, checkpoint: Path, translator: Translator,
           *, budget_seconds=MAX_TRANSLATION_SECONDS, origin=ORIGIN, allow_source_fallback=False,
-          seed_checkpoint: Path | None = None, quantity_validator=None) -> dict:
+          seed_checkpoint: Path | None = None, quantity_validator=None, script_convert=None) -> dict:
     if locale not in ADDITIONAL: raise ExpansionError('Not an additional locale')
     docs = validate_corpus(corpus, origin=origin)
     if origin + '/' not in {doc['url'] for doc in docs} and not daily_corpus_day(corpus):
@@ -394,7 +412,7 @@ def build(corpus: dict, locale: str, output: Path, checkpoint: Path, translator:
     output.mkdir(parents=True, exist_ok=True)
     memo = Memo(checkpoint, locale, translator, time.monotonic() + budget_seconds,
                 source_generation=corpus['documents_sha256'], allow_source_fallback=allow_source_fallback,
-                seed_checkpoint=seed_checkpoint, quantity_validator=quantity_validator)
+                seed_checkpoint=seed_checkpoint, quantity_validator=quantity_validator, script_convert=script_convert)
     set_deadline = getattr(translator, 'set_deadline', None)
     if callable(set_deadline): set_deadline(memo.deadline)
     # Materialize an empty or resumed checkpoint before the first model call.
@@ -449,6 +467,9 @@ def build(corpus: dict, locale: str, output: Path, checkpoint: Path, translator:
                         quantity_warning_occurrences=memo.quantity_warning_occurrences,
                         numeric_source_fallback_unit_count=sum(
                             memo.source_fallbacks[key]['code'] in NUMERIC_FALLBACK_CODES for key in memo.fallback_keys))
+    if script_convert is not None:
+        from portal_orthography import POLICY
+        manifest['script_conversion'] = {'policy': POLICY, 'reverse_checked': True}
     (output / 'candidate-manifest.json').write_bytes(stable_bytes(manifest))
     return manifest
 
@@ -461,6 +482,7 @@ def main() -> int:
     parser.add_argument('--locale')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--script-conversion', action='store_true')
     parser.add_argument('--seed-checkpoint', type=Path, help='Verified private R2 memo; reuse only exact validated units')
     parser.add_argument('--seconds', type=int, default=MAX_TRANSLATION_SECONDS)
     parser.add_argument('--allow-source-fallback', action='store_true',
@@ -474,11 +496,17 @@ def main() -> int:
     validate_budget(args.seconds)
     if args.corpus.stat().st_size > 32 * 1024 * 1024: raise ExpansionError('Corpus too large')
     corpus = json.loads(args.corpus.read_text())
+    script_convert = None
+    if args.script_conversion:
+        if args.locale != 'zh-Hant' or args.checkpoint.exists() or not daily_corpus_day(corpus):
+            raise ExpansionError('Expected a new daily script edition')
+        from portal_orthography import converter
+        script_convert = converter()
     translator = OfflineTranslator(validation_attempts=1 if args.allow_source_fallback else 3,
                                    quantity_policy='advisory')
     result = build(corpus, args.locale, args.output, args.checkpoint, translator,
                    budget_seconds=args.seconds, allow_source_fallback=args.allow_source_fallback,
-                   seed_checkpoint=args.seed_checkpoint)
+                   seed_checkpoint=args.seed_checkpoint, script_convert=script_convert)
     summary = {key: result[key] for key in ('locale', 'status', 'source_document_count', 'completed_page_count', 'paid_provider_requests', 'budget_exhausted')}
     summary['failure_count'] = len(result.get('failures') or [])
     for key in ('translation_policy', 'translation_complete', 'source_fallback_unit_count',

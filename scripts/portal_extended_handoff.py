@@ -391,6 +391,11 @@ def repair_handoff_generation(operation, generation, source_has_work, locale_res
     without running a locale job. Ordinary daily partial matrices keep their
     existing drain behavior.
     """
+    if operation == 'script-edition':
+        safe_part(generation, label='edition handoff generation', pattern=HEX64)
+        if (source_has_work, locale_result) != ('true', 'success'):
+            raise ExpansionError('Only a successful exact edition can be handed off')
+        return generation
     if operation != 'checkpoint-repair':
         return None
     safe_part(generation, label='repair handoff generation', pattern=HEX64)
@@ -430,6 +435,8 @@ def main():
         if ready is None and repair_generation is None:
             ready = next_ready_refresh(store, args.day, args.locales, args.enabled_locales, active, workspace)
         if ready is None:
+            if args.operation == 'script-edition':
+                raise ExpansionError('Unverified script edition, release not dispatched')
             from portal_extended_quality import quality_summary
             print(json.dumps({'dispatched': False, 'reason': 'No new translated-ready already-approved locale candidates',
                               **quality_summary(store, select_locales(args.locales))}))
@@ -446,6 +453,9 @@ def main():
             '-f', 'extended_locales='+','.join(batch['candidates']), '-f', 'extended_source_generation='+batch['generation'],
             '-f', 'extended_candidate_ids='+','.join(k+'='+v for k, v in batch['candidates'].items()),
             '-f', 'extended_handoff='+receipt], check=True)
+        if args.operation == 'script-edition':
+            print(json.dumps({'dispatched': True, 'approved': False, 'deployed': False}))
+            return
         print(json.dumps({'dispatched': True, 'handoff': receipt, 'locales': list(batch['candidates']),
                           'pages_per_locale': len(corpus['documents']), 'approved': False, 'deployed': False}))
 
