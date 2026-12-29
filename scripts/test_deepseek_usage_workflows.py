@@ -156,7 +156,7 @@ class UsageWorkflowTests(unittest.TestCase):
                 self.assertEqual(summarize([collected])["totals"]["http_attempts"], 1)
 
     def test_regression_covers_workflow_edits_and_real_artifact_roundtrip(self):
-        workflow = (ROOT / ".github/workflows/deepseek-usage-regression.yml").read_text()
+        workflow = (ROOT / ".github/workflows/cost-control-checks.yml").read_text()
         self.assertEqual(workflow.count("- '.github/workflows/*.yml'"), 2)
         self.assertIn("python scripts/test_deepseek_usage_workflows.py", workflow)
         self.assertIn("actions/upload-artifact@v4", workflow)

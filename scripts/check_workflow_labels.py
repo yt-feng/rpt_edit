@@ -1,9 +1,11 @@
 """Check public workflow labels and references without printing rejected content."""
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 import yaml
@@ -188,7 +190,30 @@ def problems(files):
             yield path, "workflow_run must reference one existing producer"
 
 
+def new_entry_errors(files, existing):
+    # Keep established paths usable by callers. For new files, use the same
+    # component vocabulary as the public run list, including renamed files.
+    for filename in files.keys() - existing:
+        stem = Path(filename).stem
+        if not re.fullmatch(r"[a-z]+(?:-[a-z]+){1,5}", stem) or not valid_title(
+            stem.replace("-", " ").capitalize()
+        ):
+            yield "Use short functional names with hyphens for new workflow files"
+
+
+def parent_entries(folder):
+    raw = subprocess.check_output(
+        ["git", "ls-tree", "--name-only", "-z", "HEAD^1:.github/workflows"],
+        cwd=folder.parent.parent,
+    )
+    return {item.decode("utf-8", errors="replace") for item in raw.split(b"\0") if item}
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-parent", action="store_true",
+                        help="Check new workflow paths against the first parent of HEAD")
+    args = parser.parse_args()
     folder = Path(__file__).resolve().parents[1] / ".github" / "workflows"
     files = {}
     for path in sorted(folder.iterdir()):
@@ -218,7 +243,16 @@ def main():
         print(f"::error file={rel}::Check shared component labels and descriptions")
     for path, reason in errors:
         print(f"::error file=.github/workflows/{path}::{reason}")
-    total = len(errors) + len(action_errors)
+    path_errors = []
+    if args.compare_parent:
+        try:
+            path_errors = list(new_entry_errors(files, parent_entries(folder)))
+        except (OSError, subprocess.CalledProcessError):
+            print("::error::Cannot verify new entry points. Check out the first parent.")
+            return 1
+        for reason in path_errors:
+            print(f"::error::{reason}")
+    total = len(errors) + len(action_errors) + len(path_errors)
     print(f"Checked {len(files)} workflow definitions and {len(paths)} shared components, {total} label errors")
     return int(bool(total) or not files)
 
