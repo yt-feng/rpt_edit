@@ -182,7 +182,7 @@ class CheckpointRestoreTests(unittest.TestCase):
 
     def not_started(self):
         return [{"name": "upload-wechat-drafts", "status": "completed", "conclusion": "failure", "steps": [
-            {"name": "Restore accepted WeChat draft receipts", "status": "completed", "conclusion": "failure"},
+            {"name": "Restore accepted draft receipts", "status": "completed", "conclusion": "failure"},
             {"name": "Upload drafts", "status": "completed", "conclusion": "skipped"}]}]
 
     def test_latest_strictly_prior_attempt_wins_over_legacy_current_future_and_near_names(self):

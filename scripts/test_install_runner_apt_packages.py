@@ -105,7 +105,7 @@ class RunnerAptTests(unittest.TestCase):
 
     def test_institution_required_ocr_finishes_before_optional_fonts(self):
         text = (WORKFLOWS / FONT_WORKFLOWS[0]).read_text()
-        ocr = text.index("- name: Install required institution OCR fallback tools")
+        ocr = text.index("- name: Install required fallback extraction tools")
         font = text.index("- name: Install Chinese fonts")
         self.assertLess(ocr, font)
         block = text[ocr:font]

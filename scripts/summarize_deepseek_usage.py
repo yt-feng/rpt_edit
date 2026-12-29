@@ -161,7 +161,7 @@ def summarize(
 def markdown_report(summary: dict[str, Any]) -> str:
     totals = summary["totals"]
     lines = [
-        "## DeepSeek observed usage", "", summary["coverage"], "",
+        "## Observed service usage", "", summary["coverage"], "",
         f"Timezone: {summary['timezone']}; date: {summary['date_filter'] or 'all artifact dates'}.", "",
         f"HTTP attempts: **{totals['http_attempts']}**; logical requests: **{totals['logical_requests']}**; "
         f"invalid completion responses: **{totals.get('response_errors', 0)}**; "
@@ -190,6 +190,18 @@ def markdown_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def public_totals(summary: dict[str, Any]) -> str:
+    """Keep the detailed workflow and stage breakdown out of the run summary."""
+    totals = summary["totals"]
+    return (
+        "## Observed service usage\n\n"
+        f"Requests {totals['logical_requests']}, HTTP attempts {totals['http_attempts']}, "
+        f"missing usage {totals['usage_missing_attempts']}.\n\n"
+        f"Input tokens {totals['prompt_tokens']}, output tokens {totals['completion_tokens']}. "
+        "Missing counters are excluded.\n"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, action="append", required=True)
@@ -209,8 +221,8 @@ def main() -> None:
         args.markdown.write_text(markdown, encoding="utf-8")
     if args.github_summary and os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-            handle.write(markdown)
-    print(f"Observed DeepSeek attempts: {summary['totals']['http_attempts']}; missing usage: {summary['totals']['usage_missing_attempts']}")
+            handle.write(public_totals(summary))
+    print(f"Observed HTTP attempts: {summary['totals']['http_attempts']}; missing usage: {summary['totals']['usage_missing_attempts']}")
 
 
 if __name__ == "__main__":

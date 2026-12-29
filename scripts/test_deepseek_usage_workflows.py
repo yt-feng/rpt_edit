@@ -72,7 +72,7 @@ class UsageWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=filename, job=job_id):
                 # runner context is unavailable at both workflow and job env.
                 self.assertNotRegex(header, r"DEEPSEEK_USAGE_DIR\s*:")
-                self.assertIn("name: Initialize DeepSeek usage ledger", steps[0])
+                self.assertIn("name: Initialize usage accounting", steps[0])
                 self.assertIn("shell: bash", steps[0])
                 summaries = [s for s in steps if "scripts/summarize_deepseek_usage.py \\" in s]
                 uploads = [s for s in steps if "name: deepseek-usage-" in s]

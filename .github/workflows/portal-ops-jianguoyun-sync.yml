@@ -53,7 +53,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check requests
 
-      - name: Test Jianguoyun WebDAV client
+      - name: Test the remote archive client
         run: python -B scripts/test_sync_ops_videos_to_jianguoyun.py
 
       - name: Materialize private sync runtime values
@@ -74,7 +74,7 @@ jobs:
           print("Private operations root materialized")
           PY
 
-      - name: Sync operations videos to Jianguoyun
+      - name: Synchronize media backups
         env:
           GITHUB_TOKEN: ${{ secrets.GH_READ_TOKEN || secrets.GH_DISPATCH_TOKEN || github.token }}
           JIANGUOYUN_WEBDAV_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}

@@ -23,7 +23,7 @@ jobs:
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -107,7 +107,7 @@ jobs:
           cd renderer
           PYTHONPATH=src python -m unittest discover -s tests
 
-      - name: Select one substantial recent report
+      - name: Select a recent source document
         if: steps.gate.outputs.produce == 'true'
         timeout-minutes: 20
         env:
@@ -183,7 +183,7 @@ jobs:
           path: commentary-history.json
           key: commentary-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Summarize DeepSeek usage
+      - name: Summarize service usage
         if: ${{ always() && steps.gate.outputs.produce == 'true' && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -191,7 +191,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" \
             --github-summary
-      - name: Upload DeepSeek usage
+      - name: Upload service usage totals
         if: ${{ always() && steps.gate.outputs.produce == 'true' && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:

@@ -149,7 +149,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: python3 scripts/portal_latest_reports.py
 
-      - name: Notify verified new report URLs
+      - name: Notify verified additions to the catalog
         continue-on-error: true
         timeout-minutes: 3
         env:

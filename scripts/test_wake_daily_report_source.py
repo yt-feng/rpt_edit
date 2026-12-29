@@ -184,8 +184,8 @@ class WakeTests(unittest.TestCase):
     def test_failure_before_selection_can_recover_when_originals_arrive(self):
         github = GitHub([run(title='Daily report articles and translations', conclusion='failure')])
         github.jobs[1] = [{'id': 10, 'run_id': 1, 'name': 'select-macro-reports', 'steps': [
-            {'name': 'Download PDFs from latest Dropbox date folder', 'conclusion': 'failure'},
-            {'name': 'Select reports with DeepSeek', 'conclusion': 'skipped'}]}]
+            {'name': 'Download documents from the latest dated folder', 'conclusion': 'failure'},
+            {'name': 'Select input documents', 'conclusion': 'skipped'}]}]
         def submit(api, day):
             api.rows.append(run(2))
             return True
@@ -519,7 +519,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(daily['concurrency']['queue'], 'max')
         steps = daily['jobs']['select-macro-reports']['steps']
         names = [step.get('name') for step in steps]
-        self.assertLess(names.index('Retain source admission identity'), names.index('Select reports with DeepSeek'))
+        self.assertLess(names.index('Retain source admission identity'), names.index('Select input documents'))
         wake = yaml.safe_load((root / wakeup.WAKEUP).read_text())
         self.assertEqual(wake['jobs']['wake']['permissions']['actions'], 'write')
         self.assertIn("github.event_name != 'pull_request'", wake['jobs']['wake']['if'])

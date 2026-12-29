@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       date_folder:
-        description: Exact original Dropbox date, YYMMDD
+        description: Exact original date in YYMMDD
         required: true
         type: string
       expected_articles:
@@ -34,12 +34,12 @@ on:
         type: string
         default: ''
       retain_private_evidence:
-        description: Preserve one archive page's existing OCR candidates and pixels in private R2 for diagnosis only
+        description: Preserve one page of OCR candidates and pixels privately for diagnostics only
         required: false
         type: boolean
         default: false
       archive_original_source_run_id:
-        description: Original Daily ID bound by the archive receipt; empty for a fresh Dropbox archive
+        description: Original batch ID bound by the archive receipt. Leave empty for a fresh archive.
         required: false
         type: string
         default: ''
@@ -155,7 +155,7 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           name: selected-macro-pdfs-${{ inputs.source_run_id }}
           path: _selected_macro_pdfs
-      - name: Restore the exact complete private original archive using only R2 reads
+      - name: Restore and verify the private archive with read-only access
         if: ${{ inputs.source_kind == 'original-archive' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -200,7 +200,7 @@ jobs:
             --date-folder "$DATE_FOLDER" \
             --expected-articles "$EXPECTED_ARTICLES" \
             --summary "$RUNNER_TEMP/market-views-ocr-field-probe.json"
-      - name: Preserve requested single-page OCR evidence only in private R2
+      - name: Save requested page evidence in private storage only
         if: ${{ always() && inputs.retain_private_evidence && inputs.source_kind == 'original-archive' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

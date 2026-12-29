@@ -201,7 +201,7 @@ class ArchiveTests(unittest.TestCase):
     def test_workflow_archives_after_manifest_check_and_before_extraction(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / '.github/workflows/market-views-native-recovery.yml').read_text()
-        archive = workflow.index('- name: Preserve complete original PDFs in private R2 before extraction')
+        archive = workflow.index('- name: Preserve complete originals privately before extraction')
         self.assertLess(workflow.index('- name: Verify that every selected original'), archive)
         self.assertLess(archive, workflow.index('- name: Extract and verify'))
         self.assertIn('archive_market_views_originals.py upload', workflow)
@@ -214,7 +214,7 @@ class ArchiveTests(unittest.TestCase):
         producer = {'id': 12345, 'head_sha': 'a' * 40, 'head_branch': 'main', 'path': a.WORKFLOW,
                     'status': 'completed', 'conclusion': 'success'}
         gates = SOURCE_GATES[a.WORKFLOW][1]
-        steps = [{'number': 1, 'name': 'Preserve complete original PDFs in private R2 before extraction',
+        steps = [{'number': 1, 'name': 'Preserve complete originals privately before extraction',
                   'status': 'completed', 'conclusion': 'success'}]
         steps += [{'number': number + 2, 'name': name, 'status': 'completed', 'conclusion': 'skipped'}
                   for number, name in enumerate(gates)]
@@ -227,7 +227,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn('archive_originals_only:', text)
         self.assertIn('if [ "$ARCHIVE_ORIGINALS_ONLY" = true ] && [ "$GENERATE_PDF" != false ]', text)
         for name in ('Extract and verify the complete original source batch', 'Record source-only validation counts',
-                     'Archive verified native sources in private R2', 'Audit complete cloud OCR numeric evidence'):
+                     'Archive verified native sources privately', 'Audit complete cloud OCR numeric evidence'):
             block = text.split('- name: ' + name, 1)[1].split('- name:', 1)[0]
             self.assertIn('if: ${{ !inputs.archive_originals_only }}', block)
         self.assertIn('if: ${{ inputs.enable_ocr && !inputs.archive_originals_only }}', text)

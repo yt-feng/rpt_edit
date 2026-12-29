@@ -82,7 +82,7 @@ jobs:
             --github-add-mask \
             --skip-generated-files
 
-      - name: Send deduplicated Portal Suite operations email
+      - name: Send one operations email per event
         if: steps.alert-window.outputs.should_alert == 'true'
         env:
           OPS_ALERT_SIGNING_KEY: ${{ secrets.OPS_ALERT_SIGNING_KEY || secrets.PASSWORD_SECRET }}

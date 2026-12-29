@@ -74,10 +74,10 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         for name in ('Build private static release', 'Refresh report catalog with additive PDF sync',
                      'Download private chart search index', 'Translate missing report titles'):
             self.assertIn("if: steps.operation.outputs.publication_mode != 'locales'", step(name))
-        restored = step('Restore latest published Chinese source for locale refresh')
+        restored = step('Restore the latest source for the language update')
         self.assertIn("if: steps.operation.outputs.publication_mode == 'locales'", restored)
         self.assertIn('--active-manifest "$RUNNER_TEMP/previous-slot-manifest.json"', restored)
-        snapshot = step('Snapshot protected Chinese release before locale build')
+        snapshot = step('Snapshot the protected source before building variants')
         self.assertIn('--active-manifest "$RUNNER_TEMP/chinese-locale-source.json"', snapshot)
         validation = step('Validate complete static release')
         self.assertIn('retention = validate_retention(', validation)
@@ -222,9 +222,9 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_catalog_inheritance_precedes_scan_and_is_checked_before_upload(self):
-        names = ["Inherit published report catalog before Dropbox refresh",
+        names = ["Load the current catalog before refreshing sources",
                  "Refresh report catalog with additive PDF sync", "Build private static release",
-                 "Verify published report IDs survive the Chinese build",
+                 "Verify catalog IDs after the source build",
                  "Verify catalog inheritance before publication",
                  "Upload inactive static slot and immutable runtime"]
         offsets = [self.workflow.index("      - name: " + name + "\n") for name in names]
@@ -248,7 +248,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('for key in catalog) or any(member_only_report(row)', self.workflow)
 
     def test_actual_restore_step_forbids_automatic_historical_override(self):
-        block = self.workflow.split("      - name: Inherit published report catalog before Dropbox refresh\n", 1)[1].split("      - name:", 1)[0]
+        block = self.workflow.split("      - name: Load the current catalog before refreshing sources\n", 1)[1].split("      - name:", 1)[0]
         script = textwrap.dedent(block.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -324,7 +324,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         steps = (
             "Capture exact previous state and public discovery",
             "Prove live release is unchanged before cutover",
-            "Require live Portal Worker locale search capability",
+            "Require live search support for language variants",
             "Accept prepared release through the live edge",
             "Verify exact previous release after rollback",
         )
@@ -395,10 +395,10 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertNotIn("print(source)", step)
 
     def test_title_checkpoint_is_saved_before_multilingual_work(self):
-        restore = self.workflow.index("Restore Chinese report title checkpoint")
+        restore = self.workflow.index("Restore source title checkpoint")
         translate = self.workflow.index("Translate missing report titles")
-        detect = self.workflow.index("Detect Chinese report title checkpoint")
-        save = self.workflow.index("Save Chinese report title checkpoint")
+        detect = self.workflow.index("Detect source title checkpoint")
+        save = self.workflow.index("Save source title checkpoint")
         locale = self.workflow.index("Build Korean Japanese and Arabic static locales")
         self.assertLess(restore, translate)
         self.assertLess(translate, detect)
@@ -419,7 +419,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
 
     def test_individual_title_failures_warn_without_blocking_publication(self):
         start = self.workflow.index('Translate missing report titles')
-        end = self.workflow.index('Detect Chinese report title checkpoint')
+        end = self.workflow.index('Detect source title checkpoint')
         step = self.workflow[start:end]
         self.assertNotIn('--fail-on-error', step)
         self.assertNotIn('continue-on-error', step)
@@ -885,7 +885,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn("id: locale_build", step("Build Korean Japanese and Arabic static locales"))
         self.assertIn('report.get("status") == "passed" and report.get("ready") is True', self.workflow)
         self.assertIn("not published", self.workflow)
-        parity = step("Verify protected Chinese release after locale build")
+        parity = step("Verify the protected source after building variants")
         self.assertIn("if: always()", parity)
         self.assertIn("steps.chinese_snapshot.outcome == 'success'", parity)
         self.assertIn("LOCALE_READY: ${{ steps.locale_build.outputs.ready }}", parity)
@@ -894,12 +894,12 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
                                      parity.index('"${parity_args[@]}"')),
                         parity.index('PARITY_REPORT='))
         self.assertIn("not publishable", parity)
-        self.assertIn("id: chinese_snapshot", step("Snapshot protected Chinese release before locale build"))
+        self.assertIn("id: chinese_snapshot", step("Snapshot the protected source before building variants"))
         diagnostics = step("Preserve translation diagnostics even on failure")
         self.assertIn("if: always()", diagnostics)
         for filename in ("locale-full-diagnostics*.json", "chinese-parity.json", "chinese-performance.json"):
             self.assertIn(filename, diagnostics)
-        self.assertLess(self.workflow.index("Verify protected Chinese release after locale build"),
+        self.assertLess(self.workflow.index("Verify the protected source after building variants"),
                         self.workflow.index("Preserve translation diagnostics even on failure"))
         for script in ("test_check_deepseek_balance.py", "test_run_portal_locale_backfill.py", "test_portal_locale_residual_repair.py"):
             self.assertIn(f"python3 -B scripts/{script}", step("Validate public source"))
@@ -1004,10 +1004,10 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         ]
         capture_manifest = self.workflow.index("Capture exact active static manifest")
         base_build = self.workflow.index("Build private static release")
-        snapshot = self.workflow.index("Snapshot protected Chinese release before locale build")
+        snapshot = self.workflow.index("Snapshot the protected source before building variants")
         locale_build = self.workflow.index("Build Korean Japanese and Arabic static locales")
         save_checkpoint = self.workflow.index("Save multilingual translation checkpoint")
-        parity = self.workflow.index("Verify protected Chinese release after locale build")
+        parity = self.workflow.index("Verify the protected source after building variants")
         validate_release = self.workflow.index("Validate complete static release")
 
         self.assertLess(capture_manifest, base_build)
@@ -1431,7 +1431,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
 
     def test_reduced_preflight_preserves_full_post_cutover_and_rollback_acceptance(self) -> None:
         preflight = self.workflow.split("Prove live release is unchanged before cutover", 1)[1].split(
-            "Require live Portal Worker locale search capability", 1)[0]
+            "Require live search support for language variants", 1)[0]
         self.assertIn('EDGE_VERIFY_CONSECUTIVE: "1"', preflight)
         self.assertIn("cmp _release_validation/previous/edge-state.json", preflight)
         self.assertIn("cmp _release_validation/previous/catalog.sha256", preflight)
@@ -1557,7 +1557,7 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         cutover = self.workflow[self.workflow.index("  cutover:\n"):]
         route_context = cutover.index("Prepare masked live route context")
         route_verify = cutover.index("Prove live release is unchanged before cutover")
-        capability_gate = cutover.index("Require live Portal Worker locale search capability")
+        capability_gate = cutover.index("Require live search support for language variants")
         edge_prepare = cutover.index("Prepare neutral edge runtime")
         self.assertLess(route_context, route_verify)
         self.assertLess(route_verify, capability_gate)

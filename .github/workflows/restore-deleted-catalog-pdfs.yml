@@ -9,11 +9,11 @@ on:
         required: true
         type: string
       expected_count:
-        description: "Exact number of pdf_object_deleted catalog rows and restorable Dropbox matches"
+        description: "Exact count of catalog rows marked pdf_object_deleted with restorable revisions"
         required: true
         type: string
       apply_restore:
-        description: "Restore matched Dropbox revisions; false performs a read-only dry run"
+        description: "Restore matched source revisions. Keep false for a read-only preview."
         required: true
         default: false
         type: boolean
@@ -57,13 +57,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Dropbox dependency
+      - name: Install the source storage client
         run: python -m pip install --disable-pip-version-check "requests>=2.31,<3"
 
       - name: Test restore contract
         run: python3 scripts/test_restore_deleted_catalog_pdfs.py
 
-      - name: Plan or apply Dropbox restore
+      - name: Plan or apply a storage restore
         id: restore
         env:
           DATE_FOLDER: ${{ inputs.date_folder }}

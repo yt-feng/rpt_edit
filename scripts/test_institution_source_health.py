@@ -382,7 +382,9 @@ set -e
                         self.assertTrue(result.stdout.startswith(annotation), result.stdout)
                     else:
                         self.assertEqual(result.stdout, "")
-                    self.assertIn("oecd,adb", summary.read_text())
+                    self.assertIn("Incomplete required sources: 2", summary.read_text())
+                    self.assertNotIn("oecd", summary.read_text() + result.stdout)
+                    self.assertNotIn("adb", summary.read_text() + result.stdout)
                     self.assertIn("retry", summary.read_text())
         self.assertIn("source_health == 'degraded'", source_job)
         self.assertIn('if [ -n "$ALERT_SOURCES" ]; then', source_job)
@@ -391,13 +393,13 @@ set -e
         self.assertIn("needs: fetch-and-build\n", upload_job)
         self.assertNotIn("source-health", upload_job)
         self.assertIn('institution_fetch_status=("${PIPESTATUS[@]}")\n          set -e', workflow)
-        self.assertNotIn("continue-on-error", workflow.split("      - name: Fetch latest institution PDFs\n", 1)[1].split("      - name: Extract MinerU", 1)[0])
+        self.assertNotIn("continue-on-error", workflow.split("      - name: Fetch the latest documents\n", 1)[1].split("      - name: Extract source data", 1)[0])
 
     def test_workflow_requires_an_explicit_imf_source_selection(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/institution-latest-pdf-to-wechat.yml").read_text()
-        selection, imf_setup = workflow.split("      - name: Select institution sources\n", 1)[1].split(
-            "      - name: Set up official IMF download route\n", 1)
+        selection, imf_setup = workflow.split("      - name: Select collection sources\n", 1)[1].split(
+            "      - name: Prepare the official download route\n", 1)
         script = dedent(selection.split("        run: |\n", 1)[1])
         scheduled = ",".join(source for source in health.enabled_sources("all") if source != "imf")
         with tempfile.TemporaryDirectory() as directory:

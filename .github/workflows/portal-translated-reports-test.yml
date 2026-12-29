@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: "Dropbox output date folder under xhs_notes/dropbox, or latest"
+        description: "Output date folder in YYMMDD, or latest"
         required: true
         default: "latest"
       max_reports:
-        description: "Number of reports to translate. Keep 1 for testing; use all for every successful MinerU report."
+        description: "Number of documents to translate. Keep 1 for testing, or use all for every successful extraction."
         required: true
         default: "1"
       report_offset:
@@ -17,11 +17,11 @@ on:
         required: true
         default: "0"
       model:
-        description: "DeepSeek model for translation"
+        description: "Translation model"
         required: true
         default: "deepseek-flash"
       deepseek_base_url:
-        description: "DeepSeek API base URL"
+        description: "Generation API base URL"
         required: true
         default: "https://api.deepseek.com"
       commit_results:
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -87,7 +87,7 @@ jobs:
         with:
           targets: zh,en
 
-      - name: Build Portal translated report PDF
+      - name: Build the translated document
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}
           DEEPSEEK_USAGE_STAGE: report-article
@@ -98,7 +98,7 @@ jobs:
           REPORT_OFFSET="${{ github.event.inputs.report_offset || '0' }}"
           MODEL="${{ github.event.inputs.model || 'deepseek-flash' }}"
           BASE_URL="${{ github.event.inputs.deepseek_base_url || 'https://api.deepseek.com' }}"
-          echo "::notice::Building $MAX_REPORTS Portal translated report PDF(s) from xhs_notes/dropbox/$DATE_FOLDER"
+          echo "::notice::Building $MAX_REPORTS translated documents for the selected batch"
           python scripts/build_portal_translated_reports.py \
             --dropbox-output-root "xhs_notes/dropbox" \
             --date-folder "$DATE_FOLDER" \
@@ -134,7 +134,7 @@ jobs:
         if: ${{ github.event.inputs.commit_results == 'true' }}
         run: |
           bash scripts/commit_output_dir.sh "portal_translated_reports" "Generate Portal translated report PDFs" 8
-      - name: Summarize observed DeepSeek usage
+      - name: Summarize observed usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -142,7 +142,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
 
-      - name: Upload content-free DeepSeek usage
+      - name: Upload usage totals without content
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:

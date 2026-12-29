@@ -83,4 +83,4 @@ if __name__ == "__main__":
     key = retain_pdfs(args.source, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"])
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as output:
-            output.write(f"Private translated PDFs and report index (R2): `{key}`\n")
+            output.write("Translated documents and their index were archived privately.\n")

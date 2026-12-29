@@ -84,7 +84,9 @@ def verify_job_steps(run, jobs_page, job_name, expected):
             and len(numbers) == len(set(numbers)), "ambiguous_source_steps")
     selected = []
     for name, conclusion in expected:
-        rows = [step for step in steps if step.get("name") == name]
+        accepted = (name, "Archive verified native sources privately") if name == (
+            "Archive verified native sources in private R2") else (name,)
+        rows = [step for step in steps if step.get("name") in accepted]
         require(len(rows) == 1, "missing_source_gate")
         row = rows[0]
         require(row.get("status") == "completed" and row.get("conclusion") == conclusion,

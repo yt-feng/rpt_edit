@@ -291,10 +291,10 @@ class ResumeTests(unittest.TestCase):
         build.update(name=resume.CONSULTING_JOB, steps=[
             {"name": resume.CONSULTING_RENDER, "conclusion": "failure"},
             {"name": resume.SAVE_TRANSLATIONS, "conclusion": "success"},
-            {"name": "Upload translated reports to private R2 handoff", "conclusion": "skipped"},
+            {"name": "Upload translated documents to private storage", "conclusion": "skipped"},
         ])
         self.jobs.append(dict(build, id=9, name="upload-wechat-drafts", conclusion="skipped", steps=[]))
-        self.timeout = ("2026-12-03T23:10:15Z ##[error]The action 'Build Portal translated report PDFs' "
+        self.timeout = ("2026-12-03T23:10:15Z ##[error]The action 'Build translated documents' "
                         "has timed out after 60 minutes.\n")
         self.saved = ("2026-12-03T23:10:16Z Uploaded private handoff: "
                       "key=_workflow-cache/report-translation/v1/consulting/261204.tar.gz, files=351, bytes=99674\n")

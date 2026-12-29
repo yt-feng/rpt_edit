@@ -2,6 +2,7 @@
 """Validate a blocked producer and resume its private WeChat handoff without regeneration."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 import hashlib
 import json
@@ -61,7 +62,11 @@ def validate_run(run: dict, jobs: dict, *, source: str, run_id: str, repository:
         raise ValueError('Every source attempt must have complete independent job history')
     latest, observed_uploader = {}, False
     for row in history:
-        records = row.get('jobs')
+        records = named_jobs(row.get('jobs'), {
+            'Build and upload drafts': 'Build and upload WeChat drafts',
+            'Build translated documents': 'Build Portal translated report PDFs',
+            'Upload translated documents to private storage': 'Upload translated reports to private R2 handoff',
+        })
         never_submitted(records, 'upload-wechat-drafts', ['Build and upload WeChat drafts'])
         observed_uploader = observed_uploader or any(job.get('name') == 'upload-wechat-drafts' for job in records)
         for job in records:

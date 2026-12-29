@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       completed_source_recovery:
-        description: "Replay only reviewed completed originals omitted by a later feed; no new MinerU tasks"
+        description: "Replay only completed, reviewed originals omitted from a later feed. No new extraction tasks."
         type: choice
         required: false
         default: none
@@ -22,7 +22,7 @@ on:
         required: false
         default: ""
       institutions:
-        description: "Leave blank for scheduled sources. Use a comma list, imf, or all (includes IMF)."
+        description: "Leave blank for scheduled sources, provide comma-separated keys, or use all to include optional sources."
         required: false
         default: ""
       since_days:
@@ -30,15 +30,15 @@ on:
         required: true
         default: "7"
       max_per_institution:
-        description: "Cap new PDFs per institution (0 = no cap)"
+        description: "Maximum new PDFs per source. Use 0 for no limit."
         required: true
         default: "25"
       max_total:
-        description: "Cap new PDFs across all institutions per run (0 = no cap)"
+        description: "Maximum new PDFs across all sources per run. Use 0 for no limit."
         required: true
         default: "100"
       imf_pending_retries:
-        description: "Previously observed IMF reports to retry in this run (1-100)"
+        description: "Previously observed items to retry from the optional source (1-100)"
         required: false
         type: number
         default: 10
@@ -58,7 +58,7 @@ on:
         type: boolean
         default: false
       max_translated:
-        description: "How many fetched reports to translate into WeChat articles. Use all."
+        description: "Number of fetched items to prepare as draft content. Use all to include every item."
         required: true
         default: "all"
       articles_per_draft:
@@ -66,12 +66,12 @@ on:
         required: true
         default: "3"
       dry_run:
-        description: "Build WeChat draft payloads without calling WeChat APIs"
+        description: "Build draft payloads without any remote draft calls"
         required: true
         type: boolean
         default: false
       publish:
-        description: "Submit created WeChat drafts for publishing (needs publish API access)"
+        description: "Submit the created drafts for publication. Requires publishing permission."
         required: true
         type: boolean
         default: false
@@ -112,7 +112,7 @@ jobs:
       source_health_failed_institutions: ${{ steps.fetch.outputs.source_health_failed_institutions }}
       source_health_alert_institutions: ${{ steps.fetch.outputs.source_health_alert_institutions }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -157,14 +157,14 @@ jobs:
           pip install reportlab
           python -m pip install "boto3>=1.37.32,<2"
 
-      - name: Test institution PDF resolver
+      - name: Test document resolution
         run: |
           python scripts/test_fetch_institution_latest_pdfs.py
           python scripts/test_institution_source_health.py
           python scripts/test_institution_pending_intake.py
           python scripts/test_adb_pending_intake.py
 
-      - name: Select institution sources
+      - name: Select collection sources
         id: source_selection
         if: ${{ inputs.failed_source_replay == '' && (inputs.completed_source_recovery == '' || inputs.completed_source_recovery == 'none') }}
         shell: bash
@@ -185,13 +185,13 @@ jobs:
               stream.write(f"includes_imf={str('imf' in sources).lower()}\n")
           PY
 
-      - name: Set up official IMF download route
+      - name: Prepare the official download route
         if: ${{ (inputs.completed_source_recovery == '' || inputs.completed_source_recovery == 'none') && steps.source_selection.outputs.includes_imf == 'true' }}
         uses: ./.github/actions/setup-imf-browser
         with:
           institutions: ${{ steps.source_selection.outputs.institutions }}
 
-      - name: Select reviewed institution originals
+      - name: Select reviewed originals
         id: reviewed_originals
         shell: bash
         env:
@@ -252,7 +252,7 @@ jobs:
               output.write(f"manifest_path={copied}\n")
           PY
 
-      - name: Install required institution OCR fallback tools
+      - name: Install required fallback extraction tools
         if: ${{ inputs.completed_source_recovery == '' || inputs.completed_source_recovery == 'none' }}
         timeout-minutes: 8
         run: |
@@ -273,7 +273,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: python scripts/institution_dependency_backlog.py export --path "$RUNNER_TEMP/institution-held-sources.json"
 
-      - name: Fetch latest institution PDFs
+      - name: Fetch the latest documents
         id: fetch
         shell: bash
         env:
@@ -357,13 +357,13 @@ jobs:
 
       # Save discovery before fallible extraction/translation. Never commit
       # provisional downloaded seen-state in this checkpoint.
-      - name: Persist pending IMF intake before downstream work
+      - name: Save pending source items before processing
         if: ${{ always() && !cancelled() && steps.source_selection.outputs.includes_imf == 'true' && steps.fetch.outcome != 'skipped' && hashFiles('institution_feeds/pending_intake/imf.json') != '' }}
         run: |
           python scripts/institution_pending_intake.py institution_feeds/pending_intake/imf.json
           bash scripts/commit_output_dir.sh "institution_feeds/pending_intake/imf.json" "Checkpoint unresolved IMF intake" 8 true
 
-      - name: Persist throttled ADB intake before downstream work
+      - name: Save throttled source items before processing
         if: ${{ always() && !cancelled() && steps.source_selection.outputs.includes_adb == 'true' && steps.fetch.outcome != 'skipped' }}
         run: |
           python scripts/adb_pending_intake.py institution_feeds/pending_intake/adb.json
@@ -373,7 +373,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.fetch.outcome == 'success' && steps.fetch.outputs.source_health != 'accepted_source_recovery' }}
         run: bash scripts/commit_output_dir.sh "institution_feeds/source_retry_state.json" "Update institution source retry dates" 8 true
 
-      - name: Extract MinerU source and original images without paid copy
+      - name: Extract source data and original images without paid generation
         id: extract
         env:
           COMPLETED_SOURCE_RECOVERY: ${{ inputs.completed_source_recovery }}
@@ -445,7 +445,7 @@ jobs:
           [[ "$EXPECTED_REPORTS" =~ ^[1-9][0-9]*$ ]]
           test "$EXPECTED_REPORTS" = "$EXTRACTED_REPORTS"
 
-      - name: Preserve extracted OCR page evidence in private R2
+      - name: Preserve extracted page evidence privately
         if: ${{ always() && !cancelled() && hashFiles('xhs_notes/institutions/**/source_ocr.md') != '' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -491,7 +491,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 2
 
-      - name: Summarize observed DeepSeek usage
+      - name: Summarize observed usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -499,7 +499,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
 
-      - name: Upload content-free DeepSeek usage
+      - name: Upload usage totals without content
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -516,7 +516,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   translate-institution-report:
     continue-on-error: ${{ github.event_name == 'schedule' }}
@@ -539,7 +539,7 @@ jobs:
       DATE: ${{ needs.prepare-institution.outputs.date_folder }}
       REPORT_INDEX: ${{ matrix.report_index }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -625,7 +625,7 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir --source "$RUNNER_TEMP/translation-output" --include-translated-pdfs \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/$DATE/translated_$REPORT_INDEX.tar.gz"
 
-      - name: Summarize observed DeepSeek usage
+      - name: Summarize observed usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -633,7 +633,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
 
-      - name: Upload content-free DeepSeek usage
+      - name: Upload usage totals without content
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -646,7 +646,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
           echo "blocked=true" >> "$GITHUB_OUTPUT"
 
   fetch-and-build:
@@ -679,7 +679,7 @@ jobs:
       - name: Install translation dependencies
         run: python -m pip install -r requirements.txt reportlab boto3
 
-      - name: Build Portal translated report PDFs
+      - name: Build translated documents
         if: ${{ needs.prepare-institution.outputs.pdf_count != '0' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -697,7 +697,7 @@ jobs:
             --extracted "xhs_notes/institutions/${{ needs.prepare-institution.outputs.date_folder }}" \
             --translated "portal_translated_reports/institutions/${{ needs.prepare-institution.outputs.date_folder }}"
 
-      - name: Upload translated reports to private R2 handoff
+      - name: Upload translated documents to private storage
         if: ${{ needs.prepare-institution.outputs.pdf_count != '0' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -758,7 +758,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   # Keep retries independent of verified delivery and email notifications.
   source-health:
@@ -774,7 +774,8 @@ jobs:
           DELIVERY_VERIFIED: ${{ needs.upload-wechat-drafts.result == 'success' && needs.upload-wechat-drafts.outputs.account_draft_target_met == 'true' }}
           ALERT_SOURCES: ${{ needs.prepare-institution.outputs.source_health_alert_institutions }}
         run: |
-          echo "Required sources with incomplete intake: $FAILED_SOURCES" >> "$GITHUB_STEP_SUMMARY"
+          IFS=',' read -r -a failed_items <<< "$FAILED_SOURCES"
+          echo "Incomplete required sources: ${#failed_items[@]}" >> "$GITHUB_STEP_SUMMARY"
           echo "The next daily fetch will retry these sources." >> "$GITHUB_STEP_SUMMARY"
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "Scheduled intake will retain the source gap in the retry ledger." >> "$GITHUB_STEP_SUMMARY"
@@ -782,15 +783,16 @@ jobs:
           fi
           if [ -n "$ALERT_SOURCES" ]; then
             if [ "$DELIVERY_VERIFIED" = true ]; then
-              echo "WeChat verified at least three drafts on each account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
-              echo "::warning::Repeated source gaps after verified draft delivery: $ALERT_SOURCES"
+              echo "Verified at least three drafts per account. Repeated source gaps remain under retry." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Repeated source gaps remain after verified draft delivery."
             else
-              echo "::error::Required sources need attention: $ALERT_SOURCES"
+              echo "::error::Required sources need attention. See the source health report."
               exit 1
             fi
           fi
 
   upload-wechat-drafts:
+    name: Upload drafts
     continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: fetch-and-build
     if: ${{ needs.fetch-and-build.outputs.ready == 'true' && needs.fetch-and-build.outputs.pdf_count > 0 }}
@@ -830,7 +832,7 @@ jobs:
           pip install -r requirements.txt
           python -m pip install "boto3>=1.37.32,<2"
 
-      - name: Download translated reports from private R2
+      - name: Download translated documents from private storage
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -848,9 +850,10 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Upload drafts
           name: institution-wechat-drafts-${{ needs.fetch-and-build.outputs.date_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/institutions/${{ needs.fetch-and-build.outputs.date_folder }}
@@ -862,7 +865,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/restore_failed_institution_sources_difference.py verify
 
-      - name: Build and upload WeChat drafts
+      - name: Build and upload drafts
         id: upload
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -907,7 +910,7 @@ jobs:
             --max-inline-images "3" \
             "${ARGS[@]}" 2>&1 | tee institution_wechat_progress.log
 
-      - name: Verify complete current WeChat delivery
+      - name: Verify complete current delivery
         id: delivery
         if: ${{ steps.upload.outcome == 'success' && github.event.inputs.publish != 'true' }}
         env:
@@ -936,7 +939,7 @@ jobs:
             --output "wechat_drafts/institutions/$DATE/delivery_verification.json" \
             "${VERIFY_ARGS[@]}"
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         id: archive_wechat_receipts
         if: ${{ always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
@@ -950,13 +953,13 @@ jobs:
           required: "true"
           checkpoint-path: wechat_drafts/institutions/${{ needs.fetch-and-build.outputs.date_folder }}
 
-      - name: Update public Blog archive
+      - name: Update the public content archive
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root wechat_drafts \
             --blog-archive-root portal_suite/data/blog_archive
 
-      - name: Commit public Blog archive
+      - name: Commit the public content archive
         run: |
           DATE_FOLDER="${{ needs.fetch-and-build.outputs.date_folder }}"
           git config user.name "github-actions[bot]"
@@ -977,7 +980,7 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   cleanup-private-handoff:
     continue-on-error: ${{ github.event_name == 'schedule' }}
@@ -1011,4 +1014,4 @@ jobs:
         id: stopped
         if: ${{ failure() && github.event_name == 'schedule' }}
         run: |
-          echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
+          echo "A scheduled stage stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"

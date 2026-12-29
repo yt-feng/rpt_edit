@@ -56,7 +56,7 @@ on:
         required: true
         type: string
       recover_articles:
-        description: Continue verified sources into articles, WeChat draft readback and public Blog acceptance
+        description: Prepare content from verified inputs, read back draft delivery and verify public acceptance
         required: false
         default: true
         type: boolean
@@ -160,7 +160,7 @@ jobs:
           python -B scripts/recover_ocr_cache_sources.py recover \
             --input-dir "$RUNNER_TEMP/ocr-selected-originals" \
             --producer-json "$RUNNER_TEMP/ocr-original-producer.json" --workspace "$RUNNER_TEMP/ocr-cache-recovery"
-      - name: Archive and verify recovered OCR sources in private R2
+      - name: Archive and verify recovered OCR sources privately
         if: inputs.source_mode == 'synthesis'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -183,7 +183,7 @@ jobs:
           python -B scripts/recover_ocr_cache_sources.py recover \
             --input-dir "$RUNNER_TEMP/ocr-selected-originals" \
             --producer-json "$RUNNER_TEMP/ocr-original-producer.json" --workspace "$RUNNER_TEMP/ocr-cache-recovery"
-      - name: Archive and verify recovered original OCR pages in private R2
+      - name: Archive and verify recovered original pages privately
         if: inputs.source_mode == 'pages'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

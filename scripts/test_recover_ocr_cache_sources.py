@@ -250,7 +250,7 @@ class CachedSourceRecoveryTests(unittest.TestCase):
         self.assertNotIn('${{ runner.', str(recover.get('env', {})))
         names = [step.get('name') for step in recover['steps']]
         self.assertLess(names.index('Restore and verify complete OCR sources from cache only'),
-                        names.index('Archive and verify recovered OCR sources in private R2'))
+                        names.index('Archive and verify recovered OCR sources privately'))
         self.assertNotIn('DEEPSEEK', str(recover))
         self.assertNotIn('MINER_U', str(recover))
         self.assertNotIn('tesseract', str(recover))

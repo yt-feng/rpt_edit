@@ -13,6 +13,7 @@ env:
 
 jobs:
   verify-private-r2-handoff:
+    name: Verify private handoff
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

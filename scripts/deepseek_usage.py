@@ -150,7 +150,7 @@ def record_attempt(
     except Exception:
         global _WARNING_PRINTED
         if not _WARNING_PRINTED:
-            print("::warning::DeepSeek usage accounting could not persist an event; totals may be incomplete.")
+            print("::warning::Could not record an event, so usage totals may be incomplete.")
             _WARNING_PRINTED = True
     finally:
         if temporary:

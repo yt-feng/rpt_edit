@@ -32,7 +32,7 @@ def job_body(name):
 
 
 def dispatch_step(name):
-    return job_body(name).split("      - name: Refresh public site after accepted Blog archive\n", 1)[1].split("      - name: ", 1)[0]
+    return job_body(name).split("      - name: Refresh the public site after accepting the archive\n", 1)[1].split("      - name: ", 1)[0]
 
 
 def execute_step(name, env, fail=False):
@@ -76,7 +76,7 @@ class PostBlogRefreshTests(unittest.TestCase):
                 self.assertIn(f"steps.{upload_id}.outcome == 'success'", step)
                 self.assertIn("steps.commit_blog_archive.outcome == 'success'", step)
                 self.assertLess(body.index(f"id: {upload_id}"), body.index("id: commit_blog_archive"))
-                self.assertLess(body.index("bash scripts/push_main_with_rebase_retry.sh 5"), body.index("Refresh public site after accepted Blog archive"))
+                self.assertLess(body.index("bash scripts/push_main_with_rebase_retry.sh 5"), body.index("Refresh the public site after accepting the archive"))
                 self.assertIn("uses: actions/github-script@v7", step)
                 self.assertNotIn("gh ", step)
                 self.assertNotIn("needs.", step)

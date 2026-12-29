@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       dropbox_root:
-        description: "Dropbox root folder containing date-named backup folders"
+        description: "Root directory containing dated backups"
         required: true
         default: "/zip_backup"
       dropbox_date_folder:
@@ -13,23 +13,23 @@ on:
         required: false
         default: ""
       replay_source_run_id:
-        description: "Manual only: replay an exact prior Daily original artifact; forbids new MinerU submissions and requires force/WeChat off, translations 0"
+        description: "Manual replay of an exact earlier original artifact. Disable force and draft delivery, set translations to 0. No new extraction submissions."
         required: false
         default: ""
       model:
-        description: "DeepSeek model for report classification and content generation"
+        description: "Model for classification and content generation"
         required: true
         default: "deepseek-flash"
       deepseek_base_url:
-        description: "DeepSeek API base URL"
+        description: "Generation API base URL"
         required: true
         default: "https://api.deepseek.com"
       mineru_model:
-        description: "MinerU model_version, usually vlm or pipeline"
+        description: "Document parser model version, usually vlm or pipeline"
         required: true
         default: "vlm"
       language:
-        description: "MinerU OCR language code, e.g. en, ch, ch_server"
+        description: "OCR language code such as en, ch, or ch_server"
         required: true
         default: "en"
       ocr:
@@ -45,11 +45,11 @@ on:
         required: true
         default: "5"
       batch_size:
-        description: "How many PDFs to send to MinerU per batch inside each shard"
+        description: "PDF count per parser batch within each shard"
         required: true
         default: "5"
       force_reprocess:
-        description: "Overwrite existing shard outputs for the latest Dropbox folder"
+        description: "Overwrite existing shard outputs for the latest dated source folder"
         required: true
         type: boolean
         default: false
@@ -58,32 +58,32 @@ on:
         required: true
         default: "0"
       report_selection_mode:
-        description: "Report selection mode: all publishes every downloaded PDF; macro keeps only macro/trend reports."
+        description: "Selection mode. Use all to publish every downloaded document or macro for theme-filtered documents only."
         required: true
         default: "all"
       wechat_length:
-        description: "Target Chinese character count for WeChat article"
+        description: "Target Chinese character count per draft"
         required: true
         default: "1200"
       community_cta:
-        description: "CTA style hint; DeepSeek rewrites it naturally for each article"
+        description: "Call-to-action style hint. Wording is adapted to each item."
         required: true
         default: "更新信息参见portal.example.invalid"
       translated_report_count:
-        description: "Number of Portal translated Chinese PDF reports to render after shard generation. Use all for every successful MinerU report; 0 disables it."
+        description: "Number of translated PDFs to render after processing. Use all for every successful extraction, or 0 to disable."
         required: true
         default: "all"
       wechat_draft_upload:
-        description: "Upload generated report articles into WeChat Official Account drafts. Requires WECHAT_MP_APPID/WECHAT_MP_APPSECRET."
+        description: "Upload generated content as official account drafts. Requires configured application credentials."
         required: true
         type: boolean
         default: true
       wechat_draft_source:
-        description: "xhs_notes uploads generated wechat_article.md immediately; portal_translated waits for rendered Portal translated reports."
+        description: "Default mode uploads drafts immediately. Translation mode waits for rendered documents."
         required: true
         default: "xhs_notes"
       wechat_freepublish:
-        description: "Submit created WeChat drafts for publishing after upload. Requires WeChat freepublish API permission."
+        description: "Submit created drafts for publication after upload. Requires publishing permission."
         required: true
         type: boolean
         default: false
@@ -92,15 +92,15 @@ on:
         required: true
         default: "3"
       wechat_draft_max_body_chars:
-        description: "Approximate visible Chinese character budget for each WeChat draft article."
+        description: "Approximate visible Chinese character budget for each draft"
         required: true
         default: "1200"
       wechat_draft_min_inline_images:
-        description: "Minimum body images per WeChat draft article; xhs_notes uses report images, portal_translated can fill missing slots."
+        description: "Minimum body images per draft. Immediate uploads use source images. Rendered translations can fill missing slots."
         required: true
         default: "3"
       wechat_draft_max_inline_images:
-        description: "Max body images uploaded into each WeChat draft article."
+        description: "Maximum number of body images uploaded per draft"
         required: true
         default: "3"
       commit_results:
@@ -212,15 +212,15 @@ jobs:
           echo "commit_results=${{ github.event.inputs.commit_results || 'false' }}" >> "$GITHUB_OUTPUT"
       - name: Print resolved plan
         run: |
-          echo "::notice::Dropbox readiness wakes this workflow for the exact batch. The 02:00 Asia/Shanghai check reconciles missing receipts. XHS, Xianyu, podcast copy and podcast audio/video are disabled."
+          echo "::notice::Source readiness starts an exact batch. The scheduled check reconciles missing receipts."
           if [ -n "${{ steps.vars.outputs.expected_dropbox_date_folder }}" ]; then
-            echo "::notice::Latest-source runs require the latest Dropbox batch within one calendar day of Beijing run date ${{ steps.vars.outputs.expected_dropbox_date_folder }}; older or future-dated batches fail closed."
+            echo "::notice::Latest-source runs require the latest source batch within one calendar day of Beijing run date ${{ steps.vars.outputs.expected_dropbox_date_folder }}; older or future-dated batches fail closed."
           fi
-          echo "::notice::Report selection mode=${{ steps.vars.outputs.report_selection_mode }}. Default all mode keeps stock/company reports for long-tail WeChat search."
+          echo "::notice::Selection mode=${{ steps.vars.outputs.report_selection_mode }}."
           echo "::notice::Default plan processes ALL selected candidates, sharded as 40 x 5 = up to 200 reports."
-          echo "::notice::WeChat draft upload defaults to xhs_notes, so successful MinerU report articles can enter drafts without waiting for Portal translated PDFs."
-          echo "::notice::WeChat freepublish is opt-in because it requires separate Official Account API permission."
-          echo "::notice::At the end, publish-ready split ZIPs will be created from generated report folders, excluding MinerU raw files."
+          echo "::notice::The default draft path can proceed before rendering finishes."
+          echo "::notice::Publishing requires an explicit request and separate permission."
+          echo "::notice::At the end, publish-ready split ZIPs will be created from generated report folders, excluding raw parser files."
 
   select-macro-reports:
     needs: resolve-inputs
@@ -234,7 +234,7 @@ jobs:
       shard_indices: ${{ steps.shard_matrix.outputs.shard_indices }}
       effective_shard_count: ${{ steps.shard_matrix.outputs.effective_shard_count }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -256,9 +256,9 @@ jobs:
           cache: "pip"
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-      - name: Test Dropbox download retries
+      - name: Test storage download retries
         run: python scripts/test_download_dropbox_latest_pdfs.py
-      - name: Download PDFs from latest Dropbox date folder
+      - name: Download documents from the latest dated folder
         if: ${{ needs.resolve-inputs.outputs.replay_source_run_id == '' }}
         id: dropbox
         env:
@@ -269,9 +269,9 @@ jobs:
           REQUESTED_DATE="${{ needs.resolve-inputs.outputs.dropbox_date_folder }}"
           EXPECTED_DATE="${{ needs.resolve-inputs.outputs.expected_dropbox_date_folder }}"
           if [ -n "$REQUESTED_DATE" ]; then
-            echo "::notice::Downloading exact Dropbox date folder $REQUESTED_DATE once for report selection."
+            echo "::notice::Downloading exact source folder $REQUESTED_DATE once for report selection."
           else
-            echo "::notice::Downloading latest Dropbox PDFs once for report selection."
+            echo "::notice::Downloading latest source documents once for report selection."
           fi
           python scripts/download_dropbox_latest_pdfs.py \
             --dropbox-root "${{ needs.resolve-inputs.outputs.dropbox_root }}" \
@@ -325,7 +325,7 @@ jobs:
           path: _daily_source_batch.json
           if-no-files-found: error
           retention-days: 7
-      - name: Select reports with DeepSeek
+      - name: Select input documents
         if: ${{ needs.resolve-inputs.outputs.replay_source_run_id == '' }}
         id: select_macro
         env:
@@ -337,7 +337,7 @@ jobs:
           set -o pipefail
           CANDIDATE_COUNT="${{ needs.resolve-inputs.outputs.max_total_reports }}"
           if [ "$CANDIDATE_COUNT" = "0" ]; then CANDIDATE_COUNT="9999"; fi
-          echo "::notice::Classifying PDFs with DeepSeek. Selection mode=${{ needs.resolve-inputs.outputs.report_selection_mode }}; candidate cap=$CANDIDATE_COUNT."
+          echo "::notice::Classifying documents. Selection mode=${{ needs.resolve-inputs.outputs.report_selection_mode }}; candidate cap=$CANDIDATE_COUNT."
           python scripts/select_macro_trend_pdfs.py \
             --input-dir "_dropbox_latest_pdfs" \
             --output-dir "_selected_macro_pdfs" \
@@ -349,7 +349,7 @@ jobs:
           cp "macro_selection_progress.log" "_selected_macro_pdfs/macro_selection_progress.log"
       - name: Print selection result
         run: |
-          echo "::notice::Latest Dropbox folder=${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}, pdf_count=${{ steps.replay.outputs.pdf_count || steps.dropbox.outputs.pdf_count }}."
+          echo "::notice::Selected folder=${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}, pdf_count=${{ steps.replay.outputs.pdf_count || steps.dropbox.outputs.pdf_count }}."
           echo "::notice::Report candidates=${{ steps.replay.outputs.candidate_count || steps.select_macro.outputs.candidate_count }}, selected=${{ steps.replay.outputs.process_count || steps.select_macro.outputs.process_count }}."
       - name: Compute shard matrix
         id: shard_matrix
@@ -375,21 +375,21 @@ jobs:
               f.write(f"effective_shard_count={effective}\n")
           print(f"Selected {selected} PDF(s); running shard indices {indices}.")
           PY
-      - name: Freeze progressive WeChat publisher options
+      - name: Freeze incremental delivery settings
         env:
           PUBLISHING_OPTIONS_JSON: ${{ toJSON(needs.resolve-inputs.outputs) }}
           DATE_FOLDER: ${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}
           SELECTED_COUNT: ${{ steps.replay.outputs.process_count || steps.select_macro.outputs.process_count }}
           SHARD_COUNT: ${{ steps.shard_matrix.outputs.effective_shard_count }}
         run: python scripts/progressive_wechat_workflow.py freeze
-      - name: Retain progressive WeChat publisher options
+      - name: Retain incremental delivery settings
         uses: actions/upload-artifact@v4
         with:
           name: progressive-wechat-config-${{ github.run_id }}
           path: _progressive_wechat_config.json
           if-no-files-found: error
           retention-days: 30
-      - name: Upload selected macro PDFs artifact
+      - name: Upload selected input documents
         uses: actions/upload-artifact@v4
         with:
           name: selected-macro-pdfs-${{ github.run_id }}
@@ -402,7 +402,7 @@ jobs:
           path: _selected_macro_pdfs/selected_to_process_manifest.json
           if-no-files-found: error
 
-      - name: Summarize DeepSeek usage
+      - name: Summarize service usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -410,7 +410,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" \
             --github-summary
-      - name: Upload DeepSeek usage
+      - name: Upload service usage totals
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -436,7 +436,7 @@ jobs:
       matrix:
         shard_index: ${{ fromJson(needs.select-macro-reports.outputs.shard_indices) }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -524,7 +524,7 @@ jobs:
         if: ${{ steps.gate.outputs.run == 'true' && steps.completed.outputs.complete != 'true' }}
         run: |
           pip install -r requirements.txt
-      - name: Download selected macro PDFs artifact
+      - name: Download selected input documents
         if: ${{ steps.gate.outputs.run == 'true' && steps.completed.outputs.complete != 'true' }}
         uses: actions/download-artifact@v4
         with:
@@ -572,7 +572,7 @@ jobs:
           cp "_selected_macro_pdfs/selected_macro_candidates.json" "$OUTPUT_DIR/selected_macro_candidates.json" || true
           cp "_selected_macro_pdfs/selected_to_process_manifest.json" "$OUTPUT_DIR/selected_to_process_manifest.json" || true
           cp "_selected_macro_pdfs/macro_selection_progress.log" "$OUTPUT_DIR/macro_selection_progress.log" || true
-          echo "::notice::Shard ${{ matrix.shard_index }} generating text/images from selected reports into $OUTPUT_DIR."
+          echo "::notice::Shard ${{ matrix.shard_index }} generating text and images from selected inputs."
           python scripts/run_pdf_to_xhs_in_batches.py \
             --input-dir "_selected_macro_pdfs" \
             --output-dir "$OUTPUT_DIR" \
@@ -604,7 +604,7 @@ jobs:
           from daily_market_source_status import require_provider_only_failure
           summary = json.loads((Path(os.environ['OUTPUT_DIR']) / 'batch_run_summary.json').read_text())
           count = require_provider_only_failure(summary)
-          print(f'::warning::{count} MinerU failure(s); completed tasks retained. Backup PDF may proceed.')
+          print(f'::warning::{count} extraction failure(s); completed tasks retained. Backup PDF may proceed.')
           PY
       - name: Attach original images without additional copy generation
         if: ${{ steps.gate.outputs.run == 'true' && steps.completed.outputs.complete != 'true' }}
@@ -676,7 +676,7 @@ jobs:
             --manifest "_selected_macro_manifest/selected_to_process_manifest.json" \
             --directory "$OUTPUT_DIR" \
             --complete "${{ steps.completed.outputs.complete == 'true' || steps.shard_summary.outcome == 'success' }}"
-      - name: Snapshot individually ready Market Views sources
+      - name: Snapshot completed sources
         if: ${{ always() && steps.generation_checkpoint.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 5
@@ -687,7 +687,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: |
           if [ ! -f _selected_macro_manifest/selected_to_process_manifest.json ] || [ ! -d "$OUTPUT_DIR" ]; then
-            echo "::notice::No source-bound report directory is available for a Market Views snapshot."
+            echo "::notice::No source-bound report directory is available for a source snapshot."
             exit 0
           fi
           SNAPSHOT_DIR="$RUNNER_TEMP/market-views-available/shard_${{ matrix.shard_index }}"
@@ -701,7 +701,7 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir \
             --source "$SNAPSHOT_DIR" \
             --key "_private-workflow-handoff/market-views-available/$GITHUB_RUN_ID/${{ needs.select-macro-reports.outputs.latest_folder }}/shard_${{ matrix.shard_index }}.tar.gz"
-      - name: Upload shard to private R2 handoff
+      - name: Upload shard to private storage
         id: upload_shard
         if: ${{ steps.gate.outputs.run == 'true' }}
         env:
@@ -713,7 +713,7 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir \
             --source "$OUTPUT_DIR" \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}/shard_${{ matrix.shard_index }}.tar.gz"
-      - name: Wake short progressive WeChat publisher
+      - name: Start incremental delivery
         if: ${{ steps.upload_shard.outcome == 'success' && needs.resolve-inputs.outputs.wechat_draft_upload == 'true' && needs.resolve-inputs.outputs.wechat_draft_source == 'xhs_notes' && needs.resolve-inputs.outputs.wechat_freepublish != 'true' }}
         continue-on-error: true
         timeout-minutes: 2
@@ -742,7 +742,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 2
 
-      - name: Summarize DeepSeek usage
+      - name: Summarize service usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -750,7 +750,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" \
             --github-summary
-      - name: Upload DeepSeek usage
+      - name: Upload service usage totals
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -810,7 +810,7 @@ jobs:
           cache: "pip"
       - name: Install private handoff dependency
         run: python -m pip install boto3
-      - name: Download generated shards from private R2
+      - name: Download generated shards from private storage
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -826,7 +826,7 @@ jobs:
         run: |
           set -o pipefail
           DATE_DIR="xhs_notes/dropbox/${{ needs.select-macro-reports.outputs.latest_folder }}"
-          echo "::notice::Packaging publish-ready outputs from $DATE_DIR, excluding MinerU raw/source files."
+          echo "::notice::Packaging approved outputs, excluding raw parser files."
           echo "::notice::Using split ZIPs with --max-zip-mb 90 so every committed ZIP stays below GitHub's 100 MB file limit."
           python scripts/package_publish_ready_outputs.py \
             --date-dir "$DATE_DIR" \
@@ -865,7 +865,7 @@ jobs:
       ocr_attempted: ${{ steps.recovery-status.outputs.ocr_attempted }}
       article_source_ready: ${{ steps.recovery-status.outputs.article_source_ready }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -893,7 +893,7 @@ jobs:
         with:
           name: selected-macro-pdfs-${{ github.run_id }}
           path: _selected_macro_pdfs
-      - name: Recover existing MinerU tasks for daily Market Views
+      - name: Recover existing extraction tasks for the daily batch
         id: mineru-recover
         timeout-minutes: 30
         continue-on-error: true
@@ -918,7 +918,7 @@ jobs:
           python scripts/recover_daily_mineru_sources.py \
             --input-dir _selected_macro_pdfs --output-dir _mineru_market_sources/shard_0 \
             --expected-reports "$EXPECTED_ARTICLES" --date-folder "$DATE_FOLDER" --timeout 1740
-      - name: Save complete recovered MinerU sources to private R2
+      - name: Save complete recovered inputs to private storage
         id: mineru-save
         timeout-minutes: 5
         if: ${{ steps.mineru-recover.outcome == 'success' }}
@@ -964,7 +964,7 @@ jobs:
             --manifest _selected_macro_pdfs/selected_to_process_manifest.json \
             --date-folder "$DATE_FOLDER" --expected-reports "$EXPECTED_ARTICLES" \
             --directory _market_ocr_cache
-      - name: Build complete OCR summaries and charts for Market Views
+      - name: Build complete extracted summaries and figures
         id: ocr-synthesis
         timeout-minutes: 90
         if: >-
@@ -1005,7 +1005,7 @@ jobs:
             --manifest _selected_macro_pdfs/selected_to_process_manifest.json \
             --date-folder "$DATE_FOLDER" --expected-reports "$EXPECTED_ARTICLES" \
             --directory _market_ocr_cache
-      - name: Save complete OCR synthesis to private R2
+      - name: Save complete OCR synthesis to private storage
         id: ocr-save
         timeout-minutes: 5
         if: ${{ steps.ocr-synthesis.outcome == 'success' }}
@@ -1047,15 +1047,15 @@ jobs:
           else
             test "$OCR_SYNTHESIS" = success
             echo "source_kind=ocr-synthesis" >> "$GITHUB_OUTPUT"
-            echo "::notice::Complete original inventory attempted through OCR and DeepSeek synthesis."
+            echo "::notice::Attempted extraction and synthesis for all originals."
           fi
-      - name: Summarize DeepSeek usage
+      - name: Summarize service usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
             --input-dir "$DEEPSEEK_USAGE_DIR" --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
-      - name: Upload DeepSeek usage
+      - name: Upload service usage totals
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -1112,7 +1112,7 @@ jobs:
         run: |
           python -B scripts/recover_daily_ocr_page_sources.py recover \
             --input-dir "$RUNNER_TEMP/daily-ocr-selected-originals" --workspace "$RUNNER_TEMP/daily-ocr-pages"
-      - name: Archive and verify complete Daily OCR page sources in private R2
+      - name: Archive and verify complete daily page sources privately
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -1123,6 +1123,7 @@ jobs:
             --input-dir "$RUNNER_TEMP/daily-ocr-selected-originals" --workspace "$RUNNER_TEMP/daily-ocr-pages"
 
   trigger-market-views:
+    name: Start document build
     # PDF synthesis consumes the complete R2 shards directly, not the ZIP artifact.
     needs: [resolve-inputs, select-macro-reports, process-shard, recover-market-sources, source-outcome]
     if: ${{ always() && !cancelled() && (needs.source-outcome.outputs.primary_ready == 'true' || needs.recover-market-sources.result == 'success') && needs.select-macro-reports.outputs.selected_count != '0' }}
@@ -1136,7 +1137,7 @@ jobs:
           sparse-checkout: |
             scripts/watch_dispatched_workflow.py
             scripts/recover_neutral_runner_loss.py
-      - name: Trigger Market Views from complete bank inputs
+      - name: Trigger assembly when all inputs are ready
         env:
           GH_TOKEN: ${{ github.token }}
           DATE_FOLDER: ${{ needs.select-macro-reports.outputs.latest_folder }}
@@ -1152,7 +1153,7 @@ jobs:
             SOURCE_KIND="$RECOVERY_KIND"
             EXPECTED_SHARDS=1
           fi
-          echo "::notice::All bank-report shards for $DATE_FOLDER are in private R2. Dispatching the matching Market Views issue now."
+          echo "::notice::All shards for the selected batch are in private storage. Starting the matching document build."
           RUN_URL="$(gh workflow run market-views-latex-pdf.yml \
             --repo "$GITHUB_REPOSITORY" \
             --ref main \
@@ -1170,12 +1171,13 @@ jobs:
             echo "Unable to resolve dispatched Market Views run from: $RUN_URL" >&2
             exit 1
           fi
-          echo "::notice::Waiting for Market Views run $MARKET_RUN_ID."
+          echo "::notice::Waiting for document run $MARKET_RUN_ID."
           python3 -B scripts/watch_dispatched_workflow.py \
             --repo "$GITHUB_REPOSITORY" --run-id "$MARKET_RUN_ID" \
             --workflow .github/workflows/market-views-latex-pdf.yml
 
   validate-market-delivery:
+    name: Verify document delivery
     needs: [resolve-inputs, select-macro-reports, source-outcome, recover-market-sources, trigger-market-views]
     if: ${{ always() && !cancelled() && needs.resolve-inputs.result == 'success' }}
     runs-on: ubuntu-latest
@@ -1201,10 +1203,11 @@ jobs:
           test "$SELECTED_COUNT" -gt 0
           test "$DELIVERY_RESULT" = success
           if [ "$PRIMARY_READY" != true ]; then
-            echo "::notice::Market Views delivered through verified recovered sources. Article delivery is checked separately."
+            echo "::notice::Document delivered from verified recovered sources. Related content is checked separately."
           fi
 
   push-xhs-notes-wechat-drafts:
+    name: Upload source drafts
     needs: [resolve-inputs, select-macro-reports, process-shard, source-outcome]
     if: ${{ !cancelled() && needs.select-macro-reports.result == 'success' && needs.select-macro-reports.outputs.selected_count != '0' && (needs.resolve-inputs.outputs.wechat_freepublish != 'true' || (needs.process-shard.result == 'success' && needs.source-outcome.outputs.primary_ready == 'true')) && needs.resolve-inputs.outputs.wechat_draft_upload == 'true' && needs.resolve-inputs.outputs.wechat_draft_source == 'xhs_notes' }}
     # Partial primary delivery is resolved by recovery and the final receipt gate.
@@ -1278,16 +1281,17 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Upload source drafts
           submission-step-names: |
-            Upload generated xhs notes to WeChat drafts
+            Upload generated notes as drafts
           name: xhs-notes-wechat-drafts-${{ needs.select-macro-reports.outputs.latest_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/xhs_notes/${{ needs.select-macro-reports.outputs.latest_folder }}
 
-      - name: Initialize progressive WeChat delivery plan
+      - name: Initialize incremental delivery plan
         if: ${{ needs.resolve-inputs.outputs.wechat_freepublish != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1305,7 +1309,7 @@ jobs:
             --config _progressive_config/_progressive_wechat_config.json \
             --manifest _selected_macro_manifest/selected_to_process_manifest.json
 
-      - name: Upload generated xhs notes to WeChat drafts
+      - name: Upload generated notes as drafts
         id: upload_xhs_wechat
         continue-on-error: true
         env:
@@ -1335,9 +1339,9 @@ jobs:
           PUBLISH_ARGS=()
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" = "true" ]; then
             PUBLISH_ARGS+=(--publish)
-            echo "::notice::Uploading and publishing generated xhs_notes articles from xhs_notes/dropbox/$DATE_FOLDER"
+            echo "::notice::Uploading and publishing generated content for the selected batch"
           else
-            echo "::notice::Uploading generated xhs_notes articles to WeChat drafts from xhs_notes/dropbox/$DATE_FOLDER"
+            echo "::notice::Uploading prepared content as drafts"
           fi
           UPLOADER=(python scripts/push_xhs_notes_to_wechat_drafts.py)
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" != "true" ]; then
@@ -1360,7 +1364,7 @@ jobs:
             --max-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee -a wechat_drafts_progress.log
 
-      - name: Verify complete current WeChat delivery
+      - name: Verify complete current delivery
         id: delivery
         if: ${{ steps.upload_xhs_wechat.outcome == 'success' && needs.resolve-inputs.outputs.wechat_freepublish != 'true' }}
         env:
@@ -1385,7 +1389,7 @@ jobs:
             --output "wechat_drafts/xhs_notes/$DATE/delivery_verification.json" \
             "${VERIFY_ARGS[@]}"
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         id: archive_wechat_receipts
         if: ${{ always() && steps.upload_xhs_wechat.outcome != '' && steps.upload_xhs_wechat.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
@@ -1399,14 +1403,14 @@ jobs:
           required: "true"
           checkpoint-path: wechat_drafts/xhs_notes/${{ needs.select-macro-reports.outputs.latest_folder }}
 
-      - name: Update public Blog archive
+      - name: Update the public content archive
         if: ${{ steps.upload_xhs_wechat.outcome == 'success' }}
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root wechat_drafts \
             --blog-archive-root portal_suite/data/blog_archive
 
-      - name: Commit public Blog archive
+      - name: Commit the public content archive
         id: commit_blog_archive
         if: ${{ steps.upload_xhs_wechat.outcome == 'success' }}
         run: |
@@ -1421,7 +1425,7 @@ jobs:
           git commit -m "Archive Blog articles $DATE_FOLDER"
           bash scripts/push_main_with_rebase_retry.sh 5
 
-      - name: Refresh public site after accepted Blog archive
+      - name: Refresh the public site after accepting the archive
         if: ${{ steps.upload_xhs_wechat.outcome == 'success' && steps.commit_blog_archive.outcome == 'success' }}
         uses: actions/github-script@v7
         env:
@@ -1445,7 +1449,7 @@ jobs:
             });
             core.info('Queued incremental public refresh after accepted articles and Blog archive.');
 
-      - name: Fail after archiving WeChat upload diagnostics
+      - name: Stop after archiving upload diagnostics
         if: ${{ steps.upload_xhs_wechat.outcome == 'failure' }}
         run: |
           echo "WeChat draft upload failed; diagnostics were archived before marking the job failed." >&2
@@ -1510,7 +1514,7 @@ jobs:
           cache: pip
       - name: Install planning dependencies
         run: python -m pip install -r requirements.txt reportlab 'boto3>=1.36'
-      - name: Download generated shards from private R2
+      - name: Download generated shards from private storage
         id: sources
         env:
           RECOVERED_PREFIX: ${{ needs.deliver-recovered-report-articles.outputs.article_handoff_prefix }}
@@ -1573,7 +1577,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: ./.github/actions/pdf-prefill
+      - name: Prepare the document checkpoint
+        uses: ./.github/actions/pdf-prefill
 
   translate-report-shard:
     needs: [resolve-inputs, select-macro-reports, process-shard, plan-portal-translated-reports, prefill-pdf]
@@ -1586,7 +1591,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -1699,7 +1704,7 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir \
             --source "$RUNNER_TEMP/translation-output" --include-translated-pdfs \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}/translated_${{ matrix.translation_shard_index }}.tar.gz"
-      - name: Summarize DeepSeek usage
+      - name: Summarize service usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -1707,7 +1712,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" \
             --github-summary
-      - name: Upload DeepSeek usage
+      - name: Upload service usage totals
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -1734,7 +1739,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install boto3
-      - name: Download planned translation outputs from private R2
+      - name: Download planned translation outputs from private storage
         run: |
           python scripts/private_workflow_handoff.py download-dir \
             --key "$PRIVATE_HANDOFF_ROOT/${{ github.run_id }}/${{ needs.select-macro-reports.outputs.latest_folder }}/translation-plan.tar.gz" \
@@ -1749,10 +1754,10 @@ jobs:
             --plan "$RUNNER_TEMP/translation-plan/plan.json" \
             --shard-root "$RUNNER_TEMP/translation-shards" --output-root .
           echo "PORTAL_TRANSLATED_DIR=portal_translated_reports/${{ needs.select-macro-reports.outputs.latest_folder }}" >> "$GITHUB_ENV"
-      - name: Store private Flash articles and exhibits
+      - name: Store draft content and attachments privately
         run: python scripts/wechat_flash_handoff.py save "$PORTAL_TRANSLATED_DIR"
 
-      - name: Upload Portal translated report artifact
+      - name: Upload the translated document bundle
         uses: actions/upload-artifact@v4
         with:
           name: portal-translated-reports-${{ needs.select-macro-reports.outputs.latest_folder }}-${{ github.run_id }}
@@ -1768,6 +1773,7 @@ jobs:
           retention-days: 2
 
   push-portal-translated-wechat-drafts:
+    name: Upload translated drafts
     needs: [resolve-inputs, select-macro-reports, build-portal-translated-reports]
     if: ${{ !cancelled() && needs.build-portal-translated-reports.result == 'success' && needs.resolve-inputs.outputs.translated_report_count != '0' && needs.resolve-inputs.outputs.wechat_draft_upload == 'true' && needs.resolve-inputs.outputs.wechat_draft_source == 'portal_translated' }}
     runs-on: [self-hosted, wechat-draft]
@@ -1801,7 +1807,7 @@ jobs:
           [[ "$DATE_FOLDER" =~ ^[0-9]{6,8}$ ]]
           rm -rf -- "portal_translated_reports/$DATE_FOLDER"
 
-      - name: Download Portal translated reports
+      - name: Download the translated documents
         uses: actions/download-artifact@v4
         with:
           name: portal-translated-reports-${{ needs.select-macro-reports.outputs.latest_folder }}-${{ github.run_id }}
@@ -1817,7 +1823,7 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
-      - name: Restore private Flash articles and exhibits
+      - name: Restore private content and attachments
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -1831,16 +1837,17 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Upload translated drafts
           submission-step-names: |
-            Upload Portal translated reports to WeChat drafts
+            Upload translated documents as drafts
           name: portal-translated-wechat-drafts-${{ needs.select-macro-reports.outputs.latest_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/${{ needs.select-macro-reports.outputs.latest_folder }}
 
-      - name: Upload Portal translated reports to WeChat drafts
+      - name: Upload translated documents as drafts
         id: upload_portal_wechat
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -1864,9 +1871,9 @@ jobs:
           PUBLISH_ARGS=()
           if [ "${{ needs.resolve-inputs.outputs.wechat_freepublish }}" = "true" ]; then
             PUBLISH_ARGS+=(--publish)
-            echo "::notice::Uploading and publishing $MAX_ARTICLES Portal translated reports from portal_translated_reports/$DATE_FOLDER"
+            echo "::notice::Uploading and publishing $MAX_ARTICLES translated documents from the selected batch"
           else
-            echo "::notice::Uploading $MAX_ARTICLES Portal translated reports to WeChat drafts from portal_translated_reports/$DATE_FOLDER"
+            echo "::notice::Uploading $MAX_ARTICLES translated documents as drafts"
           fi
           python scripts/push_portal_translated_to_wechat_drafts.py \
             --translated-root "portal_translated_reports" \
@@ -1879,7 +1886,7 @@ jobs:
             --max-inline-images "${{ needs.resolve-inputs.outputs.wechat_draft_max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee wechat_drafts_progress.log
 
-      - name: Verify complete current WeChat delivery
+      - name: Verify complete current delivery
         id: delivery
         if: ${{ steps.upload_portal_wechat.outcome == 'success' && needs.resolve-inputs.outputs.wechat_freepublish != 'true' }}
         env:
@@ -1903,7 +1910,7 @@ jobs:
             --output "wechat_drafts/$DATE/delivery_verification.json" \
             "${VERIFY_ARGS[@]}"
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         id: archive_wechat_receipts
         if: ${{ always() && steps.upload_portal_wechat.outcome != '' && steps.upload_portal_wechat.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
@@ -1917,13 +1924,13 @@ jobs:
           required: "true"
           checkpoint-path: wechat_drafts/${{ needs.select-macro-reports.outputs.latest_folder }}
 
-      - name: Update public Blog archive
+      - name: Update the public content archive
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root wechat_drafts \
             --blog-archive-root portal_suite/data/blog_archive
 
-      - name: Commit public Blog archive
+      - name: Commit the public content archive
         id: commit_blog_archive
         run: |
           DATE_FOLDER="${{ needs.select-macro-reports.outputs.latest_folder }}"
@@ -1937,7 +1944,7 @@ jobs:
           git commit -m "Archive portal translated Blog articles $DATE_FOLDER"
           bash scripts/push_main_with_rebase_retry.sh 5
 
-      - name: Refresh public site after accepted Blog archive
+      - name: Refresh the public site after accepting the archive
         if: ${{ steps.upload_portal_wechat.outcome == 'success' && steps.commit_blog_archive.outcome == 'success' }}
         uses: actions/github-script@v7
         env:
@@ -1967,7 +1974,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require configured article and translation delivery
+      - name: Verify configured primary and translated outputs
         env:
           SELECTION_RESULT: ${{ needs.select-macro-reports.result }}
           SOURCE_STATUS: ${{ needs.source-outcome.result }}
@@ -2009,6 +2016,7 @@ jobs:
           echo "Configured article and translation consumers completed."
 
   trigger-chart-search-index:
+    name: Request an index update
     needs: [resolve-inputs, select-macro-reports, process-shard, source-outcome, recover-market-sources, deliver-recovered-report-articles]
     if: >-
       ${{
@@ -2026,7 +2034,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: scripts/chart_dispatch_recovery.py
-      - name: Dispatch daily incremental chart index
+      - name: Request an incremental index update
         env:
           GH_TOKEN: ${{ github.token }}
           DATE_FOLDER: ${{ needs.select-macro-reports.outputs.latest_folder }}
@@ -2055,6 +2063,7 @@ jobs:
     secrets: inherit
 
   cleanup-market-source-recovery:
+    name: Clean up recovered sources
     # Keep the source checkpoint until both PDF and configured article consumers
     # finish. The independent source-bound article checkpoint remains durable.
     needs: [select-macro-reports, recover-market-sources, trigger-market-views, validate-report-delivery, publish-customer-content]

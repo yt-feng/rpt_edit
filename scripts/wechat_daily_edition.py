@@ -244,11 +244,12 @@ def select_receipts(repository, day, workspace, by_run, *, make_history, downloa
 
 
 def write_summary(report):
-    lines = [f"## 微信草稿分组 · {report['publication_date']}", ""]
+    labels = {account: f"渠道 {i}" for i, account in enumerate(ACCOUNT_NAMES.values(), 1)}
+    lines = [f"## 草稿核对 · {report['publication_date']}", ""]
     if report.get("reason"):
-        lines.append(report["reason"])
+        lines.append(report["reason"].replace("微信草稿", "草稿"))
     elif report.get("accounts"):
-        lines += [f"| 公众号 | 已核验草稿（目标至少 {MIN_DRAFTS_PER_ACCOUNT} 条） | 每条篇数 | 核对结果 |",
+        lines += [f"| 渠道 | 已核验草稿（目标至少 {MIN_DRAFTS_PER_ACCOUNT} 条） | 每条篇数 | 核对结果 |",
                   "| --- | ---: | --- | --- |"]
         for account in report["accounts"]:
             draft_sizes = account.get("group_sizes")
@@ -264,16 +265,17 @@ def write_summary(report):
                          else "保留编辑现状，等待人工核对")
             else:
                 label = "未通过核对"
-            lines.append(f"| {account['account']} | {count} | {sizes} | {label} |")
+            channel = labels.get(account["account"], "其他渠道")
+            lines.append(f"| {channel} | {count} | {sizes} | {label} |")
         included = {account["account"] for account in report["accounts"]}
-        missing = [account for account in ACCOUNT_NAMES.values() if account not in included]
+        missing = [label for name, label in labels.items() if name not in included]
         if missing:
             lines.extend(["", "本次缺少可核对的来源回执 " + "、".join(missing)])
     elif "receipt_count" in report:
         lines.append(f"已验收 {report['receipt_count']} 份来源回执，共 {report['initially_verified_groups']} 条草稿、"
                      f"{report['articles']} 篇文章。")
     else:
-        lines.append("此次任务未取得公众号草稿核对结果。")
+        lines.append("此次任务未取得草稿核对结果。")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as output:
             output.write("\n".join(lines) + "\n")

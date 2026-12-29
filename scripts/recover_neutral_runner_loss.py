@@ -137,7 +137,8 @@ def prove_locale_followup(github, run):
     dispatch = by_name[FOLLOWUP_JOB]
     require(dispatch.get('status') == 'completed' and dispatch.get('conclusion') == 'success'
             and execution_started(dispatch), 'locale_parent_dispatch_not_successful')
-    steps = [step for step in dispatch.get('steps') or [] if step.get('name') == FOLLOWUP_STEP]
+    labels = (FOLLOWUP_STEP, 'Queue one follow-up from the latest published source')
+    steps = [step for step in dispatch.get('steps') or [] if step.get('name') in labels]
     require(len(steps) == 1 and steps[0].get('status') == 'completed'
             and steps[0].get('conclusion') == 'success', 'locale_parent_dispatch_not_successful')
     logs = github.api(f"actions/jobs/{dispatch['id']}/logs", raw=True)

@@ -41,7 +41,7 @@ jobs:
           python scripts/sync_bbg_show_blog.py \
             --history-days "$HISTORY_DAYS" \
             --output-dir portal_suite/data/bbg_show_archive
-      - name: Save bilingual articles for the normal site refresh
+      - name: Save both language versions for the next refresh
         run: |
           bash scripts/commit_output_dir.sh \
             portal_suite/data/bbg_show_archive \

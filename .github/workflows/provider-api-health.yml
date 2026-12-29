@@ -42,7 +42,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python3 -B scripts/test_provider_health_monitor.py
+      - name: Test provider health monitor
+        run: python3 -B scripts/test_provider_health_monitor.py
 
   monitor:
     needs: contract
@@ -58,7 +59,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Probe each configured production DeepSeek slot without generation
+      - name: Check each production credential without generating content
         env:
           DEEPSEEK_SELECTION_API_KEY: ${{ secrets.DEEPSEEK_SELECTION_API_KEY }}
           DEEPSEEK_REPORT_NOTES_API_KEY: ${{ secrets.DEEPSEEK_REPORT_NOTES_API_KEY }}

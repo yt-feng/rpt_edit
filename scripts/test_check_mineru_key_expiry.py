@@ -298,7 +298,7 @@ class WorkflowContractTests(unittest.TestCase):
                 workflow,
             )
 
-        probe_block = workflow.split("- name: Probe MinerU key pool", 1)[1].split("\n      - name:", 1)[0]
+        probe_block = workflow.split("- name: Check available parser credentials", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("MINER_U:", probe_block)
         self.assertNotIn("OPS_ALERT_SIGNING_KEY", probe_block)
         self.assertNotIn("PORTAL_PRIVATE_CONFIG_B64", probe_block)

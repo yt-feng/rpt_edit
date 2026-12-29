@@ -84,7 +84,7 @@ class RestoreFailedIntakeTests(unittest.TestCase):
                'conclusion': 'failure', 'run_attempt': 1, 'head_repository': {'full_name': repo}}
         jobs = {'total_count': 2, 'jobs': [
             {'name': 'fetch-and-build', 'conclusion': 'failure', 'steps': [{
-                'name': 'Extract MinerU source and original images without paid copy', 'conclusion': 'failure'}]},
+                'name': 'Extract source data and original images without paid generation', 'conclusion': 'failure'}]},
             {'name': 'upload-wechat-drafts', 'conclusion': 'skipped'}]}
         name = 'institution-pdf-run-261201-42'
         artifacts = {'total_count': 1, 'artifacts': [{'name': name, 'expired': False, 'size_in_bytes': 1000}]}
@@ -99,7 +99,7 @@ class RestoreFailedIntakeTests(unittest.TestCase):
         repo, name = 'owner/repo', 'institution-pdf-run-261201-42'
         run = {'id': 42, 'path': recovery.WORKFLOW, 'head_branch': 'main', 'status': 'completed',
                'conclusion': 'failure', 'run_attempt': 2, 'head_repository': {'full_name': repo}}
-        handoff_step = 'Upload translated reports to private R2 handoff'
+        handoff_step = 'Upload translated documents to private storage'
         earlier_handoff = {'name': handoff_step, 'conclusion': 'skipped'}
         latest_handoff = dict(earlier_handoff)
         upload = {'name': 'upload-wechat-drafts', 'conclusion': 'skipped'}
@@ -107,12 +107,15 @@ class RestoreFailedIntakeTests(unittest.TestCase):
             {'name': 'fetch-and-build', 'steps': [earlier_handoff]}, dict(upload)]}
         latest = {'total_count': 2, 'jobs': [
             {'name': 'fetch-and-build', 'conclusion': 'failure', 'steps': [
-                {'name': 'Extract MinerU source and original images without paid copy', 'conclusion': 'success'},
-                {'name': 'Build Portal translated report PDFs', 'conclusion': 'failure'}, latest_handoff]}, upload]}
+                {'name': 'Extract source data and original images without paid generation', 'conclusion': 'success'},
+                {'name': 'Build translated documents', 'conclusion': 'failure'}, latest_handoff]}, upload]}
         artifacts = {'total_count': 1, 'artifacts': [{'name': name, 'expired': False, 'size_in_bytes': 1000}]}
         read = {f'actions/runs/42/artifacts?name={name}': artifacts, 'actions/runs/42': run,
                 'actions/runs/42/attempts/1/jobs?per_page=100': earlier,
                 'actions/runs/42/attempts/2/jobs?per_page=100': latest}.__getitem__
+        self.assertEqual(recovery.verify_failed_run(repo, '42', '261201', read), name)
+        earlier_handoff['name'] = 'Upload translated reports to private R2 handoff'
+        upload['name'] = 'Upload drafts'
         self.assertEqual(recovery.verify_failed_run(repo, '42', '261201', read), name)
         for handoff in (earlier_handoff, latest_handoff):
             with self.subTest(handoff=handoff):
@@ -126,7 +129,7 @@ class RestoreFailedIntakeTests(unittest.TestCase):
         run = dict(id=42, path=recovery.WORKFLOW, head_branch='main', status='completed',
                    event='schedule', conclusion='success', run_attempt=1, head_repository=dict(full_name=repo))
         marker = dict(name='Record incomplete scheduled work', conclusion='success')
-        extract = dict(name='Extract MinerU source and original images without paid copy', conclusion='failure')
+        extract = dict(name='Extract source data and original images without paid generation', conclusion='failure')
         prepare = dict(name='prepare-institution', conclusion='failure', steps=[extract, marker])
         build = dict(name='fetch-and-build', conclusion='skipped')
         upload = dict(name='upload-wechat-drafts', conclusion='skipped')

@@ -73,6 +73,68 @@ def valid_template(title):
     return bool(words) and set(words) <= TEMPLATE_WORDS
 
 
+# Only proper nouns, acronyms and capitalized sentence starters need review.
+# Routine prose stays free-form. Do not keep a list of private names here.
+DISPLAY_TERMS = set("""
+A AES AI API APIs Accept Acceptance Acknowledge Actions Active Add Admit All Also Analyze
+Append Apply Approval Approve Approximate Arabic Archive Article Artifact Asia Assemble Assert
+Attach Audit Authenticate Authenticated Automatic B Backfill Baseline Batch Beijing Bind Block
+Blocked Build CDN CI CLI CPU Cache Call Cancel Canonical Cap Capture Catalog Check Checkout
+Checkpoint Chinese Choose Clean Clear Cloud Collect Comma Commit Committed Compare Complete
+Completed Compute Configure Confirm Connect Continue Count DATE DD Daily Date Days Debug
+December Decrypt Default Defaults Delete Deploy Describe Detect Diagnose Disable Dispatch
+Document Download Draft Durable Empty Enable Encrypt Enforce English Evaluate Exact Exercise
+Existing Expand Expected Explicit Explicitly Export Extended Extract FTP Failed Fetch Finalize
+Find Format Freeze French GCM GET GPU Gate Generate Generated Generation Git GitHub Go HEAD
+HTML HTTP HTTPS Hand Handoff Historical Hot ID IDs Ignore Immediate Immutable Import Include
+Inclusive Incremental Initialize Inject Inspect Install Internal JPEG JSON Japanese JavaScript
+Keep Korean LaTeX Last Latest Leave Legacy Link Lint Linux List Load Locate Lookback MM MP4
+Manage Mandarin Manual Mark Mask Match Material Materialize Max Maximum Merge Minimum Model
+Monitor Mutually Neutral No Node Notify Number Numeric OCR OK ORM OS Object October One Only
+Operate Optional Optionally Original Other Output Overwrite PDF PDFs PEM PNG PR Package
+Parallel Per Persist Plan Populate Prepare Preserve Preview Previews Previously Print Private
+Probe Process Produce Producer Project Prove Prune Public Publication Publish Published Pull
+Python Q8 Queue RSA RSA3072 Re Read Rebuild Recent Recheck Reconcile Record Recover Recovery
+Recursively Refresh Regroup Rehearse Reject Remove Render Rendered Repair Replay Report
+ReportLab Reports Repository Reprocess Reproduce Request Require Required Requires Research
+Reserve Resolve Restart Restore Resume Retain Retrieve Retry Reuse Revalidate Revert Review
+Roll Root Run Rust SDK SFTP SHA SHA1 SHA256 SQL SSH SVG Sanitize Save Schema Select Selection
+Send Set Shanghai Show Simulate Skip Smoke Snapshot Source Split Stage Start Stop Storage
+Store Submit Successful Summarize Summary Synchronize Synthesize TLS Target Terms Test
+Transfer Translate Translated Translation Trigger TypeScript Typeset UI URL URLs UTC UTF Undo
+Up Update Upload Uploaded Use Validate Verified Verify Video View Wait Wake Warm Windows
+Wording Worker Write X X509 XML XeLaTeX YAML YYMMDD YYYY YYYYMMDD ZIP ZIPs Zero macOS
+""".split())
+MATRIX_FIELD = re.compile(r"\$\{\{\s*matrix\.(?:locale|part|parts|profile|report)\s*\}\}")
+CONTACT = re.compile(r"@|://|\b[a-z0-9.-]+\.(?:com|net|org|io|dev|app)\b|\b\d{10,}\b", re.I)
+
+
+def valid_detail(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = MATRIX_FIELD.sub("", value)
+    if "${{" in text or CONTACT.search(text):
+        return False
+    words = re.findall(r"[A-Za-z]+[A-Za-z0-9]*", text)
+    return all(w in DISPLAY_TERMS or w.islower() for w in words)
+
+
+def details(spec, events):
+    if isinstance(events, dict):
+        dispatch = events.get("workflow_dispatch") or {}
+        for field in (dispatch.get("inputs") or {}).values():
+            if "description" in field:
+                yield field["description"]
+    for key, job in spec.get("jobs", {}).items():
+        yield job.get("name", key)
+        for step in job.get("steps", []):
+            if "name" in step:
+                yield step["name"]
+            elif "scripts/" in step.get("run", "") or step.get("uses", "").startswith("./"):
+                # An unnamed command exposes the first line as its run label.
+                yield None
+
+
 def problems(files):
     names = Counter()
     producers = []
@@ -87,6 +149,10 @@ def problems(files):
         if not title or (title != name and not valid_template(title)):
             yield path, "set an explicit run-name matching the name or a reviewed batch template"
         events = spec.get("on", spec.get(True))
+        for description in details(spec, events):
+            if not valid_detail(description):
+                yield path, "use generic labels for jobs, commands and manual inputs"
+                break
         if isinstance(events, dict) and "workflow_run" in events:
             trigger = events["workflow_run"] or {}
             values = trigger.get("workflows", [])

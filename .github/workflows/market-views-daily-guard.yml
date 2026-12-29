@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: 'Optional exact latest Dropbox source date, YYMMDD'
+        description: "Optional exact latest source date in YYMMDD"
         required: false
         default: ''
       source_run_id:
@@ -135,7 +135,7 @@ jobs:
           if [ "$ACCEPTANCE_ONLY" = true ]; then args+=(--acceptance-only); fi
           if [ "$FORCE_FALLBACK" = true ]; then args+=(--force-fallback); fi
           python3 -B scripts/market_views_daily_guard.py "${args[@]}"
-      - name: Verify existing publication is actually visible in the portal
+      - name: Verify the current release on the live site
         if: steps.prepare.outputs.should_build == 'false' && steps.prepare.outputs.private_publication_verified == 'true'
         timeout-minutes: 5
         env:

@@ -445,7 +445,7 @@ class ReadyTests(unittest.TestCase):
         self.assertIn('DEEPSEEK_FINALIZE_API_KEY', env['PROGRESSIVE_WECHAT_FINALIZE_API_KEY'])
         names = [step.get('name') for step in steps]
         for name in ('Attach original images without additional copy generation', 'Finalize shard outputs',
-                     'Wake short progressive WeChat publisher'):
+                     'Start incremental delivery'):
             self.assertGreater(names.index(name), names.index('Generate shard outputs'))
 
 

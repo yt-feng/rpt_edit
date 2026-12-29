@@ -32,8 +32,8 @@ class ArkWorkflowContractTests(unittest.TestCase):
             "  notify-failure:", 1
         )[0]
 
-        download_step = "- name: Download generated ARK article artifact"
-        build_step = "- name: Build and upload WeChat drafts"
+        download_step = "- name: Download generated content"
+        build_step = "- name: Build and upload drafts"
         self.assertIn("uses: actions/download-artifact@v4", upload_job)
         self.assertIn(
             "name: ark-invest-feed-run-${{ needs.fetch-and-build.outputs.date_folder }}-${{ github.run_id }}",
@@ -53,7 +53,7 @@ class ArkWorkflowContractTests(unittest.TestCase):
         self.assertIn("replay_run_id:", workflow)
         self.assertIn("replay_date_folder:", workflow)
         self.assertRegex(workflow, r"(?m)^  actions: read$")
-        self.assertIn("- name: Download prior ARK run artifact", fetch_job)
+        self.assertIn("- name: Download the earlier run artifact", fetch_job)
         self.assertIn("github-token: ${{ github.token }}", fetch_job)
         self.assertIn("repository: ${{ github.repository }}", fetch_job)
         self.assertIn("run-id: ${{ steps.replay.outputs.run_id }}", fetch_job)

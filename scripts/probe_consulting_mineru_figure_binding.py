@@ -87,7 +87,10 @@ def gh_bytes(endpoint, operation):
 
 
 def step_lines(job, rows, name, *, conclusions):
-    steps = [step for step in job.get('steps', []) if step.get('name') == name]
+    labels = {FETCH_STEP: 'Fetch latest source documents',
+              EXTRACTION_STEP: 'Extract source data and original images without paid generation'}
+    accepted = (name, labels[name]) if name in labels else (name,)
+    steps = [step for step in job.get('steps', []) if step.get('name') in accepted]
     require(len(steps) == 1, 'original_step_inventory')
     step = steps[0]
     start, end = (str(step.get(key, '')) for key in ('started_at', 'completed_at'))

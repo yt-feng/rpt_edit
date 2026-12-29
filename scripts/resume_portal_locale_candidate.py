@@ -2,6 +2,7 @@
 """Restore an already uploaded inactive locale candidate without remote writes."""
 from __future__ import annotations
 
+from github_latest_jobs import named_steps
 import argparse
 import base64
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -213,7 +214,9 @@ def paged_rows(github: Any, path: str, field: str) -> list[dict[str, Any]]:
 
 
 def source_steps(job: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    steps = job.get("steps")
+    steps = named_steps(job.get("steps"), {
+        'Verify the protected source after building variants': 'Verify protected Chinese release after locale build',
+    })
     require(isinstance(steps, list) and bool(steps), "Source job has no step evidence")
     require(all(isinstance(step, dict) and isinstance(step.get("name"), str) and step["name"]
                 and type(step.get("number")) is int and step["number"] > 0 for step in steps),

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: "Original scheduled Institution run during its first retry"
+        description: "Original scheduled collection run during its first retry"
         type: string
         required: true
   workflow_run:
@@ -94,7 +94,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install 'boto3>=1.37.32,<2'
-      - uses: ./.github/actions/setup-offline-translation
+      - name: Install the offline runtime
+        uses: ./.github/actions/setup-offline-translation
         with:
           targets: zh,en
           persist-audit: 'false'

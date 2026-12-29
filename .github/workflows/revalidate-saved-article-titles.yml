@@ -39,7 +39,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --retries 0 --disable-pip-version-check requests Pillow PyMuPDF reportlab PyYAML
-      - run: |
+      - name: Test title source claim support
+        run: |
           python -B scripts/test_title_source_claim_support.py
           python -B scripts/test_saved_article_title_diagnostics.py
           python -B scripts/test_revalidate_saved_article_titles.py

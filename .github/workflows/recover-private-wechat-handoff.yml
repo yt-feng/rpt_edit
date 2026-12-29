@@ -64,7 +64,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install "boto3>=1.37.32,<2"
 
-      - name: Restore accepted WeChat draft receipts from this recovery attempt
+      - name: Restore accepted draft receipts for this recovery attempt
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
           submission-step-names: |
@@ -116,7 +116,7 @@ jobs:
             --max-articles all --articles-per-draft 3 --max-body-chars 1200 \
             --min-inline-images 3 --max-inline-images 3 2>&1 | tee recovery_wechat_progress.log
 
-      - name: Verify complete recovered WeChat delivery
+      - name: Verify complete recovered delivery
         id: delivery
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -147,7 +147,7 @@ jobs:
             --source "$SOURCE" --source-run-id "$SOURCE_RUN_ID" \
             --date-folder "$DATE_FOLDER" --expected-count "$EXPECTED_COUNT"
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         if: ${{ always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -160,7 +160,7 @@ jobs:
           required: "true"
           checkpoint-path: wechat_drafts/${{ steps.source.outputs.scope }}/${{ inputs.date_folder }}
 
-      - name: Update public Blog archive
+      - name: Update the public content archive
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root wechat_drafts \

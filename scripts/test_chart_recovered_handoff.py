@@ -147,7 +147,7 @@ class RecoveredChartTests(unittest.TestCase):
     def test_daily_dispatch_inputs_pass_actual_chart_source_validation(self):
         daily = DAILY_WORKFLOW.read_text()
         step = re.split(r'(?m)^  [\w-]+:[ \t]*$',
-                        daily.split('      - name: Dispatch daily incremental chart index\n', 1)[1], maxsplit=1)[0]
+                        daily.split('      - name: Request an incremental index update\n', 1)[1], maxsplit=1)[0]
         import chart_dispatch_recovery as dispatch
         self.assertIn('run: python3 -B scripts/chart_dispatch_recovery.py', step)
         count_variable = re.search(r'^\s+(\w+): \$\{\{ needs\.select-macro-reports\.outputs\.selected_count \}\}$',

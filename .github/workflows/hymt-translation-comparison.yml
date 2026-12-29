@@ -43,7 +43,7 @@ jobs:
               output.write(f"HYM_MODEL_FILE={model['filename']}\n")
               output.write(f"HYM_MODEL_SHA256={model['sha256']}\n")
           PY
-      - name: Check out official pinned llama.cpp source
+      - name: Check out the pinned runtime source
         uses: actions/checkout@v4
         with:
           repository: ggml-org/llama.cpp

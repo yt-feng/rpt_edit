@@ -3613,21 +3613,16 @@ def write_wechat_title_log(
     write_json(path, payload)
     summary_path = os.getenv("GITHUB_STEP_SUMMARY")
     if summary_path:
+        # Detailed decisions stay in the original ledger. The job summary
+        # receives only counts, including the number of skipped records.
         lines = [
-            f"## WeChat title log: {source} / {date_folder}",
-            "",
-            "| Source report | Final title | Decision |",
-            "|---|---|---|",
+            "## Title review", "",
+            f"Checked {payload['article_count']} items. "
+            f"Uploaded {payload['uploaded_count']}. Skipped {payload['skipped_count']}.",
         ]
-        for entry in entries:
-            decision = entry.get("generation_decision") or {}
-            report_name = str(entry["source_report_name"]).replace("|", "\\|")[:90]
-            final_title = str(entry["final_wechat_title"]).replace("|", "\\|")
-            reason = str(entry.get("skip_reason") or decision.get("selection_reason") or "upload_cleanup")
-            lines.append(f"| {report_name} | {final_title} | {reason} |")
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
-    log(f"Wrote title log: {path}")
+    log("Saved the title ledger" if summary_path else f"Wrote title log: {path}")
     return path
 
 

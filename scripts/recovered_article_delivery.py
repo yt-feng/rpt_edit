@@ -7,6 +7,7 @@ the runner workspace and R2. An unresolved draft POST intent blocks resubmission
 """
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 from collections import Counter
 from contextlib import redirect_stdout, redirect_stderr
@@ -180,7 +181,7 @@ def wait_for_primary_upload(config, env, *, timeout=10800, poll=15,
     def inspect_publisher():
         current_run()
         page = jobs(repository, run_id, attempt)
-        rows = page.get('jobs')
+        rows = named_jobs(page.get('jobs'))
         require(isinstance(rows, list) and page.get('total_count') == len(rows)
                 and len({row.get('id') for row in rows}) == len(rows), 'primary_wait_jobs_incomplete')
         require(all(row.get('run_id') == int(run_id) and row.get('head_sha') == sha
@@ -245,7 +246,7 @@ def validate_original(run, attempts, config, repository, current_run_id, *, prog
     require(type(count) is int and 1 <= count <= 10 and len(attempts) == count,
             'original_attempt_inventory_invalid')
     for index, page in enumerate(attempts, 1):
-        records = page.get('jobs', [])
+        records = named_jobs(page.get('jobs', []))
         require(page.get('total_count') == len(records) and records, 'original_jobs_incomplete')
         for row in records:
             require(row.get('run_id') == run['id'] and row.get('head_sha') == run['head_sha'],
@@ -276,7 +277,7 @@ def validate_original(run, attempts, config, repository, current_run_id, *, prog
 
 def progressive_publisher_started(job):
     steps = [step for step in job.get('steps', [])
-             if step.get('name') == 'Initialize progressive WeChat delivery plan']
+             if step.get('name') in ('Initialize progressive WeChat delivery plan', 'Initialize incremental delivery plan')]
     return len(steps) == 1 and steps[0].get('status') == 'completed' and steps[0].get('conclusion') == 'success'
 
 

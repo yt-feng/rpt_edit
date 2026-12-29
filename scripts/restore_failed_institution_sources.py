@@ -1,6 +1,7 @@
 """Restore one failed pre-handoff Institution intake from its private originals."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 from datetime import datetime
 import json
@@ -53,7 +54,13 @@ def verify_failed_run(repo, run_id, date, api):
     attempt = run.get('run_attempt')
     require(type(attempt) is int and attempt > 0, 'run attempt unavailable')
     job_data = api(f'actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
-    jobs = {job['name']: job for job in job_data['jobs']}
+    step_aliases = {
+        'Extract source data and original images without paid generation': 'Extract MinerU source and original images without paid copy',
+        'Build translated documents': 'Build Portal translated report PDFs',
+        'Upload translated documents to private storage': 'Upload translated reports to private R2 handoff',
+    }
+    records = named_jobs(job_data['jobs'], step_aliases)
+    jobs = {job['name']: job for job in records}
     build = jobs.get('fetch-and-build', {})
     steps = build.get('steps', [])
     prepare = jobs.get('prepare-institution', build)
@@ -88,7 +95,7 @@ def verify_failed_run(repo, run_id, date, api):
     if failed_translation or split_before_handoff:
         for earlier in range(1, attempt):
             data = api(f'actions/runs/{run_id}/attempts/{earlier}/jobs?per_page=100')
-            old_jobs = {job['name']: job for job in data['jobs']}
+            old_jobs = {job['name']: job for job in named_jobs(data['jobs'], step_aliases)}
             old_builder = old_jobs.get('fetch-and-build', {})
             require(len(old_jobs) == data['total_count']
                     and (step_conclusion(old_builder.get('steps', []), handoff_step) == 'skipped'

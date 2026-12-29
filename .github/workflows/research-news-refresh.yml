@@ -33,7 +33,7 @@ jobs:
           python-version: '3.12'
       - name: Test snapshot boundaries
         run: python -B scripts/test_research_news_snapshot.py
-      - name: Install R2 client
+      - name: Install the storage client
         run: python -m pip install 'boto3>=1.35,<2'
       - name: Capture descriptions and verify private snapshot
         env:

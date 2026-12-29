@@ -316,7 +316,7 @@ class PartialSourceWorkflowTests(unittest.TestCase):
     def test_snapshot_runs_after_failed_generation_without_changing_normal_gate(self):
         from test_market_views_workflow_contract import UPSTREAM, gate
         workflow = UPSTREAM.read_text()
-        step_name = "- name: Snapshot individually ready Market Views sources"
+        step_name = "- name: Snapshot completed sources"
         step = workflow.split(step_name, 1)[1].split("\n      - name:", 1)[0]
         self.assertTrue(gate(step, {}, prior_steps_success=False,
                              steps={"generation_checkpoint": "success"}))
@@ -326,14 +326,14 @@ class PartialSourceWorkflowTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 5", step)
         self.assertLess(workflow.index("- name: Save private generation checkpoint including partial progress"),
                         workflow.index(step_name))
-        self.assertLess(workflow.index(step_name), workflow.index("- name: Upload shard to private R2 handoff"))
+        self.assertLess(workflow.index(step_name), workflow.index("- name: Upload shard to private storage"))
         self.assertIn('if [ ! -f _selected_macro_manifest/selected_to_process_manifest.json ] || [ ! -d "$OUTPUT_DIR" ]', step)
         self.assertIn('scripts/market_views_partial_sources.py prepare', step)
         self.assertIn('--source-run-id "$GITHUB_RUN_ID" --source-execution-sha "$GITHUB_SHA"', step)
         self.assertIn('--shard-index "${{ matrix.shard_index }}"', step)
         self.assertIn('--reports-per-shard "${{ needs.resolve-inputs.outputs.reports_per_shard }}"', step)
         self.assertIn('_private-workflow-handoff/market-views-available/$GITHUB_RUN_ID/', step)
-        normal = workflow.split("- name: Upload shard to private R2 handoff", 1)[1].split("\n      - name:", 1)[0]
+        normal = workflow.split("- name: Upload shard to private storage", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("if: ${{ steps.gate.outputs.run == 'true' }}", normal)
         self.assertNotIn("always()", normal)
 

@@ -219,7 +219,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("REQUESTED_LOCALES: ${{ inputs.locales || vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES || 'all-supported' }}", source)
         import yaml
         self.assertNotIn('vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES', yaml.safe_load(source)['run-name'])
-        self.assertIn('English is summary/commentary blog only, no originals/charts', source)
+        self.assertIn('English includes summaries and commentary only, no originals or charts', source)
         self.assertNotIn('default: fr', source)
 
     def test_daily_hook_four_hour_budget_and_persistence_margin(self):

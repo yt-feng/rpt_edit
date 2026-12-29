@@ -35,7 +35,7 @@ jobs:
       - name: Test the read-only audit client
         run: python -B scripts/test_audit_portal_seo_live.py
 
-      - name: Audit public SEO health
+      - name: Audit public discovery
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
         run: |
@@ -54,7 +54,7 @@ jobs:
           if [[ -f private-summary/seo-health.md ]]; then
             cat private-summary/seo-health.md >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '%s\n' '# Portal SEO 健康检查' '' '- 检查程序未生成汇总文件。' >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' '# 公开页面检查' '' '- 检查程序未生成汇总文件。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload short-lived private audit

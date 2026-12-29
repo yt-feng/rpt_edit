@@ -224,18 +224,18 @@ class CheckpointWorkflowTests(unittest.TestCase):
             with self.subTest(valid=expected):
                 self.output.unlink(missing_ok=True)
                 self.write(self.title, body)
-                result = self.run_step("Detect Chinese report title checkpoint")
+                result = self.run_step("Detect source title checkpoint")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.output.read_text(), f"present={expected}\n")
 
     def test_cache_service_failures_warn_without_disabling_validation(self):
-        names = ("Restore Chinese report title checkpoint", "Save Chinese report title checkpoint",
+        names = ("Restore source title checkpoint", "Save source title checkpoint",
                  "Restore resumable multilingual translation checkpoint", "Save multilingual translation checkpoint")
         for name in names:
             with self.subTest(step=name):
                 self.assertIn("continue-on-error: true", step_block(name))
         for name in ("Validate complete static release", "Verify catalog inheritance before publication",
-                     "Verify protected Chinese release after locale build"):
+                     "Verify the protected source after building variants"):
             self.assertNotIn("continue-on-error", step_block(name))
         self.env.update(TITLE_RESTORE="failure", TITLE_SAVE="success", LOCALE_RESTORE="skipped", LOCALE_SAVE="failure")
         result = self.run_step("Report optional cache service failures")

@@ -1,4 +1,5 @@
 """Bind same-day regrouping to exact production upload attempts and diagnostic artifacts."""
+from github_latest_jobs import named_jobs
 from datetime import date, timedelta
 import json
 import os
@@ -75,7 +76,13 @@ def bind_upload(repository, run_id, publication_date, history, *, artifact=None)
     require(type(receipt.get("id")) is int and receipt["id"] > 0 and owner.get("id") == int(run_id)
             and owner.get("head_sha") == run.get("head_sha") and bool(run.get("head_sha")),
             "regroup_artifact_run_mismatch")
-    jobs = [job for job in history.jobs(attempt) if job["name"] == job_name]
+    records = named_jobs(history.jobs(attempt), {
+        'Upload generated notes as drafts': 'Upload generated xhs notes to WeChat drafts',
+        'Build and upload drafts': 'Build and upload WeChat drafts',
+        'Upload translated documents as drafts': 'Upload Portal translated reports to WeChat drafts',
+        'Archive draft diagnostics': 'Archive WeChat draft diagnostics',
+    })
+    jobs = [job for job in records if job["name"] == job_name]
     require(len(jobs) == 1 and jobs[0].get("run_id") == int(run_id) and jobs[0].get("run_attempt") == attempt
             and jobs[0].get("status") == "completed", "regroup_upload_job_binding_failed")
     for step_name in (submit, "Archive WeChat draft diagnostics"):

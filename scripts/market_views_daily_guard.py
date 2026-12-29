@@ -630,11 +630,11 @@ def write_outputs(plan, workspace, env):
     summary = env.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a', encoding='utf-8') as stream:
-            stream.write(f"Market Views guard: `{plan['reason']}`; source date `{plan['date_folder']}`.\n")
+            stream.write(f"Daily check: `{plan['reason']}`; source date `{plan['date_folder']}`.\n")
             if plan.get('waiting_for_fresh_source'):
                 stream.write(f"Awaiting a fresh source until `{plan['wait_until']}`; no publication is claimed.\n")
     suffix = f"; wait_until={plan['wait_until']}" if plan.get('waiting_for_fresh_source') else ''
-    print(f"Market Views guard: {plan['reason']}; date={plan['date_folder']}; should_build={plan['should_build']}{suffix}")
+    print(f"Daily check: {plan['reason']}; date={plan['date_folder']}; should_build={plan['should_build']}{suffix}")
 
 
 def main():

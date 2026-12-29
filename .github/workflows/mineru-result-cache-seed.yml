@@ -23,7 +23,7 @@ on:
         required: true
         type: string
       date_folder:
-        description: Exact original Dropbox source date, YYMMDD
+        description: Exact original source date in YYMMDD
         required: true
         type: string
       expected_articles:
@@ -74,9 +74,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check requests certifi 'urllib3>=2.2,<3' Pillow PyMuPDF
-      - run: python3 -B scripts/test_seed_legacy_market_views_cache.py
-      - run: python3 -B scripts/test_seed_mineru_result_cache.py
-      - run: python3 -B scripts/test_intake_fresh_market_views_sources.py
+      - name: Test seed legacy daily document cache
+        run: python3 -B scripts/test_seed_legacy_market_views_cache.py
+      - name: Test seed parser result cache
+        run: python3 -B scripts/test_seed_mineru_result_cache.py
+      - name: Test intake fresh daily document sources
+        run: python3 -B scripts/test_intake_fresh_market_views_sources.py
   seed:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest

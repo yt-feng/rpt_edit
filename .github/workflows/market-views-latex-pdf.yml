@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: "Dropbox output date folder under xhs_notes/dropbox, or latest"
+        description: "Output date folder in YYMMDD, or latest"
         required: true
         default: "latest"
       expected_bank_date:
@@ -18,7 +18,7 @@ on:
         required: false
         default: ""
       source_handoff_kind:
-        description: "Private source: xhs, validated original-PDF backup, MinerU recovery, or complete accepted legacy Daily tasks"
+        description: "Choose a private input from the prepared set, validated backup, extraction recovery or complete accepted legacy batch"
         required: true
         type: choice
         options: [xhs, native-pdf, mineru-recovery, legacy-daily, ocr-synthesis]
@@ -32,7 +32,7 @@ on:
         required: false
         default: ""
       source_artifact_run_id:
-        description: "Historical Actions run containing final-dropbox-macro-shard artifacts"
+        description: "Historical run containing the original shard artifacts"
         required: false
         default: ""
       source_artifact_pattern:
@@ -40,7 +40,7 @@ on:
         required: true
         default: "final-dropbox-macro-shard-*"
       expected_shards:
-        description: "Expected R2 or historical artifact shard count; 0 disables the check"
+        description: "Expected number of stored or historical shards. Use 0 to disable this check."
         required: true
         default: "0"
       expected_articles:
@@ -48,11 +48,11 @@ on:
         required: true
         default: "0"
       model:
-        description: "Legacy input. Daily synthesis uses the budgeted deepseek-flash rate."
+        description: "Legacy input. Daily synthesis uses the configured model rate."
         required: true
         default: "deepseek-flash"
       deepseek_base_url:
-        description: "Legacy input. Daily synthesis uses the official DeepSeek endpoint."
+        description: "Legacy input. Daily synthesis uses the official provider endpoint."
         required: true
         default: "https://api.deepseek.com"
       compile_latex:
@@ -89,11 +89,12 @@ concurrency:
 
 jobs:
   build-market-views-pdf:
+    name: Build daily document
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -191,7 +192,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'portal-suite-pdfs' }}
         run: PYTHONPATH=scripts python -c 'from market_views_api_budget import check_ledger_storage; check_ledger_storage()'
 
-      - name: Download bank inputs from private R2
+      - name: Download inputs from private storage
         if: ${{ github.event.inputs.source_handoff_run_id != '' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -320,7 +321,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Verify complete MinerU recovery source receipt
+      - name: Verify the complete extraction receipt
         if: ${{ inputs.source_handoff_kind == 'mineru-recovery' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -497,7 +498,7 @@ jobs:
                 f"retained source images={image_count}; should_build={should_build}.")
           PYTHON
 
-      - name: Install and test private R2 archiver
+      - name: Install and test the private archiver
         run: |
           python scripts/test_upload_market_view_to_r2.py
           python scripts/test_private_workflow_handoff.py
@@ -510,7 +511,7 @@ jobs:
           python scripts/test_market_views_figures.py
           python scripts/test_render_market_views_figures.py
 
-      - name: Test public Market Views PDF exporter
+      - name: Test the public document exporter
         if: ${{ env.SHOULD_BUILD != 'false' }}
         run: python scripts/test_prepare_public_market_view_pdf.py
 
@@ -537,7 +538,7 @@ jobs:
           MARKET_VIEWS_CARD_KEY_V1: ${{ secrets.MARKET_VIEWS_CARD_KEY_V1 }}
         run: bash scripts/materialize_private_social_asset.sh prompts --market-views
 
-      - name: Build market views data and LaTeX source
+      - name: Build document data and typesetting source
         if: ${{ env.SHOULD_BUILD != 'false' && inputs.source_handoff_kind != 'ocr-synthesis' }}
         env:
           DEEPSEEK_API_KEY: ${{ env.OFFLINE_PREVIEW != 'true' && secrets.DEEPSEEK_MARKET_VIEWS_API_KEY || '' }}
@@ -551,7 +552,7 @@ jobs:
           MODEL="deepseek-flash"
           BASE_URL="https://api.deepseek.com"
           COMPILE_LATEX="${{ github.event.inputs.compile_latex || 'false' }}"
-          echo "::notice::Building bank-led Market Views with dynamic topic planning and per-section DeepSeek coverage validation."
+          echo "::notice::Building the document and validating coverage by section."
           python scripts/build_market_views_pdf.py \
             --dropbox-output-root "xhs_notes/dropbox" \
             --extra-roots "xhs_notes/institutions,xhs_notes/consulting" \
@@ -579,7 +580,7 @@ jobs:
             echo "Expected issue date $EXPECTED_DATE_FOLDER but builder resolved $RESOLVED_DATE_FOLDER." >&2
             exit 1
           fi
-          echo "::notice::Resolved market views date folder: $RESOLVED_DATE_FOLDER"
+          echo "::notice::Resolved document date folder $RESOLVED_DATE_FOLDER"
           echo "DATE_FOLDER=$RESOLVED_DATE_FOLDER" >> "$GITHUB_ENV"
 
       - name: Render fast PDF without LaTeX install
@@ -642,7 +643,7 @@ jobs:
           print(f'::notice::Verified actual PDF: {len(path.read_bytes())} bytes; SHA-256 {sha}.')
           PY
 
-      - name: Archive exact Market Views PDF in private R2
+      - name: Archive the exact document privately
         if: ${{ env.SHOULD_BUILD != 'false' && inputs.acceptance_only != true }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -655,7 +656,7 @@ jobs:
             echo "Expected Market Views PDF is missing before private archive: $PDF_PATH" >&2
             exit 1
           fi
-          echo "::notice::Archiving the exact $EXPECTED_DATE_FOLDER Market Views PDF in private R2."
+          echo "::notice::Archiving the exact $EXPECTED_DATE_FOLDER document in private storage."
           RECEIPT_ARGS=()
           if [ "$MARKET_EDITION" = "ocr-synthesis" ]; then
             RECEIPT_ARGS+=(--source-receipt "market_view_summaries/$DATE_FOLDER/ocr_synthesis_receipt.json")
@@ -664,7 +665,7 @@ jobs:
             --date "$EXPECTED_DATE_FOLDER" \
             --pdf "$PDF_PATH" --edition "${MARKET_EDITION:-standard}" "${RECEIPT_ARGS[@]}"
 
-      - name: Prepare public-safe Market Views PDF
+      - name: Prepare the document for public release
         id: public_pdf
         if: ${{ env.SHOULD_BUILD != 'false' }}
         run: |
@@ -685,7 +686,7 @@ jobs:
           python scripts/check_public_identity.py
           git reset -- "$PDF_PATH"
 
-      - name: Commit public-safe Market Views PDF to main
+      - name: Commit the approved public document to main
         if: ${{ env.SHOULD_BUILD != 'false' && inputs.acceptance_only != true }}
         run: |
           PDF_PATH="market_view_summaries/$DATE_FOLDER/market_views_$DATE_FOLDER.pdf"
@@ -751,7 +752,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Summarize observed DeepSeek usage
+      - name: Summarize observed usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -759,7 +760,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
 
-      - name: Upload content-free DeepSeek usage
+      - name: Upload usage totals without content
         if: ${{ always() && inputs.acceptance_only != true && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:

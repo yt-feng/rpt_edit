@@ -282,7 +282,7 @@ class DisabledOutputTests(unittest.TestCase):
         self.assertEqual(finalize.build_arg_parser().parse_args([]).generate_xianyu, "false")
         for name in ("institution", "consulting"):
             workflow = (ROOT / f".github/workflows/{name}-latest-pdf-to-wechat.yml").read_text()
-            extraction = workflow.split("      - name: Extract MinerU source", 1)[1].split("      - name:", 1)[0]
+            extraction = workflow.split("      - name: Extract source data", 1)[1].split("      - name:", 1)[0]
             self.assertIn("--chart-source-only", extraction)
             self.assertIn("--keep-mineru-raw", extraction)
             self.assertNotIn("DEEPSEEK_API_KEY", extraction)

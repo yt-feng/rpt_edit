@@ -68,9 +68,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Cloudflare API client dependency
+      - name: Install the service API client
         run: python3 -m pip install --disable-pip-version-check --retries 0 requests
-      - name: One CDN HEAD from a temporary Cloudflare Worker
+      - name: Run one header request from a temporary worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

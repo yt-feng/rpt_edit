@@ -14,7 +14,7 @@ on:
         options: [successful-artifact, recovered-261007]
         default: successful-artifact
       artifact_name:
-        description: Exact non-expired WeChat draft diagnostic artifact name
+        description: Exact name of the unexpired draft diagnostic artifact
         required: false
         type: string
       apply:

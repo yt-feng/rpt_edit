@@ -423,7 +423,7 @@ class SourceAuthenticationTests(unittest.TestCase):
                 'sources': [{}, {}], 'manifest_sha256': 'd' * 64, 'plan_sha256': 'e' * 64, **changes}
 
     def progressive_marker(self):
-        return {'name': 'Initialize progressive WeChat delivery plan',
+        return {'name': 'Initialize incremental delivery plan',
                 'status': 'completed', 'conclusion': 'success'}
 
     def test_only_stopped_progressive_publishers_with_the_original_plan_can_transfer(self):
@@ -766,7 +766,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
             self.assertEqual(step['if'], "steps.complete.outcome == 'success' && !inputs.drafts_only")
         self.assertNotIn('drafts_only', jobs['deliver']['if'])
         delivery = jobs['deliver']['steps']
-        receipt = next(i for i, step in enumerate(delivery) if step.get('name') == 'Archive verified WeChat delivery counts')
+        receipt = next(i for i, step in enumerate(delivery) if step.get('name') == 'Archive verified delivery counts')
         for step in delivery[:receipt + 1]:
             self.assertNotIn('drafts_only', step.get('if', ''))
         for step in delivery[receipt + 1:]:

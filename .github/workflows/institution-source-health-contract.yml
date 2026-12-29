@@ -57,15 +57,27 @@ jobs:
         with:
           node-version: '22'
       - run: python3 -m pip install --disable-pip-version-check 'requests>=2.31,<3' 'pypdf==6.19.0'
-      - run: python3 -B scripts/test_institution_verified_originals.py
-      - run: python3 -B scripts/test_institution_admitted_originals.py
-      - run: python3 -B scripts/test_institution_reviewed_intake.py
-      - run: python3 -B scripts/test_institution_source_health.py
-      - run: python3 -B scripts/test_institution_pending_intake.py
-      - run: python3 -B scripts/test_adb_pending_intake.py
-      - run: python3 -B scripts/test_institution_research_rss.py
-      - run: python3 -B scripts/test_institution_research_intake.py
-      - run: python3 -B scripts/test_fetch_institution_latest_pdfs.py
-      - run: python3 -B scripts/test_source_monitoring.py
-      - run: python3 -B -m unittest discover -s scripts -p 'test_imf_*.py'
-      - run: node --test scripts/test_imf_cloud_browser.cjs
+      - name: Test collection verified originals
+        run: python3 -B scripts/test_institution_verified_originals.py
+      - name: Test collection admitted originals
+        run: python3 -B scripts/test_institution_admitted_originals.py
+      - name: Test collection reviewed intake
+        run: python3 -B scripts/test_institution_reviewed_intake.py
+      - name: Test collection source health
+        run: python3 -B scripts/test_institution_source_health.py
+      - name: Test collection pending intake
+        run: python3 -B scripts/test_institution_pending_intake.py
+      - name: Test alternate source pending intake
+        run: python3 -B scripts/test_adb_pending_intake.py
+      - name: Test collection research feed
+        run: python3 -B scripts/test_institution_research_rss.py
+      - name: Test collection research intake
+        run: python3 -B scripts/test_institution_research_intake.py
+      - name: Test fetch collection latest pdfs
+        run: python3 -B scripts/test_fetch_institution_latest_pdfs.py
+      - name: Test source monitoring
+        run: python3 -B scripts/test_source_monitoring.py
+      - name: Run offline checks
+        run: python3 -B -m unittest discover -s scripts -p 'test_imf_*.py'
+      - name: Test source triggers
+        run: node --test scripts/test_imf_cloud_browser.cjs

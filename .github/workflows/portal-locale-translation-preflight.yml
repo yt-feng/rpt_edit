@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_private_checkpoint:
-        description: 'Also verify private R2 checkpoints with synthetic fixtures (no paid API calls)'
+        description: "Also verify private checkpoints with synthetic data. No paid API calls."
         required: false
         type: boolean
         default: false

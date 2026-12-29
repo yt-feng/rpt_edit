@@ -700,7 +700,7 @@ class PublicationTests(unittest.TestCase):
     def test_release_workflow_assembles_after_legacy_parity_and_preserves_approval(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root/'.github/workflows/neutral-edge-cutover.yml').read_text()
-        self.assertLess(workflow.index('name: Verify protected Chinese release after locale build'),
+        self.assertLess(workflow.index('name: Verify the protected source after building variants'),
                         workflow.index('name: Restore approved extended candidates and assemble inactive tree'))
         self.assertIn('--active-state "$RUNNER_TEMP/previous-edge-state.json"', workflow)
         self.assertIn('Remove required reviewers for automatic deployment', workflow)

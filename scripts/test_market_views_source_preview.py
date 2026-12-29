@@ -325,7 +325,7 @@ class DailyOutcomeTests(unittest.TestCase):
             {"name": f"process-shard ({i})", "run_id": 1234, "head_sha": "a" * 40,
              "status": "completed", "conclusion": "success", "steps": [
                  {"name": "Generate shard outputs", "conclusion": "success"},
-                 {"name": "Upload shard to private R2 handoff", "conclusion": "success"}]} for i in range(2)]}
+                 {"name": "Upload shard to private storage", "conclusion": "success"}]} for i in range(2)]}
 
     def test_continue_on_error_cannot_admit_failed_or_unpublished_shards(self):
         data = self.jobs()
@@ -368,7 +368,7 @@ class DailyOutcomeTests(unittest.TestCase):
         bad['steps'][1]['conclusion'] = 'skipped'
         bad['steps'].append({'name': 'Confirm provider-only source degradation', 'conclusion': 'success'})
         self.assertTrue(evaluate(data, 2, '1234', 'a' * 40)['provider_only'])
-        for name in ('Checkout repository', 'Install dependencies', 'Upload shard to private R2 handoff',
+        for name in ('Checkout repository', 'Install dependencies', 'Upload shard to private storage',
                      'Save private generation checkpoint including partial progress', 'Confirm provider-only source degradation'):
             changed = copy.deepcopy(data)
             changed['jobs'][0]['steps'].append({'name': name, 'conclusion': 'failure'})
@@ -386,7 +386,7 @@ class DailyOutcomeTests(unittest.TestCase):
             'repository': {'full_name': 'owner/repo'}, 'head_repository': {'full_name': 'owner/repo'}}
         job = {'name': 'select-macro-reports', 'run_id': 1234, 'head_sha': CTX['sha'],
                'status': 'completed', 'conclusion': 'success', 'steps': [
-                   {'name': 'Upload selected macro PDFs artifact', 'conclusion': 'success'}]}
+                   {'name': 'Upload selected input documents', 'conclusion': 'success'}]}
         page = {'total_count': 1, 'jobs': [job]}
         self.assertEqual(verify_frozen_daily(producer, page, '1234', 'owner/repo'), CTX['sha'])
         job['steps'][0]['conclusion'] = 'failure'

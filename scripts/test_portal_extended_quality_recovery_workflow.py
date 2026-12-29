@@ -172,7 +172,7 @@ raise SystemExit(int(os.environ.get('STUB_EXIT', '0')))
                          "${{ steps.source.outputs.quality_repair_plans_json || '[]' }}")
 
     def test_quality_restore_routes_to_exact_plan_and_does_not_restore_latest_seed(self):
-        step = self.step('Restore locale checkpoint from private R2')
+        step = self.step('Restore language checkpoint from private storage')
         result, calls = self.execute(step)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1); self.assert_identity(calls[0], 'restore')
@@ -183,14 +183,14 @@ raise SystemExit(int(os.environ.get('STUB_EXIT', '0')))
             self.assertTrue(condition(guard, {'inputs.operation': 'candidate'}))
 
     def test_setup_is_skipped_for_an_exact_ledger_only_plan_and_unknown_flag(self):
-        step = self.step('Set up pinned Hy-MT2 CPU model without audit artifacts')
+        step = self.step('Set up the pinned CPU model without audit artifacts')
         self.assertTrue(condition(step['if'], {}))
         self.assertTrue(condition(step['if'], {'matrix.quality_repair':PLAN,
                                               'steps.checkpoint.outputs.requires_engine':'true'}))
         for flag in ('false',''):
             self.assertFalse(condition(step['if'], {'matrix.quality_repair':PLAN,
                                                    'steps.checkpoint.outputs.requires_engine':flag}))
-        result, calls = self.execute(self.step('Restore locale checkpoint from private R2'))
+        result, calls = self.execute(self.step('Restore language checkpoint from private storage'))
         self.assertEqual(result.returncode,0)
         self.assertEqual(calls[0][calls[0].index('--github-output')+1],str(self.root/'output'))
 
@@ -272,7 +272,7 @@ raise SystemExit(int(os.environ.get('STUB_EXIT', '0')))
         for name in ('publication_handoff','english_publication_handoff','continue_admitted_batches'):
             self.assertFalse(condition(self.workflow['jobs'][name]['if'],values))
         for name,operation in (
-            ('Restore locale checkpoint from private R2','restore'),
+            ('Restore language checkpoint from private storage','restore'),
             ('Run bounded locale translation and retain timeout state','build'),
             ('Validate exact repaired units and persist the selected repair mode','persist')):
             self.log.unlink(missing_ok=True)
@@ -293,7 +293,7 @@ raise SystemExit(int(os.environ.get('STUB_EXIT', '0')))
             self.assertFalse(condition(self.step(name)['if'],values))
         for name in ('publication_handoff','english_publication_handoff','continue_admitted_batches'):
             self.assertFalse(condition(self.workflow['jobs'][name]['if'],values))
-        model=self.step('Set up pinned Hy-MT2 CPU model without audit artifacts')
+        model=self.step('Set up the pinned CPU model without audit artifacts')
         self.assertFalse(condition(model['if'],{**values,'steps.checkpoint.outputs.requires_engine':'false'}))
         self.assertTrue(condition(model['if'],{**values,'steps.checkpoint.outputs.requires_engine':'true'}))
         for required,expected in (('',True),('false',False),('true',True)):
@@ -303,7 +303,7 @@ raise SystemExit(int(os.environ.get('STUB_EXIT', '0')))
             self.assertEqual(condition(model['if'],{'matrix.quality_repair':PLAN,
                 'steps.checkpoint.outputs.requires_engine':required}),expected)
         for name,operation in (
-            ('Restore locale checkpoint from private R2','restore'),
+            ('Restore language checkpoint from private storage','restore'),
             ('Run bounded locale translation and retain timeout state','build'),
             ('Validate exact repaired units and persist the selected repair mode','persist')):
             self.log.unlink(missing_ok=True)

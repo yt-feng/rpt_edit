@@ -105,7 +105,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn('export INSTITUTION_DEPENDENCY_BACKLOG=0', text)
         self.assertIn('restore --selection "$COMPLETED_SOURCE_RECOVERY"\n            exit 0', text)
         self.assertIn('Complete resumed dependencies after private translated handoff', text)
-        for name in ['Commit PDF link archive and seen state', 'Set up official IMF download route']:
+        for name in ['Commit PDF link archive and seen state', 'Prepare the official download route']:
             block = text.split('- name: '+name, 1)[1].split('- name:', 1)[0]
             self.assertIn("inputs.completed_source_recovery == 'none'", block)
 

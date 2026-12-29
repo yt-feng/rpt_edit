@@ -155,7 +155,7 @@ class ArchiveGrowthReviewTest(unittest.TestCase):
     def test_workflow_archives_after_validation_before_receipt(self) -> None:
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/portal-growth-review.yml").read_text(encoding="utf-8")
         verify = workflow.index("name: Verify aggregate-only output")
-        persistent = workflow.index("name: Archive aggregate review to private R2")
+        persistent = workflow.index("name: Archive aggregate results privately")
         artifact = workflow.index("name: Report verification status only")
         self.assertIn("--include-supporting", workflow)
         self.assertNotIn("Upload short-lived aggregate review", workflow)

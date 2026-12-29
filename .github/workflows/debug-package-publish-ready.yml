@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: "Existing output date folder under xhs_notes/dropbox, e.g. 260515 or latest"
+        description: "Existing output date folder in YYMMDD, or latest"
         required: true
         default: "latest"
       max_zip_mb:

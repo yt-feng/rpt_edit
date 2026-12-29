@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       daily_run_id:
-        description: Exact Daily pre-generation incident (42125786260; empty for legacy)
+        description: Exact daily pre-generation incident ID. Leave empty for legacy inputs.
         required: false
         type: string
         default: ''
@@ -36,7 +36,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --retries 0 --disable-pip-version-check requests Pillow PyMuPDF reportlab PyYAML
-      - run: python -B scripts/test_inspect_recovered_article_generation.py
+      - name: Test inspect recovered article generation
+        run: python -B scripts/test_inspect_recovered_article_generation.py
   inspect:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

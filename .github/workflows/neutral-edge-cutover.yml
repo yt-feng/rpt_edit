@@ -60,22 +60,22 @@ on:
         type: string
         default: ""
       extended_source_generation:
-        description: "Exact private R2 source generation SHA-256 for the approved additional candidates"
+        description: "Exact SHA-256 of the approved private source generation"
         required: false
         type: string
         default: ""
       extended_candidate_ids:
-        description: "Exact private R2 candidate map locale=sha256,locale=sha256; include every approved locale"
+        description: "Exact private candidate map in locale=sha256,locale=sha256 format. Include every approved locale."
         required: false
         type: string
         default: ""
       extended_handoff:
-        description: "Optional immutable private R2 receipt for the daily candidate handoff; does not bypass approval"
+        description: "Optional immutable private receipt for the daily handoff. Approval is still required."
         required: false
         type: string
         default: ""
       english_handoff:
-        description: "Exact private KC secondary-commentary handoff; previews only, no original reports/charts; requires versioned approval"
+        description: "Exact private commentary handoff. Previews only, no original documents or charts. Requires versioned approval."
         required: false
         type: string
         default: ""
@@ -738,7 +738,7 @@ jobs:
             --candidate portal_suite/site_src/assets/app.js \
             --output "$RUNNER_TEMP/chinese-source-performance.json"
 
-      - name: Inherit published report catalog before Dropbox refresh
+      - name: Load the current catalog before refreshing sources
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -789,7 +789,7 @@ jobs:
             --password-rules portal_suite/password_rules.json \
             --r2-prefix "$R2_OBJECT_PREFIX" --storage-limit-gb 100 --sync-r2
 
-      - name: Restore Chinese report title checkpoint
+      - name: Restore source title checkpoint
         id: title_cache_restore
         continue-on-error: true
         uses: actions/cache/restore@v4
@@ -830,7 +830,7 @@ jobs:
               print(f"::warning title=Report title translation deferred::{failed} report title(s) retain their original source title; publication continues and missing translations retry on the next run.")
           PY
 
-      - name: Detect Chinese report title checkpoint
+      - name: Detect source title checkpoint
         id: title_checkpoint
         if: always()
         run: |
@@ -849,7 +849,7 @@ jobs:
           python3 -B scripts/project_portal_title_checkpoint.py portal_suite/data/catalog.json \
             "$RUNNER_TEMP/portal-title-cache/cache-v1.json"
 
-      - name: Save Chinese report title checkpoint
+      - name: Save source title checkpoint
         id: title_cache_save
         if: always() && steps.public_title_checkpoint.outcome == 'success'
         continue-on-error: true
@@ -985,7 +985,7 @@ jobs:
             --chart-output _neutral_site/data/chart_search_index.json
 
 
-      - name: Restore latest published Chinese source for locale refresh
+      - name: Restore the latest source for the language update
         if: steps.operation.outputs.publication_mode == 'locales'
         env:
           NEUTRAL_VERIFIED_HTML_CACHE: ${{ vars.NEUTRAL_VERIFIED_HTML_CACHE || 'true' }}
@@ -1001,14 +1001,14 @@ jobs:
           python3 -B scripts/restore_portal_private_runtime.py --release "$PREVIOUS_STATIC_RELEASE" \
             --destination "$RUNNER_TEMP/portal-private-runtime" --root _neutral_site
 
-      - name: Verify published report IDs survive the Chinese build
+      - name: Verify catalog IDs after the source build
         run: |
           python3 -B scripts/restore_published_catalog.py validate \
             --catalog-path "$RUNNER_TEMP/portal-private-runtime/data/catalog.json" \
             --public-catalog-path _neutral_site/data/catalog.json \
             --manifest "$RUNNER_TEMP/catalog-inheritance.json"
 
-      - name: Snapshot protected Chinese release before locale build
+      - name: Snapshot the protected source before building variants
         id: chinese_snapshot
         if: steps.operation.outputs.multilingual_enabled == 'true'
         env:
@@ -1036,7 +1036,7 @@ jobs:
             --output "$RUNNER_TEMP/chinese-before-locales.json" \
             "${active_manifest_args[@]}"
 
-      - name: Validate planned Chinese discovery before paid translation
+      - name: Validate source discovery before paid translation
         if: steps.operation.outputs.multilingual_enabled == 'true'
         run: |
           python3 -B scripts/audit_portal_chinese_discovery_plan.py \
@@ -1311,7 +1311,7 @@ jobs:
                   summary.write(message + ". Validated active-release checkpoints remain the restore fallback.\n")
           PY
 
-      - name: Verify protected Chinese release after locale build
+      - name: Verify the protected source after building variants
         id: chinese_parity
         if: always() && steps.operation.outputs.multilingual_enabled == 'true' && steps.chinese_snapshot.outcome == 'success'
         env:
@@ -2795,7 +2795,7 @@ jobs:
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: _release_validation
-      - name: Validate and record exact KC commentary for automatic deployment
+      - name: Validate and record exact content for automatic deployment
         env:
           GH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -3180,7 +3180,7 @@ jobs:
             cmp _release_validation/previous/catalog-public.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
           python3 -B scripts/edge_route_cutover.py verify
 
-      - name: Require live Portal Worker locale search capability
+      - name: Require live search support for language variants
         if: needs.prepare_release.outputs.multilingual_enabled == 'true'
         timeout-minutes: 2
         run: |
@@ -3880,7 +3880,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Queue one locale follow-up from the latest published Chinese snapshot
+      - name: Queue one follow-up from the latest published source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

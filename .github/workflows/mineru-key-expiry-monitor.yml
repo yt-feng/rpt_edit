@@ -41,7 +41,7 @@ jobs:
           python3 -B scripts/test_check_mineru_key_expiry.py
           python3 -B scripts/test_send_portal_ops_alert.py
 
-      - name: Probe MinerU key pool
+      - name: Check available parser credentials
         id: monitor
         env:
           MINER_U: ${{ secrets.MINER_U }}

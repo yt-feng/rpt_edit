@@ -323,7 +323,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(block.index('require_source_readiness(producer, jobs)'), block.index('receipt = validate_sources('))
         self.assertIn("producer.get('event') != 'workflow_dispatch'", block)
         self.assertIn("original_sha != receipt['source_context']['original_execution_sha']", block)
-        self.assertLess(end, consumer.index('- name: Build market views data and LaTeX source'))
+        self.assertLess(end, consumer.index('- name: Build document data and typesetting source'))
         self.assertIn('PRIVATE_LEGACY_SOURCES_ROOT', consumer)
         handoff = re.search(
             r'(?ms)^      source_handoff_kind:\n(.*?)(?=^      [\w-]+:|\Z)', consumer)

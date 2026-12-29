@@ -30,7 +30,7 @@ def shard(index=0):
         "head_sha": SHA, "status": "completed", "conclusion": "success",
         "steps": [step("Gate shard"), step("Generate shard outputs"),
                   step("Confirm provider-only source degradation", "skipped"),
-                  step("Upload shard to private R2 handoff")],
+                  step("Upload shard to private storage")],
     }
 
 

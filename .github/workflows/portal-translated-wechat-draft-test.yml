@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: "Portal translated report date folder under portal_translated_reports, or latest"
+        description: "Translated document date folder, or latest"
         required: true
         default: "latest"
       max_articles:
-        description: "Number of translated reports to convert into WeChat draft articles. Use all for every translated report."
+        description: "Number of translated documents to convert into drafts. Use all to include every translation."
         required: true
         default: "1"
       article_offset:
@@ -33,20 +33,20 @@ on:
         required: true
         default: "3"
       source_run_id:
-        description: "Optional run id of a Portal translated reports artifact to download before building drafts"
+        description: "Optional run ID to download a translated document artifact before building drafts"
         required: false
         default: ""
       source_artifact_name:
-        description: "Optional artifact name from source_run_id. Defaults to portal-translated-reports-<run_id>"
+        description: "Optional artifact name from source_run_id. Defaults to that run's translation bundle."
         required: false
         default: ""
       dry_run:
-        description: "Build draft payloads without calling WeChat APIs"
+        description: "Build draft payloads without calling draft APIs"
         required: true
         type: boolean
         default: true
       publish:
-        description: "Submit the created WeChat draft for publishing. Keep false for draft-only tests."
+        description: "Submit the created draft for publication. Keep false for draft-only tests."
         required: true
         type: boolean
         default: false
@@ -69,6 +69,7 @@ concurrency:
 
 jobs:
   build-wechat-drafts:
+    name: Prepare drafts
     if: ${{ vars.PORTAL_AUTOMATION_ENABLED == 'true' }}
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 45
@@ -131,7 +132,7 @@ jobs:
         run: |
           pip install -r requirements.txt "boto3>=1.37.32,<2"
 
-      - name: Restore private Flash articles and exhibits
+      - name: Restore private content and attachments
         if: ${{ github.event.inputs.source_run_id != '' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -146,16 +147,17 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Prepare drafts
           submission-step-names: |
-            Build, upload, or publish WeChat draft payloads
+            Build, upload, or publish draft content
           name: portal-translated-wechat-drafts-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/${{ env.RESOLVED_DATE_FOLDER }}
 
-      - name: Build, upload, or publish WeChat draft payloads
+      - name: Build, upload, or publish draft content
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
           WECHAT_MP_APPSECRET: ${{ secrets.WECHAT_MP_APPSECRET }}
@@ -195,7 +197,7 @@ jobs:
             --max-inline-images "$MAX_INLINE_IMAGES" \
             "${ARGS[@]}" 2>&1 | tee wechat_drafts_progress.log
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         if: ${{ always() }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -205,7 +207,7 @@ jobs:
             wechat_drafts_progress.log
           if-no-files-found: error
 
-      - name: Commit WeChat draft summaries
+      - name: Commit draft summaries
         if: ${{ github.event.inputs.commit_summary == 'true' }}
         run: |
           bash scripts/commit_output_dir.sh "wechat_drafts" "Generate Portal translated WeChat draft payloads" 8

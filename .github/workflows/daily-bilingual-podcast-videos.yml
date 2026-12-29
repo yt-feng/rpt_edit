@@ -10,23 +10,23 @@ on:
         type: boolean
         default: false
       dropbox_root:
-        description: "Dropbox root folder containing date-named backup folders"
+        description: "Root directory containing dated backups"
         required: true
         default: "/zip_backup"
       model:
-        description: "DeepSeek model"
+        description: "Generation model"
         required: true
         default: "deepseek-flash"
       deepseek_base_url:
-        description: "DeepSeek API base URL"
+        description: "Generation API base URL"
         required: true
         default: "https://api.deepseek.com"
       mineru_model:
-        description: "MinerU model_version"
+        description: "Document parser model version"
         required: true
         default: "vlm"
       language:
-        description: "MinerU OCR language code"
+        description: "OCR language code"
         required: true
         default: "en"
       ocr:
@@ -38,7 +38,7 @@ on:
         required: true
         default: "5"
       video_count:
-        description: "How many macro-oriented bilingual videos to generate"
+        description: "Number of bilingual videos to generate"
         required: true
         default: "3"
       output_mode:
@@ -71,6 +71,7 @@ concurrency:
 
 jobs:
   daily-bilingual-podcast-videos:
+    name: Build daily media
     # No automatic schedule. Manual runs also default to no generation.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_generation == true }}
     runs-on: ubuntu-latest
@@ -99,7 +100,7 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt "boto3>=1.37.32,<2"
 
-      - name: Download latest Dropbox PDFs
+      - name: Download the latest documents from storage
         id: dropbox
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
@@ -110,7 +111,7 @@ jobs:
             --dropbox-root "${{ github.event.inputs.dropbox_root || '/zip_backup' }}" \
             --output-dir "_daily_bilingual_latest_pdfs"
 
-      - name: Select macro/trend reports for video generation
+      - name: Select source material for the media build
         id: select_macro
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_SELECTION_API_KEY }}
@@ -129,7 +130,7 @@ jobs:
             --model "${{ github.event.inputs.model || 'deepseek-flash' }}" \
             --deepseek-base-url "${{ github.event.inputs.deepseek_base_url || 'https://api.deepseek.com' }}"
 
-      - name: Select page-qualified macro reports for video generation
+      - name: Select source material by page count
         id: select_pdf
         run: |
           python scripts/select_test_pdf.py \
@@ -138,7 +139,7 @@ jobs:
             --min-pages "${{ github.event.inputs.min_pages || '5' }}" \
             --max-pdfs "${{ github.event.inputs.video_count || '3' }}"
 
-      - name: Convert selected PDFs to notes and chart assets
+      - name: Prepare notes and visuals
         env:
           MINERU_LEDGER_BACKEND: r2
           MINERU_CHECKPOINT_SCOPE: bilingual-podcast
@@ -180,7 +181,7 @@ jobs:
         with:
           targets: zh,en
 
-      - name: Generate ElevenLabs bilingual podcast and explainer videos
+      - name: Generate bilingual audio and video
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_PODCAST_API_KEY }}
           DEEPSEEK_BASE_URL: ${{ github.event.inputs.deepseek_base_url || 'https://api.deepseek.com' }}

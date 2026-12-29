@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: Completed main Daily run with retained selected-macro-pdfs artifact
+        description: Completed main batch run with a retained selection artifact
         required: true
         default: '37232504334'
       date_folder:

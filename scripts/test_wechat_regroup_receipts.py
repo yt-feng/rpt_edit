@@ -25,7 +25,7 @@ class ReceiptBundleTests(unittest.TestCase):
                    head_repository={"full_name": REPO}, head_branch="main", event="workflow_dispatch",
                    run_attempt=1, head_sha="b" * 40, path=WORKFLOW)
         steps = [dict(name=n, status="completed", conclusion="success")
-                 for n in ("Build and upload WeChat drafts", "Archive WeChat draft diagnostics")]
+                 for n in ("Build and upload drafts", "Archive draft diagnostics")]
         job = dict(name="upload-wechat-drafts", run_id=101, run_attempt=1, status="completed",
                    conclusion="failure", steps=steps)
         artifact = dict(name="institution-wechat-drafts-261130-101-attempt-1", id=503, expired=False,
@@ -33,6 +33,9 @@ class ReceiptBundleTests(unittest.TestCase):
         history = Mock()
         history.get.return_value, history.jobs.return_value, history.artifacts.return_value = run, [job], [artifact]
         self.assertEqual(binding.bind_upload(REPO, "101", DAY, history)["artifact_id"], 503)
+        job["name"] = "Upload drafts"
+        self.assertEqual(binding.bind_upload(REPO, "101", DAY, history)["artifact_id"], 503)
+        job["name"] = "upload-wechat-drafts"
         for target, field, change in ((run,"head_repository",{"full_name":"another/repo"}), (run,"head_branch","topic"),
                                       (run,"path",".github/workflows/wechat-draft-readback.yml"),
                                       (run,"status","in_progress"), (run,"conclusion","cancelled"),

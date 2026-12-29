@@ -39,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check requests
 
-      - name: Test Jianguoyun WebDAV client
+      - name: Test the remote archive client
         run: python -B scripts/test_sync_ops_videos_to_jianguoyun.py
 
       - name: Materialize private sync runtime values

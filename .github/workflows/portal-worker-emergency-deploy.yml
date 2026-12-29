@@ -109,6 +109,7 @@ jobs:
             scripts/push_portal_translated_to_wechat_drafts.py
             scripts/push_xhs_notes_to_wechat_drafts.py
             scripts/recovered_article_delivery.py
+            scripts/github_latest_jobs.py
             scripts/repair_wechat_draft_images.py
             scripts/report_extraction_source.py
             scripts/reuse_completed_progressive_sources.py
@@ -203,7 +204,7 @@ jobs:
       - name: Validate materialized public brand
         run: python3 -B scripts/check_public_brand.py portal_suite/site_src
 
-      - name: Prepare Cloudflare Worker config
+      - name: Prepare service configuration
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
@@ -343,7 +344,7 @@ jobs:
               raise SystemExit(1)
           PY
 
-      - name: Resolve private Portal Worker name
+      - name: Resolve the private service name
         run: |
           python3 - <<'PY'
           import os
@@ -443,7 +444,7 @@ jobs:
               json.dump(values, handle, ensure_ascii=False)
           PY
 
-      - name: Capture exact Portal Worker rollback target
+      - name: Capture the exact rollback target
         timeout-minutes: 2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -453,7 +454,7 @@ jobs:
           --script-name "$PORTAL_WORKER_SCRIPT_NAME"
           --output-env "$GITHUB_ENV"
 
-      - name: Upload Cloudflare Worker version
+      - name: Upload the service version
         id: upload-worker-version
         timeout-minutes: 5
         uses: cloudflare/wrangler-action@v4
@@ -498,7 +499,7 @@ jobs:
             exit 1
           fi
 
-      - name: Deploy Cloudflare Worker version at 100 percent
+      - name: Deploy the service version to all traffic
         id: deploy-worker-version
         timeout-minutes: 5
         uses: cloudflare/wrangler-action@v4
@@ -735,7 +736,7 @@ jobs:
           # index bootstrap and repair belong to their dedicated maintenance
           # path, not to a Worker version rollout.
 
-      - name: Synchronize Portal Worker cron triggers
+      - name: Synchronize scheduled service triggers
         id: portal_schedules
         timeout-minutes: 4
         env:
@@ -743,7 +744,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
         run: python3 -B scripts/sync_portal_worker_schedules.py
 
-      - name: Roll back failed Portal Worker deployment
+      - name: Roll back the failed service deployment
         id: portal_rollback
         if: >-
           ${{ failure() &&
@@ -761,7 +762,7 @@ jobs:
             rollback ${{ env.EDGE_PREVIOUS_VERSION_ID }}
             --message "Automated rollback after Portal Worker verification failure"
 
-      - name: Verify Portal Worker rollback
+      - name: Verify service rollback
         if: ${{ failure() && steps.portal_rollback.outcome == 'success' }}
         timeout-minutes: 5
         env:

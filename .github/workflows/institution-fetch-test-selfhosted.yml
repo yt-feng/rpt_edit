@@ -17,7 +17,7 @@ on:
         required: true
         default: "14"
       max_per_institution:
-        description: "Cap PDFs per institution"
+        description: "Maximum PDFs per source"
         required: true
         default: "2"
 
