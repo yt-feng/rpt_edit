@@ -78,13 +78,13 @@ def valid_template(title):
 DISPLAY_TERMS = set("""
 A AES AI API APIs Accept Acceptance Acknowledge Actions Active Add Admit All Also Analyze
 Append Apply Approval Approve Approximate Arabic Archive Article Artifact Asia Assemble Assert
-Attach Audit Authenticate Authenticated Automatic B Backfill Baseline Batch Beijing Bind Block
+Attach Audit Authenticate Authenticated Automatic B Backfill Base Baseline Batch Behavior Beijing Bind Block
 Blocked Build CDN CI CLI CPU Cache Call Cancel Canonical Cap Capture Catalog Check Checkout
 Checkpoint Chinese Choose Clean Clear Cloud Collect Comma Commit Committed Compare Complete
 Completed Compute Configure Confirm Connect Continue Count DATE DD Daily Date Days Debug
-December Decrypt Default Defaults Delete Deploy Describe Detect Diagnose Disable Dispatch
+December Decrypt Default Defaults Delete Deploy Describe Detect Diagnose Directory Disable Dispatch
 Document Download Draft Durable Empty Enable Encrypt Enforce English Evaluate Exact Exercise
-Existing Expand Expected Explicit Explicitly Export Extended Extract FTP Failed Fetch Finalize
+Existing Expand Expected Explicit Explicitly Export Extended Extract FTP Fail Failed Fetch Files Finalize
 Find Format Freeze French GCM GET GPU Gate Generate Generated Generation Git GitHub Go HEAD
 HTML HTTP HTTPS Hand Handoff Historical Hot ID IDs Ignore Immediate Immutable Import Include
 Inclusive Incremental Initialize Inject Inspect Install Internal JPEG JSON Japanese JavaScript
@@ -97,12 +97,12 @@ Probe Process Produce Producer Project Prove Prune Public Publication Publish Pu
 Python Q8 Queue RSA RSA3072 Re Read Rebuild Recent Recheck Reconcile Record Recover Recovery
 Recursively Refresh Regroup Rehearse Reject Remove Render Rendered Repair Replay Report
 ReportLab Reports Repository Reprocess Reproduce Request Require Required Requires Research
-Reserve Resolve Restart Restore Resume Retain Retrieve Retry Reuse Revalidate Revert Review
+Reserve Resilient Resolve Restart Restore Restored Resume Retain Retrieve Retry Reuse Revalidate Revert Review
 Roll Root Run Rust SDK SFTP SHA SHA1 SHA256 SQL SSH SVG Sanitize Save Schema Select Selection
-Send Set Shanghai Show Simulate Skip Smoke Snapshot Source Split Stage Start Stop Storage
+Send Set Shanghai Show Simulate Skip Smoke Snapshot Source Sources Split Stage Start Stop Storage
 Store Submit Successful Summarize Summary Synchronize Synthesize TLS Target Terms Test
-Transfer Translate Translated Translation Trigger TypeScript Typeset UI URL URLs UTC UTF Undo
-Up Update Upload Uploaded Use Validate Verified Verify Video View Wait Wake Warm Windows
+Transfer Translate Translated Translation Trigger TypeScript Typeset UI URL URLs UTC UTF Undo Unique
+Up Update Upload Uploaded Use Validate Verified Verify Video View Wait Wake Warm Whether Windows
 Wording Worker Write X X509 XML XeLaTeX YAML YYMMDD YYYY YYYYMMDD ZIP ZIPs Zero macOS
 """.split())
 MATRIX_FIELD = re.compile(r"\$\{\{\s*matrix\.(?:locale|part|parts|profile|report)\s*\}\}")
@@ -113,10 +113,40 @@ def valid_detail(value):
     if not isinstance(value, str) or not value.strip():
         return False
     text = MATRIX_FIELD.sub("", value)
-    if "${{" in text or CONTACT.search(text):
+    # Unreviewed script names and free-form routing phrases must not bypass the
+    # vocabulary check by producing no tokens or using only lowercase words.
+    if (not text.isascii() or "${{" in text or CONTACT.search(text)
+            or re.search(r"\bvia\b", text, re.I)):
         return False
     words = re.findall(r"[A-Za-z]+[A-Za-z0-9]*", text)
-    return all(w in DISPLAY_TERMS or w.islower() for w in words)
+    return bool(words) and all(w in DISPLAY_TERMS or w.islower() for w in words)
+
+
+def step_labels(steps):
+    for step in steps:
+        if "name" in step:
+            yield step["name"]
+            continue
+        if "run" in step:
+            # Only standard setup commands may become implicit step labels.
+            command = str(step["run"]).strip()
+            if command == "git --version" or re.fullmatch(
+                r"python3? -m pip install [a-zA-Z0-9_ .,'\"=<>!~+-]+", command
+            ):
+                continue
+            yield None
+        elif step.get("uses", "").startswith("./"):
+            yield None
+
+
+def action_labels(action):
+    yield action.get("name")
+    yield action.get("description")
+    for group in ("inputs", "outputs"):
+        for field in (action.get(group) or {}).values():
+            if "description" in field:
+                yield field["description"]
+    yield from step_labels((action.get("runs") or {}).get("steps", []))
 
 
 def details(spec, events):
@@ -127,12 +157,7 @@ def details(spec, events):
                 yield field["description"]
     for key, job in spec.get("jobs", {}).items():
         yield job.get("name", key)
-        for step in job.get("steps", []):
-            if "name" in step:
-                yield step["name"]
-            elif "scripts/" in step.get("run", "") or step.get("uses", "").startswith("./"):
-                # An unnamed command exposes the first line as its run label.
-                yield None
+        yield from step_labels(job.get("steps", []))
 
 
 def problems(files):
@@ -178,10 +203,24 @@ def main():
             return 1
         files[path.name] = spec
     errors = list(problems(files))
+    action_errors = []
+    actions = folder.parent / "actions"
+    paths = sorted(p for p in actions.rglob("*") if p.name in {"action.yml", "action.yaml"})
+    for path in paths:
+        try:
+            definition = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(definition, dict) or not all(map(valid_detail, action_labels(definition))):
+                action_errors.append(path)
+        except (UnicodeError, yaml.YAMLError):
+            action_errors.append(path)
+    for path in action_errors:
+        rel = path.relative_to(folder.parent.parent)
+        print(f"::error file={rel}::Check shared component labels and descriptions")
     for path, reason in errors:
         print(f"::error file=.github/workflows/{path}::{reason}")
-    print(f"Checked {len(files)} workflow definitions, {len(errors)} label errors")
-    return int(bool(errors) or not files)
+    total = len(errors) + len(action_errors)
+    print(f"Checked {len(files)} workflow definitions and {len(paths)} shared components, {total} label errors")
+    return int(bool(total) or not files)
 
 
 if __name__ == "__main__":
