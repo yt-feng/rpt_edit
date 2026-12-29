@@ -117,6 +117,58 @@ class IntakeResultsTests(unittest.TestCase):
         self.assertEqual(groups['cohort','7']['ready_then_registration'], 2)
         self.assertEqual(groups['landing','all']['registered'], 4)
 
+    def test_first_two_days_follow_the_week_population_and_its_own_cutoff(self):
+        end = date(2026, 1, 14)
+        late, unseen = 'c'*24, 'd'*24
+        dates = {self.rid: date(2026,1,2), self.other: date(2026,1,8),
+                 late: date(2026,1,9), unseen: date(2026,1,3)}
+        rows = [self.make('one',day='2026-01-02',ready=self.rid),
+                self.make('two',day='2026-01-03',ready=self.rid),
+                self.make('repeat',day='2026-01-04'),
+                self.make('later',self.other,day='2026-01-14'),
+                self.make('outside',self.other,day='2026-01-15'),
+                self.make('new-1',late,day='2026-01-09'),
+                self.make('new-2',late,day='2026-01-09')]
+        later_event = rows[1].events[-1]
+        later_event['date']='2026-01-04'
+        later_event['ts']=later_event['client_ts']='2026-01-04T00:00:01+08:00'
+        data, = growth.intake_results(rows,set(),self.first,end,dates,2,closed_week=True)
+        self.assertFalse(any(x['scope']=='week_start' for x in data['rows']))
+        by_day = {x['bucket']:x for x in data['rows'] if x['scope']=='cohort' and x['channel']=='combined'}
+        self.assertEqual(data['complete_intakes']['7'],3)
+        week = by_day['7']
+        self.assertEqual((week['records_reached'],week['sessions'],week['registered']),(2,4,2))
+        early = week['first_two_days']
+        self.assertEqual((early['records_reached'],early['sessions'],early['ready_same_record']),(1,2,2))
+        self.assertEqual((early['registered'],early['ready_then_registration']),(1,1))
+        self.assertEqual(by_day['2']['ready_same_record'],0)
+        self.assertNotIn('first_two_days',by_day['2'])
+        self.assertNotIn(self.rid,json.dumps(data))
+        self.assertNotIn('hidden',json.dumps(data))
+
+    def test_aligned_summary_respects_both_sample_floors_and_repeat_visits(self):
+        dates = {self.rid:self.first, self.other:self.first}
+        def group(n,m,threshold=2):
+            rows=[self.make(str(i))for i in range(n)]
+            rows += [self.make('day3-'+str(i), self.other, day='2026-01-03')for i in range(m)]
+            return self.get(rows,dates,threshold)[1]['cohort','7']
+        for n,m,floor in [(0,3,2),(1,3,2),(3,1,2),(2,4,3),(4,2,3)]:
+            self.assertNotIn('first_two_days',group(n,m,floor))
+        self.assertEqual(group(2,0)['first_two_days']['records_reached'],1)
+        self.assertEqual(group(3,3,3)['first_two_days']['sessions'],3)
+
+    def test_aligned_summary_preserves_channel_and_concentration(self):
+        rows = [self.make('a'+str(i),ready=self.rid) for i in range(3)]
+        rows += [self.make('b'+str(i), self.other, channel='bing.example') for i in range(2)]
+        data, groups = self.get(rows,{self.rid:self.first,self.other:self.first})
+        early=groups['cohort','7']['first_two_days']
+        self.assertEqual(early['largest_record_sessions'],3)
+        self.assertEqual(early['excluding_largest']['sessions'],2)
+        self.assertEqual(early['excluding_largest']['registered'],0)
+        sources={r['channel']:r['first_two_days']['records_reached'] for r in data['rows']
+                 if (r['scope'],r['bucket'])==('cohort','7')}
+        self.assertEqual(sources,{'combined':2,'ai_referral':1,'organic_search':1})
+
     def test_no_guessing_on_missing_dates_and_low_counts(self):
         dates = {self.other:self.last}
         rows = [self.make('x'), self.make('y',self.other)]
@@ -158,6 +210,20 @@ class IntakeResultsTests(unittest.TestCase):
         self.assertEqual(data['complete_intakes'], {'2':7, '7':7})
         row, = [r for r in data['rows'] if (r['channel'],r['scope'],r['bucket'])==('combined','cohort','7')]
         self.assertEqual((row['records_reached'],row['sessions']), (7,7))
+
+    def test_weekly_readout_distinguishes_first_reach_from_returning_sessions(self):
+        rows = [event(str(i), f'2026-01-{day:02d}', str(i), 'v'+str(i),
+                      path='/reports/'+rid+'.html',referrer_host='chatgpt.example')
+                for i, (day,rid) in enumerate([(2,self.rid),(3,self.rid),(4,self.rid),(8,self.other)])]
+        result = growth.build_growth_review(rows,'2026-01-01','2026-01-14',
+                                             first_days={self.rid:date(2026,1,2),self.other:date(2026,1,3)})
+        text = growth.markdown_summary(result)
+        self.assertIn('1 / 2（50.0%）',text)
+        self.assertIn('另有 1 份在第 3 至 7 天首次获得来访',text)
+        self.assertNotIn(self.rid,json.dumps(result['complete_intake_week']))
+        for group in result['complete_intake_week'][0]['rows']:
+            group.pop('first_two_days',None)
+        self.assertIn('同批的头两天缺少可单列的汇总',growth.markdown_summary(result))
 
     def test_inline_receipts_match_only_the_landing_and_never_leak_a_record(self):
         rows = [self.make(str(n)) for n in range(5)]

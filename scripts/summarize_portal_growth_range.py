@@ -1360,6 +1360,11 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
                 if rid in eligible and 0 <= age < length:
                     stop = admitted + timedelta(days=length)
                     groups.append(("cohort", str(length), [e for e in events if admitted <= event_date(e) < stop]))
+                    if length == 7 and age < 2:
+                        # The latest complete two-day cohort starts on different dates.
+                        # Clip this week's own early events, including midnight crossings.
+                        early_stop = admitted + timedelta(days=2)
+                        groups.append(("week_start", "2", [e for e in events if admitted <= event_date(e) < early_stop]))
             for scope, bucket, items in groups:
                 if not items:
                     continue
@@ -1398,19 +1403,30 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
                     by_record[key][rid].update(measures)
                     if decisions["registration_or_membership"]:
                         converted[key].add(rid)
-        rows = []
-        for key, counter in sorted(counts.items()):
-            if counter["sessions"] < max(2, min_count):
-                continue
-            scope, bucket, channel = key
+        def aggregate(key):
+            counter = counts[key]
             top, size = touched[key].most_common(1)[0]
             remainder = {}
             if (list(touched[key].values()).count(size) == 1 and size >= max(2, min_count)
                     and counter["sessions"] - size >= max(2, min_count)):
                 remainder = {k: counter[k] - by_record[key][top][k] for k in counter}
-            rows.append(dict(scope=scope, bucket=bucket, channel=channel, records_reached=len(touched[key]),
-                             largest_record_sessions=size, records_with_outcome=len(converted[key]),
-                             excluding_largest=remainder, **counter))
+            return dict(records_reached=len(touched[key]), largest_record_sessions=size,
+                        records_with_outcome=len(converted[key]), excluding_largest=remainder, **counter)
+
+        rows = []
+        floor = max(2, min_count)
+        for key, counter in sorted(counts.items()):
+            scope, bucket, channel = key
+            if scope == "week_start" or counter["sessions"] < floor:
+                continue
+            row = dict(scope=scope, bucket=bucket, channel=channel, **aggregate(key))
+            if (scope, bucket) == ("cohort", "7"):
+                early = ("week_start", "2", channel)
+                n = counts.get(early, {}).get("sessions", 0)
+                later = counter["sessions"] - n
+                if n >= floor and (later == 0 or later >= floor):
+                    row["first_two_days"] = aggregate(early)
+            rows.append(row)
         result.append(dict(start=first.isoformat(), end=last.isoformat(), first_seen=len(received),
                            observation_dates={str(k):[begins[k].isoformat(), closed[k].isoformat()] for k in windows},
                            complete_intakes={str(days):len(v) for days, v in windows.items()}, rows=rows))
@@ -2180,6 +2196,19 @@ def markdown_summary(review: dict[str, Any]) -> str:
                     lines.append(f"剔除该组来访最多的单篇后，其余共 {rest['sessions']} 次会话，"
                                  f"同一报告就绪 {rest['ready_same_record']} 次，注册 {rest['registered']} 次，"
                                  f"注册或会员申请受理 {rest['registration_or_membership']} 次。")
+                if horizon == "7":
+                    early = row.get("first_two_days")
+                    if early:
+                        reached, first = row["records_reached"], early["records_reached"]
+                        lines.extend([
+                            "", f"同批跟踪 · 首周有来访的 {reached} 份中，头两天已有来访的占 "
+                            f"{first} / {reached}（{first/reached:.1%}），另有 {reached-first} 份在第 3 至 7 天首次获得来访。",
+                            f"按这一批的入库日期，头两天有 {early['sessions']} 次落地，"
+                            f"同一报告就绪 {early['ready_same_record']} 次，注册 {early['registered']} 次。"
+                            "这些会话已计入首周，不能相加。"
+                        ])
+                    else:
+                        lines.append("同批的头两天缺少可单列的汇总，保留空缺。")
     for period in review.get("discovery_outcomes", []):
         lines.extend([
             "", f"## 自然访问与注册 · {period['start']} 至 {period['end']}", "",
