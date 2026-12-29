@@ -1,5 +1,5 @@
-name: Inspect claimed recovered WeChat delivery counts
-run-name: Read-only WeChat receipts for Daily ${{ inputs.source_run_id }}
+name: Receipt inspection
+run-name: Receipt inspection
 on:
   pull_request:
     paths:

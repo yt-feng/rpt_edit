@@ -1,4 +1,5 @@
-name: Recover exact Institution MinerU tasks
+name: Collection recovery
+run-name: Collection recovery
 on:
   pull_request:
     paths:

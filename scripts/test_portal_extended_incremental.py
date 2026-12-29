@@ -216,7 +216,9 @@ class WorkflowTests(unittest.TestCase):
     def test_all_supported_is_default_but_english_stays_summary_blog_only(self):
         source = (ROOT/'.github/workflows/portal-extended-locales-r2.yml').read_text()
         self.assertIn('default: all-supported', source)
-        self.assertEqual(source.count("vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES || 'all-supported'"), 2)
+        self.assertIn("REQUESTED_LOCALES: ${{ inputs.locales || vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES || 'all-supported' }}", source)
+        import yaml
+        self.assertNotIn('vars.PORTAL_EXTENDED_INCREMENTAL_LOCALES', yaml.safe_load(source)['run-name'])
         self.assertIn('English is summary/commentary blog only, no originals/charts', source)
         self.assertNotIn('default: fr', source)
 
@@ -226,13 +228,13 @@ class WorkflowTests(unittest.TestCase):
         import yaml
         admission_trigger = yaml.safe_load(admission)[True]['workflow_run']
         self.assertEqual(admission_trigger['workflows'], [
-            'Neutral edge catalog refresh', 'Recover report article delivery',
-            'Daily report articles and translations',
+            'Release synchronization', 'Batch recovery',
+            'Batch processing',
         ])
         self.assertEqual(admission_trigger['types'], ['completed'])
         self.assertEqual(admission_trigger['branches'], ['main'])
         wake = yaml.safe_load((ROOT/'.github/workflows/portal-extended-consumer-wakeup.yml').read_text())
-        self.assertEqual(wake[True]['workflow_run']['workflows'], ['Extended locale source admission'])
+        self.assertEqual(wake[True]['workflow_run']['workflows'], ['Variant intake'])
         self.assertNotIn('workflow_run', yaml.safe_load(source)[True])
         for required in ('timeout-minutes: 270', 'default: "14400"',
                          "inputs.seconds || '14400'", '-gt 14400', 'max-parallel: 2',

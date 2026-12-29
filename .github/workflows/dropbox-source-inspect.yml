@@ -1,4 +1,5 @@
-name: Inspect Dropbox source metadata
+name: Source metadata review
+run-name: Source metadata review
 on:
   workflow_dispatch:
     inputs:

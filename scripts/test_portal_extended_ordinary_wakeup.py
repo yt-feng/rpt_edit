@@ -55,6 +55,18 @@ class WakeupTests(unittest.TestCase):
             self.assertEqual(wakeup.wake(api.api, REPOSITORY, 'all-supported')['reused_pending_run_id'], 1)
         self.assertFalse(any(payload for _, payload in api.calls))
 
+    def test_prior_title_matches_only_the_same_request_and_verified_run(self):
+        current = wakeup.ordinary_request('all-supported')[1]
+        self.assertTrue(current.startswith('Variant batch '))
+        old = current.replace('Variant batch ', 'Extended locale R2 ordinary ', 1)
+        api = FakeGitHub([row(title=old)])
+        self.assertEqual(wakeup.wake(api.api, REPOSITORY, 'all-supported')['reused_pending_run_id'], 1)
+        self.assertFalse(any(payload for _, payload in api.calls))
+        api.runs[1]['display_title'] = current
+        with self.assertRaises(wakeup.WakeupError):
+            wakeup.wake(api.api, REPOSITORY, 'all-supported')
+        self.assertFalse(any(payload for _, payload in api.calls))
+
     def test_active_same_request_still_gets_one_pending_successor(self):
         api = FakeGitHub([row(status='in_progress')])
         result = wakeup.wake(api.api, REPOSITORY, 'all-supported')
@@ -154,7 +166,7 @@ class WakeupWorkflowTests(unittest.TestCase):
 
     def test_only_fast_wakeup_receives_source_completions_and_shares_followup_lock(self):
         self.assertNotIn('workflow_run', self.consumer[True])
-        self.assertEqual(self.wake[True]['workflow_run']['workflows'], ['Extended locale source admission'])
+        self.assertEqual(self.wake[True]['workflow_run']['workflows'], ['Variant intake'])
         self.assertEqual(self.wake['concurrency'], self.consumer['jobs']['continue_admitted_batches']['concurrency'])
         self.assertEqual(self.wake['concurrency']['queue'], 'max')
         text = (ROOT/'.github/workflows/portal-extended-consumer-wakeup.yml').read_text()

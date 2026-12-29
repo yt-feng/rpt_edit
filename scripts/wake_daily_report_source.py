@@ -186,7 +186,11 @@ def active_run(github, *, sleep=time.sleep):
 
 def title_for(day):
     parse_date_folder(day)
-    return 'Daily report articles and translations [' + day + ']'
+    return 'Batch processing [' + day + ']'
+
+
+def batch_titles(day):
+    return {title_for(day), f'Daily report articles and translations [{day}]'}
 
 
 def artifacts_for(github, run_id):
@@ -211,7 +215,7 @@ def artifacts_for(github, run_id):
 
 
 def attempted_date(github, run):
-    match = re.fullmatch(r'Daily report articles and translations \[([0-9]{6}|[0-9]{8})\]',
+    match = re.fullmatch(r'(?:Batch processing|Daily report articles and translations) \[([0-9]{6}|[0-9]{8})\]',
                          str(run.get('display_title', '')))
     if match:
         return parse_date_folder(match[1])
@@ -331,7 +335,7 @@ def wake(github, now, *, receipt=None, source_reader=read_source, submit=dispatc
         if attempted_date(github, run) == parse_date_folder(day):
             result = {'state': 'batch_already_attempted', 'date_folder': day, 'run_id': run['id'], **proof}
             if (run.get('conclusion') == 'failure' and run.get('run_attempt') == 1
-                    and run.get('display_title') == title_for(day)):
+                    and run.get('display_title') in batch_titles(day)):
                 result['failed_daily'] = True
             return result
     # Inspect the queue again immediately before the single dispatch.
@@ -353,7 +357,7 @@ def wake(github, now, *, receipt=None, source_reader=read_source, submit=dispatc
             sleep(delay)
         observed = runs(github, since=since, sleep=sleep)
         accepted = [run for run in observed if run['id'] not in previous
-                    and run.get('display_title') == title_for(day)]
+                    and run.get('display_title') in batch_titles(day)]
         require(len(accepted) <= 1, 'daily_dispatch_identity_ambiguous')
         if accepted:
             return {**dispatched, 'run_id': accepted[0]['id']}

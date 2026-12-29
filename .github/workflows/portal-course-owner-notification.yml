@@ -1,4 +1,5 @@
-name: Portal course owner notification audit or replay
+name: Notification audit
+run-name: Notification audit
 
 on:
   workflow_dispatch:

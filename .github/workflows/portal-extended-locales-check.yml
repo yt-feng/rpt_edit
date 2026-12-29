@@ -1,5 +1,6 @@
 # Foundation integration complete; this workflow never deploys or receives storage credentials.
-name: Extended locales offline checks
+name: Variant validation
+run-name: Variant validation
 on:
   pull_request:
     paths:

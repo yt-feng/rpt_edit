@@ -1,14 +1,15 @@
-name: Reconcile daily WeChat drafts
+name: Daily reconciliation
+run-name: Daily reconciliation
 
 on:
   workflow_run:
     workflows:
-      - Daily report articles and translations
-      - Daily report source wake-up
-      - Institution latest PDF to WeChat
-      - Consulting latest PDF to WeChat
-      - ARK Invest feed to WeChat
-      - Recover private WeChat handoff
+      - Batch processing
+      - Source readiness check
+      - Collection intake
+      - Document intake
+      - Feed intake
+      - Handoff replay
     branches: [main]
     types: [completed]
   schedule:

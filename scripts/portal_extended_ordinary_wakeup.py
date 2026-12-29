@@ -38,7 +38,7 @@ def ordinary_request(locales):
         'diagnose_runtime':'false'}
     raw = json.dumps(values, sort_keys=True, separators=(',', ':')).encode()
     identity = hashlib.sha256(raw).hexdigest()
-    return {**values, 'ordinary_request_sha256':identity}, f'Extended locale R2 ordinary {identity} ({locales})'
+    return {**values, 'ordinary_request_sha256':identity}, f'Variant batch {identity} ({locales})'
 
 
 class GitHub:
@@ -98,18 +98,19 @@ def group_members(api):
 
 
 def compatible_run(api, repository, rows, title, *, accepted=False, exclude=()):
+    compatible = {title, title.replace('Variant batch ', 'Extended locale R2 ordinary ', 1)}
     states = {'pending', 'in_progress', 'queued', 'completed'} if accepted else {'pending'}
     checked = 0
     for row in rows:
         if (row['run_id'] in exclude or row.get('job_id') is not None
-                or row.get('run_name') != title or row.get('status') not in states):
+                or row.get('run_name') not in compatible or row.get('status') not in states):
             continue
         checked += 1
         if checked > 3:
             raise WakeupError('Pending ordinary queue changed during bounded inspection')
         run = api('actions/runs/' + str(row['run_id']))
         if (run.get('id') != row['run_id'] or run.get('path') != WORKFLOW
-                or run.get('display_title') != title or run.get('event') != 'workflow_dispatch'
+                or run.get('display_title') != row['run_name'] or run.get('event') != 'workflow_dispatch'
                 or run.get('head_branch') != 'main'
                 or (run.get('head_repository') or {}).get('full_name') != repository):
             raise WakeupError('Pending ordinary request identity could not be verified')

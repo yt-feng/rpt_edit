@@ -1,4 +1,5 @@
-name: Hy-MT2 CPU translation comparison
+name: Translation benchmarks
+run-name: Translation benchmarks
 
 on:
   workflow_dispatch:

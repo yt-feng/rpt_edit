@@ -1,4 +1,5 @@
-name: MacroNotes daily audio
+name: Audio build
+run-name: Audio build
 
 on:
   workflow_dispatch:

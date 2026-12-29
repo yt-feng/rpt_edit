@@ -1,4 +1,5 @@
-name: Dropbox report source catch-up
+name: Source reconciliation
+run-name: Source reconciliation
 
 on:
   schedule:
@@ -6,7 +7,7 @@ on:
     # GitHub schedules, without starting a complete release every hour.
     - cron: "17 * * * *"
   workflow_run:
-    workflows: [Neutral edge catalog refresh]
+    workflows: [Release synchronization]
     types: [completed]
     branches: [main]
   workflow_dispatch:

@@ -143,7 +143,7 @@ def check_recovery_producer(value, run_id, repository, date_folder):
     if (not isinstance(value, dict) or type(value.get('id')) is not int or value['id'] != int(run_id)
             or not isinstance(date_folder, str) or not re.fullmatch(r'[0-9]{6}', date_folder)
             or value.get('path') != RECOVERY_WORKFLOW
-            or value.get('name') != RECOVERY_RUN_NAME_PREFIX + date_folder
+            or value.get('name') not in {'Checkpoint restore ' + date_folder, RECOVERY_RUN_NAME_PREFIX + date_folder}
             or value.get('event') != 'workflow_dispatch'
             or value.get('head_branch') != 'main' or value.get('repository', {}).get('full_name') != repository
             or not re.fullmatch(r'[a-f0-9]{40}', str(value.get('head_sha', '')))):

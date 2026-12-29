@@ -1,4 +1,5 @@
-name: Portal Search Mirror
+name: Mirror synchronization
+run-name: Mirror synchronization
 
 on:
   workflow_dispatch:

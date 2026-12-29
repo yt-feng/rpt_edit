@@ -1,5 +1,5 @@
-name: Recover Market Views from original PDFs
-run-name: Recover Market Views ${{ inputs.date_folder }} from run ${{ inputs.source_run_id }}
+name: Source reconstruction
+run-name: Source reconstruction
 on:
   workflow_dispatch:
     inputs:

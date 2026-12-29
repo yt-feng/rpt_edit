@@ -1,4 +1,5 @@
-name: Verify admitted Institution originals
+name: Source validation
+run-name: Source validation
 on:
   workflow_dispatch:
 permissions:

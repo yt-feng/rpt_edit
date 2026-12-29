@@ -1,4 +1,5 @@
-name: Portal single report download acceptance
+name: Download checks
+run-name: Download checks
 
 on:
   workflow_dispatch:

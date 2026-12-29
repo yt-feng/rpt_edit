@@ -1,4 +1,5 @@
-name: Inspect exact handoff replay identities
+name: Handoff inspection
+run-name: Handoff inspection
 
 on:
   pull_request:

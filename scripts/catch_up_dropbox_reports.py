@@ -94,7 +94,8 @@ def catch_up(github, *, read_source, read_catalog, dispatch=dispatch_once):
     if active_refresh(github):
         return {"state": "refresh_active", **counts}
     generation = generation_for(missing)
-    titles = {f"Neutral edge Dropbox refresh ({generation})",
+    titles = {f"Neutral edge source refresh ({generation}; catalog)",
+              f"Neutral edge Dropbox refresh ({generation})",
               f"Neutral edge Dropbox refresh ({generation}; catalog)"}
     if any(run.get("display_title") in titles and run.get("conclusion") != "cancelled"
            for run in workflow_runs(github)):

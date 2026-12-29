@@ -4,14 +4,14 @@ run-name: Queue reconciliation
 on:
   workflow_run:
     workflows:
-      - Neutral edge catalog refresh
-      - Daily report articles and translations
-      - Institution latest PDF to WeChat
-      - Consulting latest PDF to WeChat
-      - ARK Invest feed to WeChat
-      - Recover private WeChat handoff
-      - Recover report article delivery
-      - Upload XHS notes to WeChat drafts
+      - Release synchronization
+      - Batch processing
+      - Collection intake
+      - Document intake
+      - Feed intake
+      - Handoff replay
+      - Batch recovery
+      - Draft intake
     branches: [main]
     types: [completed]
   schedule:
@@ -56,7 +56,8 @@ jobs:
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.head_branch == 'main' &&
         (github.event.workflow_run.path != '.github/workflows/recover-report-article-delivery.yml' ||
-         !endsWith(github.event.workflow_run.display_title, ' [drafts only]')) &&
+         (!endsWith(github.event.workflow_run.display_title, ' [partial]') &&
+             !endsWith(github.event.workflow_run.display_title, ' [drafts only]'))) &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.conclusion == 'success'))
     strategy:

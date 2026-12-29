@@ -1,4 +1,5 @@
-name: Inspect cached locale JavaScript
+name: Cache audit
+run-name: Cache audit
 
 on:
   workflow_dispatch:

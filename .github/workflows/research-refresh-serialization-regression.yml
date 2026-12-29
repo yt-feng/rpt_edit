@@ -1,4 +1,5 @@
-name: Research refresh serialization regression
+name: Serialization checks
+run-name: Serialization checks
 
 on:
   pull_request:

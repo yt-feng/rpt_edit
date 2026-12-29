@@ -1,4 +1,5 @@
-name: Institution fetch test
+name: Source connectivity check
+run-name: Source connectivity check
 
 # Lightweight test of scripts/fetch_institution_latest_pdfs.py only.
 # Hits the live IMF / World Bank / BIS / OECD / ADB / WEF / UNCTAD / WTO / Bruegel

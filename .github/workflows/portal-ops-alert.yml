@@ -1,4 +1,5 @@
-name: Portal Suite operations alert
+name: Service notifications
+run-name: Service notifications
 
 on:
   workflow_call:

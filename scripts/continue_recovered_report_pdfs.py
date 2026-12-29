@@ -17,7 +17,8 @@ def verified_reports(repository, replay_id, daily_id, recovery_id, plan, indices
     if (str(run.get('id')) != replay_id or run.get('run_attempt') != 1
             or run.get('path') != '.github/workflows/replay-report-translation-shards.yml'
             or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
-            or run.get('display_title') != f'Replay PDF shards from recovered articles for {date} from {daily_id}'
+            or run.get('display_title') not in {f'Shard replay recovered for {date} from {daily_id}',
+                                                 f'Replay PDF shards from recovered articles for {date} from {daily_id}'}
             or any((run.get(key) or {}).get('full_name') != repository for key in ('repository', 'head_repository'))):
         raise ValueError('The source must be the original recovered-article PDF replay on main')
     try:

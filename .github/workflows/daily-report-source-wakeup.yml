@@ -1,5 +1,5 @@
-name: Daily report source wake-up
-run-name: ${{ inputs.date_folder && format('Daily report source wake-up [{0}/{1}]', inputs.date_folder, inputs.upstream_run_id) || 'Daily report source wake-up' }}
+name: Source readiness check
+run-name: Source readiness check
 
 on:
   schedule:

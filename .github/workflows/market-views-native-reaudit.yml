@@ -1,5 +1,5 @@
-name: Re-audit retained Market Views native sources
-run-name: Re-audit retained Market Views ${{ inputs.date_folder }} from ${{ inputs.source_run_id }}
+name: Source audit
+run-name: Source audit
 on:
   workflow_dispatch:
     inputs:

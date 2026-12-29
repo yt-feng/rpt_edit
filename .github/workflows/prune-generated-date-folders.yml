@@ -1,4 +1,5 @@
-name: Prune generated date folders
+name: Output retention
+run-name: Output retention
 
 on:
   workflow_dispatch:

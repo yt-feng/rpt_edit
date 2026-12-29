@@ -1,5 +1,5 @@
-name: Revalidate retained article titles without model requests
-run-name: Revalidate saved title responses for Daily 37695511597
+name: Title validation
+run-name: Title validation
 on:
   pull_request:
     paths:

@@ -1,4 +1,5 @@
-name: Provider API health and balance mail
+name: Service health
+run-name: Service health
 
 on:
   schedule:

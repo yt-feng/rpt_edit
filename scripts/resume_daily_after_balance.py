@@ -15,7 +15,7 @@ import zipfile
 from provider_health_monitor import probe
 from recover_neutral_runner_loss import GitHub, jobs_for
 from wake_daily_report_source import (
-    BEIJING, WAKEUP, artifacts_for, parse_date_folder, require, title_for, trusted,
+    BEIJING, WAKEUP, artifacts_for, parse_date_folder, require, batch_titles, title_for, trusted,
 )
 
 RECOVERY = 'recover-report-article-delivery.yml'
@@ -33,7 +33,9 @@ def existing(github, daily, day):
             'recovery_inventory_incomplete')
     # A failed, queued or cancelled manual attempt also owns this batch.
     title = f"Recover report articles {day} from Daily {daily['id']}"
-    return [row['id'] for row in rows if row['display_title'] in {title, title + ' [drafts only]'}]
+    current = f"Batch recovery {day} from {daily['id']}"
+    titles = {title, title + ' [drafts only]', current, current + ' [partial]'}
+    return [row['id'] for row in rows if row['display_title'] in titles]
 
 
 def payment_rejected(github, daily):
@@ -125,7 +127,7 @@ def resume(github, run_id, day, now, *, submit=dispatch, sleep=time.sleep):
     def eligible(row):
         return (trusted(row, github.repository) and str(row['id']) == run_id and row.get('run_attempt') == 1
                 and row.get('status') == 'completed' and row.get('conclusion') == 'failure'
-                and row.get('display_title') == title_for(day))
+                and row.get('display_title') in batch_titles(day))
     if not eligible(daily):
         return 'ineligible_original'
     if prior := existing(github, daily, day):

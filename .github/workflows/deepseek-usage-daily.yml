@@ -1,4 +1,5 @@
-name: DeepSeek daily usage breakdown
+name: Usage summary
+run-name: Usage summary
 
 on:
   schedule:

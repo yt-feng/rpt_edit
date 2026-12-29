@@ -1,4 +1,5 @@
-name: Sanitize R2 Report PDFs
+name: Document cleanup
+run-name: Document cleanup
 
 on:
   workflow_dispatch:

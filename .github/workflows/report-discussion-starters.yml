@@ -1,11 +1,12 @@
-name: New report discussion starters
+name: Discussion refresh
+run-name: Discussion refresh
 
 on:
   schedule:
     - cron: "13,43 * * * *"
   workflow_dispatch:
   workflow_run:
-    workflows: [Neutral edge catalog refresh]
+    workflows: [Release synchronization]
     types: [completed]
     branches: [main]
 

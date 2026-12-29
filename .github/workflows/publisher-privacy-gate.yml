@@ -1,4 +1,5 @@
-name: Publisher privacy gate
+name: Release boundary checks
+run-name: Release boundary checks
 
 on:
   workflow_dispatch:

@@ -1,4 +1,5 @@
-name: Deploy independent Daily source clock
+name: Schedule configuration
+run-name: Schedule configuration
 
 on:
   workflow_dispatch:

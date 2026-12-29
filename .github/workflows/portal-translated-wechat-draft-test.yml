@@ -1,4 +1,5 @@
-name: Portal translated WeChat draft test
+name: Draft checks
+run-name: Draft checks
 
 on:
   workflow_dispatch:

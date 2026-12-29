@@ -1,4 +1,5 @@
 name: Public identity check
+run-name: Public identity check
 
 on:
   push:
@@ -30,6 +31,12 @@ jobs:
 
       - name: Check public paths and content
         run: python3 -B scripts/check_public_identity.py
+
+      - name: Check workflow labels and event links
+        run: |
+          python3 -m pip install --disable-pip-version-check 'PyYAML>=6,<7'
+          python3 -B scripts/test_check_workflow_labels.py
+          python3 -B scripts/check_workflow_labels.py
 
       - name: Check Market Views trigger and private handoff lifecycle
         run: |
@@ -134,7 +141,6 @@ jobs:
 
       - name: Check verified UI-only release and rollback boundaries
         run: |
-          python3 -m pip install --disable-pip-version-check 'PyYAML>=6,<7'
           python3 -B scripts/test_prepare_portal_ui_hotfix.py
           python3 -B scripts/test_verify_portal_ui_hotfix_live.py
           python3 -B scripts/test_portal_ui_hotfix_workflow.py

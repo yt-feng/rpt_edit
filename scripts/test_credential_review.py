@@ -70,7 +70,7 @@ class BufferKeyExpiryTests(unittest.TestCase):
         self.assertNotEqual(second["dedupe_key"], monitor(dict(env, BUFFER_PROFILE="primary"), DEADLINE)["dedupe_key"])
 
     def test_monitor_requires_no_buffer_token_and_sends_only_when_due(self):
-        path = Path(__file__).resolve().parents[1] / ".github/workflows/buffer-key-expiry-monitor.yml"
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/credential-review.yml"
         workflow = path.read_text(encoding="utf-8")
         self.assertIn("17 1 * * *", workflow)
         self.assertIn("vars.BUFFER_API_KEY_EXPIRES_AT", workflow)

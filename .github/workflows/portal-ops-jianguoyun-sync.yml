@@ -1,4 +1,5 @@
-name: Portal Suite Ops Jianguoyun Sync
+name: Backup synchronization
+run-name: Backup synchronization
 
 on:
   workflow_dispatch:

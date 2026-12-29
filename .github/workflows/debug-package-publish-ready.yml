@@ -1,4 +1,5 @@
-name: Debug package publish-ready ZIP
+name: Package diagnostics
+run-name: Package diagnostics
 
 on:
   workflow_dispatch:

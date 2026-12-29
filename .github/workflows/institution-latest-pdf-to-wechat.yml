@@ -1,5 +1,5 @@
-name: Institution latest PDF to WeChat
-run-name: "${{ inputs.failed_source_replay != '' && format('Recover Institution intake {0}', inputs.failed_source_replay) || 'Institution latest PDF to WeChat' }}"
+name: Collection intake
+run-name: Collection intake
 
 # Daily companion to the Dropbox main flow. Instead of Dropbox, it pulls the newest
 # public PDF reports from World Bank / BIS / OECD / ADB / WEF / UNCTAD / WTO /

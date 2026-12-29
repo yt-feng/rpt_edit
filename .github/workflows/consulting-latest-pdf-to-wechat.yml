@@ -1,4 +1,5 @@
-name: Consulting latest PDF to WeChat
+name: Document intake
+run-name: Document intake
 
 # Daily MBB (strategy consulting) companion to the institution flow. Discovers the
 # latest McKinsey (DuckDuckGo) and BCG (sitemap) report PDFs, runs them through the

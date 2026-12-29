@@ -1,5 +1,5 @@
-name: Manually cache accepted MinerU ZIPs with short-lived exact-leaf authentication
-run-name: Seed accepted MinerU results ${{ inputs.date_folder }} (${{ inputs.max_results }})
+name: Result cache update
+run-name: Result cache update
 on:
   pull_request:
     paths:

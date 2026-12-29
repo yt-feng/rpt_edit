@@ -1,5 +1,6 @@
 # This workflow is deliberately not a locale-consumer event source.
-name: Extended locale publication wake-up
+name: Release queue check
+run-name: Release queue check
 on:
   schedule:
     - cron: '17 * * * *'

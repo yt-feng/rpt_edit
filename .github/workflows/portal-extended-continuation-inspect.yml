@@ -1,4 +1,5 @@
-name: Inspect exact extended locale continuation
+name: Continuation review
+run-name: Continuation review
 on:
   workflow_dispatch:
     inputs:

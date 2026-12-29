@@ -1,4 +1,5 @@
-name: Reportify Grab
+name: Source retrieval
+run-name: Source retrieval
 
 # On-demand authorized full PDF download. The Portal Suite Worker
 # fires this via repository_dispatch (event type "reportify-grab") when a user clicks

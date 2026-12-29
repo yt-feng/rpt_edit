@@ -1,4 +1,5 @@
-name: Portal recent reading guides
+name: Guide refresh
+run-name: Guide refresh
 
 on:
   schedule:
@@ -7,7 +8,7 @@ on:
   # An independent half-hour clock already wakes this metadata-only job
   # when schedules are delayed. Observe completion without modifying it.
   workflow_run:
-    workflows: ["Daily report source wake-up"]
+    workflows: ["Source readiness check"]
     types: [completed]
     branches: [main]
 

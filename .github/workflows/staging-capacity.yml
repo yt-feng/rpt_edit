@@ -1,8 +1,9 @@
-name: Staging snapshot validation
+name: Snapshot validation
+run-name: Snapshot validation
 
 on:
   workflow_run:
-    workflows: ["Bank report catalog"]
+    workflows: ["Catalog build"]
     types: [completed]
     branches: [main]
   workflow_dispatch:

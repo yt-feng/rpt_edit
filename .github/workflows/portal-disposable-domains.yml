@@ -1,4 +1,5 @@
-name: Portal disposable email domains
+name: Domain list refresh
+run-name: Domain list refresh
 
 on:
   schedule:

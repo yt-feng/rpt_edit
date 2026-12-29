@@ -1,6 +1,6 @@
-name: Market Views exception notice recovery
+name: Notice recovery
+run-name: Notice recovery
 
-run-name: Market Views notice ${{ inputs.date_folder }}
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       publication_run_id:
-        description: "Successful main Market views daily PDF run to link in the notice"
+        description: "Successful main Document assembly run to link in the notice"
         required: true
         type: string
       private_pdf_sha256:

@@ -1,5 +1,5 @@
-name: Inspect dated Market Views live delivery
-run-name: Read-only Market Views live acceptance ${{ inputs.dates }}
+name: Output verification
+run-name: Output verification
 on:
   pull_request:
     paths:

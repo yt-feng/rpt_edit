@@ -1,4 +1,5 @@
-name: Probe one exact English translation unit
+name: Unit diagnostics
+run-name: Unit diagnostics
 on:
   workflow_dispatch:
     inputs:

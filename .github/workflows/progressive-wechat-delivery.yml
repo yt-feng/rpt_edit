@@ -1,5 +1,5 @@
-name: Progressive Daily WeChat delivery
-run-name: Ready WeChat groups ${{ inputs.date_folder }} from Daily ${{ inputs.source_run_id }}
+name: Incremental processing
+run-name: Incremental processing
 
 on:
   workflow_dispatch:

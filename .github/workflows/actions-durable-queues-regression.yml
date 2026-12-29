@@ -1,4 +1,5 @@
-name: Actions durable queue regression
+name: Queue policy checks
+run-name: Queue policy checks
 
 on:
   pull_request:

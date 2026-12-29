@@ -1,4 +1,5 @@
-name: Probe admitted consulting MinerU figures
+name: Figure extraction check
+run-name: Figure extraction check
 on:
   pull_request:
     paths:

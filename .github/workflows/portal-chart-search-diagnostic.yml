@@ -1,5 +1,5 @@
-name: Portal chart checkpoint diagnostic
-run-name: Chart checkpoint diagnostic ${{ github.run_id }}
+name: Index diagnostics
+run-name: Index diagnostics
 
 on:
   pull_request:

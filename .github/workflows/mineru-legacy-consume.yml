@@ -1,5 +1,5 @@
-name: Recover authenticated complete legacy MinerU output
-run-name: Recover original consulting source-only results without MinerU submissions
+name: Result recovery
+run-name: Result recovery
 on:
   pull_request:
     paths:

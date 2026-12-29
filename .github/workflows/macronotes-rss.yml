@@ -1,4 +1,5 @@
-name: MacroNotes RSS
+name: Feed build
+run-name: Feed build
 
 on:
   workflow_dispatch:

@@ -1,4 +1,5 @@
-name: ARK Invest feed to WeChat
+name: Feed intake
+run-name: Feed intake
 
 # Daily monitor for ARK Invest ("木头姐") RSS updates. New feed items are written
 # into xhs_notes/ark, rewritten through the Portal translated article pipeline, uploaded
@@ -508,7 +509,7 @@ jobs:
     if: ${{ always() && !cancelled() && contains(needs.*.result, 'failure') }}
     uses: ./.github/workflows/portal-ops-alert.yml
     with:
-      source_workflow: ARK Invest feed to WeChat
+      source_workflow: Feed intake
       source_results: >-
         build=${{ needs.fetch-and-build.result }},
         wechat=${{ needs.upload-wechat-drafts.result }}

@@ -89,8 +89,9 @@ class DraftRecovery(unittest.TestCase):
         self.assertEqual(self.probe.call_args.args[0], ['deepseek:DEEPSEEK_REPORT_NOTES_API_KEY'])
 
     def test_existing_normal_or_draft_recovery_is_terminal(self):
-        for suffix in ('', ' [drafts only]'):
-            self.previous[:] = [dict(id=99, display_title=TITLE + suffix)]
+        current = f'Batch recovery {DAY} from 42'
+        for title in (TITLE, TITLE + ' [drafts only]', current, current + ' [partial]'):
+            self.previous[:] = [dict(id=99, display_title=title)]
             self.assertIn('already_attempted', self.check())
         self.submit.assert_not_called()
         self.probe.assert_not_called()

@@ -1,5 +1,5 @@
-name: Inspect exact recovered article generation failure
-run-name: Read-only article diagnostics for retained Daily ${{ inputs.daily_run_id || '37695511597' }}
+name: Generation diagnostics
+run-name: Generation diagnostics
 on:
   pull_request:
     paths:

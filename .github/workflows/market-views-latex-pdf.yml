@@ -1,6 +1,6 @@
-name: Market views daily PDF
+name: Document assembly
+run-name: Document assembly
 
-run-name: Market Views ${{ inputs.expected_bank_date || inputs.date_folder || github.event.workflow_run.name || 'source completion' }}
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         required: false
         default: ""
       source_handoff_run_id:
-        description: "Private report handoff run id supplied by Daily report articles and translations"
+        description: "Private report handoff run id supplied by Batch processing"
         required: false
         default: ""
       source_handoff_kind:
@@ -773,6 +773,6 @@ jobs:
     if: ${{ always() && inputs.acceptance_only != true && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/portal-ops-alert.yml
     with:
-      source_workflow: Market views daily PDF
+      source_workflow: Document assembly
       source_results: build=${{ needs.build-market-views-pdf.result }}
     secrets: inherit

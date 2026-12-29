@@ -1,4 +1,5 @@
-name: Daily bilingual podcast videos
+name: Media batch
+run-name: Media batch
 
 on:
   workflow_dispatch:

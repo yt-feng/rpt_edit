@@ -1,4 +1,5 @@
-name: Market Views original-page fallback acceptance
+name: Preview validation
+run-name: Preview validation
 
 on:
   workflow_dispatch:

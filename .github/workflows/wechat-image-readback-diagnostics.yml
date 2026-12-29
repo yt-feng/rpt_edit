@@ -1,4 +1,5 @@
-name: Diagnose historical WeChat image readback
+name: Image diagnostics
+run-name: Image diagnostics
 on:
   pull_request:
     paths:

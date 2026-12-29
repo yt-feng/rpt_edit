@@ -1,5 +1,5 @@
-name: Export one encrypted original page for read-only visual QA
-run-name: Encrypted original page QA ${{ inputs.date_folder }} ordinal ${{ inputs.source_ordinal }} page ${{ inputs.page }}
+name: Page preview
+run-name: Page preview
 on:
   pull_request:
     paths:

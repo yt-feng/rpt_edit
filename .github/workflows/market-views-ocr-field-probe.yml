@@ -1,5 +1,5 @@
-name: Probe original Market Views OCR numeric fields
-run-name: Market Views OCR field probe ${{ inputs.date_folder }}
+name: Numeric field checks
+run-name: Numeric field checks
 on:
   workflow_dispatch:
     inputs:

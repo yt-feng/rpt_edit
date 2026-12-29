@@ -1,5 +1,5 @@
-name: Restore deleted catalog PDFs
-run-name: Restore deleted catalog PDFs ${{ inputs.date_folder }} (${{ inputs.apply_restore && 'apply' || 'dry-run' }})
+name: Document restore
+run-name: Document restore
 
 on:
   workflow_dispatch:

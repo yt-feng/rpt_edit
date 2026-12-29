@@ -1,5 +1,5 @@
-name: Inspect accepted legacy MinerU batches
-run-name: Read-only legacy MinerU terminal-state inspection
+name: Batch inspection
+run-name: Batch inspection
 
 on:
   pull_request:

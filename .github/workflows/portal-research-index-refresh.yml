@@ -1,4 +1,5 @@
-name: Portal research index refresh
+name: Catalog index refresh
+run-name: Catalog index refresh
 
 on:
   workflow_dispatch:
@@ -9,7 +10,7 @@ on:
         type: boolean
         default: false
   workflow_run:
-    workflows: [Neutral edge catalog refresh]
+    workflows: [Release synchronization]
     types: [completed]
     branches: [main]
 

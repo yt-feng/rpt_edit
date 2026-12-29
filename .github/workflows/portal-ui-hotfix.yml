@@ -1,4 +1,5 @@
-name: Portal verified UI hotfix
+name: Interface update
+run-name: Interface update
 
 on:
   workflow_dispatch:

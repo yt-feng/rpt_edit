@@ -1,4 +1,5 @@
-name: Portal membership snapshot counts
+name: Account snapshot
+run-name: Account snapshot
 
 on:
   workflow_dispatch:

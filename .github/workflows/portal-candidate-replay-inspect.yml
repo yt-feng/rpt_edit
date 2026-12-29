@@ -1,4 +1,5 @@
-name: Inspect approved candidate replay
+name: Candidate inspection
+run-name: Candidate inspection
 on:
   workflow_dispatch:
     inputs:

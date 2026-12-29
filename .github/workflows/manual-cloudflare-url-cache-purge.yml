@@ -1,4 +1,5 @@
-name: Manual Cloudflare canonical URL cache purge
+name: Cache refresh
+run-name: Cache refresh
 
 on:
   workflow_dispatch:

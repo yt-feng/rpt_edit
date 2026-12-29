@@ -1,4 +1,5 @@
-name: Portal WeChat Draft Maintenance
+name: Draft maintenance
+run-name: Draft maintenance
 
 on:
   workflow_dispatch:
@@ -231,6 +232,6 @@ jobs:
     if: ${{ vars.PORTAL_AUTOMATION_ENABLED == 'true' && always() && !cancelled() && needs.repair-portal-wechat-drafts.result == 'failure' }}
     uses: ./.github/workflows/portal-ops-alert.yml
     with:
-      source_workflow: Portal WeChat Draft Maintenance
+      source_workflow: Draft maintenance
       source_results: maintenance=${{ needs.repair-portal-wechat-drafts.result }}
     secrets: inherit

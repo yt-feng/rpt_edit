@@ -1,5 +1,5 @@
-name: Prefill interrupted Institution report translations
-run-name: "Prefill Institution report for ${{ inputs.source_run_id || github.event.workflow_run.id }}"
+name: Collection prefill
+run-name: Collection prefill
 on:
   workflow_dispatch:
     inputs:
@@ -8,7 +8,7 @@ on:
         type: string
         required: true
   workflow_run:
-    workflows: [Institution latest PDF to WeChat]
+    workflows: [Collection intake]
     branches: [main]
     types: [completed]
 

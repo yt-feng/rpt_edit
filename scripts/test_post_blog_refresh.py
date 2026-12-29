@@ -85,7 +85,7 @@ class PostBlogRefreshTests(unittest.TestCase):
         self.assertNotIn("translate-report-shard", body)
         self.assertNotIn("build-portal-translated-reports", body)
         neutral = (ROOT / ".github/workflows/neutral-edge-cutover.yml").read_text()
-        self.assertIn("- Daily report articles and translations", neutral)
+        self.assertIn("- Batch processing", neutral)
         concurrency = re.search(r'^concurrency:\n(.*?)(?=^jobs:\n)', neutral, re.M | re.S).group(1)
         group = re.search(r'^  group: >-\n(.*?)^  cancel-in-progress: false$',
                           concurrency, re.M | re.S)

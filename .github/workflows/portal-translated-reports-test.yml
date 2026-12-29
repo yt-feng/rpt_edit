@@ -1,4 +1,5 @@
-name: Portal translated reports PDF test
+name: Document checks
+run-name: Document checks
 
 on:
   workflow_dispatch:

@@ -1,4 +1,5 @@
-name: Portal analytics day summary
+name: Activity summary
+run-name: Activity summary
 
 on:
   workflow_dispatch:
