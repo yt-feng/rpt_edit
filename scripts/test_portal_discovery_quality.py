@@ -249,12 +249,84 @@ class IntakeBindingTests(unittest.TestCase):
         old = render()
         new = render(first_seen_at_bjt=since)
         self.assertEqual(new.count(marker), 1)
-        self.assertEqual(new.replace(marker, ''), old)
+        self.assertEqual(nodes(new)['WebPage']['dateModified'], since[:10])
+        self.assertEqual(nodes(new)['Report'], nodes(old)['Report'])
+        self.assertNotIn('datePublished', nodes(new)['Report'])
+        search = re.search(r'<a class="secondary-button" href="\.\./\?q=[^"]+" rel="nofollow">', new)
+        self.assertIsNotNone(search)
+        self.assertEqual(new.split('<body')[1].replace(marker, '').replace(
+            search[0], search[0].replace(' rel="nofollow"', '')), old.split('<body')[1])
         for changed in [dict(available=False), dict(pdf_archived=True), dict(available='0')]:
             self.assertNotIn(marker, render(first_seen_at_bjt=since, **changed))
         for stamp in ['', '2026-12-29 23:59:59 +0800', '2026-12-30 27:10:00 +0800',
                       '2026-12-30', '2027-01-06 00:10:11 +0800', '2027-02-31 00:10:11 +0800']:
-            self.assertNotIn(marker, render(first_seen_at_bjt=stamp))
+            self.assertEqual(old, render(first_seen_at_bjt=stamp))
+
+    def test_first_listing_orders_recent_surfaces_and_describes_only_the_public_page(self):
+        from email.utils import parsedate_to_datetime
+        seen = '2026-12-30 00:03:01 +0800'
+        rid = 'a' * 24
+        row = report(rid, first_seen_at_bjt=seen, published_at='2026-09-22')
+        stale = [report(f'prior-{i}', server_modified='2026-12-29T12:00:00Z') for i in range(105)]
+        withheld = report('b' * 24, first_seen_at_bjt=seen, bank_code='JEF')
+        catalog = {'updated_at_bjt': '2027-01-10 01:00:00 +0800', 'items': [*stale, row, withheld]}
+        target = BASE + '/reports/' + rid + '.html'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = (ROOT / 'portal_suite/site_src/index.html').read_text()
+            (root / 'index.html').write_text(source)
+            builder.build_seo_outputs(root, catalog, BASE)
+            homepage = (root / 'index.html').read_text()
+            self.assertIn('id="searchInput"', homepage)
+            self.assertIn('WebSite', nodes(homepage))
+            self.assertNotIn('search_term_string', homepage)
+            self.assertIn('href="' + target + '"', homepage)
+            self.assertNotIn(withheld['id'], homepage)
+            details = nodes((root / 'reports' / (rid + '.html')).read_text())
+            self.assertEqual(details['Report']['datePublished'], '2026-09-22')
+            self.assertEqual(details['Report']['dateModified'], builder.report_page_lastmod(row))
+            self.assertEqual(details['WebPage']['dateModified'], seen[:10])
+            for name in ('reports-1', 'baidu', 'sogou'):
+                records = ET.parse(root / f'sitemap-{name}.xml').getroot()
+                matches = [e.findtext('{*}lastmod') for e in records if e.findtext('{*}loc') == target]
+                self.assertEqual(matches, [seen[:10]])
+            feed = ET.parse(root / 'feed.xml')
+            self.assertEqual(parsedate_to_datetime(feed.findtext('./channel/lastBuildDate')).strftime(
+                '%Y-%m-%d %H:%M:%S %z'), catalog['updated_at_bjt'])
+            newest = feed.find('./channel/item')
+            self.assertEqual(newest.findtext('link'), target)
+            self.assertEqual(newest.findtext('guid'), target)
+            self.assertEqual(parsedate_to_datetime(newest.findtext('pubDate')).strftime('%Y-%m-%d %H:%M:%S %z'), seen)
+            self.assertNotIn(withheld['id'], (root / 'feed.xml').read_text())
+            self.assertNotIn('?', newest.findtext('link'))
+            self.assertEqual(builder.listing_lastmod(row, '2028-01-10'), seen[:10])
+
+    def test_only_new_verified_visible_backlinks_can_advance_the_listing_date(self):
+        rid = 'c' * 24
+        row = report(rid)
+        source = {**self.fresh(), 'date': '2027-01-02', 'last_date': '2027-01-02'}
+        linked = builder.prepare_blog_discovery([source], [row])[0]
+        page = builder.render_report_seo_page(row, BASE, '2027-01-03', source_articles=[linked])
+        self.assertEqual(nodes(page)['WebPage']['dateModified'], '2027-01-02')
+        prior = builder.report_page_lastmod(row)
+        self.assertEqual(nodes(page)['Report']['dateModified'], prior)
+        for change in ({'source_binding': ''}, {'_source_status': 'unmatched'}, {'source_report_id': 'another'},
+                       {'last_date': '2027-08-09'}):
+            self.assertEqual(builder.listing_lastmod(row, '2027-01-03', [{**linked, **change}]), prior)
+        self.assertEqual(builder.listing_lastmod(row, '2027-01-03', [{}] * 6 + [linked]), prior)
+
+    def test_other_website_actions_and_existing_search_links_are_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            action = {'@type': 'SearchAction', 'target': BASE + '/other?query={term}'}
+            entity = {'@type': 'WebSite', 'url': BASE, 'potentialAction': action}
+            query = '<a href="/?q=sample">test</a>'
+            (root / 'index.html').write_text('<script type="application/ld+json">' + json.dumps(entity)
+                                             + '</script><main>' + query + '</main>')
+            builder.enhance_public_landing_pages(root, BASE)
+            page = (root / 'index.html').read_text()
+            self.assertIn(query, page)
+            self.assertEqual(nodes(page)['WebSite']['potentialAction'], action)
 
     def test_forward_and_reverse_links_use_the_same_public_record(self):
         rid = 'a' * 24
