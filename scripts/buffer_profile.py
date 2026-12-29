@@ -12,10 +12,18 @@ from zoneinfo import ZoneInfo
 
 from buffer_articles import BRAND, _excerpt, candidates, is_public, social_headline
 from buffer_dispatch import (
-    ACTIVE, DAY, LOOKBACK, SHANGHAI, Buffer, DistributionError, instant, log, stamp, used,
+    ACTIVE, DAY, LOOKBACK, POST_FIELDS, SHANGHAI, Buffer, DistributionError, instant, log, stamp, used,
 )
 
 MINUTE = timedelta(minutes=1)
+EDIT = """
+mutation Revise($input:EditPostInput!) {
+  editPost(input:$input) {
+    __typename
+    ... on PostActionSuccess { post { FIELDS } }
+  }
+}
+""".replace("FIELDS", POST_FIELDS)
 
 
 def settings(raw):
@@ -28,6 +36,8 @@ def settings(raw):
             raise ValueError("invalid channel")
         if route["format"] not in {"summary", "note", "portrait"}:
             raise ValueError("unknown format")
+        if "label" in route and not re.fullmatch(r"[a-z0-9]{1,10}", route["label"]):
+            raise ValueError("invalid display label")
         times = route["times"]
         if not 1 <= len(times) <= 4 or times != sorted(set(times)):
             raise ValueError("invalid calendar")
@@ -96,6 +106,7 @@ def compose(article, service, route, at):
         raise ValueError("review needed")
     mode = route["format"]
     heading = social_headline(article.title)
+    label = route.get("label", BRAND)
     lead = _excerpt(article.paragraphs[0], {"summary": 260, "note": 185, "portrait": 120}[mode])
     if len(lead) < 20 or "我们" in lead:
         raise ValueError("incomplete excerpt")
@@ -104,8 +115,8 @@ def compose(article, service, route, at):
         blocks = [heading, lead, route.get("footer", "")]
     else:
         link = f"{article.url}?utm_source={service}&utm_medium=social&utm_campaign=buffer"
-        blocks = ([heading, lead, f"{BRAND} · {link}"] if mode == "summary"
-                  else [lead, f"{BRAND} · {heading}", link])
+        blocks = ([heading, lead, f"{label} · {link}"] if mode == "summary"
+                  else [lead, f"{label} · {heading}", link])
         if route.get("card"):
             meta["linkAttachment"] = {"url": link}
     text = "\n\n".join(b for b in blocks if b)
@@ -155,15 +166,74 @@ def prepare(pool, service, route, due, rows, checks, verify):
         yield article, payload, due.pop(0)
 
 
-def enqueue(api, article, payload, at, route):
+def enqueue(api, article, payload, at, route, *, existing=None):
     if route["format"] == "portrait":
         from buffer_short import render_short
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "clip.mp4"
-            render_short(article.title, article.paragraphs, path)
+            render_short(article.title, article.paragraphs, path, label=route.get("label", BRAND))
             asset = api.upload(path)
         payload["assets"] = [{"video": {"id": asset}}]
-    return api.submit(payload, at)
+    if existing is None:
+        return api.submit(payload, at)
+    # Never change time, target or publishing mode during an in-place correction.
+    if at <= datetime.now(at.tzinfo) + 2 * MINUTE:
+        raise DistributionError("too close to delivery to edit")
+    update = {"id": existing["id"], "text": payload["text"]}
+    if "assets" in payload:
+        update["assets"] = payload["assets"]
+    result = api.graphql(EDIT, {"input": update})["editPost"]
+    if result["__typename"] != "PostActionSuccess":
+        raise DistributionError("edit rejected: " + result["__typename"])
+    post = result["post"]
+    if post["id"] != existing["id"] or post["channelId"] != existing["channelId"]:
+        raise DistributionError("edit receipt mismatch")
+    return post
+
+
+def same_copy(expected, actual):
+    """Allow only whitespace normalization and the built-in link shortener."""
+    def normalize(value):
+        return " ".join(value.split())
+
+    expected, actual = normalize(expected), normalize(actual or "")
+    if expected == actual:
+        return True
+    prefix, sep, _ = expected.rpartition(" https://")
+    return bool(sep and actual.startswith(prefix + " ") and
+                re.fullmatch(r"https://buff[.]ly/[a-zA-Z0-9_-]+", actual[len(prefix) + 1:]))
+
+
+def revisions(rows, pool, route, service, now, checks, verify):
+    """Opt-in, exact slot and prior template match. Never change sent or manual copy."""
+    old = route.get("relabel")
+    if not old:
+        return
+    for row in rows:
+        if (row["status"] != "scheduled" or not row.get("dueAt")
+                or row.get("schedulingType") != "automatic" or row.get("sentAt")):
+            continue
+        at = instant(row).astimezone(now.tzinfo)
+        if at.strftime("%Y-%m-%dT%H:%M") not in old["slots"] or at <= now + 5 * MINUTE:
+            continue
+        for article in pool:
+            if not used(article, [row]) or article.needs_review():
+                continue
+            try:
+                previous = compose(article, service, {**route, **old}, at)
+                current = compose(article, service, route, at)
+            except ValueError:
+                continue
+            if same_copy(current["text"], row.get("text")):
+                break
+            if not same_copy(previous["text"], row.get("text")):
+                continue
+            if article.slug not in checks:
+                checks[article.slug] = verify(article)
+            if not checks[article.slug]:
+                raise DistributionError("source unavailable for edit")
+            yield row, article, current, at
+            break
 
 
 def refill(api, routes, now, pool, *, apply=False, verify=is_public):
@@ -177,6 +247,13 @@ def refill(api, routes, now, pool, *, apply=False, verify=is_public):
             continue
         rows = [p for p in posts if p["channelId"] == channel]
         try:
+            changes = list(revisions(rows, pool, route, service, now, checks, verify))
+            for row, article, payload, at in changes:
+                if apply:
+                    post = enqueue(api, article, payload, at, route, existing=row)
+                    receipts[post["id"]] = (i, channel, article, at, payload["text"])
+            if changes:
+                log(f"Route {i}: {'revised' if apply else 'would revise'} {len(changes)}")
             weekly = api.weekly.get(channel)
             if weekly and weekly["sent"] + weekly["scheduled"] >= weekly["limit"]:
                 log(f"Route {i}: weekly limit reached")
@@ -191,7 +268,7 @@ def refill(api, routes, now, pool, *, apply=False, verify=is_public):
             for article, payload, at in prepare(pool, service, route, due, rows, checks, verify):
                 if apply:
                     post = enqueue(api, article, payload, at, route)
-                    receipts[post["id"]] = (i, channel, article, at)
+                    receipts[post["id"]] = (i, channel, article, at, payload["text"])
                 rows.append(payload)
                 selected += 1
             if due and not selected and not any(p.get("status") in ACTIVE for p in rows):
@@ -206,14 +283,22 @@ def refill(api, routes, now, pool, *, apply=False, verify=is_public):
     if apply and (receipts or failures):
         _, posts = api.snapshot(datetime.now(now.tzinfo))
         by_id = {p["id"]: p for p in posts}
-        for pid, (i, channel, article, at) in receipts.items():
+        for pid, (i, channel, article, at, expected) in receipts.items():
             p = by_id.get(pid)
             if (not p or p["channelId"] != channel or p["schedulingType"] != "automatic"
                     or p["status"] not in {"scheduled", "sending", "sent"} or not used(article, [p])
+                    or not same_copy(expected, p.get("text"))
                     or not p.get("dueAt") or abs(instant(dict(p, sentAt=None)) - at) > MINUTE):
                 failures.add(i)
                 log(f"Route {i}: invalid readback")
-    for i, channel in enumerate(api.channels.values(), 1):
+    for i, (service, channel) in enumerate(api.channels.items(), 1):
+        route = routes.get(service, {})
+        if route.get("label"):
+            marker = ("#" + route["label"] if route["format"] == "portrait"
+                      else route["label"] + " · ")
+            matched = sum(p["channelId"] == channel and p["status"] == "scheduled"
+                          and marker in (p.get("text") or "") for p in posts)
+            log(f"Route {i}: current label in queue {matched}")
         recent = Counter(p["status"] for p in posts if p["channelId"] == channel
                          and (p["status"] in ACTIVE or instant(p) >= now - DAY))
         if recent["error"]:

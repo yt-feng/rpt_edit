@@ -178,3 +178,63 @@ class Fake:
         if self.fail and payload["channelId"] == "one":
             raise TimeoutError
         return post
+
+
+class LabelTest(TestCase):
+    def setUp(self):
+        self.at = datetime.now(SHANGHAI).replace(second=0, microsecond=0) + DAY
+        self.old = {"label": "Previous", "footer": "#Previous",
+                    "slots": [self.at.strftime("%Y-%m-%dT%H:%M")]}
+        self.route = dict(ROUTE, label="example", relabel=self.old)
+        self.original = bp.compose(POOL[0], "alpha", {**self.route, **self.old}, self.at)
+        self.queued = row(self.at, id="kept", channelId="one", schedulingType="automatic",
+                          text=self.original["text"])
+
+    def revisions(self, p):
+        return list(bp.revisions([p], POOL, self.route, "alpha", self.at - DAY, {}, lambda a: True))
+
+    def test_explicit_slot_preserves_manual_content_and_prior_deliveries(self):
+        self.assertEqual(len(self.revisions(self.queued)), 1)
+        for change in (dict(status="sent"), dict(status="needs_approval"), dict(status="error"),
+                       dict(schedulingType="notification"), dict(dueAt=stamp(self.at + DAY)),
+                       dict(text=self.queued["text"] + " edited"), dict(sentAt=stamp(self.at))):
+            self.assertEqual(self.revisions(dict(self.queued, **change)), [])
+
+    def test_only_update_text_and_retain_identity_and_time(self):
+        api = Mock()
+        row, article, payload, at = self.revisions(self.queued)[0]
+        self.assertEqual(self.queued["text"].replace("Previous", "example"), payload["text"])
+        reply = dict(row, text=payload["text"])
+        api.graphql.return_value = {"editPost": {"__typename": "PostActionSuccess", "post": reply}}
+        self.assertEqual(bp.enqueue(api, article, payload, at, self.route, existing=row), reply)
+        api.graphql.assert_called_once_with(bp.EDIT, {"input": {"id": "kept", "text": payload["text"]}})
+        api.submit.assert_not_called()
+        self.assertFalse(self.revisions(reply))
+
+    @patch("buffer_short.render_short")
+    def test_portrait_relabel_uploads_replacement_without_creating_a_second_post(self, render):
+        api = Mock()
+        api.upload.return_value = "new"
+        route = dict(CLIP, label="example", footer="#example", relabel=self.old)
+        original = bp.compose(POOL[0], "beta", {**route, **self.old}, self.at)
+        queued = dict(self.queued, channelId="two", text=original["text"])
+        row, article, payload, at = next(bp.revisions([queued], POOL, route, "beta", self.at - DAY, {},
+                                                       lambda a: True))
+        api.graphql.return_value = {"editPost": {"__typename": "PostActionSuccess",
+                                                 "post": dict(row, text=payload["text"])}}
+        bp.enqueue(api, article, payload, at, route, existing=row)
+        self.assertEqual(render.call_args.kwargs, {"label": "example"})
+        update = api.graphql.call_args.args[1]["input"]
+        self.assertEqual(update["assets"], [{"video": {"id": "new"}}])
+        self.assertIn("#example", update["text"])
+        self.assertEqual(set(update), {"text", "id", "assets"})
+        api.submit.assert_not_called()
+
+    def test_notes_keep_attribution_and_short_links_require_unchanged_copy(self):
+        data = bp.compose(POOL[0], "gamma", dict(NOTE, label="example"), self.at)
+        text = data["text"]
+        self.assertIn("\n\nexample · ", text)
+        short = text.rpartition("https://")[0] + "https://buff.ly/abc"
+        self.assertTrue(bp.same_copy(text, short))
+        self.assertFalse(bp.same_copy(text, "changed " + short))
+        self.assertFalse(bp.same_copy(text, short.replace("buff.ly", "other.invalid")))

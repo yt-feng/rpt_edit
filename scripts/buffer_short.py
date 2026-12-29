@@ -109,7 +109,7 @@ def _layout(text: str, hero: bool) -> tuple[ImageFont.FreeTypeFont, list[str]]:
     raise ValueError("Caption does not fit the video safe area")
 
 
-def _background() -> Image.Image:
+def _background(label: str) -> Image.Image:
     # Light scattering at the limb of a tilted, gridded sphere.
     y, x = np.ogrid[:H, :W]
     r = np.hypot(x - 320, y - 1180) - 377
@@ -140,7 +140,7 @@ def _background() -> Image.Image:
             lines.ellipse((px - 2, py - 2, px + 2, py + 2), (162, 246, 234, 150))
     grid = grid.resize((W, H), Image.Resampling.LANCZOS)
     image.paste(grid, mask=grid)
-    draw.text((LEFT, 134), "KC 桌面", font=_font(32), fill=WHITE, anchor="lm")
+    draw.text((LEFT, 134), label, font=_font(32), fill=WHITE, anchor="lm")
     draw.text((201, 134), "研 报 速 读", font=_font(22, False), fill=MINT, anchor="lm")
     draw.line((LEFT, 176, RIGHT, 176), fill=(175, 248, 255, 68))
     return image
@@ -259,12 +259,15 @@ def can_render_short(title: str, paragraphs: list[str]) -> bool:
     return True
 
 
-def render_short(title: str, paragraphs: list[str], output: Path) -> None:
+def render_short(title: str, paragraphs: list[str], output: Path, *, label: str | None = None) -> None:
     """Render an H.264/AAC MP4, publishing the file only after encoding finishes."""
     pages = [title, *_pages(paragraphs)]
     if not title.strip() or not all(re.search("[一-龥]", p) for p in pages):
         raise ValueError("A Chinese title and excerpt are required")
-    background = _background()
+    if not label:
+        from buffer_articles import BRAND
+        label = BRAND
+    background = _background(label)
     source, sep, headline = title.partition("：")
     if sep and 1 < len(source) <= 16 and headline:
         ImageDraw.Draw(background).text((LEFT, 205), source, fill=MINT, font=_font(28))
