@@ -91,6 +91,19 @@ class DispatchTests(unittest.TestCase):
         self.assertCountEqual([row["id"] for row in rows], ["one", "two", "three", "four"])
         self.assertEqual(self.api.remaining, 97)
 
+    def test_receipt_count_requires_automatic_delivery_and_current_credit(self):
+        row = post("private-record", status="sent", externalLink="private-link")
+        rows = [row, dict(row, externalLink=" "), dict(row, externalLink=None),
+                dict(row, schedulingType="notification"), dict(row, status="scheduled"),
+                dict(row, status="error"), dict(row, text="other")]
+        bd.log_label_counts("first", rows)
+        self.log.assert_any_call("- first sent with current credit 3")
+        self.log.assert_any_call("- first recent public receipts 1")
+        self.assertNotIn("private-", str(self.log.call_args_list))
+        self.log.reset_mock()
+        bd.log_label_counts("first", [post("ordinary", status="sent")])
+        self.assertNotIn("recent public receipts", str(self.log.call_args_list))
+
     def test_preview_counts_only_matching_video_titles_and_attached_video(self):
         valid = post("one", "youtube", assets=[{"mimeType": "video/mp4"}], metadata={"title": ARTICLE.video_title})
         rows = [valid, dict(valid, assets=[]), dict(valid, metadata={"title": "manual"}),

@@ -2,7 +2,7 @@ import unittest
 
 import yaml
 
-from check_workflow_labels import action_labels, problems, step_labels, valid_detail
+from check_workflow_labels import action_labels, new_entry_errors, problems, step_labels, valid_detail
 from github_latest_jobs import IncompleteJobs, named_jobs, named_steps
 
 
@@ -22,6 +22,16 @@ class LabelTests(unittest.TestCase):
                 errors = list(problems({"one.yml": row}))
                 self.assertTrue(errors)
                 self.assertNotIn("ExampleCo", str(errors))
+
+    def test_new_entry_points_use_functional_names_without_renaming_existing_callers(self):
+        existing = {"original-filename.yml"}
+        files = {"original-filename.yml": entry(), "queue-reconciliation.yaml": entry()}
+        self.assertEqual([], list(new_entry_errors(files, existing)))
+        for changed in ("queue-exampleco.yml", "report_guide.yml", "upload-123.yml", "Queue-review.yml"):
+            with self.subTest(changed=changed):
+                errors = list(new_entry_errors({changed: entry()}, existing))
+                self.assertEqual(len(errors), 1)
+                self.assertNotIn(changed, errors[0])
 
     def test_names_describe_components(self):
         for title in ("ExampleCo release", "Example.com update", "Release 34",

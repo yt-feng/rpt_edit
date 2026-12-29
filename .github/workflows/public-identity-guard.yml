@@ -19,7 +19,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # Compare new entry points with the base of the merge or push.
+          fetch-depth: 2
           persist-credentials: false
 
       # Match Neutral's clean interpreter so preinstalled distro SDKs cannot
@@ -36,7 +37,7 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check 'PyYAML>=6,<7'
           python3 -B scripts/test_check_workflow_labels.py
-          python3 -B scripts/check_workflow_labels.py
+          python3 -B scripts/check_workflow_labels.py --compare-parent
 
       - name: Check batch triggers and private handoff lifecycle
         run: |

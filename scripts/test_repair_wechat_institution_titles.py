@@ -546,7 +546,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(len(repair.PINS['files']), 3)
         self.assertEqual(len(repair.PINS['articles']), 3)
         self.assertEqual(repair.PINS['reviewed_live_html']['diagnostic_run_id'], 38703812822)
-        text = (Path(__file__).parents[1] / '.github/workflows/wechat-pipeline-regression.yml').read_text()
+        text = (Path(__file__).parents[1] / '.github/workflows/processing-checks.yml').read_text()
         self.assertIn('python scripts/test_repair_wechat_institution_titles.py', text)
 
 

@@ -116,7 +116,7 @@ class RunnerAptTests(unittest.TestCase):
         self.assertIn("inputs.completed_source_recovery == 'none'", block)
 
     def test_cloud_regression_checks_failure_cases_before_actual_install(self):
-        text = (WORKFLOWS / "wechat-pipeline-regression.yml").read_text()
+        text = (WORKFLOWS / "processing-checks.yml").read_text()
         self.assertEqual(text.count('"scripts/*runner_apt_packages*"'), 2)
         test = text.index("python scripts/test_install_runner_apt_packages.py")
         install = text.index("- name: Install real cloud OCR regression dependencies")

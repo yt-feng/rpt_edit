@@ -742,11 +742,11 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
             self.assertIn('--manifest _selected_macro_pdfs/selected_to_process_manifest.json', block)
             self.assertIn('--date-folder "$DATE_FOLDER" --expected-reports "$EXPECTED_ARTICLES"', block)
 
-        for workflow in (daily, recovery, (WORKFLOWS / "wechat-pipeline-regression.yml").read_text()):
+        for workflow in (daily, recovery, (WORKFLOWS / "processing-checks.yml").read_text()):
             self.assertIn("tesseract-ocr-eng tesseract-ocr-chi-sim", workflow)
             self.assertIn('test -f "$TESSDATA_DIR/eng.traineddata"', workflow)
             self.assertIn('test -f "$TESSDATA_DIR/chi_sim.traineddata"', workflow)
-        regression = (WORKFLOWS / "wechat-pipeline-regression.yml").read_text()
+        regression = (WORKFLOWS / "processing-checks.yml").read_text()
         self.assertIn('REQUIRE_MARKET_VIEWS_OCR_TESTS: "1"', regression)
         self.assertIn('python scripts/test_ocr_numeric_evidence.py', regression)
         self.assertIn('python scripts/test_audit_market_views_ocr_receipt.py', regression)

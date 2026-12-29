@@ -290,9 +290,14 @@ def log_label_counts(service, rows):
                 and has_credit(p)
                 for p in scheduled)
     log(f"- {service} current credit on automatic posts {count}/{len(scheduled)}")
-    delivered = sum(p["status"] == "sent" and p.get("schedulingType") == "automatic"
-                    and has_credit(p) for p in rows)
-    log(f"- {service} sent with current credit {delivered}")
+    delivered = [p for p in rows if p["status"] == "sent"
+                 and p.get("schedulingType") == "automatic" and has_credit(p)]
+    log(f"- {service} sent with current credit {len(delivered)}")
+    if any("externalLink" in p for p in rows):
+        # A linked receipt is stronger evidence than the queue status alone.
+        # Report only its count on the existing read-only inspection.
+        linked = sum(bool((p.get("externalLink") or "").strip()) for p in delivered)
+        log(f"- {service} recent public receipts {linked}")
     if service == "youtube" and scheduled and "assets" in scheduled[0]:
         matches = sum(video_attached(p) and ((p.get("metadata") or {}).get("title") or "").endswith(" · " + BRAND)
                       and has_credit(p) for p in scheduled)

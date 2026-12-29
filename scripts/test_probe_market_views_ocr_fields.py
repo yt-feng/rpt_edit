@@ -1227,7 +1227,7 @@ class FieldProbeWorkflowTests(unittest.TestCase):
         artifact = text.split("uses: actions/upload-artifact@v4", 1)[1]
         self.assertNotIn("private-evidence", artifact)
         self.assertNotIn("page.png", artifact)
-        regression = (root / ".github/workflows/wechat-pipeline-regression.yml").read_text()
+        regression = (root / ".github/workflows/processing-checks.yml").read_text()
         self.assertIn("python scripts/test_probe_market_views_ocr_fields.py", regression)
         self.assertEqual(regression.count('      - ".github/workflows/market-views-ocr-field-probe.yml"'), 2)
 

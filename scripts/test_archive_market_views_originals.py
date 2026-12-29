@@ -206,7 +206,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertLess(archive, workflow.index('- name: Extract and verify'))
         self.assertIn('archive_market_views_originals.py upload', workflow)
         self.assertNotIn('delete', workflow[archive:workflow.index('- name: Extract and verify')])
-        regression = (root / '.github/workflows/wechat-pipeline-regression.yml').read_text()
+        regression = (root / '.github/workflows/processing-checks.yml').read_text()
         self.assertIn('python scripts/test_archive_market_views_originals.py', regression)
 
     def test_originals_only_success_is_rejected_by_real_source_readiness_guard(self):

@@ -290,7 +290,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("require_source_readiness(producer, source_jobs)", block)
         self.assertIn("scripts/extract_native_market_sources.py', 'validate'", block)
         self.assertIn("scripts/audit_market_views_ocr_receipt.py", block)
-        regression = (root / ".github/workflows/wechat-pipeline-regression.yml").read_text()
+        regression = (root / ".github/workflows/processing-checks.yml").read_text()
         self.assertEqual(regression.count('".github/workflows/market-views-native-reaudit.yml"'), 2)
         self.assertIn("python scripts/test_reaudit_market_views_native_sources.py", regression)
 
