@@ -19,7 +19,7 @@ on:
         description: "R2 round-trip, daily candidate, or read-only replay of an exact failed generation"
         required: true
         type: choice
-        options: [roundtrip, candidate, recovery-test, publication-resume, publication-check, english-resume, checkpoint-repair, strict-repair-stage, strict-repair-resolution, source-fallback-inspect]
+        options: [roundtrip, candidate, recovery-test, publication-resume, publication-check, english-resume, checkpoint-repair, strict-repair-stage, strict-repair-resolution, source-fallback-inspect, script-edition]
         default: roundtrip
       locales:
         description: "all-supported = 33 non-English locales, or comma-separated subset; English is summary/commentary blog only, no originals/charts; up to 24 new detail pages"
@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       continuation_evidence:
-        description: "Publication-resume exact producer/proofs; checkpoint-repair exact legacy/French request or one-unit manual strict quality request (900s max); source-fallback-inspect reads exact eligibility only"
+        description: "Publication-resume exact producer/proofs; checkpoint-repair exact legacy/French request or one-unit manual strict quality request (900s max); source-fallback-inspect reads exact eligibility only; script-edition requires a prior outcome checksum"
         required: false
         type: string
         default: ""
@@ -70,6 +70,7 @@ concurrency:
            github.event.workflow_run.head_repository.full_name != github.repository)) &&
         format('extended-locales-ineligible-{0}-{1}', github.run_id, github.run_attempt) ||
         inputs.operation == 'roundtrip' && format('extended-locales-r2-staging-{0}', github.ref) ||
+        inputs.operation == 'script-edition' && 'extended-script-edition' ||
         inputs.operation == 'publication-check' && format('extended-locales-publication-check-{0}', github.ref) ||
         inputs.operation == 'source-fallback-inspect' && format('extended-locales-source-inspect-{0}', github.run_id) ||
         inputs.operation == 'strict-repair-stage' && format('extended-locales-strict-stage-{0}-{1}', inputs.locales, inputs.source_generation) ||
@@ -178,6 +179,8 @@ jobs:
       checks: read
     if: >-
       ${{
+        (inputs.operation == 'script-edition' && github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/main' && github.actor == github.repository_owner) ||
         inputs.operation == 'candidate' || inputs.operation == 'recovery-test' || inputs.operation == 'publication-resume' || inputs.operation == 'english-resume' || inputs.operation == 'checkpoint-repair' || inputs.operation == 'strict-repair-stage' || inputs.operation == 'strict-repair-resolution' || inputs.operation == 'source-fallback-inspect' ||
         (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
          github.event.workflow_run.head_branch == github.event.repository.default_branch &&
@@ -228,6 +231,10 @@ jobs:
           KC_PUBLIC_REPOSITORY: ${{ github.event.repository.private == false && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          if [ "$REQUESTED_OPERATION" = "script-edition" ]; then
+            python3 -B scripts/portal_script_edition.py prepare
+            exit 0
+          fi
           if [ "$REQUESTED_OPERATION" = "source-fallback-inspect" ]; then
             python3 -B scripts/repair_portal_extended_checkpoint.py inspect \
               --generation "$REQUESTED_SOURCE_GENERATION" --locale "$REQUESTED_LOCALES" \
@@ -273,6 +280,7 @@ jobs:
             --corpus "$RUNNER_TEMP/extended-source-corpus.json" \
             --github-output "$GITHUB_OUTPUT" "${source_args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Persist source-generation evidence
+        if: inputs.operation != 'script-edition'
         env:
           SOURCE_GENERATION: ${{ steps.source.outputs.generation }}
         run: |
@@ -304,6 +312,9 @@ jobs:
           PYCODE
 
   locale:
+    permissions:
+      contents: read
+      actions: read
     name: locale (${{ matrix.locale }})
     needs: source
     # Every new normal, resumed and manual locale job shares the same lock.
@@ -339,7 +350,7 @@ jobs:
       - name: Install source/R2 client dependencies
         run: python3 -m pip install --disable-pip-version-check "boto3>=1.34,<2" "requests>=2.31,<3"
       - name: Restore fixed source generation
-        if: inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: inputs.operation != 'script-edition' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -368,6 +379,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "$REQUESTED_OPERATION" = "script-edition" ]; then
+            echo "requires_engine=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -n "${QUALITY_REPAIR:-}" ]; then
             python3 -B scripts/portal_extended_quality_recovery.py restore \
               --plan "$QUALITY_REPAIR" --locale "$LOCALE" --generation "$SOURCE_GENERATION" \
@@ -404,7 +419,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Restore verified incremental unit memo
-        if: inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: inputs.operation != 'script-edition' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -426,6 +441,18 @@ jobs:
         with:
           targets: ${{ matrix.locale }}
           persist-audit: "false"
+      - name: Install verified script dictionary for new or explicitly selected editions
+        if: >-
+          matrix.locale == 'zh-Hant' && matrix.quality_repair == '' &&
+          (inputs.operation == 'script-edition' ||
+           (steps.checkpoint.outputs.present == 'false' &&
+            (github.event_name == 'workflow_run' || inputs.operation == 'candidate')))
+        id: orthography
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'opencc==1.4.2 --hash=sha256:794afd1f5254b22fb7e8655d3e60f0467e4a1ad5ebbd62f9efdd2dd421dd43db' | \
+            python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Diagnose original sampler without changing checkpoints or candidates
         if: inputs.operation == 'recovery-test' && inputs.diagnose_runtime == true
         env:
@@ -439,6 +466,7 @@ jobs:
       - name: Run bounded locale translation and retain timeout state
         id: build
         env:
+          SCRIPT_DICTIONARY: ${{ steps.orthography.outputs.ready }}
           KC_PUBLIC_REPOSITORY: ${{ github.event.repository.private == false && 'true' || 'false' }}
           REQUESTED_OPERATION: ${{ inputs.operation }}
           REPAIR_EVIDENCE: ${{ inputs.continuation_evidence }}
@@ -453,7 +481,16 @@ jobs:
             echo "Invalid per-locale budget; expected 1..14400 seconds" >&2
             exit 2
           fi
+          if [ "$REQUESTED_OPERATION" = "script-edition" ]; then
+            set -euo pipefail
+            test "$SCRIPT_DICTIONARY" = "true"
+            REQUESTED_LOCALES="$LOCALE" REQUESTED_SOURCE_GENERATION="$SOURCE_GENERATION" CONTINUATION_EVIDENCE="$REPAIR_EVIDENCE" \
+              python3 -B scripts/portal_script_edition.py convert
+            echo "exit_code=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           checkpoint_args=()
+          if [ "${SCRIPT_DICTIONARY:-}" = "true" ]; then checkpoint_args+=(--script-conversion); fi
           if [ "$LOCALE" != "en" ] && [ "$ALLOW_SOURCE_FALLBACK" = "true" ]; then
             checkpoint_args+=(--allow-source-fallback)
           fi
@@ -498,7 +535,7 @@ jobs:
             exit "$code"
           fi
       - name: Persist checkpoint even when the locale budget ended
-        if: always() && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: always() && inputs.operation != 'script-edition' && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -520,7 +557,7 @@ jobs:
             exit 1
           fi
       - name: Persist complete or incomplete candidate pages privately
-        if: always() && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
+        if: always() && inputs.operation != 'script-edition' && inputs.operation != 'recovery-test' && inputs.operation != 'checkpoint-repair' && inputs.operation != 'strict-repair-stage' && inputs.operation != 'strict-repair-resolution' && matrix.quality_repair == ''
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -606,7 +643,8 @@ jobs:
     if: >-
       ${{ always() && !cancelled() && github.ref == 'refs/heads/main' &&
           needs.source.result == 'success' &&
-          (github.event_name == 'workflow_run' || inputs.operation == 'candidate' || inputs.operation == 'publication-resume' || inputs.operation == 'checkpoint-repair') &&
+          (github.event_name == 'workflow_run' || inputs.operation == 'candidate' || inputs.operation == 'publication-resume' || inputs.operation == 'checkpoint-repair' ||
+           (inputs.operation == 'script-edition' && needs.locale.result == 'success')) &&
           (inputs.operation != 'checkpoint-repair' ||
            (needs.source.outputs.has_work == 'true' && needs.locale.result == 'success') ||
            (needs.source.outputs.has_work == 'false' && needs.locale.result == 'skipped')) &&
