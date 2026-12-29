@@ -471,12 +471,15 @@ class Session:
         return False
 
     def successful_registration(self) -> bool:
-        return any(
-            clean_text(event.get("type"), 80).lower() == "account_auth"
-            and clean_text(event.get("action"), 80).lower() == "register"
-            and clean_text(event.get("status"), 80).lower() in {"success", "ok", "completed"}
-            for event in self.events
-        )
+        return any(is_registration_success(event) for event in self.events)
+
+
+def is_registration_success(event: dict[str, Any]) -> bool:
+    return (
+        clean_text(event.get("type"), 80).lower() == "account_auth"
+        and clean_text(event.get("action"), 80).lower() == "register"
+        and clean_text(event.get("status"), 80).lower() in {"success", "ok", "completed"}
+    )
 
 
 def is_report_loading_event(event: dict[str, Any]) -> bool:
@@ -1169,6 +1172,85 @@ def reading_list_sessions(sessions: Iterable[Session], site_hosts: set[str], min
     return output
 
 
+def discovery_outcomes(
+    sessions: Iterable[Session], site_hosts: set[str], start: date, end: date, min_count: int,
+) -> list[dict[str, Any]]:
+    """Cross-tabulate session occurrences. Never join an account, a query or two different sessions."""
+    days = (end - start).days + 1
+    # Compare whole weeks with the same weekday mix. Clip activity at the
+    # boundary just as two independent reports would, including midnight.
+    span = days // 2 if days % 14 == 0 else days
+    cuts = [(start + timedelta(days=i), start + timedelta(days=i + span - 1))
+            for i in range(0, days, span)]
+    counts = [defaultdict(Counter) for _ in cuts]
+    for session in sessions:
+        channel = channel_for_session(session, site_hosts)
+        path = session.landing_path
+        locale = path.split("/", 2)[1] if path.startswith("/") else ""
+        localized = locale in {"zh-Hant", "zh-Hans", "en", "es", "fr", "de", "it", "pt", "ar", "ko", "ja"}
+        discovery = channel in {"ai_referral", "organic_search"}
+        if not (discovery or localized) or not start <= session.date <= end:
+            continue
+        period = (session.date - start).days // span
+        first, last = cuts[period]
+        events = [e for e in session.events if (day := event_date(e)) and first <= day <= last]
+        if not events:
+            continue
+        # Only fixed labels and public document paths can be emitted. Attribute
+        # a provider only from a referrer, never infer one from free-form UTM text.
+        host = normalize_host(session.referrer_host)
+        candidates = (("chatgpt", "perplexity", "claude", "copilot", "gemini")
+                      if channel == "ai_referral" else ("bing", "google", "baidu", "yandex", "sogou"))
+        provider = "tagged" if session.utm_source else next(
+            (name for name in candidates if f".{name}." in f".{host}"), "other")
+        device = controlled_journey_value(events[0].get("device_type"), {"mobile", "tablet", "desktop"})
+        family = page_family(path)
+        groups = []
+        if discovery:
+            groups += [(channel, "total", "all"), (channel, "family", family),
+                       (channel, "provider", provider), (channel, "device", device),
+                       (channel, "day", session.date.isoformat())]
+            if re.fullmatch(r"/reports/[0-9a-f]{24}\.html", path):
+                groups.append((channel, "public_document", path))
+        if localized:
+            groups.append((channel if discovery else "other", "language", locale))
+        actions = {(clean_text(e.get("type"), 80).lower(), clean_text(e.get("action"), 80).lower(),
+                    clean_text(e.get("status"), 80).lower()) for e in events}
+        registrations = [e for e in events if is_registration_success(e)]
+        submitted = ("account_auth", "form_submit", "register") in actions
+        started = ("account_auth", "form_start", "register") in actions
+        ready = ("report_open", "detail_load_ready", "success") in actions
+        downloaded = any(kind == "download_success" for kind, _, _ in actions)
+        measurements = {
+            "sessions": 1,
+            "detail_page": any(e.get("type") == "page_view" and normalize_path(e.get("path")) == "/report.html" for e in events),
+            "detail_load": any(kind == "report_open" and act == "detail_load_start" for kind, act, _ in actions),
+            "detail_ready": ready,
+            "registration_start": started,
+            "registration_submit": submitted,
+            "registration_error": ("account_auth", "register", "error") in actions,
+            "registration_sessions": bool(registrations),
+            "registration_from_detail": any(e.get("placement") == "report_detail" for e in registrations),
+            "ready_with_registration": ready and bool(registrations),
+            "start_with_registration": started and bool(registrations),
+            "submit_with_registration": submitted and bool(registrations),
+            "download_success": downloaded,
+            "download_with_registration": downloaded and bool(registrations),
+            "login_success": ("account_auth", "login", "success") in actions,
+        }
+        for key in groups:
+            counts[period][key].update(measurements)
+    output = []
+    for (first, last), bins in zip(cuts, counts):
+        visible = []
+        for (channel, dimension, label), measures in sorted(bins.items()):
+            threshold = max(5 if dimension == "public_document" else 2, min_count)
+            if measures["sessions"] >= threshold:
+                visible.append({"channel": channel, "dimension": dimension, "label": label, **measures})
+        output.append({"start": first.isoformat(), "end": last.isoformat(), "rows": visible})
+    return output
+
+
 def public_landing_family_rows(sessions: Iterable[Session], site_hosts: set[str]) -> list[dict[str, Any]]:
     grouped: dict[str, list[Session]] = defaultdict(list)
     for session in sessions:
@@ -1658,6 +1740,7 @@ def build_growth_review(
             {"step": "access_application_sessions", "sessions": totals["access_application_sessions"], "rate_from_landing": None, "rate_unavailable_reason": "full_window_measurement_not_verified"},
         ],
         "acquisition_channels": channels,
+        "discovery_outcomes": discovery_outcomes(session_rows, site_hosts, start, end, min_count),
         "onsite_search_demand": public_search_demand(session_rows, min_count),
         "journey_diagnostics": public_journey_diagnostics(rows, start, end),
         "post_download_diagnostics": public_post_download_diagnostics(rows, start, end),
@@ -1741,6 +1824,18 @@ def markdown_summary(review: dict[str, Any]) -> str:
             f"| {row['channel']} | {row['sessions']} | {row['engaged_sessions']} | {observed(row.get('intentional_engaged_sessions'))} | "
             f"{row['report_open_sessions']} | {row['download_success_sessions']} |"
         )
+    for period in review.get("discovery_outcomes", []):
+        lines.extend([
+            "", f"## 自然访问与注册 · {period['start']} 至 {period['end']}", "",
+            "同一会话内的动作可能重叠，顺序未确认。每个维度单独对照，小样本省略。零表示未记录到相应动作。",
+            "", "| 渠道 | 维度 | 分组 | 会话 | 详情就绪 | 开始注册 | 提交注册 | 注册成功 | 注册并下载 |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in period["rows"]:
+            if row["dimension"] in {"total", "family", "provider", "language"}:
+                lines.append(f"| {row['channel']} | {row['dimension']} | {row['label']} | {row['sessions']} | "
+                             f"{row['detail_ready']} | {row['registration_start']} | {row['registration_submit']} | "
+                             f"{row['registration_sessions']} | {row['download_with_registration']} |")
     if review.get("reading_list_sessions"):
         lines.extend([
             "", "## 研报导读入口", "",
