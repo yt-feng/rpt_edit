@@ -316,7 +316,7 @@ def compose(root: Path, store, batches: list[dict], workspace: Path, *, active_i
                 with progress.stage('persist'):
                     store.put_source(current)
                     store.put_checkpoint(locale, generation, checkpoint)
-                    saved = store.upload_candidate(directory, locale, generation)
+                    saved = store.upload_candidate(directory, locale, generation, replay_existing=frozen)
                     if not saved['ready']:
                         raise ExpansionError('Replayed candidate has not been persisted completely')
                 with progress.stage('assemble'):

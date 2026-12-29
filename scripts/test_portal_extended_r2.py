@@ -228,7 +228,7 @@ class R2Tests(unittest.TestCase):
                     self.assertLessEqual(stream.position, len(original) + 1)
         self.sleep.assert_not_called()
 
-    def test_restore_bounds_parallel_reads_and_preserves_all_page_bytes(self):
+    def ten_pages(self):
         origin = self.corpus["documents"][0]["url"].rstrip("/")
         docs = [self.corpus["documents"][0]]
         for number in range(9):
@@ -237,6 +237,10 @@ class R2Tests(unittest.TestCase):
         source = make_corpus(docs)
         candidate = self.root / "parallel-candidate"
         manifest = build(source, "fr", candidate, self.root / "parallel-memo.json", FakeTranslator())
+        return source, candidate, manifest
+
+    def test_restore_bounds_parallel_reads_and_preserves_all_page_bytes(self):
+        source, candidate, manifest = self.ten_pages()
         uploaded = self.store.upload_candidate(candidate, "fr", source["documents_sha256"])
         barrier, lock = threading.Barrier(4), threading.Lock()
         active = peak = started = 0
@@ -267,6 +271,122 @@ class R2Tests(unittest.TestCase):
         self.assertEqual(len(fetched), len(set(fetched)))
         for row in manifest["pages"]:
             self.assertEqual((candidate / row["path"]).read_bytes(), (restored / row["path"]).read_bytes())
+
+    def test_replay_matches_serial_receipt_and_bounds_metadata_reads(self):
+        source, directory, manifest = self.ten_pages()
+        generation = source["documents_sha256"]
+        serial = self.store.upload_candidate(directory, "fr", generation)
+        before = copy.deepcopy(self.client.objects)
+        head = self.client.head_object
+        barrier, lock = threading.Barrier(4), threading.Lock()
+        active = peak = 0
+        seen = []
+
+        def observe(**kw):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                seen.append(kw["Key"])
+                number = len(seen)
+            try:
+                if number <= 4:
+                    barrier.wait(timeout=4)
+                return head(**kw)
+            finally:
+                with lock:
+                    active -= 1
+
+        with patch.object(self.client, "head_object", side_effect=observe), patch.object(
+                self.client, "put_object", side_effect=AssertionError("unexpected write")):
+            replay = self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
+        self.assertEqual(serial, replay)
+        self.assertEqual(before, self.client.objects)
+        self.assertEqual(peak, 4)
+        self.assertEqual(len(seen), len(manifest["pages"]) + 2)
+        self.assertCountEqual(seen, list(before))
+        self.assertEqual(seen[-2:], [serial["manifest_key"], serial["ready_key"]])
+
+    def test_replay_keeps_write_order_and_uses_a_single_preflight_per_key(self):
+        source, directory, manifest = self.ten_pages()
+        generation = source["documents_sha256"]
+        serial = self.store.upload_candidate(directory, "fr", generation)
+        before = copy.deepcopy(self.client.objects)
+        keys = [self.store.candidate_key("fr", generation, serial["candidate_id"], r["path"])
+                for r in manifest["pages"]]
+        del self.client.objects[keys[0]]
+        self.client.objects[keys[2]]["Metadata"]["sha256"] = "different"
+        self.client.objects[keys[4]]["ContentType"] = "text/plain"
+        self.client.objects[keys[7]]["CacheControl"] = "public"
+        self.client.objects[keys[8]]["ContentLength"] += 1
+        self.client.objects[keys[9]]["Metadata"]["kind"] = "other"
+        del self.client.objects[serial["manifest_key"]], self.client.objects[serial["ready_key"]]
+        write = self.client.put_object
+        owner = threading.current_thread()
+        written = []
+
+        def ordered(**kw):
+            self.assertIs(threading.current_thread(), owner)
+            written.append(kw["Key"])
+            return write(**kw)
+
+        with patch.object(self.client, "head_object", wraps=self.client.head_object) as heads, patch.object(
+                self.client, "put_object", side_effect=ordered):
+            result = self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
+        self.assertEqual(written, [keys[i] for i in (0, 2, 4, 7, 8, 9)] + [serial["manifest_key"], serial["ready_key"]])
+        self.assertCountEqual([c.kwargs["Key"] for c in heads.call_args_list], list(before) + written)
+        self.assertEqual(serial, result)
+        self.assertEqual(before, self.client.objects)
+
+    def test_replay_failed_read_blocks_group_and_receipts(self):
+        source, directory, manifest = self.ten_pages()
+        generation = source["documents_sha256"]
+        blocked = manifest["pages"][2]["path"]
+        head = self.client.head_object
+
+        def denied(**kw):
+            if kw["Key"].endswith("/" + blocked):
+                raise Denied()
+            return head(**kw)
+
+        with patch.object(self.client, "head_object", side_effect=denied):
+            with self.assertRaises(R2PermissionError):
+                self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
+        self.assertFalse(self.client.objects)
+
+    def test_replay_interruption_does_not_publish_partial_pages_as_complete(self):
+        source, directory, manifest = self.ten_pages()
+        generation = source["documents_sha256"]
+        first, second = [r["path"] for r in manifest["pages"][:2]]
+        put = self.client.put_object
+
+        def blocked(**kw):
+            if kw["Key"].endswith("/" + second):
+                raise HttpError("ServiceUnavailable", 429, retries=8)
+            return put(**kw)
+
+        with patch.object(self.client, "put_object", side_effect=blocked):
+            with self.assertRaises(R2TransportError):
+                self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
+        self.assertEqual(len(self.client.objects), 1)
+        first_key = next(iter(self.client.objects))
+        self.assertTrue(first_key.endswith("/" + first))
+        with patch.object(self.client, "put_object", wraps=put) as writes:
+            receipt = self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
+        self.assertTrue(receipt["ready"])
+        self.assertNotIn(first_key, [c.kwargs["Key"] for c in writes.call_args_list])
+        self.assertEqual(writes.call_args_list[-1].kwargs["Key"], receipt["ready_key"])
+
+    def test_replay_rechecks_local_content_and_leaves_serial_upload_available(self):
+        source, directory, manifest = self.ten_pages()
+        generation = source["documents_sha256"]
+        with patch("portal_extended_r2.ThreadPoolExecutor", side_effect=AssertionError("serial expected")):
+            self.store.upload_candidate(directory, "fr", generation)
+        page = directory / manifest["pages"][1]["path"]
+        page.write_bytes(b"x" * page.stat().st_size)
+        with patch.object(self.client, "head_object", side_effect=AssertionError("invalid local bytes")):
+            with self.assertRaises(R2IntegrityError):
+                self.store.upload_candidate(directory, "fr", generation, replay_existing=True)
 
     def test_repeat_restore_withdraws_old_complete_marker_before_any_read(self):
         candidate = self.root / "candidate"

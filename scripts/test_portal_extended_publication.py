@@ -243,7 +243,9 @@ class PublicationTests(unittest.TestCase):
         next(iter(value['rows'].values()))['text'] = 'Autre traduction valide et privée.'
         latest.write_text(json.dumps(value)); self.store.put_checkpoint('fr', batch['generation'], latest)
         with mock.patch.object(self.store, 'restore_checkpoint', side_effect=AssertionError('Active must not follow latest')):
-            result = self.publish_frozen(batch, ledger=ledger)
+            with mock.patch.object(self.store, 'upload_candidate', wraps=self.store.upload_candidate) as saved:
+                result = self.publish_frozen(batch, ledger=ledger)
+            self.assertIs(saved.call_args.kwargs['replay_existing'], True)
         replay = result['replays'][0]
         self.assertEqual(replay['checkpoint_sha256'], original_sha)
         self.assertEqual(replay['checkpoint_binding'], 'authenticated-active-ledger')
@@ -355,7 +357,9 @@ class PublicationTests(unittest.TestCase):
 
     def test_incoming_complete_seo_candidate_is_not_blocked_by_numeric_prose(self):
         batch = self.legacy_bn_candidate()
-        result = self.publish([batch])
+        with mock.patch.object(self.store, 'upload_candidate', wraps=self.store.upload_candidate) as saved:
+            result = self.publish([batch])
+        self.assertIs(saved.call_args.kwargs['replay_existing'], False)
         self.assertTrue(result['ready'])
         self.assertEqual(result['replays'][0]['translation_calls'], 0)
         self.assertEqual(result['replays'][0]['checkpoint_binding'], 'incoming-exact-byte-replay')
