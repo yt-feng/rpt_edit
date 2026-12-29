@@ -5,10 +5,10 @@ on:
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
-  # An independent half-hour clock already wakes this metadata-only job
-  # when schedules are delayed. Observe completion without modifying it.
+  # Check the public inventory promptly after a successful release. Keep
+  # the existing clock and readiness signal for retries and delayed work.
   workflow_run:
-    workflows: ["Source readiness check"]
+    workflows: ["Source readiness check", "Release synchronization"]
     types: [completed]
     branches: [main]
 
@@ -18,6 +18,7 @@ permissions:
 concurrency:
   group: portal-recent-guides
   cancel-in-progress: false
+  queue: max
 
 jobs:
   refresh:
@@ -26,6 +27,7 @@ jobs:
       (github.event_name == 'schedule' ||
        (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
        (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.path == '.github/workflows/daily-report-source-wakeup.yml' &&
         github.event.workflow_run.event == 'workflow_dispatch' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -96,7 +98,9 @@ jobs:
       (github.event_name == 'schedule' ||
        (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
        (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.event == 'workflow_dispatch' &&
+        ((github.event.workflow_run.path == '.github/workflows/daily-report-source-wakeup.yml' &&
+          github.event.workflow_run.event == 'workflow_dispatch') ||
+         github.event.workflow_run.path == '.github/workflows/neutral-edge-cutover.yml') &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch == 'main'))
