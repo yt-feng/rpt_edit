@@ -180,7 +180,7 @@ class GenerationCheckpointTests(unittest.TestCase):
         self.assertLess(job.index("Check for a matching completed shard"), job.index("Generate shard outputs"))
         save = job.split("      - name: Save private generation checkpoint including partial progress", 1)[1].split("      - name:", 1)[0]
         self.assertIn("always() && steps.generation_checkpoint.outcome == 'success'", save)
-        handoff = job.split("      - name: Upload shard to private R2 handoff", 1)[1].split("      - name:", 1)[0]
+        handoff = job.split("      - name: Upload shard to private storage", 1)[1].split("      - name:", 1)[0]
         self.assertNotIn("steps.completed.outputs.complete != 'true'", handoff)
         self.assertIn('"$OUTPUT_DIR"', handoff)
         self.assertNotIn("_workflow-cache/report-generation", workflow.split("  cleanup-private-handoff:", 1)[1])

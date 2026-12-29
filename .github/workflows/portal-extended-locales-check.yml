@@ -221,7 +221,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: ./.github/actions/setup-offline-translation
+      - name: Install the offline runtime
+        uses: ./.github/actions/setup-offline-translation
         with:
           targets: ${{ matrix.locale }}
           persist-audit: 'false'

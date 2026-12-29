@@ -159,7 +159,7 @@ const reader = { email: "reader@example.com" };
   assert.match(workflow, /prepare_public_market_view_pdf\.py/, "the public copy must remove the private ending page");
   assert.match(workflow, /force_rebuild:[\s\S]*?type: boolean[\s\S]*?default: false/, "same-date rebuilds must require an explicit opt-in");
   assert.match(workflow, /force_rebuild=os\.environ\['FORCE_REBUILD'\] == 'true'[\s\S]*?should_build = plan\['should_build'\][\s\S]*?"SHOULD_BUILD": str\(should_build\)\.lower\(\)/, "the validated publication plan must control same-date reuse");
-  assert.match(workflow, /Archive exact Market Views PDF in private R2\n\s*if: \$\{\{ env\.SHOULD_BUILD != 'false' && inputs\.acceptance_only != true \}\}/, "an idempotent rerun must not replace the private R2 original with the public copy");
+  assert.match(workflow, /Archive the exact document privately\n\s*if: \$\{\{ env\.SHOULD_BUILD != 'false' && inputs\.acceptance_only != true \}\}/, "an idempotent rerun must not replace the private R2 original with the public copy");
   assert.match(
     workflow,
     /PDF_PATH="market_view_summaries\/\$DATE_FOLDER\/market_views_\$DATE_FOLDER\.pdf"[\s\S]*?commit_output_dir\.sh[\s\\]*\n\s*"\$PDF_PATH"[\s\S]*?8[\s\\]*\n\s*true[\s\\]*\n\s*true/,

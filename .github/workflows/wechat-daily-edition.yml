@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       inspect_receipts_only:
-        description: Verify current edition receipt coverage from GitHub without contacting WeChat
+        description: Verify current edition receipts using only run records, without contacting the destination
         type: boolean
         default: false
 
@@ -70,7 +70,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
-      - id: gate
+      - name: Check the batch event
+        id: gate
         run: python3 scripts/wechat_daily_edition.py --check-event
 
   reconcile:

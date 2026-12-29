@@ -35,7 +35,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --disable-pip-version-check requests Pillow PyMuPDF
-      - run: python -B scripts/test_inspect_recovered_wechat_delivery.py
+      - name: Test inspect recovered draft delivery
+        run: python -B scripts/test_inspect_recovered_wechat_delivery.py
   inspect:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

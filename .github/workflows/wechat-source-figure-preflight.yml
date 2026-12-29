@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       mineru_recovery_run_id:
-        description: Completed main MinerU recovery with its complete retained source handoff
+        description: Completed main extraction recovery with the complete retained source handoff
         required: true
         type: string
       date_folder:
@@ -38,7 +38,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --disable-pip-version-check requests Pillow PyMuPDF PyYAML
-      - run: python -B scripts/test_preflight_wechat_source_figures.py
+      - name: Test preflight draft source figures
+        run: python -B scripts/test_preflight_wechat_source_figures.py
   preflight:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

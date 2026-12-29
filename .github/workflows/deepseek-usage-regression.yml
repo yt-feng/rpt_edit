@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"

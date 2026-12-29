@@ -79,7 +79,7 @@ class ChineseDiscoveryPlanTests(unittest.TestCase):
 
     def test_workflow_runs_the_dry_plan_before_paid_locale_build(self):
         workflow = (ROOT / ".github/workflows/neutral-edge-cutover.yml").read_text()
-        self.assertLess(workflow.index("Validate planned Chinese discovery before paid translation"), workflow.index("Build Korean Japanese and Arabic static locales"))
+        self.assertLess(workflow.index("Validate source discovery before paid translation"), workflow.index("Build Korean Japanese and Arabic static locales"))
 
 
 if __name__ == "__main__":

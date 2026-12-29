@@ -1,6 +1,7 @@
 """Resume a failed Daily's empty draft batch once, using its saved MinerU sources."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -65,7 +66,10 @@ def payment_rejected(github, daily):
 
 
 def empty_batch(github, daily):
-    jobs = jobs_for(github, daily)
+    jobs = named_jobs(jobs_for(github, daily), {
+        'Initialize incremental delivery plan': 'Initialize progressive WeChat delivery plan',
+        'Save complete recovered inputs to private storage': 'Save complete recovered MinerU sources to private R2',
+    })
     expected = {PUBLISHER: 'failure', 'recover-market-sources': 'success', GENERATE: 'failure',
                 'deliver-recovered-report-articles / deliver': 'skipped', GATE: 'failure',
                 'push-portal-translated-wechat-drafts': 'skipped'}

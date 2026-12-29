@@ -100,7 +100,7 @@ class ExistingDraftTests(unittest.TestCase):
         checked = 0
         for path in root.glob("*.yml"):
             for step in path.read_text().split("      - name: "):
-                if step.startswith(("Archive WeChat draft diagnostics\n", "Archive WeChat draft maintenance diagnostics\n")):
+                if step.startswith(("Archive draft diagnostics\n", "Archive draft maintenance diagnostics\n")):
                     condition=re.search(r'(?m)^\s+if: \$\{\{\s*(.*?)\s*\}\}',step)
                     self.assertIsNotNone(condition,str(path))
                     expression=condition.group(1)
@@ -120,7 +120,7 @@ class ExistingDraftTests(unittest.TestCase):
     def test_portal_diagnostic_directory_is_set_before_upload_can_fail(self):
         root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         workflow = (root / "dropbox-latest-pdf-to-xhs-sharded.yml").read_text()
-        step = workflow.split("      - name: Upload Portal translated reports to WeChat drafts\n", 1)[1].split("      - name: ", 1)[0]
+        step = workflow.split("      - name: Upload translated documents as drafts\n", 1)[1].split("      - name: ", 1)[0]
         self.assertLess(step.index('echo "WECHAT_DRAFT_DIR='), step.index("python scripts/push_portal_translated_to_wechat_drafts.py"))
 
     def test_readback_checkout_includes_workflow_contract_tests(self):
@@ -132,7 +132,7 @@ class ExistingDraftTests(unittest.TestCase):
     def test_intentional_maintenance_deletion_follows_receipt_restore(self):
         root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         workflow = (root / "portal-wechat-draft-maintenance.yml").read_text()
-        self.assertLess(workflow.index("      - name: Restore accepted WeChat draft receipts"), workflow.index("      - name: Delete existing WeChat drafts from summary"))
+        self.assertLess(workflow.index("      - name: Restore accepted draft receipts"), workflow.index("      - name: Delete existing drafts listed in the summary"))
 
 
 class RestoredIdentityTests(unittest.TestCase):

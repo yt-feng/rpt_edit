@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 from zoneinfo import ZoneInfo
 
-from github_latest_jobs import IncompleteJobs, jobs_from_checks, latest_jobs
+from github_latest_jobs import IncompleteJobs, jobs_from_checks, latest_jobs, named_jobs
 from recover_neutral_runner_loss import GitHub, RecoveryError, RUNNER_LOSS, require
 
 
@@ -35,7 +35,7 @@ CHECKPOINT = re.compile(
     re.MULTILINE,
 )
 CONSULTING_TIMEOUT = re.compile(
-    rf"^\S+Z ##\[error\]The action '{re.escape(CONSULTING_RENDER)}' has timed out after [1-9]\d* minutes\.$",
+    rf"^\S+Z ##\[error\]The action '(?:{re.escape(CONSULTING_RENDER)}|Build translated documents)' has timed out after [1-9]\d* minutes\.$",
     re.MULTILINE,
 )
 
@@ -190,6 +190,10 @@ def recover(github, event, *, prefill_only=False):
         jobs = jobs_from_checks(github, github.api(path), hydrate=lambda job:
                                 (job["conclusion"] == "failure" and job["name"].startswith(prefix))
                                 or (prefill_allowed and prefill_candidate(job)))
+    jobs = named_jobs(jobs, {
+        'Build translated documents': 'Build Portal translated report PDFs',
+        'Upload translated documents to private storage': 'Upload translated reports to private R2 handoff',
+    })
     require(len(jobs) == len({job["id"] for job in jobs})
             and all(job["run_id"] == event["id"] and job["head_sha"] == event["head_sha"]
                     and job["status"] == "completed" for job in jobs), "unexpected job identity or state")

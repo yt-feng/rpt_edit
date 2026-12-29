@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: Original Daily report run; leave empty to download the exact Dropbox batch
+        description: Original daily run ID. Leave empty to download the exact source batch.
         required: false
         type: string
         default: ''
       date_folder:
-        description: Exact original Dropbox source date, YYMMDD
+        description: Exact original source date in YYMMDD
         required: true
         type: string
       expected_articles:
@@ -27,7 +27,7 @@ on:
         type: boolean
         default: true
       archive_originals_only:
-        description: Preserve only complete original PDFs in private R2; requires generate_pdf=false and performs no extraction
+        description: Preserve complete originals privately. Requires generate_pdf=false. No extraction will run.
         required: false
         type: boolean
         default: false
@@ -97,7 +97,7 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           name: selected-macro-pdfs-${{ inputs.source_run_id }}
           path: _selected_macro_pdfs
-      - name: Download the exact original Dropbox batch for a missed source date
+      - name: Download the original batch for a missing date
         if: ${{ inputs.source_run_id == '' }}
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
@@ -134,7 +134,7 @@ jobs:
           if not rows or any(expected not in PurePosixPath(str(row.get('dropbox_path', ''))).parts for row in rows):
               raise SystemExit('Selected original manifest does not match the requested Dropbox date.')
           PY
-      - name: Preserve complete original PDFs in private R2 before extraction
+      - name: Preserve complete originals privately before extraction
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -190,7 +190,7 @@ jobs:
           print(f"Original pages: {sum(row['page_count'] for row in reports)}; OCR pages: {sum(row['ocr_page_count'] for row in reports)}")
           print('MinerU submissions: 0; model calls: 0. Sources remain in private R2 until a successful PDF consumer.')
           PY
-      - name: Archive verified native sources in private R2
+      - name: Archive verified native sources privately
         if: ${{ !inputs.archive_originals_only }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -238,7 +238,7 @@ jobs:
           path: ${{ runner.temp }}/market-views-ocr-audit.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Generate and wait for the exact Market Views PDF
+      - name: Generate and wait for the requested document
         if: ${{ inputs.generate_pdf && !inputs.archive_originals_only }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -26,7 +26,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --retries 0 -r requirements.txt boto3
-      - run: python -B scripts/test_diagnose_wechat_image_readback.py
+      - name: Test diagnose draft image readback
+        run: python -B scripts/test_diagnose_wechat_image_readback.py
   inspect:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: contract

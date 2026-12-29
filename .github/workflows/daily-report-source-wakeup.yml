@@ -11,16 +11,16 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: 'Verified Dropbox batch in YYMMDD. Leave all inputs blank for a reconciliation check.'
+        description: "Verified source batch in YYMMDD. Leave all inputs blank to check only."
         type: string
       upstream_run_id:
         description: 'GitHub Actions run ID of the upstream sync'
         type: string
       pdf_count:
-        description: 'Exact recursive PDF count after Dropbox readback'
+        description: "Exact recursive PDF count after source readback"
         type: string
       manifest_sha256:
-        description: 'SHA-256 of the sorted Dropbox PDF IDs and revisions'
+        description: "SHA-256 of the sorted source document IDs and revisions"
         type: string
   pull_request:
     paths:
@@ -54,8 +54,10 @@ jobs:
         with:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check requests PyYAML
-      - run: python3 -B scripts/test_wake_daily_report_source.py
-      - run: python3 -B scripts/test_resume_daily_after_balance.py
+      - name: Test wake daily report source
+        run: python3 -B scripts/test_wake_daily_report_source.py
+      - name: Test resume daily after balance
+        run: python3 -B scripts/test_resume_daily_after_balance.py
 
   wake:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -83,7 +85,7 @@ jobs:
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
         run: python3 -B scripts/wake_daily_report_source.py
-      - name: Resume missing drafts once after a confirmed Flash payment rejection
+      - name: Resume missing drafts once after confirmed payment rejection
         if: steps.source.outputs.failed_daily != ''
         env:
           GH_TOKEN: ${{ github.token }}

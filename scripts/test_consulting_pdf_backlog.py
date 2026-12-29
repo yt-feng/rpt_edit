@@ -138,9 +138,9 @@ class PendingOriginals(unittest.TestCase):
 
     def test_replay_rejects_delivery_or_missing_checkpoint_in_an_earlier_attempt(self):
         gh = Mock(repository="example/reports")
-        steps = [{"name": "Build Portal translated report PDFs", "conclusion": "failure"},
+        steps = [{"name": "Build translated documents", "conclusion": "failure"},
                  {"name": "Save completed private report translations even on failure", "conclusion": "success"},
-                 {"name": "Upload translated reports to private R2 handoff", "conclusion": "skipped"}]
+                 {"name": "Upload translated documents to private storage", "conclusion": "skipped"}]
         jobs = {"jobs": [{"name": "fetch-and-build", "steps": steps},
                          {"name": "upload-wechat-drafts", "conclusion": "skipped"}], "total_count": 2}
         prior = {"jobs": [dict(jobs["jobs"][0]), dict(jobs["jobs"][1])], "total_count": 2}

@@ -24,6 +24,7 @@ env:
 
 jobs:
   build-bank-report-catalog:
+    name: Build catalog
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 20

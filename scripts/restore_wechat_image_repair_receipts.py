@@ -2,6 +2,7 @@
 """Restore one accepted historical draft batch from R2 without regeneration."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 from contextlib import redirect_stdout, redirect_stderr
 import io
@@ -45,7 +46,9 @@ def validate_run(run, records, repository):
             and run.get('head_repository', {}).get('full_name') == repository
             and run.get('run_attempt') == 1
             and re.fullmatch(r'[a-f0-9]{40}', str(run.get('head_sha', ''))), 'accepted_run_mismatch')
-    rows = records.get('jobs', [])
+    rows = named_jobs(records.get('jobs', []), {
+        'Verify full delivery before archiving public content': 'Verify full delivery before archiving Blog articles',
+    })
     require(isinstance(rows, list), 'accepted_jobs_invalid')
     for name in ('generate', 'deliver'):
         found = [row for row in rows if row.get('name') == name]

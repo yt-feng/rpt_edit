@@ -1,4 +1,4 @@
-name: Restore accepted WeChat draft receipts
+name: Restore accepted draft receipts
 description: Restore same-run draft receipts before retrying an interrupted upload.
 
 inputs:
@@ -10,7 +10,7 @@ inputs:
     required: false
     default: "."
   checkpoint-path:
-    description: Exact restored directory that must contain a WeChat summary or submission checkpoint
+    description: Restored directory containing the draft summary or submission checkpoint
     required: false
     default: ""
   job-name:
@@ -20,7 +20,7 @@ inputs:
   submission-step-names:
     description: Exact names, one per line, of every step that can create, publish or delete drafts
     required: false
-    default: Build and upload WeChat drafts
+    default: Build and upload drafts
 
 outputs:
   found:

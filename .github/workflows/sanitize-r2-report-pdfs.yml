@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       prefix:
-        description: R2 key prefix to scan
+        description: Object storage key prefix to scan
         default: reportify/
         required: true
       limit:

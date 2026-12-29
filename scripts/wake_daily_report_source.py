@@ -253,8 +253,8 @@ def attempted_date(github, run):
     selections = [job for job in jobs if job.get('name') == 'select-macro-reports']
     require(len(selections) == 1, 'daily_source_identity_unproven')
     steps = selections[0].get('steps') or []
-    selection = [step for step in steps if step.get('name') == 'Select reports with DeepSeek']
-    downloads = [step for step in steps if step.get('name') == 'Download PDFs from latest Dropbox date folder']
+    selection = [step for step in steps if step.get('name') in ('Select reports with DeepSeek', 'Select input documents')]
+    downloads = [step for step in steps if step.get('name') in ('Download PDFs from latest Dropbox date folder', 'Download documents from the latest dated folder')]
     require(len(selection) == len(downloads) == 1 and selection[0].get('conclusion') == 'skipped'
             and downloads[0].get('conclusion') == 'failure'
             and all(not execution_started(job) for job in jobs

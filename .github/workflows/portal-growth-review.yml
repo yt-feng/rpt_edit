@@ -15,7 +15,7 @@ on:
         required: false
         type: string
       keyword_opportunities_only:
-        description: Build the private keyword report without running the member cohort or unrelated audits
+        description: Build the private keyword report without running cohort analysis or unrelated audits
         required: false
         default: false
         type: boolean
@@ -128,7 +128,7 @@ jobs:
           mkdir -p private-input
           node scripts/export_portal_growth_users.mjs --output private-input/current-users.json >/dev/null
 
-      - name: Read private Search Console query and page aggregates
+      - name: Read private search aggregates
         if: ${{ !inputs.archive_context_only }}
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
@@ -146,7 +146,7 @@ jobs:
           fi
           python -B scripts/collect_portal_search_console.py --r2-cache --output private-input/gsc-keyword-signals.json >/dev/null
 
-      - name: Build aggregate growth review
+      - name: Build the aggregate activity review
         env:
           PORTAL_ANALYTICS_DAY_CACHE: "1"
           PORTAL_ANALYTICS_DAY_WORKERS: "3"
@@ -275,7 +275,7 @@ jobs:
                   assert value.get("privacy") and not any(value["privacy"].values())
           PY
 
-      - name: Archive aggregate review to private R2
+      - name: Archive aggregate results privately
         if: ${{ !inputs.archive_context_only && !inputs.keyword_opportunities_only }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

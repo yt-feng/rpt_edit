@@ -7,20 +7,20 @@ from __future__ import annotations
 
 import re
 import time
-from github_latest_jobs import IncompleteJobs, MAX_JOBS
+from github_latest_jobs import IncompleteJobs, MAX_JOBS, named_jobs
 from market_views_publication import OCR_CACHE_RECOVERY_WORKFLOW
 
 SOURCE_GATES = {
     '.github/workflows/market-views-legacy-recovery.yml': (
         'recover',
-        ('Authenticate and materialize all exact legacy Market Views sources',
-         'Archive complete legacy sources in private R2',
+        ('Authenticate and restore the complete legacy source set',
+         'Archive complete legacy sources privately',
          'Verify the archived complete legacy source handoff'),
     ),
     '.github/workflows/market-views-native-recovery.yml': (
         'recover',
         ('Extract and verify the complete original source batch',
-         'Archive verified native sources in private R2',
+         'Archive verified native sources privately',
          'Audit complete cloud OCR numeric evidence'),
     ),
     '.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml': (
@@ -41,32 +41,32 @@ SOURCE_KIND_GATES.update({
     ('.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml', 'ocr-pages'): (
         'recover-ocr-page-sources',
         ('Restore and verify complete Daily original OCR pages from cache only',
-         'Archive and verify complete Daily OCR page sources in private R2'),
+         'Archive and verify complete daily page sources privately'),
     ),
     (OCR_CACHE_RECOVERY_WORKFLOW, 'ocr-pages'): (
         'recover',
         ('Restore and verify complete original OCR pages from cache only',
-         'Archive and verify recovered original OCR pages in private R2'),
+         'Archive and verify recovered original pages privately'),
     ),
     (OCR_CACHE_RECOVERY_WORKFLOW, 'ocr-synthesis'): (
         'recover',
         ('Restore and verify complete OCR sources from cache only',
-         'Archive and verify recovered OCR sources in private R2'),
+         'Archive and verify recovered OCR sources privately'),
     ),
     ('.github/workflows/market-views-mineru-recovery.yml', 'mineru-recovery'): (
         'recover',
-        ('Recover complete source-only MinerU batch with durable lineage',
-         'Archive complete verified sources in private R2'),
+        ('Recover the complete extraction batch with source history',
+         'Archive complete verified sources privately'),
     ),
     ('.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml', 'mineru-recovery'): (
         'recover-market-sources',
-        ('Recover existing MinerU tasks for daily Market Views',
-         'Save complete recovered MinerU sources to private R2'),
+        ('Recover existing extraction tasks for the daily batch',
+         'Save complete recovered inputs to private storage'),
     ),
     ('.github/workflows/dropbox-latest-pdf-to-xhs-sharded.yml', 'ocr-synthesis'): (
         'recover-market-sources',
-        ('Build complete OCR summaries and charts for Market Views',
-         'Save complete OCR synthesis to private R2'),
+        ('Build complete extracted summaries and figures',
+         'Save complete OCR synthesis to private storage'),
     ),
 })
 
@@ -105,11 +105,11 @@ def require_daily_page_fallback(jobs, run_id, sha):
                      and partial[0].get('conclusion') == 'success')
     _require(job.get('conclusion') == 'failure' or partial_ready, 'daily_pages_recovery_not_failed')
     names = (
-        ('Recover existing MinerU tasks for daily Market Views', {'success', 'failure'}),
-        ('Save complete recovered MinerU sources to private R2', {'skipped', 'failure'}),
-        ('Build complete OCR summaries and charts for Market Views', {'success', 'failure'}),
+        ('Recover existing extraction tasks for the daily batch', {'success', 'failure'}),
+        ('Save complete recovered inputs to private storage', {'skipped', 'failure'}),
+        ('Build complete extracted summaries and figures', {'success', 'failure'}),
         ('Save private OCR synthesis cache even after interruption', {'success', 'failure'}),
-        ('Save complete OCR synthesis to private R2', {'success'} if partial_ready else {'skipped', 'failure'}),
+        ('Save complete OCR synthesis to private storage', {'success'} if partial_ready else {'skipped', 'failure'}),
         ('Capture Daily OCR page fallback eligibility', {'success'}),
     )
     selected = []
@@ -121,7 +121,7 @@ def require_daily_page_fallback(jobs, run_id, sha):
     _require(selected == sorted(selected), 'daily_pages_prior_gate_order_invalid')
     if partial_ready:
         _require(partial[0]['number'] > selected[-1], 'daily_pages_prior_gate_order_invalid')
-        synthesis = [step for step in steps if step.get('name') == 'Build complete OCR summaries and charts for Market Views']
+        synthesis = [step for step in steps if step.get('name') == 'Build complete extracted summaries and figures']
         _require(synthesis[0]['conclusion'] == 'success', 'daily_pages_prior_gate_invalid')
 
 
@@ -150,6 +150,20 @@ def require_source_readiness(producer, jobs_page, *, source_kind=None):
         _require(producer.get('event') == 'workflow_dispatch', 'invalid_legacy_source_producer')
     _require(isinstance(jobs_page, dict), 'invalid_jobs_response')
     count, jobs = jobs_page.get('total_count'), jobs_page.get('jobs')
+    jobs = named_jobs(jobs, {
+        'Authenticate and materialize all exact legacy Market Views sources': 'Authenticate and restore the complete legacy source set',
+        'Archive complete legacy sources in private R2': 'Archive complete legacy sources privately',
+        'Archive verified native sources in private R2': 'Archive verified native sources privately',
+        'Archive and verify complete Daily OCR page sources in private R2': 'Archive and verify complete daily page sources privately',
+        'Archive and verify recovered original OCR pages in private R2': 'Archive and verify recovered original pages privately',
+        'Archive and verify recovered OCR sources in private R2': 'Archive and verify recovered OCR sources privately',
+        'Recover complete source-only MinerU batch with durable lineage': 'Recover the complete extraction batch with source history',
+        'Archive complete verified sources in private R2': 'Archive complete verified sources privately',
+        'Recover existing MinerU tasks for daily Market Views': 'Recover existing extraction tasks for the daily batch',
+        'Save complete recovered MinerU sources to private R2': 'Save complete recovered inputs to private storage',
+        'Build complete OCR summaries and charts for Market Views': 'Build complete extracted summaries and figures',
+        'Save complete OCR synthesis to private R2': 'Save complete OCR synthesis to private storage',
+    })
     _require(type(count) is int and 0 <= count <= MAX_JOBS and isinstance(jobs, list)
              and len(jobs) == count, 'incomplete_or_oversized_jobs_response')
     job_ids = []

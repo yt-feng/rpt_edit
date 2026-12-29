@@ -55,8 +55,10 @@ jobs:
         with:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check 'requests>=2.31,<3'
-      - run: python3 -B scripts/test_inspect_portal_handoff_replay.py
-      - run: python3 -B scripts/test_inspect_portal_replay_metadata.py
+      - name: Test inspect release handoff replay
+        run: python3 -B scripts/test_inspect_portal_handoff_replay.py
+      - name: Test inspect release replay metadata
+        run: python3 -B scripts/test_inspect_portal_replay_metadata.py
 
   inspect:
     needs: test

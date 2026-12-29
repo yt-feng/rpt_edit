@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       report_id:
-        description: "Reportify report id (numeric, e.g. 1264649995240476672)"
+        description: "Numeric source document ID"
         required: true
         type: string
 
@@ -67,7 +67,7 @@ jobs:
             --id "${{ steps.resolve.outputs.id }}" \
             --status running
 
-      - name: Grab reportify PDF
+      - name: Retrieve the source document
         env:
           REPORTIFY_COOKIE_HEADER: ${{ secrets.REPORTIFY_COOKIE_HEADER || secrets.REPORTIFY_COOKIE || '' }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -81,7 +81,7 @@ jobs:
             --result-json "/tmp/${{ steps.resolve.outputs.id }}.result.json" \
             --session-from-r2
 
-      - name: Upload PDF to R2
+      - name: Upload the document to storage
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

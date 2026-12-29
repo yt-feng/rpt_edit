@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Keep discovered consulting originals retryable when the search results change."""
 
+from github_latest_jobs import named_jobs
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -126,7 +127,11 @@ def failed_artifact(github, run_id, date):
         raise ValueError("Expected a failed main consulting producer")
     for attempt in range(1, run["run_attempt"] + 1):
         data = github.api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
-        jobs = {job["name"]: job for job in data["jobs"]}
+        records = named_jobs(data["jobs"], {
+            'Build translated documents': 'Build Portal translated report PDFs',
+            'Upload translated documents to private storage': 'Upload translated reports to private R2 handoff',
+        })
+        jobs = {job["name"]: job for job in records}
         build = jobs["fetch-and-build"]
         steps = {step["name"]: step["conclusion"] for step in build["steps"]}
         markers = [s["conclusion"] for s in build["steps"] if s["name"] == "Record incomplete scheduled work"]

@@ -2,6 +2,7 @@
 """Replay failed PDF matrix members against the original immutable private plan."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
@@ -88,7 +89,7 @@ def validate_primary_reuse(jobs: dict, run: dict) -> None:
     names = {f'deliver-recovered-report-articles / {stage}': ('success' if stage == 'generate' else 'skipped')
              for stage in ('generate', 'deliver', 'publish')}
     names['push-xhs-notes-wechat-drafts'] = 'success'
-    rows = [row for row in jobs['jobs'] if row.get('name') in names]
+    rows = [row for row in named_jobs(jobs['jobs']) if row.get('name') in names]
     if (len(rows) != len(names) or {row.get('name') for row in rows} != set(names)
             or len({row.get('id') for row in rows}) != len(rows)
             or any(row.get('status') != 'completed' or row.get('conclusion') != names[row['name']]

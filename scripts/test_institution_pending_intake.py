@@ -190,13 +190,13 @@ class IntakeTests(unittest.TestCase):
 
     def test_workflow_checkpoints_only_pending_before_translation_and_requires_push(self):
         workflow = (Path(__file__).parents[1] / ".github/workflows/institution-latest-pdf-to-wechat.yml").read_text()
-        start = workflow.index("      - name: Persist pending IMF intake")
-        end = workflow.index("      - name: Extract MinerU", start)
+        start = workflow.index("      - name: Save pending source items")
+        end = workflow.index("      - name: Extract source data", start)
         step = workflow[start:end]
         self.assertIn('"institution_feeds/pending_intake/imf.json" "Checkpoint unresolved IMF intake" 8 true', step)
         self.assertNotIn('"institution_feeds"', step)
         self.assertIn("always()", step)
-        self.assertLess(end, workflow.index("      - name: Build Portal translated report PDFs"))
+        self.assertLess(end, workflow.index("      - name: Build translated documents"))
         self.assertIn('"Update institution PDF link archive" 8 true', workflow)
 
 

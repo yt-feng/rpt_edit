@@ -307,7 +307,7 @@ class StorageAndWorkflowTest(unittest.TestCase):
         self.assertIn("ACCOUNT_STORE_MODE: supabase", source)
         self.assertIn("PORTAL_PRIVATE_CONFIG_B64", source)
         self.assertLess(source.index("name: Materialize canonical"), source.index("name: Read complete current"))
-        self.assertLess(source.index("name: Read complete current"), source.index("name: Build aggregate"))
+        self.assertLess(source.index("name: Read complete current"), source.index("name: Build the aggregate"))
         self.assertIn("--skip-generated-files", source)
         self.assertIn("umask 077", source)
         self.assertIn("--archive-context-only --archive-context-limit 4", source)

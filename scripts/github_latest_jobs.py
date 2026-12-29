@@ -7,6 +7,56 @@ class IncompleteJobs(ValueError):
     pass
 
 
+# The REST API exposes job display names. Keep internal IDs stable for
+# consumers of retained attempts and check-suite fallback records.
+_DISPLAY_JOBS = {
+    "Upload drafts": "upload-wechat-drafts",
+    "Upload source drafts": "push-xhs-notes-wechat-drafts",
+    "Upload translated drafts": "push-portal-translated-wechat-drafts",
+}
+
+
+def named_steps(steps, aliases):
+    """Apply only explicitly recognized names, preserving chronology and evidence."""
+    if not isinstance(steps, list):
+        return steps
+    out = []
+    seen = {}
+    for step in steps:
+        value = step.get("name") if isinstance(step, dict) else None
+        if isinstance(value, str):
+            name = aliases.get(value, value)
+            if name in seen and seen[name] != value:
+                raise IncompleteJobs("Conflicting names for the same step")
+            seen[name] = value
+            if name != value:
+                step = dict(step, name=name)
+        out.append(step)
+    return out
+
+
+def named_jobs(rows, step_aliases=None):
+    """Use exact IDs for known jobs and keep every attempt and status intact."""
+    if not isinstance(rows, list):
+        return rows
+    out = []
+    seen = {}
+    for row in rows:
+        if isinstance(row, dict):
+            value = row.get("name")
+            if isinstance(value, str):
+                name = _DISPLAY_JOBS.get(value, value)
+                if name in seen and seen[name] != value:
+                    raise IncompleteJobs("Conflicting names for the same job")
+                seen[name] = value
+                if name != value:
+                    row = dict(row, name=name)
+            if step_aliases and "steps" in row:
+                row = dict(row, steps=named_steps(row["steps"], step_aliases))
+        out.append(row)
+    return out
+
+
 def latest_jobs(get, run_path):
     endpoint = run_path + "/jobs?filter=latest&per_page=100"
     rows = []

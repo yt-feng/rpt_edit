@@ -110,7 +110,7 @@ jobs:
           python-version: '3.12'
       - name: Install CPU machine translation
         run: pip install -q -r sand/scripts/research-requirements.txt 'boto3>=1.37.32,<2' cryptography
-      - name: Translate to Simplified Chinese on hosted CPU
+      - name: Translate the collection on a hosted runner
         working-directory: sand
         env:
           SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}
@@ -144,7 +144,7 @@ jobs:
         run: |
           sudo apt-get install -y age fonts-noto-cjk || { sudo apt-get update && sudo apt-get install -y age fonts-noto-cjk; }
           pip install -q 'Pillow>=10' 'boto3>=1.37.32,<2' cryptography
-      - name: Typeset Chinese editions and prepare draft package
+      - name: Typeset the edition and prepare the draft package
         working-directory: sand
         env:
           SAND_CACHE_KEY: ${{ secrets.SAND_CACHE_KEY }}

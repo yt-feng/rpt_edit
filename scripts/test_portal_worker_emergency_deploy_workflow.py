@@ -77,8 +77,8 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertNotIn('portal-production-release', queue)
         name = 'Verify current main API release inputs before activation'
         guard = self.workflow.split('- name: '+name,1)[1].split('\n      - name:',1)[0]
-        self.assertLess(self.workflow.index('Upload Cloudflare Worker version'), self.workflow.index(name))
-        self.assertLess(self.workflow.index(name), self.workflow.index('Deploy Cloudflare Worker version at 100 percent'))
+        self.assertLess(self.workflow.index('Upload the service version'), self.workflow.index(name))
+        self.assertLess(self.workflow.index(name), self.workflow.index('Deploy the service version to all traffic'))
         script = dedent(guard.split('run: |\n',1)[1])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -119,10 +119,10 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
                     check(0)
 
     def test_exact_rollback_target_is_captured_before_deploy(self) -> None:
-        resolve_name = self.workflow.index("Resolve private Portal Worker name")
-        capture = self.workflow.index("Capture exact Portal Worker rollback target")
-        upload = self.workflow.index("Upload Cloudflare Worker version")
-        deploy = self.workflow.index("Deploy Cloudflare Worker version at 100 percent")
+        resolve_name = self.workflow.index("Resolve the private service name")
+        capture = self.workflow.index("Capture the exact rollback target")
+        upload = self.workflow.index("Upload the service version")
+        deploy = self.workflow.index("Deploy the service version to all traffic")
         self.assertLess(resolve_name, capture)
         self.assertLess(capture, upload)
         self.assertLess(upload, deploy)
@@ -179,8 +179,8 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
 
     def test_cron_sync_runs_after_smoke_and_is_checked_in_sparse_and_pr_ci(self) -> None:
         smoke = self.workflow.index("- name: Smoke deployed API through the live edge")
-        sync = self.workflow.index("- name: Synchronize Portal Worker cron triggers")
-        rollback = self.workflow.index("- name: Roll back failed Portal Worker deployment")
+        sync = self.workflow.index("- name: Synchronize scheduled service triggers")
+        rollback = self.workflow.index("- name: Roll back the failed service deployment")
         self.assertLess(smoke, sync)
         self.assertLess(sync, rollback)
         step = self.workflow[sync:rollback]
@@ -351,7 +351,7 @@ class PortalWorkerEmergencyDeployWorkflowTests(unittest.TestCase):
         self.assertIn("python3 -B scripts/test_check_public_brand.py", self.workflow)
         materialize = self.workflow.index("Materialize private deployment values")
         brand_check = self.workflow.index("Validate materialized public brand")
-        upload = self.workflow.index("Upload Cloudflare Worker version")
+        upload = self.workflow.index("Upload the service version")
         self.assertLess(materialize, brand_check)
         self.assertLess(brand_check, upload)
         self.assertIn(

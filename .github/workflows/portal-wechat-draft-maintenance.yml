@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       date_folder:
-        description: "Portal translated report date folder, e.g. 260703, or latest"
+        description: "Translation date folder in YYMMDD, or latest"
         required: true
         default: "latest"
       summary_path:
-        description: "Existing WeChat draft summary to delete first. Empty uses wechat_drafts/<date_folder>/wechat_draft_summary.json"
+        description: "Summary identifying existing drafts to delete first. Empty uses the default summary for the selected date."
         required: false
         default: ""
       translated_root:
@@ -17,11 +17,11 @@ on:
         required: true
         default: "portal_translated_reports"
       output_root:
-        description: "WeChat draft output root"
+        description: "Draft output root"
         required: true
         default: "wechat_drafts"
       include_institutions:
-        description: "Comma list of institution keys/names to upload, e.g. bis. Empty/all uploads every selected report."
+        description: "Comma-separated source keys or names. Empty or all uploads every selected item."
         required: false
         default: ""
       extra_media_ids:
@@ -34,16 +34,16 @@ on:
         type: boolean
         default: true
       reupload:
-        description: "Upload Portal translated reports into new WeChat drafts"
+        description: "Upload translated documents as new drafts"
         required: true
         type: boolean
         default: true
       max_articles:
-        description: "Number of Portal translated reports to upload; use all for every report"
+        description: "Number of translated documents to upload. Use all to include every document."
         required: true
         default: "all"
       article_offset:
-        description: "Zero-based offset into the Portal translated report list"
+        description: "Zero-based offset into the translated document list"
         required: true
         default: "0"
       articles_per_draft:
@@ -68,7 +68,7 @@ on:
         type: boolean
         default: false
       commit_results:
-        description: "Commit new WeChat draft summaries to main"
+        description: "Commit new draft summaries to main"
         required: true
         type: boolean
         default: true
@@ -86,6 +86,7 @@ concurrency:
 
 jobs:
   repair-portal-wechat-drafts:
+    name: Repair drafts
     if: ${{ vars.PORTAL_AUTOMATION_ENABLED == 'true' }}
     runs-on: [self-hosted, wechat-draft]
     timeout-minutes: 180
@@ -155,17 +156,18 @@ jobs:
           echo "::notice::date_folder=$DATE_FOLDER"
           echo "::notice::summary_path=$SUMMARY_PATH"
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Repair drafts
           submission-step-names: |
-            Delete existing WeChat drafts from summary
-            Upload Portal translated reports to WeChat drafts
+            Delete existing drafts listed in the summary
+            Upload translated documents as drafts
           name: portal-wechat-draft-maintenance-${{ env.DATE_FOLDER }}-${{ github.run_id }}
           path: ${{ env.WECHAT_DRAFT_DIR }}
           checkpoint-path: ${{ env.WECHAT_DRAFT_DIR }}
 
-      - name: Delete existing WeChat drafts from summary
+      - name: Delete existing drafts listed in the summary
         if: ${{ inputs.delete_existing == true }}
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -190,7 +192,7 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Upload Portal translated reports to WeChat drafts
+      - name: Upload translated documents as drafts
         if: ${{ inputs.reupload == true }}
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -214,7 +216,7 @@ jobs:
             --max-inline-images "${{ inputs.max_inline_images }}" \
             "${PUBLISH_ARGS[@]}" 2>&1 | tee "$WECHAT_DRAFT_DIR/wechat_drafts_progress.log"
 
-      - name: Archive WeChat draft maintenance diagnostics
+      - name: Archive draft maintenance diagnostics
         if: ${{ always() }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -222,7 +224,7 @@ jobs:
           path: ${{ env.WECHAT_DRAFT_DIR }}
           if-no-files-found: error
 
-      - name: Commit WeChat draft summaries
+      - name: Commit draft summaries
         if: ${{ inputs.commit_results == true }}
         run: |
           bash scripts/commit_output_dir.sh "$WECHAT_DRAFT_DIR" "Repair Portal translated WeChat drafts $DATE_FOLDER" 8

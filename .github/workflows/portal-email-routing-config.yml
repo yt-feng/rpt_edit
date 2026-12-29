@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Audit configuration or reconcile it in Cloudflare
+        description: Audit routing configuration or reconcile it with the provider
         required: true
         type: choice
         options:
@@ -49,7 +49,7 @@ jobs:
           python3 -B scripts/test_portal_email_routing_workflow.py
           python3 -B scripts/check_public_identity.py
 
-      - name: Audit or apply Cloudflare Email Routing
+      - name: Audit or apply email routing
         env:
           PORTAL_EMAIL_ROUTING_MODE: ${{ inputs.mode }}
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}

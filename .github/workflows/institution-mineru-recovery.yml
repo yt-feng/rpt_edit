@@ -48,7 +48,7 @@ on:
       request:
         type: string
         required: true
-        description: Exact accepted batch keys, original institutional producer run IDs, and reviewed failure hashes
+        description: Exact accepted batch keys, original source run IDs and reviewed failure hashes
       expected_source_name_sha256:
         type: string
         required: false
@@ -70,22 +70,38 @@ jobs:
         with:
           python-version: '3.11'
       - run: python3 -m pip install --disable-pip-version-check requests Pillow PyMuPDF pypdf==6.19.0 pypdfium2==5.13.0 'urllib3>=2.2,<3' certifi
-      - run: python3 -B scripts/test_recover_institution_mineru.py
-      - run: python3 -B scripts/test_institution_original_cache.py
-      - run: python3 -B scripts/test_institution_dependency_backlog.py
-      - run: python3 -B scripts/test_institution_backlog_pipeline.py
-      - run: python3 -B scripts/test_restore_completed_institution_sources.py
-      - run: python3 -B scripts/test_restore_failed_institution_sources.py
-      - run: python3 -B scripts/test_institution_hold_provenance.py
-      - run: python3 -B scripts/test_inspect_durable_mineru.py
-      - run: python3 -B scripts/test_inspect_institution_feed_holds.py
-      - run: python3 -B scripts/test_fetch_institution_latest_pdfs.py
-      - run: python3 -B scripts/test_mineru_terminal_recovery.py
-      - run: python3 -B scripts/test_mineru_pdf_graph.py
-      - run: python3 -B scripts/test_mineru_pdf_oc.py
-      - run: python3 -B scripts/test_mineru_completed_child_reuse.py
-      - run: python3 -B scripts/test_mineru_result_cache.py
-      - run: python3 -B scripts/test_mineru_daily_result_cache.py
+      - name: Test recover collection parser
+        run: python3 -B scripts/test_recover_institution_mineru.py
+      - name: Test collection original cache
+        run: python3 -B scripts/test_institution_original_cache.py
+      - name: Test collection dependency backlog
+        run: python3 -B scripts/test_institution_dependency_backlog.py
+      - name: Test collection backlog pipeline
+        run: python3 -B scripts/test_institution_backlog_pipeline.py
+      - name: Test restore completed collection sources
+        run: python3 -B scripts/test_restore_completed_institution_sources.py
+      - name: Test restore failed collection sources
+        run: python3 -B scripts/test_restore_failed_institution_sources.py
+      - name: Test collection hold provenance
+        run: python3 -B scripts/test_institution_hold_provenance.py
+      - name: Test inspect durable parser
+        run: python3 -B scripts/test_inspect_durable_mineru.py
+      - name: Test inspect collection feed holds
+        run: python3 -B scripts/test_inspect_institution_feed_holds.py
+      - name: Test fetch collection latest pdfs
+        run: python3 -B scripts/test_fetch_institution_latest_pdfs.py
+      - name: Test parser terminal recovery
+        run: python3 -B scripts/test_mineru_terminal_recovery.py
+      - name: Test parser PDF graph
+        run: python3 -B scripts/test_mineru_pdf_graph.py
+      - name: Test parser PDF optional content
+        run: python3 -B scripts/test_mineru_pdf_oc.py
+      - name: Test parser completed child reuse
+        run: python3 -B scripts/test_mineru_completed_child_reuse.py
+      - name: Test parser result cache
+        run: python3 -B scripts/test_mineru_result_cache.py
+      - name: Test parser daily result cache
+        run: python3 -B scripts/test_mineru_daily_result_cache.py
   recover:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -116,7 +132,7 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
         run: python3 -B scripts/recover_institution_mineru.py
-      - name: Verify held source selection from one current institution feed response
+      - name: Verify held selection against the current source feed
         if: inputs.operation == 'check-feed-holds'
         timeout-minutes: 2
         env:

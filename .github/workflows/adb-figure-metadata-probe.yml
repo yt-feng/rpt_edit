@@ -24,7 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python3 -B scripts/test_probe_adb_figure_metadata.py
+      - name: Test probe alternate source figure metadata
+        run: python3 -B scripts/test_probe_adb_figure_metadata.py
   probe:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

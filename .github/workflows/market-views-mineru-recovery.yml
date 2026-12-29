@@ -39,7 +39,7 @@ on:
         type: string
         default: ''
       date_folder:
-        description: Exact Dropbox source date, YYMMDD
+        description: Exact source date in YYMMDD
         required: true
         type: string
       expected_articles:
@@ -52,12 +52,12 @@ on:
         type: boolean
         default: false
       recover_articles:
-        description: Restore missing WeChat articles and Blog delivery after the PDF for an exact original Daily run
+        description: Restore missing draft content and verify public delivery after completing the document for an exact original run
         required: false
         type: boolean
         default: true
       generate_pdf:
-        description: Generate the Market Views PDF; disable only when its delivery has already been verified
+        description: Generate the daily document. Disable only if you have already verified delivery.
         required: false
         type: boolean
         default: true
@@ -92,19 +92,32 @@ jobs:
         run: python3 -S -c "import sys; sys.path.insert(0, 'scripts'); from recover_durable_mineru_sources import check_producer"
       - name: Install real source image regression dependencies
         run: python3 -m pip install --retries 0 --disable-pip-version-check requests Pillow PyMuPDF pypdf==6.19.0 pypdfium2==5.13.0 'urllib3>=2.2,<3' certifi
-      - run: python3 -B scripts/test_mineru_terminal_recovery.py
-      - run: python3 -B scripts/test_mineru_key_failover.py
-      - run: python3 -B scripts/test_mineru_pdf_graph.py
-      - run: python3 -B scripts/test_mineru_pdf_oc.py
-      - run: python3 -B scripts/test_mineru_page_segments.py
-      - run: python3 -B scripts/test_mineru_segmented_delivery.py
-      - run: python3 -B scripts/test_recover_durable_mineru_sources.py
-      - run: python3 -B scripts/test_mineru_result_cache.py
-      - run: python3 -B scripts/test_mineru_daily_result_cache.py
-      - run: python3 -B scripts/test_mineru_completed_child_reuse.py
-      - run: python3 -B scripts/test_mineru_daily_result_transport.py
-      - run: python3 -B scripts/test_mineru_pinned_result_transport.py
-      - run: python3 -B scripts/test_seed_mineru_result_cache.py
+      - name: Test parser terminal recovery
+        run: python3 -B scripts/test_mineru_terminal_recovery.py
+      - name: Test parser key failover
+        run: python3 -B scripts/test_mineru_key_failover.py
+      - name: Test parser PDF graph
+        run: python3 -B scripts/test_mineru_pdf_graph.py
+      - name: Test parser PDF optional content
+        run: python3 -B scripts/test_mineru_pdf_oc.py
+      - name: Test parser page segments
+        run: python3 -B scripts/test_mineru_page_segments.py
+      - name: Test parser segmented delivery
+        run: python3 -B scripts/test_mineru_segmented_delivery.py
+      - name: Test recover durable parser sources
+        run: python3 -B scripts/test_recover_durable_mineru_sources.py
+      - name: Test parser result cache
+        run: python3 -B scripts/test_mineru_result_cache.py
+      - name: Test parser daily result cache
+        run: python3 -B scripts/test_mineru_daily_result_cache.py
+      - name: Test parser completed child reuse
+        run: python3 -B scripts/test_mineru_completed_child_reuse.py
+      - name: Test parser daily result transport
+        run: python3 -B scripts/test_mineru_daily_result_transport.py
+      - name: Test parser pinned result transport
+        run: python3 -B scripts/test_mineru_pinned_result_transport.py
+      - name: Test seed parser result cache
+        run: python3 -B scripts/test_seed_mineru_result_cache.py
   recover:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -151,7 +164,7 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           name: selected-macro-pdfs-${{ inputs.source_run_id }}
           path: _selected_macro_pdfs
-      - name: Download exact Dropbox batch for a source date without a producer
+      - name: Download the dated source batch without a producer run
         if: inputs.source_run_id == ''
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
@@ -172,7 +185,7 @@ jobs:
           selected = copy_selected(rows, Path('_selected_macro_pdfs'), len(rows))
           Path('_selected_macro_pdfs/selected_to_process_manifest.json').write_text(json.dumps(selected))
           PY
-      - name: Recover complete source-only MinerU batch with durable lineage
+      - name: Recover the complete extraction batch with source history
         env:
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           DATE_FOLDER: ${{ inputs.date_folder }}
@@ -215,7 +228,7 @@ jobs:
                 'provider_posts': receipt['provider_posts'], 'provider_sources': receipt['report_count']-len(segments),
                 'segmented_sources': segments, 'manifest_sha256': receipt['manifest_sha256']}))
           PY
-      - name: Archive complete verified sources in private R2
+      - name: Archive complete verified sources privately
         env:
           DATE_FOLDER: ${{ inputs.date_folder }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -226,7 +239,7 @@ jobs:
           python scripts/private_workflow_handoff.py upload-dir \
             --source _mineru_market_sources/shard_0 \
             --key "_private-workflow-handoff/mineru-market-sources/$GITHUB_RUN_ID/$DATE_FOLDER/shard_0.tar.gz"
-      - name: Generate and wait for exact dated Market Views PDF
+      - name: Generate and wait for the dated document
         if: ${{ inputs.generate_pdf }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -243,7 +256,7 @@ jobs:
           [[ "$MARKET_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           echo "Market Views recovery: $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
           gh run watch "$MARKET_RUN_ID" --repo "$GITHUB_REPOSITORY" --compact --exit-status --interval 15
-      - name: Restore and verify missing WeChat articles and Blog delivery
+      - name: Restore and verify missing content and publication
         if: ${{ inputs.recover_articles && inputs.source_run_id != '' }}
         env:
           GH_TOKEN: ${{ github.token }}

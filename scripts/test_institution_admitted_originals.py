@@ -306,7 +306,7 @@ class AdmittedTests(unittest.TestCase):
 
     def test_daily_workflow_enables_resume_after_seen_reset(self):
         workflow = (Path(__file__).resolve().parents[1]/'.github/workflows/institution-latest-pdf-to-wechat.yml').read_text()
-        fetch = workflow.split('      - name: Fetch latest institution PDFs\n')[1].split('      - name:', 1)[0]
+        fetch = workflow.split('      - name: Fetch the latest documents\n')[1].split('      - name:', 1)[0]
         self.assertIn('INSTITUTION_ADMITTED_ORIGINALS: "true"', fetch)
         self.assertNotIn('continue-on-error', fetch)
 

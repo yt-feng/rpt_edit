@@ -1,8 +1,8 @@
-name: Set up IMF official browser downloads
-description: Install pinned cloud-only clients for the verified official eLibrary route
+name: Set up official source downloads
+description: Install pinned cloud-only clients for the verified source route
 inputs:
   institutions:
-    description: Sources selected by the calling institution workflow
+    description: Sources selected by the calling workflow
     default: all
 runs:
   using: composite
@@ -27,7 +27,7 @@ runs:
       continue-on-error: true
       with:
         node-version: '22'
-    - name: Install verified IMF cloud clients
+    - name: Install verified download clients
       id: install
       if: steps.selected.outputs.enabled == 'true' && steps.node.outcome == 'success'
       continue-on-error: true
@@ -50,7 +50,7 @@ runs:
           echo "PLAYWRIGHT_PACKAGE_ROOT=$RUNNER_TEMP/imf-source-browser"
           echo "IMF_SING_BOX_BINARY=$RUNNER_TEMP/sing-box-1.14.3-linux-amd64/sing-box"
         } >> "$GITHUB_ENV"
-    - name: Keep ordinary institution fetching available
+    - name: Keep standard retrieval available
       if: steps.selected.outputs.enabled == 'true' && (steps.node.outcome != 'success' || steps.install.outcome != 'success')
       shell: bash
       run: |

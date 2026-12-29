@@ -989,7 +989,7 @@ class ContinuationTests(unittest.TestCase):
         import subprocess
         import textwrap
         workflow = (Path(__file__).resolve().parents[1]/'.github/workflows/portal-extended-locales-r2.yml').read_text()
-        section = workflow.split('      - name: Restore locale checkpoint from private R2\n', 1)[1]
+        section = workflow.split('      - name: Restore language checkpoint from private storage\n', 1)[1]
         section = section.split('      - name:', 1)[0]
         script = textwrap.dedent(section.split('        run: |\n', 1)[1])
         # Run the actual workflow branch with shell builtins and a fake Python

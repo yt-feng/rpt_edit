@@ -18,11 +18,11 @@ from test_market_views_workflow_contract import gate, job, UPSTREAM
 
 
 PRIOR_STEPS = (
-    ('Recover existing MinerU tasks for daily Market Views', 'success'),
-    ('Save complete recovered MinerU sources to private R2', 'skipped'),
-    ('Build complete OCR summaries and charts for Market Views', 'failure'),
+    ('Recover existing extraction tasks for the daily batch', 'success'),
+    ('Save complete recovered inputs to private storage', 'skipped'),
+    ('Build complete extracted summaries and figures', 'failure'),
     ('Save private OCR synthesis cache even after interruption', 'success'),
-    ('Save complete OCR synthesis to private R2', 'skipped'),
+    ('Save complete OCR synthesis to private storage', 'skipped'),
     ('Capture Daily OCR page fallback eligibility', 'success'),
 )
 

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "Recent publications, reviewed IMF17, or exact IMF3 live original-byte acceptance"
+        description: "Select recent items, a reviewed set of 17, or the live verification set of 3"
         required: false
         type: choice
         default: recent
@@ -19,7 +19,7 @@ on:
           - imf-reviewed-20261012
           - imf-live-exact-20261015
       institutions:
-        description: "Comma-separated source keys, or all (includes WIPO and ECB from the December 2 Shanghai edition)"
+        description: "Comma-separated source keys, or all for every enabled source"
         required: true
         default: "all"
       since_days:
@@ -27,7 +27,7 @@ on:
         required: true
         default: "14"
       max_per_institution:
-        description: "Cap PDFs per institution to keep the test fast"
+        description: "Maximum PDFs per source in this test"
         required: true
         default: "2"
 
@@ -57,18 +57,18 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      - name: Test institution PDF resolver
+      - name: Test document resolution
         run: |
           python scripts/test_fetch_institution_latest_pdfs.py
           python scripts/test_imf_fetch_test_scope.py
           python scripts/test_imf_live_source_probe.py
 
-      - name: Set up official IMF download route
+      - name: Prepare the official download route
         uses: ./.github/actions/setup-imf-browser
         with:
           institutions: ${{ github.event.inputs.institutions || 'all' }}
 
-      - name: Fetch latest institution PDFs (test, no commit)
+      - name: Fetch recent documents without committing
         env:
           PROXY_SUBSCRIPTION_URL: ${{ secrets.PROXY_SUBSCRIPTION_URL }}
           IMF_PUBLIC_EVIDENCE_DIR: _fetch_test/imf-source-evidence

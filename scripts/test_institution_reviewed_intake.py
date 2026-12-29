@@ -33,8 +33,8 @@ def run_block(section):
     return textwrap.dedent(section.split('        run: |\n', 1)[1]).rstrip() + '\n'
 
 
-SELECT = run_block(step('Select reviewed institution originals'))
-FETCH = run_block(step('Fetch latest institution PDFs'))
+SELECT = run_block(step('Select reviewed originals'))
+FETCH = run_block(step('Fetch the latest documents'))
 
 
 class ReviewedIntakeTests(unittest.TestCase):
@@ -140,12 +140,12 @@ class ReviewedIntakeTests(unittest.TestCase):
         self.assertIn('type: choice\n', inputs)
         self.assertIn('default: none\n', inputs)
         self.assertEqual(re.findall(r'^          - (.+)$', inputs, re.M), ['none', *SELECTIONS])
-        selection = step('Select reviewed institution originals')
+        selection = step('Select reviewed originals')
         self.assertIn("REVIEWED_ORIGINALS: ${{ github.event.inputs.reviewed_originals || 'none' }}", selection)
         self.assertNotIn('${{', SELECT)
-        self.assertLess(WORKFLOW.index('git reset --hard origin/main'), WORKFLOW.index('name: Select reviewed institution originals'))
-        self.assertLess(WORKFLOW.index('name: Select reviewed institution originals'), WORKFLOW.index('name: Fetch latest institution PDFs'))
-        fetch = step('Fetch latest institution PDFs')
+        self.assertLess(WORKFLOW.index('git reset --hard origin/main'), WORKFLOW.index('name: Select reviewed originals'))
+        self.assertLess(WORKFLOW.index('name: Select reviewed originals'), WORKFLOW.index('name: Fetch the latest documents'))
+        fetch = step('Fetch the latest documents')
         for setting in ('R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}',
                         'R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}',
                         'R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}',

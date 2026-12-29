@@ -79,7 +79,7 @@ class RestoreTest(unittest.TestCase):
                     'head_branch': 'main', 'repository': {'full_name': 'owner/repo'},
                     'head_repository': {'full_name': 'owner/repo'}, 'run_attempt': 1, 'head_sha': 'e' * 40}
         steps = ['Upload drafts and require exact article readback', 'Save accepted draft receipts even after interruption',
-                 'Verify full delivery before archiving Blog articles']
+                 'Verify full delivery before archiving public content']
         self.jobs = {'jobs': [dict(id=1 if name == 'generate' else restore.ACCEPTED_DELIVERY_JOB_ID,
                                   name=name, run_id=int(restore.ACCEPTED_RUN_ID), head_sha=self.run['head_sha'],
                                   status='completed', conclusion='success',

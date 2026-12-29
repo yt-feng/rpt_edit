@@ -1276,7 +1276,7 @@ jobs:
             cmp _release_validation/previous/catalog-public.sha256 <(sha256sum < "$RUNNER_TEMP/live-catalog-before.json" | cut -d ' ' -f 1)
           python3 -B scripts/edge_route_cutover.py verify
 
-      - name: Require live Portal Worker locale search capability
+      - name: Require live search support for language variants
         if: needs.prepare_release.outputs.multilingual_enabled == 'true'
         timeout-minutes: 2
         run: |

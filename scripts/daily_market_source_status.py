@@ -64,14 +64,15 @@ def _live_snapshot(repository, expected_shards, run_id, sha, no_work, request):
     if set(shards) != set(range(expected_shards)):
         raise JobsPending("Daily shard inventory is not complete yet")
 
-    required_gate = "Gate shard" if no_work else "Upload shard to private R2 handoff"
+    required_gates = ("Gate shard",) if no_work else ("Upload shard to private R2 handoff",
+                                                       "Upload shard to private storage")
 
     def incomplete(job):
         steps = job.get("steps")
         return (job.get("status") != "completed" or not isinstance(steps, list) or not steps
                 or any(not isinstance(step, dict) or step.get("status") != "completed" for step in steps)
                 or (job.get("conclusion") == "success"
-                    and not any(step.get("name") == required_gate for step in steps)))
+                    and not any(step.get("name") in required_gates for step in steps)))
 
     for position in shards.values():
         job = jobs[position]
@@ -157,7 +158,7 @@ def evaluate(jobs_page, expected_shards, run_id, sha, selected_count=None):
             continue
         # Job-level continue-on-error never grants access to partial generated
         # notes: inspect the real steps, and require the completed handoff gate.
-        handoff = [step for step in steps if step.get("name") == "Upload shard to private R2 handoff"]
+        handoff = [step for step in steps if step.get("name") in ("Upload shard to private R2 handoff", "Upload shard to private storage")]
         shards[index] = (job.get("conclusion") == "success"
             and not any(step.get("conclusion") in {"failure", "cancelled", "timed_out"} for step in steps)
             and len(handoff) == 1 and handoff[0].get("conclusion") == "success")
@@ -236,7 +237,7 @@ def verify_frozen_daily(run, jobs_page, run_id, repository):
     if (job.get('run_id') != int(run_id) or job.get('head_sha') != run['head_sha']
             or job.get('status') != 'completed' or job.get('conclusion') != 'success'):
         raise ValueError('Frozen source selection did not succeed')
-    matches = [step for step in job.get('steps', []) if step.get('name') == 'Upload selected macro PDFs artifact']
+    matches = [step for step in job.get('steps', []) if step.get('name') in ('Upload selected macro PDFs artifact', 'Upload selected input documents')]
     if len(matches) != 1 or matches[0].get('conclusion') != 'success':
         raise ValueError('Frozen originals were not uploaded completely')
     return run['head_sha']

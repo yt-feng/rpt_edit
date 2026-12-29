@@ -23,8 +23,8 @@ class RecoveryTests(unittest.TestCase):
         }
         self.jobs = {"jobs": [
             {"id": 1, "name": "fetch-and-build", "steps": [
-                {"name": "Build Portal translated report PDFs", "conclusion": "success"},
-                {"name": "Upload translated reports to private R2 handoff", "conclusion": "success"},
+                {"name": "Build translated documents", "conclusion": "success"},
+                {"name": "Upload translated documents to private storage", "conclusion": "success"},
             ]},
             {"id": 2, "name": "upload-wechat-drafts", "status": "completed", "conclusion": "skipped"},
         ]}
@@ -76,8 +76,8 @@ class RecoveryTests(unittest.TestCase):
         original = copy.deepcopy(self.jobs['jobs'])
         current = copy.deepcopy(original)
         current[1].update(conclusion='failure', steps=[
-            {'name': 'Restore accepted WeChat draft receipts', 'status': 'completed', 'conclusion': 'failure'},
-            {'name': 'Build and upload WeChat drafts', 'status': 'completed', 'conclusion': 'skipped'}])
+            {'name': 'Restore accepted draft receipts', 'status': 'completed', 'conclusion': 'failure'},
+            {'name': 'Build and upload drafts', 'status': 'completed', 'conclusion': 'skipped'}])
         return {**self.run, 'run_attempt': 2}, {'jobs': current, 'attempts': [
             {'attempt': 1, 'jobs': original}, {'attempt': 2, 'jobs': current}]}
 
@@ -110,7 +110,7 @@ class RecoveryTests(unittest.TestCase):
             for state in ('success', 'failure', 'cancelled', None):
                 run, jobs = self.multiattempt()
                 jobs['attempts'][attempt]['jobs'][1].update(conclusion='failure', steps=[
-                    {'name': 'Build and upload WeChat drafts', 'status': 'completed', 'conclusion': state}])
+                    {'name': 'Build and upload drafts', 'status': 'completed', 'conclusion': state}])
                 with self.subTest(attempt=attempt, state=state), self.assertRaises(ValueError):
                     self.validate_run(run, jobs)
         run, jobs = self.multiattempt()
@@ -310,7 +310,7 @@ class RecoveryTests(unittest.TestCase):
         workflow = (root / ".github/workflows/recover-private-wechat-handoff.yml").read_text()
         self.assertIn("'institution-latest-pdf-to-wechat' || 'consulting-latest-pdf-to-wechat'", workflow)
         self.assertIn("always() && steps.restore.outcome == 'success'", workflow)
-        self.assertLess(workflow.index("save-receipts"), workflow.index("Update public Blog archive"))
+        self.assertLess(workflow.index("save-receipts"), workflow.index("Update the public content archive"))
         self.assertLess(workflow.index("restore-wechat-diagnostics"), workflow.index("id: restore"))
         for forbidden in ("--publish", "build_portal_translated_reports.py", "fetch_institution_latest_pdfs.py", "delete-prefix"):
             self.assertNotIn(forbidden, workflow)

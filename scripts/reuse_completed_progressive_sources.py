@@ -2,6 +2,7 @@
 """Reuse complete current-run source proofs without generating or uploading drafts."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 import argparse
 from contextlib import redirect_stdout, redirect_stderr
 import io
@@ -65,7 +66,10 @@ def _primary_identity_once(source_run_id, env):
             and run.get('head_repository', {}).get('full_name') == repository
             and run.get('status') == 'in_progress' and run.get('conclusion') is None, 'reuse_original_daily_changed')
     inventory = jobs(repository, str(source_run_id), int(attempt))
-    records = inventory.get('jobs', [])
+    records = named_jobs(inventory.get('jobs', []), {
+        'Initialize incremental delivery plan': 'Initialize progressive WeChat delivery plan',
+        'Verify complete current delivery': 'Verify complete current WeChat delivery',
+    })
     require(records and inventory.get('total_count') == len(records)
             and len({row.get('id') for row in records}) == len(records)
             and all(str(row.get('run_id')) == str(source_run_id) and row.get('head_sha') == sha for row in records),

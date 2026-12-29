@@ -12,17 +12,17 @@ on:
   workflow_dispatch:
     inputs:
       failed_source_replay:
-        description: "Resume a failed, undelivered consulting batch using run_id:YYMMDD:manifest_sha256"
+        description: "Resume an undelivered failed batch using run_id:YYMMDD:manifest_sha256"
         required: false
         type: string
         default: ""
       legacy_recovery_request:
-        description: "Optional exact authenticated private legacy-output request; restores original date/source, never fetches or submits MinerU"
+        description: "Authenticated private replay request for the original date and source. No new retrieval or extraction submissions."
         required: false
         type: string
         default: ""
       institutions:
-        description: "Comma list of consulting sources (mckinsey,bcg). Bain is Cloudflare-blocked."
+        description: "Comma-separated enabled source keys. Blocked sources are unavailable."
         required: true
         default: "mckinsey,bcg"
       max_per_institution:
@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       max_translated:
-        description: "How many fetched reports to translate into WeChat articles. Use all."
+        description: "Number of fetched items to prepare as draft content. Use all to include every item."
         required: true
         default: "all"
       articles_per_draft:
@@ -43,12 +43,12 @@ on:
         required: true
         default: "3"
       dry_run:
-        description: "Build WeChat draft payloads without calling WeChat APIs"
+        description: "Build draft payloads without any remote draft calls"
         required: true
         type: boolean
         default: false
       publish:
-        description: "Submit created WeChat drafts for publishing (needs publish API access)"
+        description: "Submit the created drafts for publication. Requires publishing permission."
         required: true
         type: boolean
         default: false
@@ -82,7 +82,7 @@ jobs:
       date_folder: ${{ steps.fetch.outputs.date_folder }}
       pdf_count: ${{ steps.fetch.outputs.pdf_count }}
     steps:
-      - name: Initialize DeepSeek usage ledger
+      - name: Initialize usage accounting
         shell: bash
         run: |
           usage_dir="$(mktemp -d "$RUNNER_TEMP/deepseek-usage.XXXXXX")"
@@ -112,7 +112,7 @@ jobs:
           pip install reportlab
           python -m pip install "boto3>=1.37.32,<2"
 
-      - name: Test consulting source fallbacks
+      - name: Test alternate source readers
         run: |
           python scripts/test_fetch_institution_latest_pdfs.py
           python scripts/test_consulting_pdf_backlog.py
@@ -123,7 +123,7 @@ jobs:
         run: |
           bash scripts/install_runner_apt_packages.sh fonts-noto-cjk
 
-      - name: Fetch latest consulting PDFs
+      - name: Fetch latest source documents
         id: fetch
         env:
           MAX_TRANSLATED: ${{ inputs.max_translated }}
@@ -177,12 +177,12 @@ jobs:
           bash scripts/commit_output_dir.sh institution_feeds/consulting_pending_pdfs.json "Checkpoint discovered consulting PDFs" 8 true
           python scripts/consulting_pdf_backlog.py restore --discovery-exit "$fetch_status"
 
-      - name: Install consulting OCR fallback tools
+      - name: Install fallback extraction tools
         if: ${{ steps.fetch.outputs.pdf_count != '0' && inputs.legacy_recovery_request == '' }}
         timeout-minutes: 8
         run: bash scripts/install_runner_apt_packages.sh tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
 
-      - name: Extract MinerU source and original images without paid copy
+      - name: Extract source data and original images without paid generation
         if: ${{ steps.fetch.outputs.pdf_count != '0' && inputs.legacy_recovery_request == '' }}
         env:
           MINERU_LEDGER_BACKEND: r2
@@ -235,7 +235,7 @@ jobs:
             --scope consulting --date-folder "${{ steps.fetch.outputs.date_folder }}" \
             --directory "$RUNNER_TEMP/report-translation-cache"
 
-      - name: Build Portal translated report PDFs
+      - name: Build translated documents
         # New and pending PDFs share one serial translation step on the hosted CPU.
         timeout-minutes: 240
         if: ${{ steps.fetch.outputs.pdf_count != '0' }}
@@ -289,7 +289,7 @@ jobs:
             --scope consulting --date-folder "${{ steps.fetch.outputs.date_folder }}" \
             --directory "$RUNNER_TEMP/report-translation-cache"
 
-      - name: Upload translated reports to private R2 handoff
+      - name: Upload translated documents to private storage
         if: ${{ steps.fetch.outputs.pdf_count != '0' }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
@@ -328,7 +328,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 2
 
-      - name: Summarize observed DeepSeek usage
+      - name: Summarize observed usage
         if: ${{ always() && hashFiles('scripts/summarize_deepseek_usage.py') != '' }}
         run: |
           python scripts/summarize_deepseek_usage.py \
@@ -336,7 +336,7 @@ jobs:
             --output "$DEEPSEEK_USAGE_DIR/summary.json" \
             --markdown "$DEEPSEEK_USAGE_DIR/summary.md" --github-summary
 
-      - name: Upload content-free DeepSeek usage
+      - name: Upload usage totals without content
         if: ${{ always() && hashFiles('.github/actions/resilient-diagnostic-artifact/action.yml') != '' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
@@ -356,6 +356,7 @@ jobs:
           echo "Scheduled stage ${{ github.job }} stopped. See the failed step for details." >> "$GITHUB_STEP_SUMMARY"
 
   upload-wechat-drafts:
+    name: Upload drafts
     continue-on-error: ${{ github.event_name == 'schedule' }}
     needs: fetch-and-build
     if: ${{ needs.fetch-and-build.outputs.ready == 'true' && needs.fetch-and-build.outputs.pdf_count > 0 }}
@@ -394,7 +395,7 @@ jobs:
           pip install -r requirements.txt
           python -m pip install "boto3>=1.37.32,<2"
 
-      - name: Download translated reports from private R2
+      - name: Download translated documents from private storage
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -412,14 +413,15 @@ jobs:
           WECHAT_MID_CARD_KEY: ${{ secrets.WECHAT_MID_CARD_KEY }}
         run: bash scripts/materialize_private_social_asset.sh prompts --wechat
 
-      - name: Restore accepted WeChat draft receipts
+      - name: Restore accepted draft receipts
         uses: ./.github/actions/restore-wechat-diagnostics
         with:
+          job-name: Upload drafts
           name: consulting-wechat-drafts-${{ needs.fetch-and-build.outputs.date_folder }}-${{ github.run_id }}
           path: .
           checkpoint-path: wechat_drafts/consulting/${{ needs.fetch-and-build.outputs.date_folder }}
 
-      - name: Build and upload WeChat drafts
+      - name: Build and upload drafts
         id: upload
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
@@ -463,7 +465,7 @@ jobs:
             --max-inline-images "3" \
             "${ARGS[@]}" 2>&1 | tee consulting_wechat_progress.log
 
-      - name: Verify complete current WeChat delivery
+      - name: Verify complete current delivery
         id: delivery
         if: ${{ steps.upload.outcome == 'success' && github.event.inputs.publish != 'true' }}
         env:
@@ -490,7 +492,7 @@ jobs:
             --output "wechat_drafts/consulting/$DATE/delivery_verification.json" \
             "${VERIFY_ARGS[@]}"
 
-      - name: Archive WeChat draft diagnostics
+      - name: Archive draft diagnostics
         id: archive_wechat_receipts
         if: ${{ always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped' }}
         uses: ./.github/actions/resilient-diagnostic-artifact
@@ -504,13 +506,13 @@ jobs:
           required: "true"
           checkpoint-path: wechat_drafts/consulting/${{ needs.fetch-and-build.outputs.date_folder }}
 
-      - name: Update public Blog archive
+      - name: Update the public content archive
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
             --wechat-drafts-root wechat_drafts \
             --blog-archive-root portal_suite/data/blog_archive
 
-      - name: Commit public Blog archive
+      - name: Commit the public content archive
         run: |
           DATE_FOLDER="${{ needs.fetch-and-build.outputs.date_folder }}"
           git config user.name "github-actions[bot]"

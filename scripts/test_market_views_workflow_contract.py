@@ -174,20 +174,20 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
 
         writes = [name for name, block in steps.items()
                   if "scripts/upload_market_view_to_r2.py" in block or "scripts/commit_output_dir.sh" in block]
-        self.assertEqual(set(writes), {"Archive exact Market Views PDF in private R2",
-                                     "Commit public-safe Market Views PDF to main"})
+        self.assertEqual(set(writes), {"Archive the exact document privately",
+                                     "Commit the approved public document to main"})
         for name in writes:
             self.assertIn("inputs.acceptance_only != true", steps[name])
             self.assertNotIn("||", re.search(r"if:.*", steps[name]).group(0))
             self.assertFalse(enabled(name, True))
             self.assertTrue(enabled(name, False))
             self.assertFalse(enabled(name, False, should_build="false"))
-        for name in ("Verify complete native PDF source receipt", "Verify complete MinerU recovery source receipt",
-                     "Verify complete accepted legacy Daily source receipt", "Build market views data and LaTeX source",
+        for name in ("Verify complete native PDF source receipt", "Verify the complete extraction receipt",
+                     "Verify complete accepted legacy Daily source receipt", "Build document data and typesetting source",
                      "Render fast PDF without LaTeX install", "Verify PDF exists before upload and commit",
-                     "Prepare public-safe Market Views PDF"):
+                     "Prepare the document for public release"):
             self.assertNotIn("acceptance_only", steps[name])
-        prepared = steps["Prepare public-safe Market Views PDF"]
+        prepared = steps["Prepare the document for public release"]
         self.assertIn("id: public_pdf", prepared)
         self.assertLess(prepared.index("scripts/prepare_public_market_view_pdf.py"),
                         prepared.index("scripts/check_public_identity.py"))
@@ -391,7 +391,7 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         self.assertIn("EXPECTED_SHARDS: ${{ needs.select-macro-reports.outputs.effective_shard_count }}", trigger)
         self.assertIn('-f expected_shards="$EXPECTED_SHARDS"', trigger)
         market = MARKET.read_text(encoding="utf-8")
-        download = market.split("- name: Download bank inputs from private R2", 1)[1].split("\n      - name:", 1)[0]
+        download = market.split("- name: Download inputs from private storage", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("EXPECTED_SHARDS: ${{ inputs.expected_shards || '0' }}", download)
         self.assertIn('--expected-count "$EXPECTED_SHARDS"', download)
         self.assertIn('scripts/watch_dispatched_workflow.py', trigger)
@@ -408,8 +408,8 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         self.assertIn("--manifest _selected_macro_pdfs/selected_to_process_manifest.json", recovery)
         self.assertIn('EXPECTED_ARTICLES: ${{ needs.select-macro-reports.outputs.selected_count }}', recovery)
         self.assertIn('--expected-reports "$EXPECTED_ARTICLES"', recovery)
-        mineru = recovery.split('- name: Recover existing MinerU tasks for daily Market Views', 1)[1].split('\n      - name:', 1)[0]
-        synthesis = recovery.split('- name: Build complete OCR summaries and charts for Market Views', 1)[1].split('\n      - name:', 1)[0]
+        mineru = recovery.split('- name: Recover existing extraction tasks for the daily batch', 1)[1].split('\n      - name:', 1)[0]
+        synthesis = recovery.split('- name: Build complete extracted summaries and figures', 1)[1].split('\n      - name:', 1)[0]
         self.assertIn('MINER_U: ${{ secrets.MINER_U }}', mineru)
         self.assertNotIn('DEEPSEEK_API_KEY:', mineru)
         self.assertIn('DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_MARKET_VIEWS_API_KEY }}', synthesis)
@@ -451,11 +451,11 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
     def test_bounded_mineru_recovery_leaves_time_for_complete_ocr_synthesis(self):
         recovery = job(UPSTREAM, 'recover-market-sources')
         self.assertIn('timeout-minutes: 180', recovery)
-        names = [('Recover existing MinerU tasks for daily Market Views', 30),
-                 ('Save complete recovered MinerU sources to private R2', 5),
+        names = [('Recover existing extraction tasks for the daily batch', 30),
+                 ('Save complete recovered inputs to private storage', 5),
                  ('Install complete cloud OCR synthesis dependencies', 5),
-                 ('Build complete OCR summaries and charts for Market Views', 90),
-                 ('Save complete OCR synthesis to private R2', 5)]
+                 ('Build complete extracted summaries and figures', 90),
+                 ('Save complete OCR synthesis to private storage', 5)]
         blocks = {}
         for name, timeout in names:
             block = recovery.split('- name: ' + name, 1)[1].split('\n      - name:', 1)[0]
@@ -481,10 +481,10 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         recovery = job(UPSTREAM, 'recover-market-sources')
         def block(name):
             return recovery.split('- name: ' + name, 1)[1].split('\n      - name:', 1)[0]
-        mineru = block('Recover existing MinerU tasks for daily Market Views')
+        mineru = block('Recover existing extraction tasks for the daily batch')
         ocr = [block(name) for name in ('Install complete cloud OCR synthesis dependencies',
                'Restore private source-bound OCR synthesis cache',
-               'Build complete OCR summaries and charts for Market Views')]
+               'Build complete extracted summaries and figures')]
         results = {'resolve-inputs': 'success', 'select-macro-reports': 'success', 'process-shard': 'success'}
         for failure, provider_only in [('provider', 'true'), ('article_generation', 'false'),
                                        ('pending_page_segment', 'false')]:
@@ -505,10 +505,10 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         recovery = job(UPSTREAM, 'recover-market-sources')
         def block(name):
             return recovery.split('- name: ' + name, 1)[1].split('\n      - name:', 1)[0]
-        mineru = block('Recover existing MinerU tasks for daily Market Views')
+        mineru = block('Recover existing extraction tasks for the daily batch')
         ocr = [block(name) for name in ('Install complete cloud OCR synthesis dependencies',
                'Restore private source-bound OCR synthesis cache',
-               'Build complete OCR summaries and charts for Market Views')]
+               'Build complete extracted summaries and figures')]
         results = {'resolve-inputs': 'success', 'select-macro-reports': 'success', 'process-shard': 'success'}
         plan = {'replay_source_run_id': '123'}
         for proven in ('true', 'false', ''):
@@ -567,7 +567,7 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         self.assertLess(market.index('- name: Verify the completed private publication receipt'),
                         market.index('- name: Send deduplicated backup exception notice'))
         self.assertIn("expected_sha256=os.environ['PRIVATE_PDF_SHA256']", market)
-        self.assertLess(market.index('PRIVATE_PDF_SHA256={sha}'), market.index('- name: Prepare public-safe Market Views PDF'))
+        self.assertLess(market.index('PRIVATE_PDF_SHA256={sha}'), market.index('- name: Prepare the document for public release'))
 
     def test_backup_notice_requires_successful_private_runtime_materialization(self):
         market = MARKET.read_text()
@@ -700,7 +700,7 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         market = MARKET.read_text()
         receipt = market.index("- name: Verify complete native PDF source receipt")
         resolve = market.index("- name: Resolve and validate primary bank source")
-        build = market.index("- name: Build market views data and LaTeX source")
+        build = market.index("- name: Build document data and typesetting source")
         self.assertLess(receipt, resolve)
         self.assertLess(resolve, build)
         block = market[receipt:resolve]
@@ -716,7 +716,7 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         recovery = (WORKFLOWS / "market-views-native-recovery.yml").read_text()
         self.assertRegex(recovery, r"(?s)enable_ocr:.*?default: false")
         self.assertRegex(recovery, r"(?s)generate_pdf:.*?default: true")
-        for step_name in ("Generate and wait for the exact Market Views PDF",
+        for step_name in ("Generate and wait for the requested document",
                           "Delete consumed native source handoff after the PDF succeeds"):
             block = recovery.split(f"- name: {step_name}", 1)[1].split("\n      - name:", 1)[0]
             self.assertIn("if: ${{ inputs.generate_pdf && !inputs.archive_originals_only }}", block)
@@ -758,8 +758,8 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
         self.assertLess(dependency, receipt)
         self.assertIn("'boto3>=1.37.32,<2' requests PyMuPDF Pillow", market[dependency:receipt])
         audit = recovery.index('- name: Audit complete cloud OCR numeric evidence')
-        archive = recovery.index('- name: Archive verified native sources in private R2')
-        consumer = recovery.index('- name: Generate and wait for the exact Market Views PDF')
+        archive = recovery.index('- name: Archive verified native sources privately')
+        consumer = recovery.index('- name: Generate and wait for the requested document')
         self.assertLess(archive, audit)
         self.assertLess(audit, consumer)
         self.assertIn('--source-dir _native_market_sources/shard_0', recovery[audit:consumer])
@@ -942,9 +942,9 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
 
     def test_mineru_recovery_receipt_precedes_source_resolution_and_synthesis(self):
         market = MARKET.read_text()
-        receipt = market.index("- name: Verify complete MinerU recovery source receipt")
+        receipt = market.index("- name: Verify the complete extraction receipt")
         resolve = market.index("- name: Resolve and validate primary bank source")
-        build = market.index("- name: Build market views data and LaTeX source")
+        build = market.index("- name: Build document data and typesetting source")
         self.assertLess(receipt, resolve)
         self.assertLess(resolve, build)
         block = market[receipt:resolve].split("\n      - name:", 1)[0]
@@ -1130,14 +1130,14 @@ class MarketViewsWorkflowContractTests(unittest.TestCase):
                 environment[field] = "false"
 
         market = MARKET.read_text()
-        for name in ("Build market views data and LaTeX source", "Render fast PDF without LaTeX install",
-                     "Archive exact Market Views PDF in private R2", "Commit public-safe Market Views PDF to main"):
+        for name in ("Build document data and typesetting source", "Render fast PDF without LaTeX install",
+                     "Archive the exact document privately", "Commit the approved public document to main"):
             step = market.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
             self.assertIn("env.SHOULD_BUILD != 'false'", step)
         self.assertLess(market.index("- name: Verify complete native PDF source receipt"),
                         market.index("- name: Resolve and validate primary bank source"))
-        self.assertLess(market.index("- name: Archive exact Market Views PDF in private R2"),
-                        market.index("- name: Prepare public-safe Market Views PDF"))
+        self.assertLess(market.index("- name: Archive the exact document privately"),
+                        market.index("- name: Prepare the document for public release"))
 
     def test_scheduled_daily_flow_rejects_stale_dropbox_folders(self):
         workflow = UPSTREAM.read_text(encoding="utf-8")

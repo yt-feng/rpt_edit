@@ -65,7 +65,8 @@ class DeliveryWorkflowTests(unittest.TestCase):
                         continue
                     consumers += 1
                     values = restore['with']
-                    names = values.get('submission-step-names', 'Build and upload WeChat drafts').splitlines()
+                    self.assertEqual(values.get('job-name', jobid), job.get('name', jobid))
+                    names = values.get('submission-step-names', 'Build and upload drafts').splitlines()
                     actual = [step.get('name') for step in steps]
                     for name in filter(None, map(str.strip, names)):
                         self.assertEqual(actual.count(name), 1, (path.name, jobid, name))
@@ -93,8 +94,8 @@ class DeliveryWorkflowTests(unittest.TestCase):
         self.assertIn('--expected-count "$EXPECTED_COUNT"', delivery['run'])
         self.assertIn('--source-dir "portal_translated_reports/$SCOPE/$DATE_FOLDER"', delivery['run'])
         self.assertLess(steps.index(delivery), next(i for i, step in enumerate(steps)
-                                                   if step.get('name') == 'Update public Blog archive'))
-        archive = next(step for step in steps if step.get('name') == 'Archive WeChat draft diagnostics')
+                                                   if step.get('name') == 'Update the public content archive'))
+        archive = next(step for step in steps if step.get('name') == 'Archive draft diagnostics')
         self.assertEqual(archive['with']['required'], 'true')
         for filename in ('institution-latest-pdf-to-wechat.yml', 'consulting-latest-pdf-to-wechat.yml',
                          'recover-private-wechat-handoff.yml'):
@@ -110,7 +111,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
                     steps = job["steps"]
                     gate = next(i for i, step in enumerate(steps) if step.get("id") == "delivery")
                     archive = next(i for i, step in enumerate(steps) if step.get("id") == "archive_wechat_receipts")
-                    blog = next(i for i, step in enumerate(steps) if step.get("name") == "Update public Blog archive")
+                    blog = next(i for i, step in enumerate(steps) if step.get("name") == "Update the public content archive")
                     self.assertLess(gate, archive)
                     self.assertLess(archive, blog)
                     self.assertIn("institution_wechat_delivery_receipt.py", steps[gate]["run"])
@@ -133,7 +134,7 @@ class DeliveryWorkflowTests(unittest.TestCase):
             ("institution-latest-pdf-to-wechat.yml", "translate-institution-report",
              "Translate and render the selected report", '"$REPORT_CHECKPOINT_SCOPE"'),
             ("consulting-latest-pdf-to-wechat.yml", "fetch-and-build",
-             "Build Portal translated report PDFs", "consulting"),
+             "Build translated documents", "consulting"),
         ):
             with self.subTest(workflow=filename):
                 steps = workflow(filename)["jobs"][job]["steps"]

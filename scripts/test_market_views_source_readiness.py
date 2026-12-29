@@ -24,7 +24,7 @@ def evidence(workflow=MANUAL, *, status='in_progress', conclusion=None):
     steps = [{'name': name, 'number': number, 'status': 'completed', 'conclusion': 'success'}
              for number, name in enumerate(gates, start=3)]
     if workflow == MANUAL:
-        steps.append({'name': 'Generate and wait for the exact Market Views PDF',
+        steps.append({'name': 'Generate and wait for the requested document',
                       'number': 6, 'status': status, 'conclusion': conclusion})
     job = {'id': 67890, 'run_id': producer['id'], 'head_sha': SHA, 'name': job_name,
            'status': status, 'conclusion': conclusion, 'steps': steps}
@@ -296,7 +296,7 @@ class ReadinessTests(unittest.TestCase):
         workflow = (WORKFLOWS / 'market-views-latex-pdf.yml').read_text()
         start = workflow.index('- name: Verify complete native PDF source receipt')
         resolve = workflow.index('- name: Resolve and validate primary bank source')
-        build = workflow.index('- name: Build market views data and LaTeX source')
+        build = workflow.index('- name: Build document data and typesetting source')
         block = workflow[start:resolve]
         self.assertIn('/jobs?filter=latest&per_page=100', block)
         self.assertNotIn('--paginate', block)

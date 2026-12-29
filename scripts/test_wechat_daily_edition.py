@@ -63,7 +63,7 @@ class DailyEdition(unittest.TestCase):
         history.get.return_value = run
         history.artifacts.return_value = [a]
         steps = [{"name": name, "status": "completed", "conclusion": "success"}
-                 for name in ("Build and upload WeChat drafts", "Archive WeChat draft diagnostics")]
+                 for name in ("Build and upload drafts", "Archive draft diagnostics")]
         history.jobs.return_value = [{"name": "upload-wechat-drafts", "status": "completed", "run_id": 731,
                                      "run_attempt": 1, "steps": steps}]
         self.assertEqual(bind_upload(REPO, "731", DAY, history, artifact=a)["attempt"], 1)
@@ -81,7 +81,7 @@ class DailyEdition(unittest.TestCase):
         for n in range(1, 8):
             recovery = n == 1
             jobname, submit, prefix = (("recover", "Upload and read back recovered drafts", "recovered")
-                                       if recovery else ("upload-wechat-drafts", "Build and upload WeChat drafts", "institution"))
+                                       if recovery else ("upload-wechat-drafts", "Build and upload drafts", "institution"))
             name = (prefix + "-wechat-drafts-" + ("" if recovery else "261202-") + f"{n}-attempt-1")
             row = artifact(name, n, 100 + n)
             records[str(n)] = [(1, False, prefix, row)]
@@ -96,7 +96,7 @@ class DailyEdition(unittest.TestCase):
             history.artifacts.return_value = [row]
             history.jobs.return_value = [{"name": jobname, "status": "completed", "run_id": n, "run_attempt": 1,
                                          "steps": [{"name": step, "status": "completed", "conclusion": "success"}
-                                                   for step in (submit, "Archive WeChat draft diagnostics")]}]
+                                                   for step in (submit, "Archive draft diagnostics")]}]
             jobs[str(n)] = history
         download = lambda repo, binding, dest: {
             "date_folder": "261201" if binding["run_id"] == "1" else "261202",

@@ -44,12 +44,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test portal_suite/tests/daily-source-wakeup.test.mjs portal_suite/tests/dropbox-ready-relay.test.mjs portal_suite/tests/upstream-drive-sync.test.mjs
+      - name: Test source triggers
+        run: node --test portal_suite/tests/daily-source-wakeup.test.mjs portal_suite/tests/dropbox-ready-relay.test.mjs portal_suite/tests/upstream-drive-sync.test.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install PyYAML
-      - run: python scripts/test_inspect_daily_source_clock.py
+      - name: Test inspect daily source clock
+        run: python scripts/test_inspect_daily_source_clock.py
 
   inspect:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.inspect_only
@@ -142,7 +144,7 @@ jobs:
           workingDirectory: workers/daily-source-wakeup
           wranglerVersion: '4.125.0'
           command: triggers deploy
-      - name: Verify the deployed trigger through Cloudflare
+      - name: Verify the deployed trigger
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

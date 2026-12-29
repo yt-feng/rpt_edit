@@ -8,7 +8,7 @@ on:
         description: "Original daily workflow run whose PDF translation matrix failed"
         required: true
       date_folder:
-        description: "Exact Dropbox date folder stored in the original private plan"
+        description: "Exact source date folder stored in the original private plan"
         required: true
       failed_shards:
         description: "All failed translation shard indices (e.g. 0,4). Leave blank for a skipped plan."
@@ -114,7 +114,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - uses: ./.github/actions/pdf-prefill
+      - name: Prepare the document checkpoint
+        uses: ./.github/actions/pdf-prefill
 
   replay-shard:
     needs: [validate-plan, prefill-pdf]
@@ -241,7 +242,7 @@ jobs:
             --source-run-id "$SOURCE_RUN_ID" --date-folder "$DATE_FOLDER" \
             --failed-shards "$FAILED_SHARDS" --plan-dir "$RUNNER_TEMP/translation-plan" \
             --plan-sha256 "$PLAN_SHA256" --output-root .
-      - name: Store private Flash articles and exhibits
+      - name: Store draft content and attachments privately
         if: steps.merge.outputs.complete == 'true'
         run: python scripts/wechat_flash_handoff.py save "portal_translated_reports/$DATE_FOLDER"
 

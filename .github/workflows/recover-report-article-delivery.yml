@@ -38,17 +38,17 @@ on:
         type: string
         default: https://api.deepseek.com
       upload_wechat:
-        description: Upload verified articles to WeChat drafts
+        description: Upload verified items as drafts
         required: false
         type: boolean
         default: true
       drafts_only:
-        description: Skip public Blog publication and automatic PDF translation recovery
+        description: Skip public archive publication and automatic translation recovery
         required: false
         type: boolean
         default: false
       frozen_generation_attempt:
-        description: "Resume this completed original Daily generation attempt and recheck archived Flash exclusions without new model calls"
+        description: "Resume this completed original batch and recheck archived model exclusions without new model calls"
         required: false
         type: string
         default: ""
@@ -319,12 +319,12 @@ jobs:
       - name: Save accepted draft receipts even after interruption
         if: ${{ always() && steps.restore.outcome == 'success' }}
         run: python scripts/recovered_article_delivery.py save-receipts --workspace "$DELIVERY_WORKSPACE"
-      - name: Verify full delivery before archiving Blog articles
+      - name: Verify full delivery before archiving public content
         run: python scripts/recovered_article_delivery.py validate-delivery --workspace "$DELIVERY_WORKSPACE"
-      - name: Stage verified WeChat delivery counts
+      - name: Stage verified delivery counts
         continue-on-error: true
         run: cp "$DELIVERY_WORKSPACE/wechat_delivery_receipt.json" "$RUNNER_TEMP/recovered-wechat-delivery.json"
-      - name: Archive verified WeChat delivery counts
+      - name: Archive verified delivery counts
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -332,7 +332,7 @@ jobs:
           path: ${{ runner.temp }}/recovered-wechat-delivery.json
           if-no-files-found: error
           retention-days: 30
-      - name: Update and commit the verified public Blog archive
+      - name: Update and commit the verified public archive
         if: inputs.frozen_generation_attempt == '' && !inputs.drafts_only
         run: |
           python scripts/update_blog_archive_from_wechat_drafts.py \
@@ -418,7 +418,7 @@ jobs:
           artifact-ids: ${{ steps.prior.outputs.id }}
           path: ${{ runner.temp }}/recovered-publication
           merge-multiple: true
-      - name: Require a containing release and every exact live Blog article
+      - name: Require a matching release and all live content
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

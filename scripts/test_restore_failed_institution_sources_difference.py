@@ -38,12 +38,12 @@ class DifferenceTests(unittest.TestCase):
             self.api[base] = dict(id=run, path=recover.WORKFLOW, head_branch="main", event="schedule",
                                   repository=dict(full_name=self.repo), head_repository=dict(full_name=self.repo),
                                   status="completed", conclusion="failure" if run == 10 else "success", run_attempt=1)
-            step = "Extract MinerU source and original images without paid copy"
+            step = "Extract source data and original images without paid generation"
             done = "skipped" if run == 10 else "success"
             jobs = [dict(name="prepare-institution", conclusion="success", steps=[dict(name=step, conclusion="success")]),
                     dict(name="fetch-and-build", conclusion=done),
                     dict(name="upload-wechat-drafts", conclusion=done,
-                         steps=[dict(name="Verify complete current WeChat delivery", conclusion=done)])]
+                         steps=[dict(name="Verify complete current delivery", conclusion=done)])]
             jobs += [dict(name=f"translate-institution-report ({i})",
                           conclusion="failure" if run == 10 and i == 0 else "success")
                      for i in range(len(numbers))]

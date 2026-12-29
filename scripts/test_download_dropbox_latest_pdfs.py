@@ -416,8 +416,8 @@ class DropboxWorkflowContractTests(unittest.TestCase):
 
     def test_daily_downloader_explicitly_allows_only_one_day_lag(self) -> None:
         workflow = self.workflow()
-        download_step = workflow.split("      - name: Download PDFs from latest Dropbox date folder\n", 1)[1]
-        download_step = download_step.split("      - name: Select reports with DeepSeek\n", 1)[0]
+        download_step = workflow.split("      - name: Download documents from the latest dated folder\n", 1)[1]
+        download_step = download_step.split("      - name: Select input documents\n", 1)[0]
         self.assertIn('--expected-date-folder "$EXPECTED_DATE"', download_step)
         self.assertIn('--date-folder "$REQUESTED_DATE"', download_step)
         self.assertIn('--max-folder-age-days 1 \\', download_step)
@@ -431,7 +431,7 @@ class DropboxWorkflowContractTests(unittest.TestCase):
         # Both paths preserve the actual source batch date, rather than using
         # the current schedule's expected date for publication identity.
         self.assertIn('latest_folder: ${{ steps.replay.outputs.latest_folder || steps.dropbox.outputs.latest_folder }}', workflow)
-        download_step = workflow.split("      - name: Download PDFs from latest Dropbox date folder\n", 1)[1].split("      - name:", 1)[0]
+        download_step = workflow.split("      - name: Download documents from the latest dated folder\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("needs.resolve-inputs.outputs.replay_source_run_id == ''", download_step)
         replay_step = workflow.split("      - name: Verify every frozen original byte and replay provenance\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("needs.resolve-inputs.outputs.replay_source_run_id != ''", replay_step)

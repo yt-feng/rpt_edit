@@ -1,6 +1,7 @@
 """Recover only originals omitted from a subsequent verified Institution delivery."""
 from __future__ import annotations
 
+from github_latest_jobs import named_jobs
 from base64 import b64decode
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -123,7 +124,10 @@ def reconcile(repo, api, request, current_id):
     results = {}
     for info in (old, new):
         data = api(f"actions/runs/{info['id']}/attempts/{info['run_attempt']}/jobs?per_page=100")
-        jobs = {j["name"]: j for j in data["jobs"]}
+        records = named_jobs(data["jobs"], {
+            'Verify complete current delivery': 'Verify complete current WeChat delivery',
+        })
+        jobs = {j["name"]: j for j in records}
         require(len(jobs) == data["total_count"] and jobs["prepare-institution"]["conclusion"] == "success",
                 "unverified Institution job history")
         results[info["id"]] = jobs

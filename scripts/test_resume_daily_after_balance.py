@@ -26,9 +26,9 @@ class DraftRecovery(unittest.TestCase):
                         head_repository=dict(full_name=REPO))
         self.jobs = []
         for name, conclusion, steps in [
-            (recovery.PUBLISHER, 'failure', [('Initialize progressive WeChat delivery plan', 'success')]),
+            (recovery.PUBLISHER, 'failure', [('Initialize incremental delivery plan', 'success')]),
             (recovery.GATE, 'failure', []),
-            ('recover-market-sources', 'success', [('Save complete recovered MinerU sources to private R2', 'success')]),
+            ('recover-market-sources', 'success', [('Save complete recovered inputs to private storage', 'success')]),
             (recovery.GENERATE, 'failure', [
                 ('Authenticate original upload and restore exact recovery sources', 'success'),
                 ('Generate only missing bound report articles', 'failure'),

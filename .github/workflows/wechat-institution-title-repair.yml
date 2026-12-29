@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Apply the reviewed plan to the existing three articles and their Blog records
+        description: Apply the reviewed plan to the three existing items and their public archive entries
         type: boolean
         default: false
         required: true
@@ -74,7 +74,7 @@ jobs:
           if [ "$APPLY" = true ]; then OPTIONS+=(--apply --expected-plan-sha256 "$EXPECTED_PLAN"); fi
           python scripts/repair_wechat_institution_titles.py \
             --artifact-root _imf_title_source --output _imf_title_repair "${OPTIONS[@]}"
-      - name: Commit the three verified Blog record replacements
+      - name: Commit the three verified archive replacements
         if: inputs.apply
         run: |
           git config user.name "github-actions[bot]"

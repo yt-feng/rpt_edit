@@ -1,5 +1,5 @@
 name: Set up offline translation
-description: Install pinned Hy-MT2 and CPU llama.cpp on Actions; no paid provider
+description: Install the pinned model and CPU runtime without paid services
 inputs:
   targets:
     description: Comma-separated target languages
@@ -51,7 +51,7 @@ runs:
       with:
         path: ${{ runner.temp }}/hymt-runtime/build
         key: hymt-cpu-portable-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.configure.outputs.runner-image }}-${{ steps.configure.outputs.runtime-revision }}
-    - name: Checkout immutable official llama.cpp source
+    - name: Check out the pinned runtime source
       if: steps.runtime-cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
       with:
@@ -71,7 +71,7 @@ runs:
           -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_APP=OFF -DLLAMA_OPENSSL=OFF \
           -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
         cmake --build "$RUNNER_TEMP/hymt-runtime/build" --target llama-server -j 4
-    - name: Download and audit immutable Hy-MT2 model
+    - name: Download and audit the pinned model
       shell: bash
       run: |
         python scripts/install_hymt_translation_model.py \

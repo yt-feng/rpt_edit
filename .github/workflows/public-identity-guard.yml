@@ -38,7 +38,7 @@ jobs:
           python3 -B scripts/test_check_workflow_labels.py
           python3 -B scripts/check_workflow_labels.py
 
-      - name: Check Market Views trigger and private handoff lifecycle
+      - name: Check batch triggers and private handoff lifecycle
         run: |
           python3 -m pip install --disable-pip-version-check "requests>=2.31,<3" PyMuPDF Pillow
           python3 -B scripts/test_market_views_source_readiness.py
@@ -114,7 +114,7 @@ jobs:
             node "$test_file"
           done
 
-      - name: Check account services and customer content delivery
+      - name: Check account services and content delivery
         run: |
           python3 -B scripts/build_content_agent_assets.py --check
           python3 -m pip install --disable-pip-version-check -r integrations/content-agent/requirements-mcp.txt
@@ -124,7 +124,7 @@ jobs:
           node --test portal_suite/tests/member-materials*.test.mjs portal_suite/tests/report-chat-ux.test.mjs
           node --test portal_suite/tests/customer-content-*.test.mjs portal_suite/tests/ai-research-credits.test.mjs portal_suite/tests/account-api-frontend.test.mjs portal_suite/tests/admin-pdf-intake-frontend.test.mjs portal_suite/tests/membership-request-journey.test.mjs portal_suite/tests/expiry-reminders.test.mjs
 
-      - name: Check private user directory and mobile admin controls
+      - name: Check the private directory and administration controls
         run: |
           node scripts/test_portal_entitlement_precedence.js
           node scripts/test_portal_access_renewal.js

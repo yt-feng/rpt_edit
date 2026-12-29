@@ -78,7 +78,7 @@ class ProgressiveWorkflowTests(unittest.TestCase):
         self.assertIn("wechat_draft_articles_per_draft || '3'", jobs['resolve-inputs']['steps'][0]['run'])
         steps = jobs['process-shard']['steps']
         upload = next(step for step in steps if step.get('id') == 'upload_shard')
-        signal = next(step for step in steps if step.get('name') == 'Wake short progressive WeChat publisher')
+        signal = next(step for step in steps if step.get('name') == 'Start incremental delivery')
         self.assertGreater(steps.index(signal), steps.index(upload))
         self.assertTrue(signal['continue-on-error'])
         self.assertIn("steps.upload_shard.outcome == 'success'", signal['if'])
@@ -86,7 +86,7 @@ class ProgressiveWorkflowTests(unittest.TestCase):
         self.assertEqual(signal['with']['retries'], 0)
         self.assertNotIn('upload_options_json', signal['with']['script'])
         names = [step.get('name') for step in jobs['select-macro-reports']['steps']]
-        self.assertIn('Retain progressive WeChat publisher options', names)
+        self.assertIn('Retain incremental delivery settings', names)
 
     def test_short_and_final_and_recovery_publishers_share_non_cancelling_mutex(self):
         early = workflow('progressive-wechat-delivery.yml')
@@ -98,7 +98,7 @@ class ProgressiveWorkflowTests(unittest.TestCase):
             self.assertFalse(job['concurrency']['cancel-in-progress'])
             self.assertEqual(job['concurrency']['queue'], 'max')
         for job, step_name in ((early['jobs']['publish-ready'], 'Upload currently ready fixed groups'),
-                               (final, 'Upload generated xhs notes to WeChat drafts'),
+                               (final, 'Upload generated notes as drafts'),
                                (recovery, 'Upload drafts and require exact article readback')):
             upload = next(step for step in job['steps'] if step.get('name') == step_name)
             self.assertEqual(upload['env']['GH_TOKEN'], '${{ github.token }}')
@@ -106,7 +106,7 @@ class ProgressiveWorkflowTests(unittest.TestCase):
         self.assertIn('source-outcome', final['needs'])
         self.assertTrue(final['continue-on-error'])
         steps = final['steps']
-        plan = next(step for step in steps if step.get('name') == 'Initialize progressive WeChat delivery plan')
+        plan = next(step for step in steps if step.get('name') == 'Initialize incremental delivery plan')
         upload = next(step for step in steps if step.get('id') == 'upload_xhs_wechat')
         self.assertLess(steps.index(plan), steps.index(upload))
         self.assertIn('progressive_wechat_workflow.py plan', plan['run'])

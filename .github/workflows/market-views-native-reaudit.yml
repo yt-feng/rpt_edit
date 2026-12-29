@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       date_folder:
-        description: Exact original Dropbox date, YYMMDD
+        description: Exact original date in YYMMDD
         required: true
         type: string
       expected_articles:
@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       original_source_run_id:
-        description: Original Daily ID bound by the retained receipt; empty for a fresh Dropbox batch
+        description: Original batch ID bound by the retained receipt. Leave empty for a fresh batch.
         required: false
         default: ''
         type: string

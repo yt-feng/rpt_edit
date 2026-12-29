@@ -95,11 +95,11 @@ class ReplayWorkflowTests(unittest.TestCase):
     def test_replay_uses_the_same_current_run_artifact_and_real_downstream_jobs(self):
         workflow = WORKFLOW.read_text()
         self.assertEqual(len(re.findall(r'^      [a-z_]+:$', workflow.split('\npermissions:', 1)[0], re.M)), 25)
-        for name in ('Download PDFs from latest Dropbox date folder', 'Select reports with DeepSeek'):
+        for name in ('Download documents from the latest dated folder', 'Select input documents'):
             step = workflow.split('- name: ' + name, 1)[1].split('\n      - name:', 1)[0]
             self.assertIn("needs.resolve-inputs.outputs.replay_source_run_id == ''", step)
         verify = workflow.index('- name: Verify every frozen original byte and replay provenance')
-        upload = workflow.index('- name: Upload selected macro PDFs artifact')
+        upload = workflow.index('- name: Upload selected input documents')
         self.assertLess(verify, upload)
         self.assertIn('name: selected-macro-pdfs-${{ github.run_id }}', workflow[upload:])
         self.assertIn('MINERU_FORBID_NEW_SUBMISSIONS: ${{ needs.resolve-inputs.outputs.forbid_new_submissions }}', workflow)

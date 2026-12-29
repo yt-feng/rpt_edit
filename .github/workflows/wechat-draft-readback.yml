@@ -21,7 +21,7 @@ on:
         type: string
         default: ""
       regroup_accounts:
-        description: "Optional account aliases for current draft matching, e.g. kc,pankou"
+        description: "Optional comma-separated account aliases for matching current drafts"
         type: string
         default: ""
       check_accounts_only:
@@ -78,7 +78,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
-      - name: Check access to the three WeChat draft boxes
+      - name: Check access to all three draft queues
         env:
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
           WECHAT_MP_APPSECRET: ${{ secrets.WECHAT_MP_APPSECRET }}
