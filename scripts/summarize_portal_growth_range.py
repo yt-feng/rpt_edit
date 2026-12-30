@@ -1361,6 +1361,13 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
             channel = channel_for_session(session, site_hosts)
             if channel not in {"ai_referral", "organic_search"}:
                 continue
+            sources = ["combined", channel]
+            if channel == "ai_referral":
+                provider, proof = ai_entry(session.utm_source, normalize_host(session.referrer_host), site_hosts)
+                if provider in AI_DOMAINS and proof in {"tag_only", "tag_self", "both", "referrer"}:
+                    # Subsets of the original channel, never separate acquisitions.
+                    evidence = "external" if proof in {"both", "referrer"} else "tagged"
+                    sources.extend([f"provider/{provider}/all", f"provider/{provider}/{evidence}"])
             rid = match[1]
             admitted = first_days.get(rid)
             age = (session.date-admitted).days if admitted else -1
@@ -1410,7 +1417,7 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
                                 registered=registered, membership_accepted=decisions["membership_accepted"],
                                 membership_same_record=same_request,
                                 registration_or_membership=decisions["registration_or_membership"])
-                for source in ("combined", channel):
+                for source in sources:
                     key = (scope, bucket, source)
                     counts[key].update(measures)
                     touched[key][rid] += 1
@@ -1427,23 +1434,34 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
             return dict(records_reached=len(touched[key]), largest_record_sessions=size,
                         records_with_outcome=len(converted[key]), excluding_largest=remainder, **counter)
 
-        rows = []
+        rows, provider_rows = [], []
         floor = max(2, min_count)
         for key, counter in sorted(counts.items()):
             scope, bucket, channel = key
             if scope == "week_start" or counter["sessions"] < floor:
                 continue
-            row = dict(scope=scope, bucket=bucket, channel=channel, **aggregate(key))
+            row = dict(scope=scope, bucket=bucket, **aggregate(key))
+            if channel.startswith("provider/"):
+                _, name, evidence = channel.split("/")
+                if evidence != "all":
+                    other = "external" if evidence == "tagged" else "tagged"
+                    sibling = counts.get((scope, bucket, f"provider/{name}/{other}"))
+                    if sibling and sibling["sessions"] < floor:
+                        continue
+                row.update(provider=name, evidence=evidence)
+            else:
+                row["channel"] = channel
             if (scope, bucket) == ("cohort", "7"):
                 early = ("week_start", "2", channel)
                 n = counts.get(early, {}).get("sessions", 0)
                 later = counter["sessions"] - n
                 if n >= floor and (later == 0 or later >= floor):
                     row["first_two_days"] = aggregate(early)
-            rows.append(row)
+            (provider_rows if "provider" in row else rows).append(row)
         result.append(dict(start=first.isoformat(), end=last.isoformat(), first_seen=len(received),
                            observation_dates={str(k):[begins[k].isoformat(), closed[k].isoformat()] for k in windows},
-                           complete_intakes={str(days):len(v) for days, v in windows.items()}, rows=rows))
+                           complete_intakes={str(days):len(v) for days, v in windows.items()}, rows=rows,
+                           provider_rows=provider_rows))
     return result
 
 
@@ -2271,6 +2289,24 @@ def markdown_summary(review: dict[str, Any]) -> str:
                         ])
                     else:
                         lines.append("同批的头两天缺少可单列的汇总，保留空缺。")
+        providers = [r for r in intake.get("provider_rows", []) if r["scope"] == "cohort"]
+        if providers:
+            lines.extend([
+                "", "### 新研报从哪些 AI 入口被找到", "",
+                "以下会话已经计入上表。外部来源指浏览器提供了对应来源域名，仅标签含空白或站内来源。"
+                "两类证据无法安全拆开时只列合计。首周中的前两天沿用同一批报告。", "",
+                "| 入口 | 证据 | 首几天 | 完整入库份数 | 有来访份数 | 会话 | 同一份就绪 | 就绪后注册 | 全部注册 | 同批前两天会话 | 去掉访问最多一篇后注册 |",
+                "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ])
+            evidence = {"all": "合计", "tagged": "仅标签", "external": "外部来源"}
+            for row in providers:
+                days = row["bucket"]
+                early = row.get("first_two_days", {}).get("sessions", "—")
+                rest = row["excluding_largest"].get("registered", "—")
+                lines.append(f"| {row['provider']} | {evidence[row['evidence']]} | {days} | "
+                             f"{intake['complete_intakes'][days]} | {row['records_reached']} | "
+                             f"{row['sessions']} | {row['ready_same_record']} | {row['ready_then_registration']} | "
+                             f"{row['registered']} | {early} | {rest} |")
     for period in review.get("discovery_outcomes", []):
         lines.extend([
             "", f"## 自然访问与注册 · {period['start']} 至 {period['end']}", "",
