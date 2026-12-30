@@ -11,10 +11,14 @@ def run(kind, args):
     if kind == "check":
         if args:
             raise ValueError("unexpected arguments")
-        tests = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_buffer_*.py")
-        if not tests.countTestCases():
-            raise RuntimeError("no contract tests")
-        result = unittest.TextTestRunner().run(tests)
+        from unittest.mock import patch
+        # A preinstalled package must not hide a media dependency in text mode.
+        unavailable = {} if os.environ.get("QUEUE_MEDIA_READY", "true") == "true" else {"buffer_short": None}
+        with patch.dict(sys.modules, unavailable):
+            tests = unittest.defaultTestLoader.discover(str(Path(__file__).parent), pattern="test_buffer_*.py")
+            if not tests.countTestCases():
+                raise RuntimeError("no contract tests")
+            result = unittest.TextTestRunner().run(tests)
         return int(not result.wasSuccessful())
     if kind not in ("primary", "auxiliary"):
         raise ValueError("unknown profile")
