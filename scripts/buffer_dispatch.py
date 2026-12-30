@@ -268,8 +268,8 @@ class Buffer:
             raise DistributionError("Buffer video is not ready")
         return asset["id"]
 
-    def create(self, service, article, due):
-        payload = {"channelId": self.channels[service], "text": article.text(service),
+    def create(self, service, article, due, *, copy=None):
+        payload = {"channelId": self.channels[service], "text": copy or article.text(service),
                    "mode": "customScheduled", "schedulingType": "automatic", "dueAt": stamp(due)}
         if service == "youtube":
             from buffer_short import render_short
@@ -625,10 +625,12 @@ def main(argv=None, *, key=None, raw=None):
             parser.error("correction does not acknowledge delivery errors")
         pins = json.loads(os.environ.pop("CORRECTION_CONFIG"))
         return 0 if correct_queue(api, now, candidates(now.date(), LOOKBACK), pins, apply=args.apply) else 1
-    if not args.apply and not args.acknowledge:
-        api.query = INSPECT_SNAPSHOT
-    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply, video_gate=video_restriction_active,
-                           ledger=args.alert_ledger, acknowledge=args.acknowledge) else 1
+    if args.acknowledge:
+        return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), ledger=args.alert_ledger,
+                               acknowledge=args.acknowledge, video_gate=video_restriction_active) else 1
+    from queue_daily import reconcile
+    return 0 if reconcile(api, now, candidates(now.date(), LOOKBACK), apply=args.apply,
+                          video_gate=video_restriction_active, ledger=args.alert_ledger) else 1
 
 
 if __name__ == "__main__":

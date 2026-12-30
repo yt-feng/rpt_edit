@@ -313,9 +313,8 @@ def main(*, key=None, raw=None):
     now = datetime.now(ZoneInfo(config.get("timezone", SHANGHAI.key)))
     pool = candidates(now.astimezone(SHANGHAI).date(), LOOKBACK)
     apply = os.environ.get("PUBLISH") == "true"
-    if not apply:
-        api.query = INSPECT_SNAPSHOT
-    return refill(api, routes, now, pool, apply=apply)
+    from queue_daily import reconcile
+    return reconcile(api, now, pool, routes=routes, apply=apply)
 
 
 if __name__ == "__main__":
