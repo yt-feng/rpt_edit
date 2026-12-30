@@ -306,6 +306,72 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.http.call_args.kwargs["json"]["query"], bd.SNAPSHOT)
         self.render.assert_not_called()
 
+    @staticmethod
+    def feed(status="Identified", title="Temporary limits on publishing YouTube Shorts"):
+        return (f"<rss><channel><item><title>{title}</title><description>"
+                f"&lt;b&gt;Status: {status}&lt;/b&gt; private text"
+                "</description></item></channel></rss>").encode()
+
+    @patch.object(bd.requests, "get")
+    def test_incident_is_scoped_to_current_organization_and_clears_automatically(self, get):
+        def limit(identifier, n):
+            return {"id": identifier, "limits": {"scheduledPosts": n}}
+        feed = get.return_value.__enter__.return_value
+        feed.status_code = 200
+        feed.iter_content.return_value = [self.feed()]
+        self.http.return_value = response({"data": {"account": {"organizations": [
+            limit("other", 999), limit(self.api.org, 10)]}}})
+        self.assertTrue(bd.video_restriction_active(self.api))
+        self.assertEqual(self.http.call_args.kwargs["json"]["query"], bd.ORGANIZATIONS)
+        self.assertNotIn("headers", get.call_args.kwargs)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.http.return_value = response({"data": {"account": {"organizations": [
+            limit("other", 10), limit(self.api.org, 999)]}}})
+        self.assertFalse(bd.video_restriction_active(self.api))
+        self.http.reset_mock()
+        feed.iter_content.return_value = [self.feed("Resolved")]
+        self.assertFalse(bd.video_restriction_active(self.api))
+        feed.iter_content.return_value = [self.feed(title="Unrelated requests")]
+        self.assertFalse(bd.video_restriction_active(self.api))
+        self.http.assert_not_called()
+
+    @patch.object(bd.requests, "get")
+    def test_ambiguous_status_fails_after_one_retry_and_never_trusts_markup(self, get):
+        feed = get.return_value.__enter__.return_value
+        feed.status_code = 200
+        feed.iter_content.side_effect = [[b"<rss/>"], [b"<!DOCTYPE rss>", self.feed()]]
+        with self.assertRaisesRegex(bd.DistributionError, "delivery status unavailable"):
+            bd.video_restriction_active(self.api)
+        self.assertEqual(get.call_count, 2)
+        self.sleep.assert_called_once()
+        self.http.assert_not_called()
+        self.render.assert_not_called()
+
+    def test_restriction_leaves_other_routes_active_without_render_or_false_receipt(self):
+        self.http.return_value = response({"data": snapshot()})
+        gate = Mock(return_value=True)
+        self.assertTrue(bd.distribute(self.api, self.now, [ARTICLE], verify=lambda a: True, video_gate=gate))
+        gate.assert_called_once_with(self.api)
+        messages = [call.args[0] for call in self.log.call_args_list]
+        self.assertTrue(all(any("preview " + s in m for m in messages) for s in ("twitter", "linkedin")))
+        self.assertTrue(any("youtube deferred" in m for m in messages))
+        self.assertFalse(any("preview youtube" in m or "scheduled youtube" in m for m in messages))
+        self.http.return_value = response({"data": snapshot(queue=[post("x"), post("l", "linkedin")])})
+        self.assertTrue(bd.distribute(self.api, self.now, [ARTICLE], apply=True,
+                                     verify=lambda a: True, video_gate=gate))
+        self.assertTrue(all(c.kwargs["json"]["query"] == bd.SNAPSHOT for c in self.http.call_args_list))
+        self.render.assert_not_called()
+
+    def test_hold_does_not_hide_delivery_errors_and_unavailable_status_is_not_success(self):
+        failed = post("failed", "youtube", "error", dueAt=bd.stamp(self.now - timedelta(hours=12)))
+        self.http.return_value = response({"data": snapshot(
+            queue=[post("x"), post("l", "linkedin")], history=[failed])})
+        self.assertFalse(bd.distribute(self.api, self.now, [ARTICLE], apply=True, video_gate=lambda api: True))
+        self.http.return_value = response({"data": snapshot()})
+        self.assertFalse(bd.distribute(self.api, self.now, [ARTICLE], verify=lambda a: True,
+                                      video_gate=Mock(side_effect=bd.DistributionError("unavailable"))))
+        self.render.assert_not_called()
+
     def test_missing_channel_does_not_block_other_channels_but_marks_failure(self):
         page = snapshot()
         page["channels"] = [row for row in page["channels"] if row["service"] != "youtube"]

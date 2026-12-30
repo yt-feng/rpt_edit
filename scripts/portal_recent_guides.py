@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -438,6 +439,10 @@ class PublicSite:
                     row["reading"] = article
 
 
+class IndexRepairPending(ValueError):
+    """The public list and its storage generation have not converged yet."""
+
+
 class Storage:
     def __init__(self):
         import boto3
@@ -504,7 +509,7 @@ class Storage:
             generation = stale.get("Metadata", {}).get("generation", "")
             marker = "generation:" + generation if generation else "etag:" + stale["ETag"].strip('"')
         if marker != index.get("stale_marker", ""):
-            raise ValueError("Awaiting public index repair")
+            raise IndexRepairPending("Awaiting public index repair")
         items = [r for r in index["items"] if not member_only_report(r)]
         return {r["id"]: r for r in items[:500]}
 
@@ -518,12 +523,33 @@ class Storage:
             raise ValueError("Output verification failed")
 
 
+def current_hot(storage, site, check_only):
+    try:
+        return storage.public_hot()
+    except IndexRepairPending:
+        if check_only:
+            raise
+    # A normal, small list read asks the existing handler to repair a stale
+    # generation in the background. Never use that response as source data.
+    response = site.get("/api/hot-reports?limit=1")
+    if response.status_code not in (200, 503):
+        raise ValueError("Public list unavailable")
+    for delay in (2, 4, 8, 16, 30):
+        time.sleep(delay)
+        try:
+            return storage.public_hot()
+        except IndexRepairPending:
+            continue
+    # Do not write, touch the last successful timestamp or issue notifications.
+    raise IndexRepairPending("Public index repair did not finish in time")
+
+
 def refresh(storage, site, now, check_only=False):
     previous, etag = storage.document(OUTPUT)
     events = list(storage.events(now))
     rows = []
     if events:
-        hot = storage.public_hot() if any(not e.report for e in events) else {}
+        hot = current_hot(storage, site, check_only) if any(not e.report for e in events) else {}
         rows = generate(events, site.catalog(), hot, storage.read, storage.head, site.live, retirement_floor(FLOOR_PATH))
     site.add_readings(rows)
     previous = previous or {}

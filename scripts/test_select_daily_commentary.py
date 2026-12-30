@@ -74,6 +74,61 @@ def search_fixture(valid_index=None, days=14, elapsed_per_download=1, pages=20):
 
 
 class SelectionTests(unittest.TestCase):
+    @patch.dict("os.environ", COMMENTARY_PUBLIC_ORIGIN="https://example.invalid/")
+    @patch.object(selector.requests, "get")
+    def test_public_hints_are_optional_and_only_exact_public_rows_can_help(self, get):
+        row = dict(id="a" * 24, available=True, page_count=20, size_bytes=1_200_000)
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+
+        def data(rows, count=None):
+            response.iter_content.return_value = [json.dumps(
+                dict(item_count=len(rows) if count is None else count, items=rows)).encode()]
+            return selector.catalog_page_hints()
+
+        bad = [dict(row, available=False), dict(row, page_count=True), dict(row, size_bytes=-1), {}, None]
+        self.assertEqual(data([row, *bad]), {("a" * 24, 1_200_000): 20})
+        self.assertEqual(get.call_args.args, ("https://example.invalid/data/catalog.json",))
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.assertNotIn("headers", get.call_args.kwargs)
+        self.assertEqual(data([row], 2), {})
+        self.assertEqual(data([row, row]), {})
+        response.status_code = 302
+        self.assertEqual(data([row]), {})
+        get.side_effect = selector.requests.Timeout("private")
+        self.assertEqual(selector.catalog_page_hints(), {})
+
+    @staticmethod
+    def indexed(n, pages=20, size=1_200_000):
+        return {(selector.report_id_for_content_hash(f"{i:04x}" * 16), size): pages for i in n}
+
+    @patch.object(selector, "catalog_page_hints")
+    def test_late_plausible_candidates_take_priority_but_must_pass_actual_inspection(self, hints):
+        hints.return_value = {**self.indexed([18, 19]), **self.indexed([0], size=123)}
+        selected, stats, attempts, _ = search_fixture(valid_index=19)
+        self.assertEqual(attempts, [18, 19])
+        self.assertEqual((stats["matched"], stats["length"], selected[0]["pages"]), (2, 1, 20))
+        hints.return_value = self.indexed(range(20), pages=2)
+        selected, stats, attempts, _ = search_fixture(days=1, valid_index=0)
+        self.assertEqual(attempts, [0])
+        self.assertEqual((selected[0]["pages"], stats["matched"]), (20, 0))
+
+    @patch.object(selector, "catalog_page_hints")
+    def test_empty_original_sample_expands_only_for_distinct_matches_within_budget(self, hints):
+        hints.return_value = self.indexed(range(280))
+        selected, stats, attempts, _ = search_fixture(valid_index=39)
+        self.assertGreater(len(attempts), selector.MAX_TRIES)
+        self.assertEqual(stats["matched"], len(attempts))
+        self.assertEqual((selected[0]["pages"], attempts[-1]), (20, 39))
+        selected, stats, attempts, _ = search_fixture()
+        self.assertIsNone(selected)
+        self.assertEqual(len(attempts), len(set(attempts)))
+        self.assertEqual(len(attempts), selector.MAX_MATCHED_TRIES)
+        with patch.object(selector, "MAX_SEARCH_BYTES", 2_400_000):
+            selected, stats, attempts, _ = search_fixture(valid_index=2)
+        self.assertIsNone(selected)
+        self.assertEqual((attempts, stats["size_limit"]), ([0, 1], 1))
+
     def test_cross_day_search_includes_fourteenth_day_within_original_budget(self):
         selected, stats, attempts, _ = search_fixture(valid_index=13 * 20)
         self.assertEqual(selected[0]["source_date"], "2026-12-13")

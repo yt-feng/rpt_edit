@@ -112,6 +112,7 @@ jobs:
         timeout-minutes: 20
         env:
           COMMENTARY_TIEBREAKER: ${{ github.event_name == 'schedule' && github.run_id || '' }}
+          COMMENTARY_PUBLIC_ORIGIN: ${{ secrets.PORTAL_SITE_URL }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}

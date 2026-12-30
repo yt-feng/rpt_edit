@@ -15,8 +15,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from itertools import groupby
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pymupdf as fitz
+import requests
 
 from build_bank_report_catalog import detect_bank, dropbox_access_token, dropbox_post_with_retry, list_folder
 from download_dropbox_latest_pdfs import DROPBOX_CONTENT, dated_folders
@@ -47,6 +49,9 @@ WORD = re.compile(r"[a-zA-Z]{2,}")
 MAX_BYTES = 32 * 1024 * 1024
 # First pass: 6 + 6 + 12 * 3 = 48 at most. Only broaden an empty search.
 MAX_TRIES = 72
+# Only spend the extra budget on exact matches with plausible page counts.
+MAX_MATCHED_TRIES = 144
+MAX_SEARCH_BYTES = 384 * 1024 * 1024
 SEARCH_SECONDS = 17 * 60  # Leave headroom in the 20-minute Actions step.
 
 
@@ -160,7 +165,48 @@ def candidates(entries: list[dict], used: set[str], retired: set[str]):
         yield weight, digest, entry, institution
 
 
-def candidate_batches(day, token, used, retired, stats, deadline):
+def catalog_page_hints():
+    """Optional ordering hints only. Never obtain a file path or permission here."""
+    origin = os.environ.get("COMMENTARY_PUBLIC_ORIGIN", "").rstrip("/")
+    if not origin:
+        return {}
+    try:
+        parsed = urlsplit(origin)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.netloc != parsed.hostname
+                or parsed.path or parsed.query or parsed.fragment):
+            return {}
+        data = bytearray()
+        until = time.monotonic() + 25
+        with requests.get(origin + "/data/catalog.json", timeout=(4, 8),
+                          stream=True, allow_redirects=False) as response:
+            if response.status_code != 200:
+                return {}
+            for block in response.iter_content(65536):
+                data.extend(block)
+                if len(data) > 32 * 1024 * 1024 or time.monotonic() >= until:
+                    return {}
+        catalog = json.loads(data)
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("items"), list):
+            return {}
+        if catalog.get("item_count") != len(catalog["items"]):
+            return {}
+        hints = {}
+        for item in catalog["items"]:
+            if not isinstance(item, dict) or item.get("available") is not True:
+                continue
+            rid, size, pages = item.get("id"), item.get("size_bytes"), item.get("page_count")
+            if (isinstance(rid, str) and re.fullmatch("[a-f0-9]{24}", rid)
+                    and type(size) is int and 0 < size <= MAX_BYTES
+                    and type(pages) is int and pages > 0):
+                if (rid, size) in hints:
+                    return {}
+                hints[rid, size] = pages
+        return hints
+    except (requests.RequestException, ValueError, RecursionError):
+        return {}
+
+
+def candidate_batches(day, token, used, retired, stats, deadline, hints=None):
     """Sample newest days first, then revisit their untried rows without re-listing."""
     salt = os.environ.get("COMMENTARY_TIEBREAKER", "")
 
@@ -170,6 +216,8 @@ def candidate_batches(day, token, used, retired, stats, deadline):
 
     seen = set(used)
     deferred = []
+    unlikely = []
+    hints = hints or {}
     folders = dated_folders(list_folder(token, DEFAULT_DROPBOX_ROOT))
     # A date may have both YYMMDD and YYYYMMDD folders. Share its quota.
     for source_date, group in groupby(folders, key=lambda row: row[0]):
@@ -182,36 +230,61 @@ def candidate_batches(day, token, used, retired, stats, deadline):
                 return
             path = folder.get("path_lower") or folder["path_display"]
             rows.extend(candidates(list_folder(token, path, recursive=True), seen, retired))
-        ordered = []
+        matched, unknown, tail = [], [], []
         for row in sorted(rows, key=priority):
-            if row[1] not in seen:
-                seen.add(row[1])
-                ordered.append(row)
+            if row[1] in seen:
+                continue
+            seen.add(row[1])
+            count = hints.get((report_id_for_content_hash(row[1]), row[2]["size"]))
+            if count is None:
+                unknown.append((*row, False))
+            elif 12 <= count <= 36:
+                matched.append((*row, True))
+            else:
+                tail.append((*row, False))
+        if tail:
+            unlikely.append((source_date, tail[:12]))
+        ordered = matched + unknown
         if not ordered:
             continue
         stats["days"] = stats.get("days", 0) + 1
         limit = 6 if stats["days"] <= 2 else 3
         yield source_date, ordered[:limit], False
         if len(ordered) > limit:
-            deferred.append((source_date, ordered[limit:limit + 12]))
+            extra = ordered[limit:limit + MAX_MATCHED_TRIES]
+            deferred.append((source_date, [r for i, r in enumerate(extra) if i < 12 or r[4]]))
     for source_date, rows in deferred:
+        yield source_date, rows, True
+    # A stale hint does not categorically disqualify a source.
+    for source_date, rows in unlikely:
         yield source_date, rows, True
 
 
 def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
     deadline = time.monotonic() + SEARCH_SECONDS
     retired = retirement_floor()
+    hints = catalog_page_hints()
     token = dropbox_access_token()
-    for source_date, ordered, revisit in candidate_batches(day, token, used, retired, stats, deadline):
+    transfer = 0
+    for source_date, ordered, revisit in candidate_batches(day, token, used, retired, stats, deadline, hints):
         fallback = None
-        for _, digest, entry, institution in ordered:
-            if stats["checked"] >= MAX_TRIES:
+        for _, digest, entry, institution, matched in ordered:
+            if stats["checked"] >= MAX_MATCHED_TRIES or (not hints and stats["checked"] >= MAX_TRIES):
                 stats["attempt_limit"] = 1
                 return fallback
+            if stats["checked"] >= MAX_TRIES and not matched:
+                stats["attempt_limit"] = 1
+                continue
+            if transfer + entry["size"] > MAX_SEARCH_BYTES:
+                stats["size_limit"] = 1
+                continue
             if time.monotonic() >= deadline:
                 stats["time_limit"] = 1
                 return fallback
             stats["checked"] += 1
+            transfer += entry["size"]
+            if matched:
+                stats["matched"] = stats.get("matched", 0) + 1
             if revisit:
                 stats["revisited"] = stats.get("revisited", 0) + 1
             try:
@@ -236,7 +309,7 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
 def diagnostics(stats):
     # Only numeric counters with known names may enter public runner logs.
     keys = ("checked", "unreadable", "days", "revisited", "format", "length",
-            "excluded", "thin_pages", "thin_text", "time_limit", "attempt_limit")
+            "excluded", "thin_pages", "thin_text", "time_limit", "attempt_limit", "matched", "size_limit")
     return " ".join(f"{key}={stats[key]}" for key in keys)
 
 

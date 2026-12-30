@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal_recent_guides as g
@@ -235,6 +235,52 @@ class Publication(unittest.TestCase):
         store.head.return_value = {"Metadata": {"generation": "a" * 16}}
         with self.assertRaises(ValueError):
             store.public_hot()
+
+    @patch.object(g.time, "sleep")
+    def test_wait_for_matching_storage_generation_before_publication(self, pause):
+        store = object.__new__(g.Storage)
+        store.head = Mock(return_value={"Metadata": {"generation": "next"}})
+        old = {"items": [], "version": 2, "stale_marker": "generation:old"}
+        new = {"items": [manual()], "version": 2, "stale_marker": "generation:next"}
+        store.read = Mock(side_effect=[old, old, new])
+        site = Mock()
+        site.get.return_value.status_code = 200
+        self.assertEqual(g.current_hot(store, site, False), {HOT: manual()})
+        self.assertEqual(store.head.call_count, 3)
+        self.assertEqual(pause.call_count, 2)
+        site.get.assert_called_once_with("/api/hot-reports?limit=1")
+        site.get.return_value.json.assert_not_called()
+
+    @patch.object(g.time, "sleep")
+    def test_persistent_generation_drift_keeps_last_good_copy_without_renewal(self, pause):
+        store, site = Mock(), Mock()
+        store.document.return_value = ({"items": [{"id": HOT}]}, "previous")
+        store.events.return_value = [g.completed(receipt(), UID, NOW)]
+        store.public_hot.side_effect = g.IndexRepairPending("pending")
+        site.get.return_value.status_code = 503
+        with self.assertRaises(g.IndexRepairPending):
+            g.refresh(store, site, NOW)
+        self.assertEqual(sum(call.args[0] for call in pause.call_args_list), 60)
+        self.assertEqual(store.public_hot.call_count, 6)
+        site.get.assert_called_once()
+        store.put.assert_not_called()
+        site.catalog.assert_not_called()
+        site.add_readings.assert_not_called()
+
+    @patch.object(g.time, "sleep")
+    def test_checks_never_request_repairs_and_other_errors_still_fail_fast(self, pause):
+        store, site = Mock(), Mock()
+        for error, check in ((g.IndexRepairPending(), True), (ValueError(), False), (TimeoutError(), False)):
+            store.public_hot.side_effect = error
+            with self.assertRaises(type(error)):
+                g.current_hot(store, site, check)
+        site.get.assert_not_called()
+        site.get.return_value.status_code = 403
+        store.public_hot.side_effect = g.IndexRepairPending()
+        with self.assertRaisesRegex(ValueError, "list unavailable"):
+            g.current_hot(store, site, False)
+        pause.assert_not_called()
+        store.put.assert_not_called()
 
     def test_storage_write_scope_and_conflict_guards(self):
         store = object.__new__(g.Storage)
