@@ -41,7 +41,17 @@ class ArkWorkflowContractTests(unittest.TestCase):
         )
         self.assertLess(upload_job.index(download_step), upload_job.index(build_step))
         self.assertNotIn("Commit generated ARK outputs", workflow)
-        self.assertIn("Generated ARK artifact is missing $TRANSLATED_DIR", upload_job)
+        # The user-facing error label may change. Missing inputs must
+        # still stop the build before any submission can take place.
+        run = upload_job.split(build_step, 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("Restore private content and attachments", upload_job)
+        self.assertLess(upload_job.index(download_step), upload_job.index("Restore private content and attachments"))
+        self.assertLess(upload_job.index("Restore private content and attachments"), upload_job.index(build_step))
+        preflight, _, task = run.partition("ARGS=()")
+        self.assertTrue(task)
+        self.assertRegex(preflight, r'(?m)^\s*TRANSLATED_DIR="[^"]+/\$DATE"\s*$')
+        self.assertRegex(preflight, r'if \[ ! -d "\$TRANSLATED_DIR" \]; then\s+'
+                                    r'echo "::error::[^"\n]+"\s+exit 1\s+fi\b')
         self.assertNotIn("nothing to upload", upload_job)
 
     def test_dispatch_can_replay_an_artifact_from_a_prior_run(self) -> None:
