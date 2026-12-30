@@ -47,7 +47,27 @@ function period(row) {
     if (r.sessions < min || !fields.every(field => count(r[field]) && r[field] <= r.sessions)) continue;
     sources[id] = Object.fromEntries(fields.map(field => [field, r[field]]));
   }
-  return { start: row.start, end: row.end, sources };
+  const result = { start: row.start, end: row.end, sources };
+  function unique(channel, dimension, label) {
+    const values = row.rows.filter(r => r?.channel === channel && r.dimension === dimension && r.label === label);
+    if (values.length === 1 && count(values[0].sessions) && values[0].sessions >= 2) return values[0];
+  }
+  const total = unique("ai_referral", "tagged_ai", "all")?.sessions;
+  const chatgpt = unique("ai_referral", "tagged_ai", "chatgpt")?.sessions;
+  if (count(total) && count(chatgpt) && sources.allAI && sources.chatgpt
+      && chatgpt <= total && total <= sources.allAI.sessions && chatgpt <= sources.chatgpt.sessions
+      && sources.chatgpt.sessions <= sources.allAI.sessions) {
+    result.tagged = {chatgpt, total};
+  }
+  const later = ["sessions", "later_detail_ready", "later_registration", "later_download"];
+  for (const key of ["first", "return"]) {
+    const record = unique("observed_entry", "navigation_phase", key + "/chatgpt");
+    if (record && later.every(k => count(record[k]) && record[k] <= record.sessions)) {
+      result.navigation ??= {};
+      result.navigation[key] = Object.fromEntries(later.map(k => [k, record[k]]));
+    }
+  }
+  return result;
 }
 
 function intake(group) {

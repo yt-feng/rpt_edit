@@ -49,6 +49,37 @@ test("only allowlisted nonidentifying counters from matching closed date ranges 
   for (const part of projectDiscovery(data,before,after).periods) assert.equal(part.sources.chatgpt,undefined);
 });
 
+test("shares use counted denominators and later events stay separate from attribution", () => {
+  const data = sample();
+  const rows = data.discovery_outcomes[1].rows;
+  const tag = (label, sessions) => ({channel:"ai_referral", dimension:"tagged_ai", label, sessions});
+  const nav = {channel:"observed_entry", dimension:"navigation_phase", label:"return/chatgpt", sessions:3,
+    later_detail_ready:2, later_registration:1, later_download:0, misc:"private-marker"};
+  rows.push({...row,dimension:"total",label:"all",sessions:20}, tag("all",12), tag("chatgpt",8), nav,
+    {...nav,label:"first/chatgpt",sessions:1,later_detail_ready:0}, {...nav,label:"return/private-marker"});
+  const review = projectDiscovery(data,before,after);
+  assert.equal(review.periods[0].tagged,undefined);
+  assert.deepEqual(review.periods[1].tagged,{total:12,chatgpt:8});
+  assert.deepEqual(review.periods[1].navigation,{return:{sessions:3,later_detail_ready:2,later_registration:1,later_download:0}});
+  assert.equal(review.periods[1].sources.chatgpt.sessions,10);
+  assert.ok(!JSON.stringify(review).includes("private-marker"));
+  const values=[];
+  const doc={createElement:() => ({set textContent(text){values.push(text);}, setAttribute(){}, append(){}})};
+  renderDiscoveryReview({ownerDocument:doc, replaceChildren(){}},{review});
+  assert.ok(values.includes("10 / 20 · 50.00%") && values.includes("8 / 12 · 66.67%"));
+  assert.ok(values.includes("同次会话再次进入") && values.includes("0"));
+  for (const extra of [tag("all",5),tag("chatgpt",1)]) {
+    rows.push(extra);
+    assert.equal(projectDiscovery(data,before,after).periods[1].tagged,undefined);
+    rows.pop();
+  }
+  rows.find(r => r.dimension==="tagged_ai" && r.label==="all").sessions=21;
+  nav.later_download=4;
+  const invalid=projectDiscovery(data,before,after).periods[1];
+  assert.equal(invalid.tagged,undefined);
+  assert.equal(invalid.navigation,undefined);
+});
+
 test("grant counts keep an independent time window and external corroboration", () => {
   const data = granted();
   assert.deepEqual(projectGrants(data,after), {through:after, registrations:12, grants:4, chatgpt:3, external:1});
