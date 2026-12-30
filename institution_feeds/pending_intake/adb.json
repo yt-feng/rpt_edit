@@ -1,8 +1,24 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2026-12-30T00:00:00+08:00",
+  "retry_at": "2026-12-31T00:00:00+08:00",
   "items": {
+    "1201156": {
+      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
+      "published": "2026-12-21",
+      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1201956": {
+      "source_url": "https://www.adb.org/publications/trade-climate-initiatives-georgia",
+      "published": "2026-12-28",
+      "title": "Trade and Climate Initiatives in Georgia",
+      "observed_at": "2026-12-29T04:07:54.936784+00:00",
+      "since_days": 7,
+      "run_id": "52445915499"
+    },
     "1200741": {
       "source_url": "https://www.adb.org/publications/her-drive-electric-vehicle-value-chain-bangladesh",
       "published": "2026-12-18",
@@ -43,21 +59,37 @@
       "since_days": 7,
       "run_id": "50958678653"
     },
-    "1201156": {
-      "source_url": "https://www.adb.org/publications/global-trade-challenges-private-sector-developing-asia",
-      "published": "2026-12-21",
-      "title": "Navigating Global Trade Challenges: Private Sector Businesses in Developing Asia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+    "1202221": {
+      "source_url": "https://www.adb.org/publications/critical-uncertainties-png-transport-sector",
+      "published": "2026-12-29",
+      "title": "Critical Uncertainties for Papua New Guinea’s Transport Sector",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
       "since_days": 7,
-      "run_id": "50958678653"
+      "run_id": "52662046886"
     },
-    "1201956": {
-      "source_url": "https://www.adb.org/publications/trade-climate-initiatives-georgia",
-      "published": "2026-12-28",
-      "title": "Trade and Climate Initiatives in Georgia",
-      "observed_at": "2026-12-29T04:07:54.936784+00:00",
+    "1202146": {
+      "source_url": "https://www.adb.org/publications/transport-demand-trends-papua-new-guinea",
+      "published": "2026-12-29",
+      "title": "Transport Demand and Trends in Papua New Guinea",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
       "since_days": 7,
-      "run_id": "52445915499"
+      "run_id": "52662046886"
+    },
+    "1202161": {
+      "source_url": "https://www.adb.org/publications/labor-working-conditions-good-practice-note",
+      "published": "2026-12-29",
+      "title": "Labor and Working Conditions: Good Practice Note",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
+      "since_days": 7,
+      "run_id": "52662046886"
+    },
+    "1202196": {
+      "source_url": "https://www.adb.org/publications/trade-policy-green-transition-lao-pdr",
+      "published": "2026-12-29",
+      "title": "Using Trade Policy for the Green Transition in the Lao People’s Democratic Republic",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
+      "since_days": 7,
+      "run_id": "52662046886"
     }
   }
 }
