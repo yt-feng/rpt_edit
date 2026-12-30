@@ -99,6 +99,7 @@ jobs:
         env:
           QUEUE_KEY: ${{ secrets.BUFFER_AUX_API_KEY }}
           QUEUE_SETTINGS: ${{ secrets.BUFFER_AUX_CONFIG }}
+          QUEUE_AUDIENCE: ${{ secrets.QUEUE_AUDIENCE }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         run: python -B scripts/queue_runner.py auxiliary
       - name: Restore checkpoint
@@ -114,6 +115,7 @@ jobs:
         env:
           QUEUE_KEY: ${{ secrets.BUFFER_API_KEY }}
           QUEUE_SETTINGS: ${{ secrets.BUFFER_CHANNELS_JSON }}
+          QUEUE_AUDIENCE: ${{ secrets.QUEUE_AUDIENCE }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
           ACKNOWLEDGE: ${{ inputs.acknowledge }}
           CORRECT_QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile == 'primary-correction' }}
