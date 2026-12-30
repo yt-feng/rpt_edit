@@ -25,6 +25,40 @@ PUBLIC_ASSET_NAMES = ('styles.css', 'blog.css', 'locale.css', 'extended-locales.
 ASSET_ROOT = Path(__file__).resolve().parent.parent / 'portal_suite/locale_assets'
 SITE_ASSETS = ASSET_ROOT.parent / 'site_src/assets'
 
+# The three earnings guides have their own complete, route-specific titles.
+# Keep their inputs stable. Other collections describe what readers can find.
+COLLECTION_HEADINGS = {
+    "zh-Hant": "投行研報與市場解讀", "yue": "投行研報同市場分析",
+    "es": "Informes de bancos de inversión y análisis de mercados",
+    "pt": "Relatórios de bancos de investimento e análise de mercado",
+    "tr": "Yatırım bankası raporları ve piyasa analizleri",
+    "ru": "Обзоры инвестбанков и анализ рынков",
+    "th": "บทวิเคราะห์จากวาณิชธนกิจและแนวโน้มตลาด",
+    "vi": "Báo cáo ngân hàng đầu tư và phân tích thị trường",
+    "ms": "Laporan bank pelaburan dan analisis pasaran",
+    "id": "Riset bank investasi dan analisis pasar",
+    "tl": "Mga ulat ng investment bank at pagsusuri sa merkado",
+    "hi": "निवेश बैंकों की रिपोर्ट और बाज़ार विश्लेषण",
+    "pl": "Raporty banków inwestycyjnych i analizy rynku",
+    "cs": "Zprávy investičních bank a analýzy trhu",
+    "nl": "Onderzoeksrapporten van zakenbanken en marktanalyses",
+    "km": "របាយការណ៍ធនាគារវិនិយោគ និងការវិភាគទីផ្សារ",
+    "my": "ရင်းနှီးမြှုပ်နှံမှုဘဏ် အစီရင်ခံစာများနှင့် စျေးကွက်သုံးသပ်ချက်",
+    "fa": "گزارش‌های بانک‌های سرمایه‌گذاری و تحلیل بازار",
+    "gu": "ઇન્વેસ્ટમેન્ટ બેંકોના અહેવાલ અને બજાર વિશ્લેષણ",
+    "ur": "سرمایہ کاری بینکوں کی رپورٹس اور مارکیٹ کا تجزیہ",
+    "te": "పెట్టుబడి బ్యాంకుల నివేదికలు మరియు మార్కెట్ విశ్లేషణ",
+    "mr": "गुंतवणूक बँकांचे अहवाल आणि बाजार विश्लेषण",
+    "he": "דוחות של בנקי השקעות וניתוח שווקים",
+    "bn": "বিনিয়োগ ব্যাংকের প্রতিবেদন ও বাজার বিশ্লেষণ",
+    "ta": "முதலீட்டு வங்கி அறிக்கைகளும் சந்தைப் பகுப்பாய்வும்",
+    "uk": "Звіти інвестиційних банків та аналіз ринків",
+    "bo": "མ་འཇོག་དངུལ་ཁང་གི་སྙན་ཐོ་དང་ཁྲོམ་རའི་དཔྱད་ཞིབ།",
+    "kk": "Инвестициялық банктердің есептері және нарық талдауы",
+    "mn": "Хөрөнгө оруулалтын банкны тайлан ба зах зээлийн шинжилгээ",
+    "ug": "مەبلەغ سېلىش بانكىلىرىنىڭ دوكلاتى ۋە بازار تەھلىلى",
+}
+
 
 def ui_assets() -> dict[str, bytes]:
     return {'assets/' + name: (ASSET_ROOT / name).read_bytes() for name in ASSETS}
@@ -181,18 +215,27 @@ def standard_homepage(locale: str, pages: list[tuple[str, bytes]], *, origin=ORI
 <div class="blog-card-meta"><time datetime="{escape(row['date'], quote=True)}">{escape(row['date'])}</time><span>{escape(NATIVE[locale])}</span><span lang="en">{row['kind']}</span></div>
 <h2><a href="{escape(row['canonical'], quote=True)}">{row['title']}</a></h2><p>{escape(row['description'])}</p></article>''')
     canonical = origin+'/'+locale+'/'
+    brand = unescape(re.search(r'<a class="brand"[^>]*>.*?<span>([^<]+)</span>', top, re.S)[1])
+    heading = COLLECTION_HEADINGS.get(locale, "")
+    name = heading + " | " + brand if heading else brand + " · " + NATIVE[locale]
+    description = heading + " · " + unescape(first["title"]) if heading else name
+    social = (f'<meta property="og:title" content="{escape(name, quote=True)}">'
+              f'<meta property="og:description" content="{escape(description, quote=True)}">'
+              f'<meta property="og:url" content="{escape(canonical, quote=True)}">') if heading else ""
+    source_link = ('<p><a lang="zh-Hans" href="/cn/">简体中文研报与解读</a></p>'
+                   if locale == "zh-Hant" else "")
     schema = json.dumps({'@context': 'https://schema.org', '@type': 'CollectionPage', 'url': canonical,
-                         'name': 'KC桌面 · '+NATIVE[locale], 'inLanguage': locale,
+                         'name': name, 'inLanguage': locale,
                          'mainEntity': {'@type': 'ItemList', 'numberOfItems': len(parts),
                                         'itemListElement': [{'@type': 'ListItem', 'position': i+1, 'url': p['canonical']}
                                                             for i, p in enumerate(parts)]}}, ensure_ascii=False).replace('<', '\\u003c')
     rendered = f'''<!doctype html><html lang="{locale}" dir="{direction(locale)}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>KC桌面 · {escape(NATIVE[locale])}</title>
-<meta name="description" content="KC桌面 · {escape(NATIVE[locale], quote=True)}"><meta name="robots" content="index,follow">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(name)}</title>
+<meta name="description" content="{escape(description, quote=True)}"><meta name="robots" content="index,follow">{social}
 <link rel="canonical" href="{escape(canonical, quote=True)}"><script type="application/ld+json">{schema}</script>{asset_markup(index=True, origin=origin, asset_hashes=asset_hashes)}</head>
 <body class="blog-page extended-page" data-page="blog-article" data-extended-ui="{UI_VERSION}">{top}
 <main class="shell"><section class="search-panel" aria-labelledby="extendedTitle">
-<div class="search-copy"><p class="blog-kicker">KC桌面</p><h1 id="extendedTitle">{escape(NATIVE[locale])}</h1>
+<div class="search-copy"><p class="blog-kicker">{escape(brand)}</p><h1 id="extendedTitle">{escape(heading or NATIVE[locale])}</h1>
 <p class="subtle">{first['access']}</p></div>
 <label class="search-box search-main"><span lang="en">Search</span><input id="extendedSearch" type="search" autocomplete="off" aria-label="Search" placeholder="Search"></label>
 <div class="filter-grid" lang="en">
@@ -201,7 +244,7 @@ def standard_homepage(locale: str, pages: list[tuple[str, bytes]], *, origin=ORI
 <label class="filter-control"><span>To</span><input id="extendedTo" type="date"></label>
 <label class="filter-control"><span>Sort</span><select id="extendedSort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label>
 </div><div class="filter-actions"><span id="extendedCount" role="status" aria-live="polite">{len(parts)}</span><button id="extendedClear" type="button" lang="en">Clear</button></div></section>
-<section class="results-section"><div class="results-heading"><h2>KC桌面 · {escape(NATIVE[locale])}</h2></div>
+<section class="results-section"><div class="results-heading"><h2>{escape(brand)} · {escape(NATIVE[locale])}</h2></div>{source_link}
 <div id="extendedResults" class="blog-card-grid">{''.join(cards)}</div><p id="extendedEmpty" class="empty-state" lang="en" hidden>No matching pages. <a href="{origin}/">Search the source catalog →</a></p>
 <nav class="pagination-bar" lang="en" aria-label="Pagination"><button id="extendedPrev" type="button">Previous</button><span id="extendedPage" aria-live="polite">1</span><button id="extendedNext" type="button">Next</button></nav>
 </section></main>{footer}</body></html>\n'''.encode()
@@ -252,8 +295,9 @@ def portal_homepage(source: str, collection: bytes, locale: str, pages, *, origi
     parser = PortalLinks(locale, {url for url, raw in pages}, origin)
     parser.feed(main[0]); parser.close()
     body = ''.join(parser.parts)
+    heading = COLLECTION_HEADINGS.get(locale) or unescape(re.search(r'<title>([^<]+)</title>', collection.decode())[1])
     body = re.sub(r'(<h1\b[^>]*id="searchTitle"[^>]*>).*?(</h1>)',
-                  lambda m: m[1]+'KC桌面 · '+escape(NATIVE[locale])+m[2], body, count=1, flags=re.S)
+                  lambda m: m[1]+escape(heading)+m[2], body, count=1, flags=re.S)
     html = collection.decode()
     local_results = re.search(r'<section class="results-section">.*?</section>', html, re.S)[0]
     controls = f'''<div class="filter-grid" lang="en"><label class="filter-control"><span>Content</span>

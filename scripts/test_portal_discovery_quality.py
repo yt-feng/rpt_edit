@@ -48,6 +48,71 @@ def nodes(html):
     return {node['@type']: node for node in schema.get('@graph', [schema])}
 
 
+class PublicEntryTests(unittest.TestCase):
+    def test_browser_titles_preserve_the_source_and_distinguish_interpretations(self):
+        item = report(title_zh='美银-美光存储器研究-260922')
+        row, = builder.prepare_blog_discovery([article()], [item])
+        for page, prefix in [
+            (builder.render_report_seo_page(item, BASE, '2026-09-23', []), '美银研报：美光（MU.US）存储器研究（2026-09-22）'),
+            (builder.render_blog_article(row, BASE), '美银研报解读：美光（MU.US）存储器研究解读'),
+        ]:
+            name = nodes(page)['WebPage']['name']
+            self.assertTrue(name.startswith(prefix), name)
+            self.assertIn(f"<title>{name}</title>", page)
+            self.assertIn(f'property="og:title" content="{name}"', page)
+            self.assertIn(f'name="twitter:title" content="{name}"', page)
+            self.assertEqual(name.count(builder.BLOG_PUBLIC_BRAND), 1)
+        schema = nodes(builder.render_report_seo_page(item, BASE, '2026-09-23', []))['Report']
+        self.assertEqual(schema['name'], item['title_zh'])
+        self.assertEqual(schema['alternateName'], item['title'])
+        self.assertNotIn("datePublished", schema)
+        self.assertEqual(builder.reading_browser_title(article()), builder.blog_public_title(article()['title']))
+        self.assertIn("260932", quality.search_subject("芯片-260932", "Memory-260932", issue=True))
+        self.assertNotIn("MU.US", quality.search_subject("美光", "Memory-260932", issue=True))
+        self.assertIn("台积电（TSMC）", quality.search_subject("台积电", "GS-TSMC-260930", issue=True))
+
+    def test_library_includes_only_visible_canonical_pairs_and_real_search(self):
+        item = report()
+        posts = [article(), article(slug='unmatched', title='Do not pair', content='No source here')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            builder.build_seo_outputs(root, {"items": [item]}, blog_articles=posts)
+            body = (root / 'cn/index.html').read_text()
+            self.assertIn(f'rel="canonical" href="{BASE.rstrip("/")}/cn/"', body)
+            self.assertIn('method="get" action="/"', body)
+            self.assertIn('name="q"', body)
+            self.assertIn('src="/assets/analytics.js"', body)
+            self.assertIn('/reports/report-a.html', body)
+            self.assertIn(f'/blog/{article()["slug"]}.html', body)
+            self.assertIn(item['title'], body)
+            self.assertNotIn("Do not pair", body)
+            self.assertEqual(nodes(body)['CollectionPage']['mainEntity']['numberOfItems'], 1)
+            for path in ('llms.txt', 'llms-full.txt', 'sitemap-pages.xml', 'about.html', 'reports/index.html'):
+                self.assertIn('/cn/', (root/path).read_text())
+            self.assertNotIn('/reports/report-a.html',
+                             builder.render_reading_library([], builder.prepare_blog_discovery(posts, [item]),
+                                                            [], [], BASE, '2026-09-23'))
+
+    def test_only_single_ticker_company_titles_supply_a_missing_subject(self):
+        src = "BMO-Example Energy Inc. (EXM.US) Quarterly results"
+        label = quality.discovery_title("BMO：产量与订单变化", src, None, builder.INSTITUTION_HUBS, reading=True)
+        self.assertEqual(label, "BMO研报解读：Example Energy（EXM.US）产量与订单变化")
+        self.assertEqual(quality.discovery_title("AI：订单", "AI-Orders", None, builder.INSTITUTION_HUBS), "AI：订单")
+        for original in ("Example (EXM.US) vs Another (ABC.US)", "Market outlook (EXM.US)",
+                         "Example (2026)", "Example: customer change (EXM.US)"):
+            self.assertEqual(quality.reading_subject("订单变化", original), "订单变化")
+        self.assertEqual(quality.reading_subject("订单变化", "Example Co., Ltd.(002048) Update"),
+                         "Example（002048）订单变化")
+
+    def test_brand_names_are_derived_from_the_visible_public_identity(self):
+        host = "https://library.example.org"
+        aliases = quality.site_aliases(host, "AB文库")
+        self.assertEqual(aliases, ["library", "AB 文库"])
+        graph = nodes(builder.render_about_page(host, "2026-09-23"))
+        self.assertEqual(graph["WebSite"]["alternateName"], graph["Organization"]["alternateName"])
+        self.assertIn("library", graph["WebSite"]["alternateName"])
+
+
 class InstitutionQualityTests(unittest.TestCase):
     def test_known_mistranslations_are_repaired_without_changing_other_banks_in_body(self):
         for wrong in ('花旗', '摩根大通'):

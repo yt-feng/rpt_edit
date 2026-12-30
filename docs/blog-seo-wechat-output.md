@@ -142,12 +142,11 @@ is applied by the static renderer, not persisted as part of the ingestion
 identity. This keeps article fingerprints and URLs stable if an upstream title
 already contains the suffix.
 
-The same normalized title is used in:
-
-- Blog cards and article headings;
-- the HTML document title;
-- Open Graph and Twitter metadata;
-- `BlogPosting.headline` in JSON-LD.
+Blog cards, article headings and `BlogPosting.headline` use the normalized
+editorial title. The HTML document title, WebPage name, Open Graph title
+and Twitter title share the discovery title. For a verified report match,
+this can include an interpretation label and a source-backed company name or
+trading code. Independent articles and bilingual scripts keep their own titles.
 
 The Blog landing page uses `KC桌面` naturally in its visible introduction,
 description metadata, Open Graph metadata, and Blog JSON-LD. It must not repeat

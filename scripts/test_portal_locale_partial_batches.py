@@ -207,6 +207,15 @@ class PlainRepairTests(unittest.TestCase):
 
 
 class PartialBatchTests(unittest.TestCase):
+    def test_source_library_and_site_identity_have_no_synthetic_language_copy(self):
+        site = "https://portal.example.invalid"
+        for code in builder.LOCALES:
+            self.assertEqual(builder.rewrite_public_url("/cn/", code, site), site + "/cn/")
+            for name in ("website", "organization"):
+                data = {"@id": site + "/#" + name, "@type": "WebSite", "alternateName": ["Original Brand"]}
+                self.assertEqual(builder.json_ld_walk(data, locale=code, cache=builder.empty_cache(),
+                                                      site_url=site)["alternateName"], data["alternateName"])
+
     def test_structured_entity_aliases_are_identity_not_untranslated_prose(self):
         alias = "Bank of America Merrill Lynch"
         node = {"@type": "Organization", "name": "Bank of America", "alternateName": [alias]}
