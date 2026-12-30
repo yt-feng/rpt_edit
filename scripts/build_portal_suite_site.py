@@ -4252,11 +4252,14 @@ def prepare_blog_discovery(articles: list[dict[str, Any]], report_items: list[di
                            retired_ids: set[str] | None = None) -> list[dict[str, Any]]:
     source_index = ReportSourceIndex(report_items, INSTITUTION_HUBS)
     overrides = discovery_editorial_overrides()
+    def permitted_copy(row):
+        return row["id"] not in (retired_ids or set()) and not member_only_report(row)
+
     result = []
     for raw in articles:
         article = dict(raw)
         article.pop("_source_report", None)
-        status, report = source_index.resolve(article)
+        status, report = source_index.resolve(article, permitted=permitted_copy)
         article["_source_status"] = status
         if report is not None:
             article["_source_report"] = report

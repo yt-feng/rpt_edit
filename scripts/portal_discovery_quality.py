@@ -204,8 +204,8 @@ def _issue_identity(name: str, registry: tuple, *, intake: bool = False) -> tupl
 class ReportSourceIndex:
     """Exact normalized source-name or validated-ID matching, built once.
 
-    Dates/numbers are retained. Multiple matching reports stay ambiguous: an
-    article's publication date is not evidence of a report's publication date.
+    Dates and numbers are retained. Only a confirmed archived copy can be
+    ignored when one usable copy of the same dated issue remains.
     """
     def __init__(self, items: list[dict[str, Any]], definitions: Iterable[dict] = ()) -> None:
         self.issuers = _issuer_labels(definitions)
@@ -238,14 +238,35 @@ class ReportSourceIndex:
                         self.by_issue[identity].add(rid)
         return self.by_issue.get(key, set())
 
-    def resolve(self, article: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    def _available_issue(self, original, candidates, permitted):
+        identity = _issue_identity(original, self.issuers, intake=True)
+        if not identity or not identity[0] or not permitted:
+            return None
+        active = []
+        issuers = set()
+        for rid in candidates:
+            row = self.by_id[rid]
+            if not permitted(row):
+                return None
+            issuers.add(str(row.get("bank_code") or "").strip().casefold())
+            if any(_issue_identity(str(row.get(field) or ""), self.issuers) != identity
+                   for field in ("filename", "title")):
+                return None
+            if row.get("available") is True and not row.get("pdf_archived"):
+                active.append(row)
+            elif not (row.get("available") is False and row.get("pdf_archived") is True):
+                return None
+        return active[0] if len(active) == 1 and len(issuers) == 1 and "" not in issuers else None
+
+    def resolve(self, article: dict[str, Any], *, permitted=None) -> tuple[str, dict[str, Any] | None]:
         names = original_report_names(article)
         explicit_id = str(article.get("source_report_id") or "")
         if len(names) > 1 and len({document_name_key(name) for name in names}) > 1:
             return "ambiguous", None
         candidates = set().union(*(self.by_name.get(document_name_key(name), set()) for name in names))
-        if (article.get("source_binding") == ISSUE_BINDING and len(names) == 1
-                and names[0] == article.get("source_report_name")):
+        dated = (article.get("source_binding") == ISSUE_BINDING and len(names) == 1
+                 and names[0] == article.get("source_report_name"))
+        if dated:
             candidates.update(self._same_issue(names[0]))
         if explicit_id:
             if explicit_id in self.duplicate_ids:
@@ -255,8 +276,11 @@ class ReportSourceIndex:
             if names and explicit_id not in candidates:
                 return "conflict", None
             return "matched", self.by_id[explicit_id]
-        if candidates & self.duplicate_ids or len(candidates) > 1:
+        if candidates & self.duplicate_ids:
             return "ambiguous", None
+        if len(candidates) > 1:
+            active = self._available_issue(names[0], candidates, permitted) if dated else None
+            return ("matched", active) if active is not None else ("ambiguous", None)
         if len(candidates) == 1:
             return "matched", self.by_id[next(iter(candidates))]
         return ("unmatched" if names else "not_provided"), None

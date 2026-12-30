@@ -221,6 +221,21 @@ class VerifiedReadingsTests(unittest.TestCase):
         with patch.object(intake, "split_hard_blocked_blog_articles", return_value=([], [1])):
             self.assertEqual(self.build("other")["ready"], 0)
 
+    def test_replay_persists_when_a_confirmed_archived_alias_appears(self):
+        issue = "BofA-Market study volume 4-260922.pdf"
+        active = dict(REPORT, bank_code="BofA", filename=issue, title=issue[:-4])
+        copy = dict(active, id="2"*24, available=False, pdf_archived=True)
+        for key in ("filename", "title"):
+            copy[key] = copy[key].replace("BofA-", "BofA Securities-")
+        bundle = dict(source_report_name="0001-07-" + copy["filename"], source_binding=site.ISSUE_BINDING,
+                      fingerprint="3"*64, title="Market study", slug="example", content="<p>Reading</p>")
+        for reports in ([active], [active, copy], [copy, active]):
+            self.assertEqual(intake.eligible([bundle], {"items": reports}, {}), {bundle["fingerprint"]: active["id"]})
+        self.assertFalse(intake.eligible([bundle], {"items": [copy]}, {}))
+        self.assertFalse(intake.eligible([bundle], {"items": [dict(active, pdf_archived=True)]}, {}))
+        self.assertFalse(intake.eligible([bundle], {"items": [active, copy]}, {"retired_report_ids": [active["id"]]}))
+        self.assertFalse(intake.eligible([bundle], {"items": [active, copy]}, {"member_only_blog_slugs": ["example"]}))
+
     def test_corrupt_retained_record_or_conflicting_write_stops_build(self):
         self.build()
         self.client.items[self.client.writes[0]] = b"{}"

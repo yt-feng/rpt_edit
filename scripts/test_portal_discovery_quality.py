@@ -413,6 +413,28 @@ class IntakeBindingTests(unittest.TestCase):
         self.assertNotIn('source_report_id', source)
         self.assertNotIn(self.prefix, article_html)
 
+    def test_archived_alias_preserves_the_only_available_verified_issue(self):
+        active = report()
+        old = report('older', available=False, pdf_archived=True)
+        for key in ('title', 'filename'):
+            old[key] = old[key].replace('BofA-', 'BofA Securities-')
+        incoming = self.fresh(source_report_name=self.name.replace(active['bank_name'], 'BofA Securities'))
+        for group in ([active, old], [old, active]):
+            row, = builder.prepare_blog_discovery([incoming], group)
+            self.assertEqual((row['_source_status'], row['source_report_id']), ('matched', active['id']))
+            self.assertEqual(nodes(builder.render_blog_article(row, BASE))['BlogPosting']['citation']['url'],
+                             BASE + '/reports/' + active['id'] + '.html')
+        for changes in [dict(pdf_archived=False), dict(available=True), dict(available=None),
+                        dict(bank_code='OTHER'), dict(bank_code=''), dict(title=old['title']+' extra'),
+                        dict(filename=old['filename'].replace('260922', '260926')), dict(institution='JEF')]:
+            row, = builder.prepare_blog_discovery([incoming],[active, dict(old, **changes)])
+            self.assertEqual(row['_source_status'], 'ambiguous', changes)
+        for banned in [active['id'],old['id']]:
+            row, = builder.prepare_blog_discovery([incoming], [active, old], retired_ids={banned})
+            self.assertEqual(row['_source_status'], 'ambiguous')
+        row, = builder.prepare_blog_discovery([incoming], [active, old, report('another')])
+        self.assertEqual(row['_source_status'], 'ambiguous')
+
     def test_delayed_and_withdrawn_sources_do_not_expose_restricted_records(self):
         entry = self.fresh()
         pending = builder.prepare_blog_discovery([entry], [])[0]
