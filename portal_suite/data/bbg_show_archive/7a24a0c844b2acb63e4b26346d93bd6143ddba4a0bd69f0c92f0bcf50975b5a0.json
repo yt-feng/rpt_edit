@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "7a24a0c844b2acb63e4b26346d93bd6143ddba4a0bd69f0c92f0bcf50975b5a0",
+  "slug": "bbg-20261230-7a24a0c844b2acb6",
+  "date": "2026-12-30",
+  "title": "谷歌Gemini代码遭窃 云测试环境被入侵",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-29/hacker-steals-google-gemini-ai-code-video",
+  "start": 0.0,
+  "end": 86.28,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 5.54,
+      "en": "Let's take a look at the shares of Alphabet. They're down just about 1% here on the day.",
+      "zh": "我们来看一下Alphabet的股价。今天下跌了约1%。"
+    },
+    {
+      "start": 5.54,
+      "end": 11.8,
+      "en": "And in fact, overall, a share of Alphabet on pace actually for the worst annual loss going back to 2022.",
+      "zh": "事实上，整体来看，Alphabet股价正走向自2022年以来最差的年度表现。"
+    },
+    {
+      "start": 11.8,
+      "end": 20.2,
+      "en": "Some of the news today that seems to be moving the stock involves what we're now learning is a hacker who apparently breached a cloud testing environment",
+      "zh": "今天似乎影响股价的一些消息涉及一名黑客，他显然侵入了云测试环境，"
+    },
+    {
+      "start": 20.2,
+      "end": 27.16,
+      "en": "that had hosted Alphabet's Gemini artificial intelligence models and apparently stole copies of their code.",
+      "zh": "该环境曾托管Alphabet的Gemini人工智能模型，黑客显然窃取了代码副本。"
+    },
+    {
+      "start": 27.16,
+      "end": 36.52,
+      "en": "There are reports out that the FBI isn't investigating the breach which apparently happened over the Christmas Day holiday on December 24th and 25th.",
+      "zh": "有报道称，FBI并未调查这起入侵事件，该事件显然发生在12月24日和25日圣诞节假期期间。"
+    },
+    {
+      "start": 36.52,
+      "end": 40.4,
+      "en": "Bloomberg Executive Editor for Technology. Tom Giles has been following this story.",
+      "zh": "彭博科技执行主编Tom Giles一直在跟进此事。"
+    },
+    {
+      "start": 40.4,
+      "end": 49.64,
+      "en": "He joins us right now to talk a little bit more about this. And Tom, give me a sense, first of all, as to what Alphabet and Google are saying actually happen.",
+      "zh": "他现在加入我们，进一步谈谈。Tom，首先请说说Alphabet和谷歌对实际发生的情况有何说法。"
+    },
+    {
+      "start": 49.64,
+      "end": 57.16,
+      "en": "Well, thus far, they're not saying a lot. What they are saying, as you indicated, is there was some stolen code.",
+      "zh": "嗯，到目前为止，他们说得不多。正如你所说，他们表示有一些代码被盗。"
+    },
+    {
+      "start": 57.16,
+      "end": 65.36,
+      "en": "They didn't access user data. They didn't access customer data as far as Google has shared with us thus far.",
+      "zh": "据谷歌迄今向我们透露，他们没有访问用户数据，也没有访问客户数据。"
+    },
+    {
+      "start": 65.36,
+      "end": 72.36,
+      "en": "And everything is working properly. Google is cooperating with the FBI at this point.",
+      "zh": "一切运行正常。谷歌目前正在配合FBI。"
+    },
+    {
+      "start": 72.36,
+      "end": 80.16,
+      "en": "But what's so interesting about this particular breach is that they exploit it and employee credentials.",
+      "zh": "但这次入侵的特别之处在于，他们利用了员工凭证。"
+    },
+    {
+      "start": 80.16,
+      "end": 86.28,
+      "en": "It's not clear exactly how the hacker got them. Google has said it's not an insider job.",
+      "zh": "目前尚不清楚黑客是如何获取这些凭证的。谷歌表示这不是内部人员所为。"
+    }
+  ]
+}
