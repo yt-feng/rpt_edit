@@ -1437,33 +1437,7 @@ jobs:
         run: |
           set -euo pipefail
           origin="$LIVE_ORIGIN"
-          accepted=0
-          for attempt in $(seq 1 8); do
-            if python3 -B scripts/fetch_release_asset.py \
-              --url "$origin/.well-known/edge-state" --output "$RUNNER_TEMP/live-state-after.json" \
-              --label "live-state-after" --max-time 15 --max-total-time 20 --attempts 1 --json \
-              && STATE_PATH="$RUNNER_TEMP/live-state-after.json" python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          state = json.loads(Path(os.environ["STATE_PATH"]).read_text(encoding="utf-8"))
-          expected = {
-              "schema_version": 1,
-              "slot": os.environ["STATIC_SLOT"],
-              "release_id": os.environ["STATIC_RELEASE"],
-              "tree_sha256": os.environ["STATIC_TREE_SHA256"],
-          }
-          if state != expected:
-              raise SystemExit("Prepared Edge state is not active")
-          PY
-            then
-              accepted=1
-              break
-            fi
-            sleep 3
-          done
-          test "$accepted" = 1
+          python3 -B scripts/verify_edge_activation.py
           python3 -B scripts/edge_route_cutover.py verify
           python3 -B scripts/fetch_release_asset.py \
             --url "$origin/.well-known/edge-release/$STATIC_RELEASE/data/catalog.json" --output "$RUNNER_TEMP/release-catalog.json" \
