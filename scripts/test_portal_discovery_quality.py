@@ -362,6 +362,11 @@ class IntakeBindingTests(unittest.TestCase):
         index = quality.ReportSourceIndex([report()], builder.INSTITUTION_HUBS)
         self.assertEqual(index.resolve(self.fresh())[0], 'matched')
         self.assertEqual(index.resolve(self.fresh(source_report_name=self.name[5:]))[0], 'matched')
+        imprint = self.name.replace(report()['bank_name'], 'BofA Securities')
+        self.assertEqual(index.resolve(self.fresh(source_report_name=imprint))[0], 'matched')
+        for wrong in (imprint.replace('Securities', 'Research'), imprint.replace('260922', '260923'),
+                      imprint.replace('Memory', 'Memory 2')):
+            self.assertEqual(index.resolve(self.fresh(source_report_name=wrong))[0], 'unmatched')
         for a, b in [('260922','260923'), ('260922','260932'), ('260922',''), ('Memory', 'Memory 2'),
                      (report()['bank_name'], 'MS'), ('0001-', '2026-'), ('MU.US', 'MU.UK')]:
             self.assertEqual(index.resolve(self.fresh(source_report_name=self.name.replace(a,b)))[0], 'unmatched')
