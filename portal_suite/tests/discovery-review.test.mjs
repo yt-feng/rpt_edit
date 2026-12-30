@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import { readDiscoveryReview, projectDiscovery, projectGrants } from "../../workers/portal-suite-worker/src/discovery-review.js";
+import { renderDiscoveryReview } from "../site_src/assets/admin-discovery.js";
+
+const base = "_analytics/reviews/weekly/";
+const members = "_analytics/formal-members/v1/";
+const before = "2025-01-01", after = "2025-01-14";
+const row = { channel: "ai_referral", dimension: "provider", label: "chatgpt", sessions: 10,
+  detail_ready: 6, registration_start: 4, registration_sessions: 3, ready_before_registration: 2,
+  registration_before_download: 1, registration_or_membership: 4, other: "private-marker" };
+const sample = () => ({schema: "portal-growth-review-v1", start_date: before, end_date: after,
+  privacy: {visitor_ids_included: false, session_ids_included: false, email_addresses_included: false},
+  discovery_outcomes: [{start: before, end: "2025-01-07", rows:[row]},
+    {start: "2025-01-08", end: after, rows:[row, {...row, label: "private-marker"},
+      {...row, dimension:"provider_signal", label: "chatgpt/tag_only"},
+      {...row, channel: "buffer_social", dimension: "total", label:"all", sessions: 1}]}],
+  complete_intake_week: [{observation_dates: {"7":[before,"2025-01-07"]}, complete_intakes: {"7": 50},
+    provider_rows: [{provider:"chatgpt", evidence:"all", scope:"cohort", bucket:"7", sessions: 3, records_reached: 2,
+      ready_same_record: 2, ready_then_registration: 1, ignored:"private-marker"}]}]});
+const granted = () => ({schema:"portal-formal-members-v1", through: after, registrations_28d: 12,
+  privacy:{account_identifiers:false, private_paths:false, raw_events:false},
+  first_grants_28d: {n:4, registration_sources: {chatgpt:3},
+    entry_signals: {"chatgpt/both":1, "chatgpt/tag_only":1, "chatgpt/tag_self":1, unknown:1}}});
+
+test("only allowlisted nonidentifying counters from matching closed date ranges are projected", () => {
+  const result = projectDiscovery(sample(),before,after);
+  assert.equal(result.periods[1].sources.chatgpt.registration_sessions,3);
+  assert.equal(result.periods[1].sources.chatgptTag.sessions,10);
+  assert.ok(!result.periods[1].sources.buffer);
+  assert.deepEqual(result.weeks, [{start:before, end:"2025-01-07", eligible:50, reached:2, sessions:3, ready:2, converted:1}]);
+  assert.ok(!JSON.stringify(result).includes("private-marker"));
+  for (const edit of [
+    o => { o.privacy.session_ids_included = true; },
+    o => { delete o.privacy; },
+    o => { o.discovery_outcomes[0].end = "2025-01-08"; },
+    o => { o.discovery_outcomes[0].rows.push({...row,label:"tagged"}); },
+    o => { o.discovery_outcomes[1].end = "2025-01-16"; },
+  ]) {
+    const data=sample();
+    edit(data);
+    assert.equal(projectDiscovery(data,before,after),null);
+  }
+  const data=sample();
+  data.discovery_outcomes[0].rows.push(row);
+  data.discovery_outcomes[1].rows[0] = {...row,registration_sessions:-1};
+  for (const part of projectDiscovery(data,before,after).periods) assert.equal(part.sources.chatgpt,undefined);
+});
+
+test("grant counts keep an independent time window and external corroboration", () => {
+  const data = granted();
+  assert.deepEqual(projectGrants(data,after), {through:after, registrations:12, grants:4, chatgpt:3, external:1});
+  data.first_grants_28d.registration_sources.chatgpt = 1;
+  assert.equal(projectGrants(data,after).chatgpt, null);
+  delete data.first_grants_28d.entry_signals;
+  assert.equal(projectGrants(data,after).external, null);
+  assert.equal(projectGrants(data,before),null);
+  data.privacy.private_paths=true;
+  assert.equal(projectGrants(data,after),null);
+});
+
+test("only complete, eligible snapshots are listed and fetched", async () => {
+  const key = base + before + "_" + after + "/growth-review.json";
+  const recent = base + "2025-01-02_2025-01-15/growth-review.json";
+  const today = base + "2025-01-03_2025-01-16/growth-review.json";
+  const reads = [];
+  const store = {
+    async list({prefix,cursor}) {
+      if (prefix === members) return {objects:[{key:members + after + ".json"}]};
+      assert.equal(prefix, base);
+      return cursor ? {objects:[{key},{key:recent}]} :
+        {truncated:true,cursor:"next",objects:[{key:today},{key:base+"2025-01-09_2025-01-15/growth-review.json"},
+          {key:base+"other/growth-review.json"},{key:key+"?query"},{key:base+"2025-01-02_2025-01-15/extra.json"}]};
+    },
+    async get(k) {
+      reads.push(k);
+      return {json: async () => {
+        if (k === recent) throw new Error("unreadable record");
+        return k === key ? sample() : granted();
+      }};
+    }
+  };
+  const result = await readDiscoveryReview(store,Date.parse("2025-01-15T16:01:00Z"));
+  assert.deepEqual(reads.sort(), [recent,key,members+after+".json"].sort());
+  assert.equal(result.review.periods.length,2);
+  assert.equal(result.formal.grants,4);
+  store.list = async () => ({objects:[],truncated:true});
+  await assert.rejects(() => readDiscoveryReview(store));
+});
+
+test("the history page does not load the report on ordinary visits or display it after logout", async () => {
+  const app = await readFile(new URL("../site_src/assets/app.js",import.meta.url),"utf8");
+  const source = app.slice(app.indexOf("  function bindDiscoveryReview("),app.indexOf("  async function initAnalyticsHistory("));
+  const actions = {};
+  const el = {hidden:true, addEventListener:(key,f)=>{actions[key]=f;}, replaceChildren(){}};
+  let superUser=false, requested=0, displayed=0;
+  const context = vm.createContext({
+    document: {...el, getElementById:()=>el}, window: el,
+    isSuperSession:()=>superUser, authHeaders:()=>({}), AUTH_SESSION_KEY:"session",
+    fetch:async () => {requested++;return {ok:true,json:async () => ({})};},
+    loadView:()=>({renderDiscoveryReview:()=>displayed++})
+  });
+  vm.runInContext(source.replace(/import\("[^"]+"\)/,"loadView()"),context);
+  context.bindDiscoveryReview("");
+  assert.equal(actions.click,undefined);
+  superUser=true;
+  context.bindDiscoveryReview("");
+  assert.equal(requested,0);
+  await actions.click();
+  assert.equal(displayed,1);
+  const pending=actions.click();
+  superUser=false;
+  actions["portal-auth-change"]();
+  await pending;
+  assert.equal(displayed,1);
+  assert.ok(el.hidden);
+  assert.equal(requested,2);
+});
+
+test("render named totals and a visible distinction between zero and missing counts", () => {
+  const values=[];
+  const doc={createElement:() => ({set textContent(text){values.push(text);}, setAttribute(){}, append(){}})};
+  const target={ownerDocument:doc, replaceChildren(){}};
+  renderDiscoveryReview(target,{review:projectDiscovery(sample(),before,after),formal:projectGrants(granted(),after)});
+  assert.ok(values.includes("10 → 10") && values.includes("30.0% → 30.0%") && values.includes("— → —"));
+  assert.ok(values.some(t => t.includes("ChatGPT")));
+  assert.ok(!JSON.stringify(values).includes("private-marker"));
+});
