@@ -157,6 +157,22 @@ states and remaining title-quality flags. It contains no raw search queries,
 visitor identifiers or private storage paths. Use these counts as a QA baseline;
 match coverage is not a claim that every archived article has a source link.
 
+### Recovering complete readings inside a partial source batch
+
+The catalog job checks recent main-branch receipts before rendering. A completed
+group can supply readings independently when its plan, original files, figures,
+editorial acceptance and dated source identity agree. The report must resolve
+uniquely, remain public and be available. An incomplete group waits for a later
+run. No outbound delivery or application state is changed.
+
+The private record store contains sanitized archive records addressed by digest.
+The site restores those records on later builds, rechecks visibility, and gives
+the primary archive priority on the same fingerprint. An absorbed record cannot
+recreate a deleted primary page. Withdrawing a fingerprint in the private index
+prevents further supplementation. Cached records are verified before activation.
+Reading pages keep the ordinary URL, title, citation and reverse-link contracts.
+Rehearsals cannot write the private index. Public logs show aggregate counts only.
+
 ## First-paint catalog preview
 
 The home page also includes a visible, static block of up to 24 recent report

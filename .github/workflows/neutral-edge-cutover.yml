@@ -397,6 +397,7 @@ jobs:
             scripts/capture_edge_worker_deployment.py \
             scripts/publish_static_slot.py
           python3 -B scripts/test_compare_portal_release_semantics.py
+          python3 -B scripts/test_portal_verified_readings.py
           python3 -B scripts/test_verify_public_chart_index.py
           python3 -B scripts/test_build_member_contact_card.py
           python3 -B scripts/test_render_private_config.py
@@ -958,6 +959,26 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Restore verified public readings before static generation
+        if: steps.operation.outputs.publication_mode != 'locales'
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$NEUTRAL_OPERATION" == "migrate" ]]; then
+            options+=(--commit)
+          fi
+          python3 -B scripts/portal_verified_readings.py \
+            --archive portal_suite/data/blog_archive \
+            --catalog portal_suite/data/catalog.json \
+            --prior "$RUNNER_TEMP/previous-member-text.json" "${options[@]}"
 
       - name: Build private static release
         if: steps.operation.outputs.publication_mode != 'locales'
@@ -2047,6 +2068,7 @@ jobs:
             --build-contract scripts/portal_report_visibility.py \
             --private-runtime-dir "$RUNNER_TEMP/portal-private-runtime" \
             --build-contract scripts/portal_discovery_quality.py \
+            --build-contract scripts/portal_verified_readings.py \
             --build-contract portal_suite/discovery_editorial.json \
             --build-contract portal_suite/data/bbg_show_archive \
             --build-contract scripts/merge_chart_search_index.py \

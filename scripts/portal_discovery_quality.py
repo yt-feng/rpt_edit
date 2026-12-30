@@ -148,6 +148,10 @@ def _issuer_labels(definitions: Iterable[dict]) -> tuple:
             key = _title_key(alias)
             if key:
                 registry[key].add(definition["slug"])
+                # Limit the additional full imprint to dated-source matching.
+                # This does not expand site-wide topic or headline inference.
+                if key == "bofa" and definition["slug"] == "bank-of-america":
+                    registry["bofa securities"].add(definition["slug"])
     # Resolve punctuation variants of a leading, explicitly delimited label
     # only. Do not identify the publisher from companies named in the title.
     return tuple(sorted(((key, next(iter(slugs))) for key, slugs in registry.items() if len(slugs) == 1),
