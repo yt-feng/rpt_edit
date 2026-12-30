@@ -1,0 +1,96 @@
+// Loaded only on an explicit request from the existing history screen.
+const format = n => Number.isSafeInteger(n) ? n.toLocaleString("zh-CN") : "—";
+const dateRange = r => r.start + " 至 " + r.end;
+const number = field => r => format(r?.[field]);
+const conversion = r => r?.sessions > 0 ? (100 * r.registration_sessions / r.sessions).toFixed(1) + "%" : "—";
+
+export function renderDiscoveryReview(target, {review, formal}) {
+  const doc = target.ownerDocument;
+  const element = (tag, text, style) => {
+    const el = doc.createElement(tag);
+    if (text) el.textContent = text;
+    if (style) el.className = style;
+    return el;
+  };
+  const note = text => element("p", text, "subtle");
+  const card = element("div");
+  const grid = (items) => {
+    const group = element("div", "", "analytics-day-summary-metrics");
+    for (const [title, value] of items) {
+      const cell = element("div");
+      cell.append(element("span", title), element("strong", format(value)));
+      group.append(cell);
+    }
+    return group;
+  };
+  const table = (title, fields, rows) => {
+    const wrap = element("div", "", "account-admin-table-wrap");
+    const view = element("table", "", "account-admin-table");
+    view.setAttribute("aria-label", title);
+    const heading = element("tr"), head = element("thead"), body = element("tbody");
+    for (const name of fields) {
+      const th = element("th", name);
+      th.scope = "col";
+      heading.append(th);
+    }
+    head.append(heading);
+    for (const row of rows) {
+      const tr = element("tr");
+      const key = element("th", row[0]);
+      key.scope = "row";
+      tr.append(key);
+      for (const value of row.slice(1)) tr.append(element("td", value));
+      body.append(tr);
+    }
+    view.append(head, body);
+    wrap.append(view);
+    return wrap;
+  };
+  if (review?.periods?.length) {
+    const windows = review.periods;
+    const later = windows.at(-1);
+    const compare = (source, field) => windows.map(w => field(w.sources[source])).join(" → ");
+    const columns = [number("sessions"), number("detail_ready"), number("registration_start"),
+      number("registration_sessions"), conversion, number("registration_before_download"),
+      number("registration_or_membership")];
+    const rows = ([id, name]) => [name, ...columns.map(f => compare(id, f))];
+    const headers = ["入口", "来访", "详情就绪", "开始注册", "注册成功", "注册率", "先注册再下载", "注册或申请受理"];
+    const chat = later.sources.chatgpt;
+    card.append(element("h3", "ChatGPT · " + dateRange(later)),
+      grid([["来访会话", chat?.sessions], ["详情就绪", chat?.detail_ready],
+        ["注册成功", chat?.registration_sessions], ["先注册再下载", chat?.registration_before_download]]));
+    const sources = [["chatgpt","ChatGPT"],["bing","Bing"],["google","Google"],["buffer","Buffer"],
+      ...[["perplexity","Perplexity"],["claude","Claude"],["gemini","Gemini"],["copilot","Copilot"]]
+        .filter(([key]) => windows.some(w => w.sources[key])),
+      ["allAI","全部 AI 引荐"],["search","全部自然搜索"]];
+    card.append(element("h3","入口表现"), note(windows.map(dateRange).join(" → ")),
+      table("入口表现", headers, sources.map(rows)),
+      note("按会话计数。ChatGPT 等已含在全部 AI 引荐中，Bing 和 Google 已含在自然搜索中。Buffer 只含带渠道标记的来访。横线表示没有可单列的记录，不能当成零。"));
+    const details = element("details");
+    details.append(element("summary", "展开 ChatGPT 来源证据与落地页"),
+      note("来源证据和页面类型分别统计，不能相加。标签可能随链接一起转发。表中申请为会员申请受理。"),
+      table("来源证据与落地页", headers, [
+        ["chatgptBoth","来源域名和标签一致"],["chatgptHost","只有来源域名"],
+        ["chatgptTag","只有链接标签"],["chatgptSelf","标签和本站来源"],
+        ["chatgptReport","研报原页"],["chatgptArticle","解读文章"],["chatgptHome","首页"],
+        ["chatgptLibrary","简体专题"],["chatgptTraditional","繁体页面"]].map(rows)));
+    card.append(details);
+    if (review.weeks?.length) {
+      card.append(element("h3","ChatGPT · 新研报首周"),
+        table("新研报首周", ["入库日期","完成观察的研报","有来访的研报","来访","同份详情就绪","就绪后注册"],
+          review.weeks.map(w => [dateRange(w), ...[w.eligible,w.reached,w.sessions,w.ready,w.converted].map(format)])),
+        note("从入库当天算 7 个自然日，按同一份原页核对详情与注册的先后顺序。入库日期可能早于公开时间。"));
+    }
+  } else {
+    card.append(note("暂时没有可读取的来源汇总。"));
+  }
+  if (formal) {
+    card.append(element("h3", "正式会员 · 截至 " + formal.through + " 的 28 天"),
+      grid([["全站新账号", formal.registrations], ["首次正式开通", formal.grants],
+        ["注册时来自 ChatGPT 的开通", formal.chatgpt], ["其中有对应外部域名", formal.external]]),
+      note("按首次开通日统计，含更早注册的用户。正式开通按后台权限记录确认，不能据此推算付款。"));
+  } else {
+    card.append(note("暂时没有可读取的正式会员汇总。"));
+  }
+  target.replaceChildren(card);
+}

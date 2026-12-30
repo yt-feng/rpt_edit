@@ -9,6 +9,7 @@ import { researchNewsEvidence } from "./research-news.js";
 import { handleReportRefresh } from "./report-refresh.js";
 import { wakeDailyReportSource } from "./daily-source-wakeup.js";
 import { journeyAnalyticsPayload } from "./journey-analytics.js";
+import { readDiscoveryReview } from "./discovery-review.js";
 import { isDisposableSignupDomain } from "./disposable-email.js";
 import { readResearchNewsSnapshot, researchNewsPublicUrl } from "./research-news-snapshot.js";
 import {
@@ -9526,6 +9527,19 @@ function analyticsDaySummaryCacheFresh(cached, date, now = Date.now()) {
   // finished after midnight. Rebuild it once before retaining historical data.
   if (now >= closedAt) return scanStartedAt >= closedAt;
   return now - scanStartedAt < ANALYTICS_CURRENT_DAY_SUMMARY_TTL_MS;
+}
+
+async function handleAdminDiscoveryReview(request, env) {
+  try {
+    await requireSuperUser(request, env);
+  } catch {
+    return privateJsonResponse(request, env, 403, { detail: "Admin access denied." });
+  }
+  try {
+    return privateJsonResponse(request, env, 200, await readDiscoveryReview(env.REPORT_BUCKET));
+  } catch {
+    return privateJsonResponse(request, env, 503, { detail: "Aggregate review unavailable." });
+  }
 }
 
 async function handleAccountAdminAnalyticsDaySummary(request, env) {
@@ -28770,6 +28784,9 @@ export default {
       return handleAccountAdminAnalyticsEventsExport(request, env);
     }
 
+    if (pathname === "/account-admin/discovery-review" && request.method === "GET") {
+      return handleAdminDiscoveryReview(request, env);
+    }
     if (pathname === "/account-admin/analytics-day-summary" && request.method === "GET") {
       return handleAccountAdminAnalyticsDaySummary(request, env);
     }

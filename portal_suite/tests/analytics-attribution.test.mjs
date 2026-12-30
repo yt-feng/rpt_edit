@@ -511,6 +511,28 @@ test("explicit day-summary refresh bypasses a fresh cache", async () => {
   const refreshed = await worker.fetch(request("&refresh=1"), env);
   assert.equal(refreshed.status, 404, "the empty live archive must be checked instead of serving the cached count");
   assert.ok(listings > 0);
+
+  const adminReviewUrl = new URL("/account-admin/discovery-review", request("").url);
+  const before = listings;
+  const unverified = await worker.fetch(new Request(adminReviewUrl), env);
+  assert.equal(unverified.status, 403);
+  assert.equal(listings, before);
+  assert.match(unverified.headers.get("Cache-Control"), /private, no-store/);
+  const safeKey = "_analytics/formal-members/v1/2025-01-05.json";
+  rows.set(safeKey, {schema: "portal-formal-members-v1", through: "2025-01-05", registrations_28d: 12,
+    privacy: {account_identifiers: false, private_paths: false, raw_events: false},
+    first_grants_28d: {n: 3, registration_sources: {chatgpt: 2},
+      entry_signals: {"chatgpt/tag_only": 2, unknown: 1}, ignored: "not part of the projection"}});
+  env.REPORT_BUCKET.list = async ({prefix}) => {
+    listings++;
+    return {objects: safeKey.startsWith(prefix) ? [{key: safeKey}] : [], truncated: false};
+  };
+  const authorized = await worker.fetch(new Request(adminReviewUrl, {headers: request("").headers}), env);
+  assert.equal(authorized.status, 200);
+  assert.match(authorized.headers.get("cache-control"), /private, no-store/);
+  assert.deepEqual(await authorized.json(), {review: null, formal: {through: "2025-01-05",
+    registrations: 12, grants: 3, chatgpt: 2, external: 0}});
+  assert.equal(listings, before + 2);
 });
 
 test("report loading diagnostics remain events without inflating report opens", () => {

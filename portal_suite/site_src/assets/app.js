@@ -4802,6 +4802,50 @@
     `;
   }
 
+  function bindDiscoveryReview(workerUrl) {
+    const panel = document.getElementById("discoveryReview");
+    const button = document.getElementById("discoveryReviewLoad");
+    const result = document.getElementById("discoveryReviewResults");
+    const status = document.getElementById("discoveryReviewStatus");
+    if (!panel || !button || !result || !status || !isSuperSession()) return;
+    let sequence = 0;
+    function clear() {
+      sequence++;
+      panel.hidden = !isSuperSession();
+      button.disabled = false;
+      result.replaceChildren();
+      status.textContent = "";
+    }
+    clear();
+    document.addEventListener("portal-auth-change", clear);
+    window.addEventListener("storage", event => {
+      if (event.key === null || event.key === AUTH_SESSION_KEY) clear();
+    });
+    window.addEventListener("pagehide", clear);
+    button.addEventListener("click", async () => {
+      if (!isSuperSession()) return clear();
+      const current = ++sequence;
+      button.disabled = true;
+      result.replaceChildren();
+      status.textContent = "正在读取已完成的汇总…";
+      try {
+        const [view, response] = await Promise.all([
+          import("/assets/admin-discovery.js?v=overview-1"),
+          fetch(`${workerUrl}/account-admin/discovery-review`, { cache: "no-store", headers: authHeaders() }),
+        ]);
+        if (!response.ok) throw new Error("Review unavailable");
+        const data = await response.json();
+        if (sequence !== current || !isSuperSession()) return;
+        view.renderDiscoveryReview(result, data);
+        status.textContent = "";
+      } catch {
+        if (sequence === current) status.textContent = "暂时无法读取。请确认超级管理员登录仍有效，稍后重试。";
+      } finally {
+        if (sequence === current) button.disabled = false;
+      }
+    });
+  }
+
   async function initAnalyticsHistory() {
     const config = await loadOptionalJson("data/config.json", {});
     const workerUrl = workerBaseUrl(config);
@@ -5196,6 +5240,7 @@
       setStatus("当前账号没有查看用户行为历史的权限。", "error");
       return;
     }
+    bindDiscoveryReview(workerUrl);
     if (userFilter && userOptions) {
       loadAnalyticsHistoryUserOptions(workerUrl, userFilter, userOptions).catch(() => {
         userFilter.placeholder = "用户名或邮箱（可直接输入）";
