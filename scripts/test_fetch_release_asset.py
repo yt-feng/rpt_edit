@@ -331,12 +331,47 @@ class ActivationTests(unittest.TestCase):
         self.assertIn("state=unavailable consecutive=0",self.logs[2])
         self.assertNotIn("private",str(self.logs))
 
+    def test_real_atomic_transport_does_not_count_a_partial_body_as_activation(self):
+        # Mock only the external process. An interrupted HTTP 200 has written
+        # valid-looking bytes but cannot publish them or count as a match.
+        out = self.root / "state.json"
+        results = iter([(self.expected, 0), (self.expected, 0), (self.previous, 18),
+                        (self.expected, 0), (self.expected, 0), (self.expected, 0)])
+        def fetch(cmd, **options):
+            response, code = next(results)
+            self.assertEqual(cmd[cmd.index("--url")+1], "https://example.invalid/.well-known/edge-state")
+            self.assertEqual(cmd[cmd.index("--max-filesize")+1], "4096")
+            target = Path(cmd[cmd.index("--output")+1])
+            self.assertNotEqual(target, out)
+            if out.exists():
+                self.assertEqual(json.loads(out.read_bytes()), self.expected)
+            target.write_text(json.dumps(response))
+            Path(cmd[cmd.index("--dump-header")+1]).write_text("HTTP/2 200\r\n\r\n")
+            return subprocess.CompletedProcess(cmd, code, "200", "")
+        with patch("fetch_release_asset.subprocess.run", side_effect=fetch) as curl:
+            activation.wait_until_active("https://example.invalid", self.previous, self.expected, out,
+                                         clock=lambda: self.clock, sleep=self.pause, log=self.logs.append)
+        self.assertEqual(curl.call_count, 6)
+        self.assertIn("state=unavailable consecutive=0", self.logs[2])
+        self.assertIn("state=candidate consecutive=3", self.logs[-1])
+        self.assertEqual(json.loads(out.read_bytes()), self.expected)
+        self.assertFalse(list(self.root.glob(".fetch-*")))
+
     def test_foreign_revision_including_changed_tree_never_passes(self):
         for changes in (dict(tree_sha256="c"*64),dict(release_id="3"*32),dict(slot="a"),
                         dict(schema_version=True),dict(extra=1)):
             with self.subTest(changes=changes), self.assertRaises(activation.ActivationError):
                 self.verify([dict(self.expected,**changes)] + [self.expected]*3)
         self.assertEqual(len(self.calls),5)
+
+    def test_partial_auth_errors_and_permanent_failures_do_not_retry(self):
+        for status, code in [(200, 0), (401, 18), (403, 28), (404, 18), (0, 60), (200, 23), (503, 23), (0, 0)]:
+            self.calls.clear()
+            with self.subTest(status=status, code=code), self.assertRaises(activation.ActivationError):
+                self.verify([FetchError("private", http_status=status, curl_code=code)] + [self.expected]*3)
+            self.assertEqual(len(self.calls), 1)
+        self.verify([FetchError("private", http_status=0, curl_code=28)] + [self.expected]*3)
+        self.assertNotIn("private", str(self.logs))
 
     def test_old_revision_and_persistent_transport_errors_stop(self):
         with self.assertRaises(activation.ActivationError):

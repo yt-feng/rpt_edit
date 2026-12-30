@@ -339,8 +339,13 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         acceptance = acceptance.split("Audit extended locale pages after live cutover", 1)[0]
         self.assertEqual(acceptance.count('--expected-file "_release_validation/candidate/catalog.json"'), 2)
         self.assertIn('--expected-file "_release_validation/candidate/data/i18n/manifest.json"', acceptance)
-        self.assertIn('if python3 -B scripts/fetch_release_asset.py', acceptance)
-        self.assertIn('&& STATE_PATH=', acceptance)
+        # The state check now owns its bounded reads and only compares a
+        # successfully fetched response. Both release paths exercise that
+        # transport with a failed read between otherwise valid responses.
+        self.assertIn("set -euo pipefail", acceptance)
+        self.assertIn("python3 -B scripts/verify_edge_activation.py\n"
+                      "          python3 -B scripts/edge_route_cutover.py verify", acceptance)
+        self.assertNotIn("|| true", acceptance)
         rollback = self.workflow.split("Verify exact previous release after rollback", 1)[1]
         rollback = rollback.split("Enforce transactional outcome", 1)[0]
         self.assertIn('--expected-file "$RUNNER_TEMP/live-catalog-before.json"', rollback)

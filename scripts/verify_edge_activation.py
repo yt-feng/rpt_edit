@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fetch_release_asset import FetchError, fetch_release_asset
+from fetch_release_asset import TRANSIENT_CURL_CODES, FetchError, fetch_release_asset
 
 
 class ActivationError(Exception):
@@ -63,7 +63,12 @@ def wait_until_active(origin, previous, expected, output, *, fetch=fetch_release
             # Never reuse a prior response on a failed read. Persistent errors
             # keep the existing limit of eight unsuccessful requests.
             failures += 1
-            if failures >= 8 or error.http_status not in (0, 408, 425, 429, 500, 502, 503, 504):
+            # A transfer can be interrupted after the server sent HTTP 200.
+            # A complete malformed response or a local error is terminal.
+            temporary = error.http_status in (408, 425, 429, 500, 502, 503, 504)
+            if error.curl_code:
+                temporary = (temporary or error.http_status in (0, 200)) and error.curl_code in TRANSIENT_CURL_CODES
+            if failures >= 8 or not temporary:
                 raise ActivationError("activation check could not read a valid response") from None
             state = None
         else:

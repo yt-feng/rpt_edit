@@ -31,9 +31,10 @@ TRANSIENT_CURL_CODES = {5, 6, 7, 8, 16, 18, 28, 35, 52, 55, 56, 92, 95, 96}
 
 
 class FetchError(RuntimeError):
-    def __init__(self, message: str, *, http_status: int = 0) -> None:
+    def __init__(self, message: str, *, http_status: int = 0, curl_code: int = 0) -> None:
         super().__init__(message)
         self.http_status = http_status
+        self.curl_code = curl_code
 
 
 @dataclass(frozen=True)
@@ -221,7 +222,8 @@ def fetch_release_asset(
                         return FetchResult(status, size, attempt)
                     retryable, reason = error != "body exceeds maximum size", error
                 if not retryable or attempt == attempts:
-                    raise FetchError(f"{label}: {reason}; failed after {attempt}/{attempts} attempts", http_status=status)
+                    raise FetchError(f"{label}: {reason}; failed after {attempt}/{attempts} attempts",
+                                     http_status=status, curl_code=curl_code)
                 delay = min(max_retry_delay, max(retry_delay * (2 ** (attempt - 1)), _retry_after(headers)))
                 remaining = deadline - time.monotonic() if deadline is not None else math.inf
                 if remaining <= delay:
