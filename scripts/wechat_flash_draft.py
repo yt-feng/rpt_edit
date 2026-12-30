@@ -125,6 +125,20 @@ def inline(text):
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(text, quote=False))
 
 
+class CompleteLayoutTooLarge(ValueError):
+    """A distinct, content-free label for the group failure report."""
+
+
+def minimal_layout(content):
+    """Remove decorative styles only on our generated opening tags."""
+    def simplify(match):
+        tag = match.group(0)
+        style = ' style="max-width:100%;height:auto"' if tag.startswith("<img ") else ""
+        return re.sub(r' style="[^"]*"', style, tag)
+
+    return re.sub(r"<(?:section|p|h2|img)\b[^<>]*>", simplify, content)
+
+
 def render(markdown, count, pictures, brand_header, footer, report, after_note, *, max_chars, max_bytes):
     """Use actual WeChat CDN tags, compact only spacing when the payload needs it."""
     blocks = article_blocks(markdown, count)
@@ -145,4 +159,9 @@ def render(markdown, count, pictures, brand_header, footer, report, after_note, 
         content = "".join(body)
         if len(content) <= max_chars and len(content.encode()) <= max_bytes:
             return content
-    raise ValueError("Complete Flash article exceeds the WeChat payload limit")
+    # Budget the final serialized HTML, including real asset URLs. Keep
+    # every paragraph, heading, figure, credit, disclosure and source.
+    minimal = minimal_layout(content)
+    if len(minimal) <= max_chars and len(minimal.encode()) <= max_bytes:
+        return minimal
+    raise CompleteLayoutTooLarge("Complete Flash article exceeds the WeChat payload limit")

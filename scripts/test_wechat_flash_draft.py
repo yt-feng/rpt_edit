@@ -78,6 +78,46 @@ class FlashDraftTests(unittest.TestCase):
         ready = from_markdown("这是一整段正文。", [], fallback_title="本期研报")
         self.assertEqual([s for k,s in article_blocks(ready, 0) if k=="p"], ["这是一整段正文。"])
 
+    def test_long_reading_fits_by_removing_decoration_without_changing_editorial_content(self):
+        directory, markdown, rows = self.fixture(3, sections=8)
+        args = (directory, 1, self.args, None, None, self.root / "output", FOOT, MID)
+        full = xhs.build_article(*args)["article"]
+        minimal = layout.minimal_layout(full["content"])
+        self.assertLess(len(minimal.encode()), len(full["content"].encode()) - 500)
+        self.assertIn('style="margin:0 0 16px"', full["content"])
+        self.args.max_content_bytes = len(minimal.encode())
+        self.args.max_content_chars = len(minimal)
+        for producer in (xhs, portal):
+            result = producer.build_article(*args)
+            small = result["article"]
+            self.assertEqual(small["content"], minimal)
+            self.assertEqual(portal.visible_wechat_content_text(minimal),
+                             portal.visible_wechat_content_text(full["content"]))
+            self.assertEqual(result["source_image_sha256"], [r["source_sha256"] for r in rows])
+            self.assertEqual(portal.wechat_content_images(minimal), portal.wechat_content_images(full["content"]))
+            self.assertEqual(minimal.count("<h2>"), 8)
+            self.assertEqual(minimal.count("max-width:100%"), 5)
+            self.assertEqual(minimal, layout.minimal_layout(minimal))
+            self.assertIn(markdown.strip().splitlines()[-1], minimal)
+            self.assertIn(REPORT, minimal)
+            self.assertTrue(portal.summarize_draft_get_response(
+                portal.dry_run_draft_response([small]), 1, [full])["ok"])
+        self.args.max_content_bytes -= 1
+        with self.assertRaisesRegex(layout.CompleteLayoutTooLarge, "exceeds"):
+            xhs.build_article(*args)
+        self.args.max_content_bytes += 100
+        self.args.max_content_chars -= 1
+        with self.assertRaisesRegex(layout.CompleteLayoutTooLarge, "exceeds"):
+            portal.build_article(*args)
+
+    def test_style_lookalikes_in_text_and_escaped_attributes_are_unchanged(self):
+        text = 'Literal style="margin:6px" &lt;p style="test"&gt; &amp; **exact**'
+        tag = '<img src="https://example.invalid/a?x=&amp;y=1" alt="style=&quot;test&quot;" style="margin:1px">'
+        html = layout.minimal_layout('<p style="margin:1px">' + text + '</p>' + tag)
+        self.assertIn('<p>' + text + '</p>', html)
+        self.assertIn('alt="style=&quot;test&quot;"', html)
+        self.assertIn('src="https://example.invalid/a?x=&amp;y=1"', html)
+
     def test_normal_entrypoints_preserve_all_text_bound_figures_and_both_cards(self):
         for count in (0, 1, 2, 3):
             directory, markdown, rows = self.fixture(count)
