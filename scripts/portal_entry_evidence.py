@@ -7,6 +7,53 @@ from portal_report_visibility import FLOOR_PATH, retirement_floor, retired_repor
 
 LOCALES = set("en fr pt es ja tr ru ar ko th it de vi ms id tl hi zh-Hant pl cs nl km my fa gu ur te mr he bn ta uk bo kk mn ug yue".split())
 DAY = timedelta(days=1)
+AI_DOMAINS = {
+    "chatgpt": ("chatgpt.com", "chat.openai.com"), "perplexity": ("perplexity.ai",),
+    "claude": ("claude.ai",), "gemini": ("gemini.google.com",),
+    "copilot": ("copilot.microsoft.com",),
+    "other_ai": ("deepseek.com", "doubao.com", "kimi.com", "kimi.moonshot.cn", "grok.com", "qwen.ai"),
+}
+SOCIAL_TAGS = {"twitter", "linkedin", "youtube", "facebook", "substack", "tiktok", "x", "instagram", "threads"}
+PAID = {"paid", "cpc", "ppc", "paid_social", "display"}
+
+
+def entry_language(path):
+    path = re.split(r"[?#]", path or "", maxsplit=1)[0]
+    if not path.startswith("/"):
+        return "unknown"
+    prefix = path.split("/", 2)[1]
+    return prefix if prefix in LOCALES or prefix in {"cn", "zh-Hans"} else "default"
+
+
+def ai_label(value, tag=False):
+    value = str(value or "").strip().lower().rstrip(".")
+    if tag and value in AI_DOMAINS:
+        return value
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", value):
+        return ""
+    return next((key for key, domains in AI_DOMAINS.items()
+                 if any(value == name or value.endswith("." + name) for name in domains)), "")
+
+
+def ai_entry(tag, host, sites=()):
+    """Allowlist exact signals. An outside referrer can contradict a tagged link."""
+    tag = str(tag or "").strip().lower()
+    host = str(host or "").strip().lower().rstrip(".")
+    source = ai_label(tag, tag=True)
+    origin = ai_label(host)
+    if source:
+        if origin == source:
+            return source, "both"
+        if host in {"", "direct", "(direct)", "invalid", "unknown"}:
+            return source, "tag_only"
+        if host.removeprefix("www.") in sites:
+            return source, "tag_self"
+        return "conflict", "conflict"
+    if origin and not tag:
+        return origin, "referrer"
+    if tag in {"ai", "ai_referral", "ai-search"}:
+        return (origin, "referrer") if origin else ("unconfirmed", "unconfirmed")
+    return "", "unconfirmed"
 
 
 def report_key(path):

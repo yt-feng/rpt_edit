@@ -63,13 +63,70 @@ def post_event(identifier: str, session: str, kind: str, second: int | None, *, 
                  access_state=state, **extra)
 
 
+class EntrySignalTests(unittest.TestCase):
+    def test_exact_tags_cross_checks_and_social_totals(self):
+        day = "2026-01-01"
+        rows = []
+        for index, (tag, ref, medium) in enumerate([
+            ("ChatGPT.COM", "direct", ""), ("chatgpt", "chat.openai.com", ""),
+            ("chatgpt.com", "example.org", ""), ("", "chatgpt.com", ""),
+            ("chatgpt", "claude.ai", ""), ("", "gemini.google.com", ""),
+            ("perplexity.ai", "", ""), ("", "chatgpt.com.attacker.invalid", ""),
+            ("private-chatgpt", "", ""), ("chatgpt.com", "", "paid"),
+            ("substack", "", "social"), ("twitter", "", "social"),
+        ]):
+            for j in range(2):
+                key = str(10 * index + j)
+                rows.append(event(key, day, key, key, path="/cn/", referrer_host=ref, utm_source=tag,
+                                  utm_medium=medium, utm_campaign="buffer" if medium else "private-campaign"))
+        report = growth.build_growth_review(rows, day, day, site_host="example.org")
+        period, = report["discovery_outcomes"]
+        def values(channel, group):
+            return {r["label"]: r["sessions"] for r in period["rows"]
+                    if r["channel"] == channel and r["dimension"] == group}
+        self.assertEqual(values("ai_referral", "provider"), {
+            "chatgpt": 8, "conflict": 2, "gemini": 2, "perplexity": 2})
+        self.assertEqual(values("ai_referral", "provider_signal"), {
+            "chatgpt/tag_only": 2, "chatgpt/both": 2, "chatgpt/tag_self": 2,
+            "chatgpt/referrer": 2, "conflict/conflict": 2, "gemini/referrer": 2, "perplexity/tag_only": 2})
+        self.assertEqual(values("ai_referral", "provider_family"), {"chatgpt/cn_catalog": 8})
+        self.assertEqual(values("ai_referral", "provider_language")["chatgpt/cn"], 8)
+        self.assertEqual(values("buffer_social", "provider"), {"twitter": 2, "substack": 2})
+        self.assertNotIn("private-", json.dumps(period))
+        self.assertIn("chatgpt/both", growth.markdown_summary(report))
+        growth.validate_aggregate_review(report)
+
+    def test_return_click_keeps_primary_channel_and_requires_strict_order(self):
+        day = "2026-01-01"
+        rows = []
+        for i in range(2):
+            for j, (kind, target, second) in enumerate([
+                ("page_view", "", 0), ("page_view", "entry-v1/return/chatgpt/referrer", 2),
+                ("page_view", "entry-v1/return/chatgpt/referrer", 4),
+                ("page_view", "entry-v1/return/private-data/tag_only", 4),
+                ("account_auth", "", 1 + 2*i),
+            ]):
+                rows.append(event(f"{i}-{j}", day, str(i), str(i), event_type=kind, target=target,
+                                  referrer_host="bing.com", action="register" if kind == "account_auth" else "",
+                                  status="success", client_ts=f"{day}T09:00:0{second}+08:00"))
+        report = growth.build_growth_review(rows, day, day)
+        period, = report["discovery_outcomes"]
+        nav, = [row for row in period["rows"] if row["dimension"] == "navigation"]
+        self.assertEqual((nav["sessions"], nav["label"], nav["later_registration"]), (2, "return/chatgpt/referrer", 1))
+        self.assertNotIn("private-data", json.dumps(period))
+        self.assertIn("return/chatgpt/referrer", growth.markdown_summary(report))
+        total, = [row for row in period["rows"] if row["dimension"] == "total"]
+        self.assertEqual((total["channel"], total["registration_sessions"]), ("organic_search", 2))
+        self.assertEqual(growth.page_family("/en/reports/abc.html"), "public_report")
+
+
 class IntakeResultsTests(unittest.TestCase):
     first = date(2026, 1, 1)
     last = date(2026, 1, 7)
     rid = 'a' * 24
     other = 'b' * 24
 
-    def make(self, key, rid=None, day='2026-01-01', channel='chatgpt.example', ready=None, reverse=False):
+    def make(self, key, rid=None, day='2026-01-01', channel='chatgpt.com', ready=None, reverse=False):
         rid = rid or self.rid
         base = '/reports/' + rid + '.html'
         session = growth.Session(key, 'hidden', date.fromisoformat(day), base, referrer_host=channel)
@@ -192,7 +249,7 @@ class IntakeResultsTests(unittest.TestCase):
 
     def test_summary_retains_separate_windows_and_never_commingles_identifier(self):
         rows = [event(str(i), '2026-01-01', str(i), 'v', path='/reports/'+self.rid+'.html',
-                      referrer_host='chatgpt.example') for i in range(3)]
+                      referrer_host='chatgpt.com') for i in range(3)]
         result = growth.build_growth_review(rows,'2026-01-01','2026-01-14',first_days={self.rid:self.first})
         self.assertEqual([w['first_seen']for w in result['intake_outcomes']], [1,0])
         self.assertIn('新入库首 7 天', growth.markdown_summary(result))
@@ -213,7 +270,7 @@ class IntakeResultsTests(unittest.TestCase):
 
     def test_weekly_readout_distinguishes_first_reach_from_returning_sessions(self):
         rows = [event(str(i), f'2026-01-{day:02d}', str(i), 'v'+str(i),
-                      path='/reports/'+rid+'.html',referrer_host='chatgpt.example')
+                      path='/reports/'+rid+'.html',referrer_host='chatgpt.com')
                 for i, (day,rid) in enumerate([(2,self.rid),(3,self.rid),(4,self.rid),(8,self.other)])]
         result = growth.build_growth_review(rows,'2026-01-01','2026-01-14',
                                              first_days={self.rid:date(2026,1,2),self.other:date(2026,1,3)})
@@ -353,7 +410,7 @@ class GrowthReviewTest(unittest.TestCase):
         path = "/reports/" + "a" * 24 + ".html"
         def row(uid, session, day=a, **fields):
             return event(uid, day, session, "private-browser", path=path + "?secret=value",
-                         referrer_host="chatgpt.example", **fields)
+                         referrer_host="chatgpt.com", **fields)
         rows = [row(str(i), f"private-{i}") for i in range(5)]
         good = dict(event_type="account_auth", action="register", status="success", placement="report_detail")
         rows += [
@@ -391,7 +448,7 @@ class GrowthReviewTest(unittest.TestCase):
         day = "2026-01-01"
         rows = [event(str(i), day, str(i), str(i), path="/zh-Hant/blog/test",
                       referrer_host=host, device_type="private-text", query="private-query")
-                for i, host in enumerate(["", "", "bing.example", "bing.example", "chatgpt.example"])]
+                for i, host in enumerate(["", "", "bing.example", "bing.example", "chatgpt.com"])]
         review = growth.build_growth_review(rows, day, day)
         period, = review["discovery_outcomes"]
         self.assertEqual({(r["channel"], r["sessions"]) for r in period["rows"] if r["dimension"] == "language"},

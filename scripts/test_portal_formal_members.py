@@ -148,6 +148,17 @@ class FormalTest(unittest.TestCase):
             self.assertEqual(m.source({"referrer_host": host}, "example.org"), expected)
 
     def test_channels_and_landing_groups_match_entry_categories(self):
+        row = dict(created=STOP - m.DAY, grant=STOP, uid="target", email=EMAIL)
+        for host, proof, provider in [("direct", "chatgpt/tag_only", "chatgpt"),
+                                      ("chat.openai.com", "chatgpt/both", "chatgpt"),
+                                      ("example.org", "chatgpt/tag_self", "chatgpt"),
+                                      ("bing.com", "conflict/conflict", "unknown")]:
+            value = m.attribution(row, [event(row, referrer_host=host, utm_source="chatgpt.com",
+                                              landing_path="/cn/")], "example.org")
+            self.assertEqual((value["entry_signals"], value["registration_sources"]), (proof, provider))
+            self.assertEqual((value["registration_languages"], value["landing_pages"]), ("cn", "cn_catalog"))
+            self.assertEqual(m.distribution([dict(attr=value)], set())["entry_signals"], {proof: 1})
+        self.assertEqual(m.source(dict(utm_source="tiktok", utm_medium="social"), "example.org"), "social")
         for path, group in {"/reports/latest/": "latest", "/reports/recent/": "recent", "/doc": "detail", "/zh-Hant/reports/institutions/a/": "institution",
                             "/en/reports/topics/example/": "topic", "/reports/topics.html": "index",
                             "/blog": "blog", "/index.html": "home", "": "unknown"}.items():

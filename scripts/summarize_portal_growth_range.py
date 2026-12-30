@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from portal_analytics_day_cache import list_entries, load_day
 from portal_analytics_records import read_analytics_records
+from portal_entry_evidence import AI_DOMAINS, PAID, SOCIAL_TAGS, ai_entry, entry_language
 from build_portal_suite_site import (
     INSTITUTION_HUBS,
     TOPIC_HUBS,
@@ -141,7 +142,6 @@ INTENTIONAL_NEWSFEED_ACTIONS = {
     "topic_create", "topic_request", "email_subscription", "preferences_save", "email_test",
     "email_send", "briefing_toggle",
 }
-AI_HOST_RE = re.compile(r"(?:^|\.)(?:chatgpt|perplexity|claude|gemini|copilot)\.", re.IGNORECASE)
 SEARCH_HOST_RE = re.compile(
     r"(?:^|\.)(?:google|bing|baidu|yandex|yahoo|duckduckgo|naver|seznam|sogou|so|sm|brave|mojeek|qwant)\.",
     re.IGNORECASE,
@@ -347,10 +347,20 @@ def deduplicate_events(events: Iterable[dict[str, Any]]) -> tuple[list[dict[str,
 
 
 def page_family(path: str) -> str:
+    if path in {"/cn", "/cn/", "/cn/index.html"}:
+        return "cn_catalog"
+    if entry_language(path) not in {"default", "unknown", "cn"}:
+        path = "/" + path.split("/", 2)[-1] if path.count("/") > 1 else "/"
     if path in {"/", "/index.html"}:
         return "home"
     if path in {"/reports", "/reports/"}:
         return "report_index"
+    if path in {"/reports/latest", "/reports/latest/"}:
+        return "latest"
+    if path in {"/reports/recent", "/reports/recent/"}:
+        return "recent"
+    if path.startswith("/reports/topics/"):
+        return "topic_hub"
     if path.startswith("/reports/institutions/"):
         return "institution_hub"
     if re.fullmatch(r"/reports/[a-z0-9_-]+\.html", path, re.IGNORECASE):
@@ -374,11 +384,15 @@ def channel_for_session(session: "Session", site_hosts: set[str]) -> str:
     source = clean_text(session.utm_source, 120).lower()
     medium = clean_text(session.utm_medium, 120).lower()
     host = normalize_host(session.referrer_host)
-    if medium in {"email", "newsletter"}:
+    if medium in PAID:
+        return "campaign"
+    if medium in {"email", "newsletter"} or source in {"email", "newsletter"}:
         return "email"
+    if ai_entry(source, host, site_hosts)[0]:
+        return "ai_referral"
     if source:
-        if re.search(r"(?:chatgpt|perplexity|claude|gemini|copilot)", source):
-            return "ai_referral"
+        if source in SOCIAL_TAGS:
+            return "social"
         if re.search(r"(?:google|bing|baidu|yandex|duckduckgo|naver|sogou|brave)", source):
             return "organic_search"
         if re.search(r"(?:wechat|weixin|linkedin|facebook|reddit|twitter|xiaohongshu|zhihu)", source):
@@ -386,8 +400,6 @@ def channel_for_session(session: "Session", site_hosts: set[str]) -> str:
         return "campaign"
     if not host or host in site_hosts:
         return "direct"
-    if AI_HOST_RE.search(host):
-        return "ai_referral"
     if SEARCH_HOST_RE.search(host):
         return "organic_search"
     if SOCIAL_HOST_RE.search(host):
@@ -419,6 +431,7 @@ class Session:
     events: list[dict[str, Any]] = field(default_factory=list)
     landing_institutions: set[str] = field(default_factory=set)
     landing_report_ids: set[str] = field(default_factory=set)
+    utm_campaign: str = ""
 
     def event_types(self) -> Counter[str]:
         return Counter(clean_text(event.get("type"), 80).lower() for event in self.events if not is_report_loading_event(event))
@@ -562,6 +575,7 @@ def build_sessions(
                 or normalize_host(event.get("referrer")),
                 utm_source=clean_text(event.get("utm_source"), 160),
                 utm_medium=clean_text(event.get("utm_medium"), 160),
+                utm_campaign=clean_text(event.get("utm_campaign"), 180),
             )
             sessions[key] = session
         session.events.append(event)
@@ -1487,6 +1501,34 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
             if totals[arm]["rendered"] >= max(2, min_count)]
 
 
+def navigation_signals(events):
+    """Once per session and signal. Count only outcomes strictly after a return click."""
+    by_signal = {}
+    for e in events:
+        if e.get("type") != "page_view" or not e.get("session_id"):
+            continue
+        marker = clean_text(e.get("target"), 120).split("/")
+        if len(marker) != 4 or marker[0] != "entry-v1":
+            continue
+        _, phase, provider, proof = marker
+        if (phase not in {"first", "return"} or provider not in {*AI_DOMAINS, "conflict"}
+                or proof not in {"referrer", "tag_only", "tag_self", "both", "conflict"}):
+            continue
+        stamp = parse_instant(e.get("client_ts"))
+        if stamp:
+            name = "/".join(marker[1:])
+            by_signal[name] = min(stamp, by_signal.get(name, stamp))
+    for label, stamp in by_signal.items():
+        after = [e for e in events if e.get("session_id") and
+                 (ts := parse_instant(e.get("client_ts"))) and ts > stamp]
+        yield label, {"sessions": 1,
+                      "later_detail_ready": any(e.get("type") == "report_open" and
+                                                e.get("action") == "detail_load_ready" and
+                                                e.get("status") == "success" for e in after),
+                      "later_registration": any(is_registration_success(e) for e in after),
+                      "later_download": any(e.get("type") == "download_success" for e in after)}
+
+
 def discovery_outcomes(
     sessions: Iterable[Session], site_hosts: set[str], start: date, end: date, min_count: int,
 ) -> list[dict[str, Any]]:
@@ -1501,33 +1543,52 @@ def discovery_outcomes(
     for session in sessions:
         channel = channel_for_session(session, site_hosts)
         path = session.landing_path
-        locale = path.split("/", 2)[1] if path.startswith("/") else ""
-        localized = locale in {"zh-Hant", "zh-Hans", "en", "es", "fr", "de", "it", "pt", "ar", "ko", "ja"}
+        locale = entry_language(path)
+        localized = locale not in {"default", "unknown"}
         discovery = channel in {"ai_referral", "organic_search"}
-        if not (discovery or localized) or not start <= session.date <= end:
+        social = channel == "social" and session.utm_campaign.lower() == "buffer" and session.utm_medium.lower() == "social"
+        if not start <= session.date <= end:
             continue
         period = (session.date - start).days // span
         first, last = cuts[period]
         events = [e for e in session.events if (day := event_date(e)) and first <= day <= last]
         if not events:
             continue
-        # Only fixed labels and public document paths can be emitted. Attribute
-        # a provider only from a referrer, never infer one from free-form UTM text.
+        for label, outcomes in navigation_signals(events):
+            counts[period][("observed_entry", "navigation", label)].update(outcomes)
+        if not (discovery or localized or social):
+            continue
+        # Keep the session's original channel independent from a subsequent navigation.
         host = normalize_host(session.referrer_host)
-        candidates = (("chatgpt", "perplexity", "claude", "copilot", "gemini")
-                      if channel == "ai_referral" else ("bing", "google", "baidu", "yandex", "sogou"))
-        provider = "tagged" if session.utm_source else next(
-            (name for name in candidates if f".{name}." in f".{host}"), "other")
+        tag = session.utm_source.strip().lower()
+        provider, proof = ai_entry(tag, host, site_hosts)
+        if social:
+            provider = tag if tag in SOCIAL_TAGS else "other"
+        elif channel != "ai_referral":
+            provider = "tagged" if tag else next(
+                (name for name in ("bing", "google", "baidu", "yandex", "sogou")
+                 if f".{name}." in f".{host}"), "other")
         device = controlled_journey_value(events[0].get("device_type"), {"mobile", "tablet", "desktop"})
         family = page_family(path)
         groups = []
-        if discovery:
+        if social:
+            channel = "buffer_social"
+        if discovery or social:
             groups += [(channel, "total", "all"), (channel, "family", family),
                        (channel, "provider_family", provider + "/" + family),
+                       (channel, "provider_language", provider + "/" + locale),
+                       (channel, "provider_day", provider + "/" + session.date.isoformat()),
                        (channel, "provider", provider), (channel, "device", device),
                        (channel, "day", session.date.isoformat())]
+            if channel == "ai_referral":
+                groups.append((channel, "provider_signal", provider + "/" + proof))
+                groups.append((channel, "provider_signal_family", provider + "/" + proof + "/" + family))
+            if family in {"home", "public_report", "cn_catalog", "blog_article"}:
+                groups.append((channel, "family_day", family + "/" + session.date.isoformat()))
             if re.fullmatch(r"/reports/[0-9a-f]{24}\.html", path):
                 groups.append((channel, "public_document", path))
+                if channel == "ai_referral" and provider in AI_DOMAINS:
+                    groups.append((channel, "provider_document", provider + path))
         if localized:
             groups.append((channel if discovery else "other", "language", locale))
         actions = {(clean_text(e.get("type"), 80).lower(), clean_text(e.get("action"), 80).lower(),
@@ -1564,7 +1625,8 @@ def discovery_outcomes(
     for (first, last), bins in zip(cuts, counts):
         visible = []
         for (channel, dimension, label), measures in sorted(bins.items()):
-            threshold = max(5 if dimension in {"public_document", "provider_family"} else 2, min_count)
+            threshold = max(5 if dimension in {"public_document", "provider_document", "provider_family",
+                                               "provider_signal_family", "family_day"} else 2, min_count)
             if measures["sessions"] >= threshold:
                 visible.append({"channel": channel, "dimension": dimension, "label": label, **measures})
         output.append({"start": first.isoformat(), "end": last.isoformat(), "rows": visible})
@@ -2217,10 +2279,21 @@ def markdown_summary(review: dict[str, Any]) -> str:
             "|---|---|---|---:|---:|---:|---:|---:|---:|",
         ])
         for row in period["rows"]:
-            if row["dimension"] in {"total", "family", "provider", "language"}:
+            if row["dimension"] in {"total", "family", "provider", "language", "provider_signal",
+                                    "provider_family", "provider_language"}:
                 lines.append(f"| {row['channel']} | {row['dimension']} | {row['label']} | {row['sessions']} | "
                              f"{row['detail_ready']} | {row['registration_start']} | {row['registration_submit']} | "
                              f"{row['registration_sessions']} | {row['download_with_registration']} |")
+        lines.extend(["", "来源证据中 tag_only 仅有链接标签，tag_self 另有本站来源，referrer 仅有外部引荐，"
+                      "both 两者一致，conflict 有冲突。标签可能被复制转发，不能单独证明平台推荐。",
+                      "", "下表按实际页面导航单列。return 表示已有会话内再次进入，保留最初渠道。只计其后发生的动作，"
+                      "各行可能重叠，不能加总到获客会话。历史缺失期间不补推。",
+                      "", "| 进入方式 | 会话 | 随后详情就绪 | 随后注册 | 随后下载 |",
+                      "|---|---:|---:|---:|---:|"])
+        for row in period["rows"]:
+            if row["dimension"] == "navigation":
+                lines.append(f"| {row['label']} | {row['sessions']} | {row['later_detail_ready']} | "
+                             f"{row['later_registration']} | {row['later_download']} |")
         lines.extend([
             "", "下表只看有明确会话标识的记录。顺序仅按严格递增的客户端时间确认。会员和权限申请分别统计，"
             "受理含去重成功，不代表开通。未观测到相应版本用破折号，部分覆盖时只看已记录的动作。"
