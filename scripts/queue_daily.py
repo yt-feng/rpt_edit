@@ -209,6 +209,11 @@ def reconcile(api, now, pool, *, routes=None, apply=False, verify=is_public, vid
     routes = routes or {}
     api.query = queue.INSPECT_SNAPSHOT
     allowed, posts = api.snapshot(now)
+    # Restrict only new openings. Existing media still counts towards
+    # coverage, duplicate checks and any delivery alerts or readbacks.
+    if os.environ.get("QUEUE_MEDIA_READY", "true") != "true":
+        allowed = {name for name in allowed if name != "youtube"
+                   and routes.get(name, {}).get("format") != "portrait"}
     names = list(api.channels)
     checks = {}
     errors = []

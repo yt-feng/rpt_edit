@@ -1,7 +1,8 @@
 """Offline coverage for separately scoped, calendar-based queues."""
 from datetime import datetime, timedelta
 import json
-from unittest import TestCase
+import os
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from buffer_articles import Article
@@ -14,6 +15,8 @@ ROUTE = dict(id="one", format="summary", times=["08:30", "20:30"], lead=5,
 CLIP = dict(ROUTE, id="two", times=["11:30"], format="portrait", metadata={"isAiGenerated": True})
 NOTE = dict(ROUTE, id="three", format="note", metadata={})
 ROUTES = {"alpha": ROUTE, "beta": CLIP, "gamma": NOTE}
+needs_media = skipUnless(os.environ.get("QUEUE_MEDIA_READY", "true") == "true",
+                         "media disabled for text-only checks")
 
 
 def item(i):
@@ -119,10 +122,12 @@ class CalendarTests(TestCase):
 
     def test_no_publishing_during_preview_or_missing_pages(self):
         api = Fake()
-        self.assertTrue(bp.refill(api, ROUTES, NOW, POOL, verify=lambda a: True))
-        self.assertFalse(bp.refill(api, ROUTES, NOW, POOL, verify=lambda a: False, apply=True))
+        routes = ROUTES if os.environ.get("QUEUE_MEDIA_READY", "true") == "true" else {"alpha": ROUTE, "gamma": NOTE}
+        self.assertTrue(bp.refill(api, routes, NOW, POOL, verify=lambda a: True))
+        self.assertFalse(bp.refill(api, routes, NOW, POOL, verify=lambda a: False, apply=True))
         self.assertEqual(api.posts, [])
 
+    @needs_media
     @patch("buffer_short.render_short")
     def test_write_readback_deduplication_and_video(self, render):
         api = Fake()
@@ -190,6 +195,7 @@ class LabelTest(TestCase):
         self.queued = row(self.at, id="kept", channelId="one", schedulingType="automatic",
                           text=self.original["text"])
 
+    @needs_media
     @patch("buffer_profile.log")
     def test_preview_checks_attached_media_live_sources_and_public_receipts(self, log):
         api = Fake()
@@ -228,6 +234,7 @@ class LabelTest(TestCase):
         api.submit.assert_not_called()
         self.assertFalse(self.revisions(reply))
 
+    @needs_media
     @patch("buffer_short.render_short")
     def test_portrait_relabel_uploads_replacement_without_creating_a_second_post(self, render):
         api = Mock()

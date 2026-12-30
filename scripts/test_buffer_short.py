@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -6,6 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import wave
+
+if os.environ.get("QUEUE_MEDIA_READY", "true") != "true":
+    raise unittest.SkipTest("media disabled for text-only checks")
 
 import numpy as np
 
