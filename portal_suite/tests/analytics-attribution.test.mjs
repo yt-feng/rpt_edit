@@ -111,6 +111,55 @@ test("analytics auto page view honors manual mode without disabling normal pages
   assert.match(event.data.session_started_at, /^\d{4}-\d{2}-\d{2}T/u);
 });
 
+test("a full localized catalog emits one home view in either script order and without the app", async () => {
+  const analytics = await readFile(path.join(root, "portal_suite/site_src/assets/analytics.js"), "utf8");
+  for (const order of ["auto-first", "app-first", "auto-only"]) {
+    const { window, requests } = analyticsBrowser({ readyState: order === "app-first" ? "loading" : "interactive" });
+    const listeners = new Map();
+    window.document.addEventListener = (name, callback) => listeners.set(name, callback);
+    window.document.body.dataset = { page: "index", extendedPortal: "full" };
+    window.location.pathname = "/fr/";
+    window.location.search = "?utm_source=chatgpt";
+    vm.runInNewContext(analytics, { window, URL, URLSearchParams, TextEncoder });
+    if (order !== "auto-only") {
+      await window.PortalSuiteAnalytics.track("page_view", { page: "home", placement: "home_hero" });
+    }
+    if (order === "app-first") listeners.get("DOMContentLoaded")();
+    await settleAnalytics();
+    const events = requests.filter(r => r.url === "/api/analytics").flatMap(r => {
+      const body = JSON.parse(r.init.body);
+      return body.events || [body];
+    });
+    assert.equal(events.length, 1, order);
+    const view = events[0];
+    assert.equal(view.type, "page_view");
+    assert.equal(view.data.page, "home");
+    assert.equal(view.data.placement, "home_hero");
+    assert.equal(view.data.landing_path, "/fr/");
+    assert.equal(view.data.target, "entry-v1/first/chatgpt/tag_only");
+  }
+});
+
+test("only the automatic full catalog aliases the app home view", async () => {
+  const analytics = await readFile(path.join(root, "portal_suite/site_src/assets/analytics.js"), "utf8");
+  for (const dataset of [
+    { page: "index" }, { page: "blog-article", extendedPortal: "full" },
+    { page: "index", extendedPortal: "full", analyticsAuto: "manual" },
+  ]) {
+    const { window, requests } = analyticsBrowser();
+    window.document.body.dataset = dataset;
+    vm.runInNewContext(analytics, { window, URL, URLSearchParams, TextEncoder });
+    await settleAnalytics();
+    if (dataset.analyticsAuto === "manual") {
+      assert.equal(requests.length, 0);
+      continue;
+    }
+    const view = JSON.parse(requests.at(-1).init.body);
+    assert.equal(view.data.page, dataset.page);
+    assert.equal(view.data.placement, undefined);
+  }
+});
+
 test("provider evidence is coarse and a subsequent navigation preserves the registration session", async () => {
   const analytics = await readFile(path.join(root, "portal_suite/site_src/assets/analytics.js"), "utf8");
   const { window, requests } = analyticsBrowser();
