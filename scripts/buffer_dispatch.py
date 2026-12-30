@@ -7,12 +7,14 @@ import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
 import time
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 import requests
@@ -87,6 +89,62 @@ def instant(post):
 
 class DistributionError(Exception):
     """Only fixed public diagnostics may be raised here. Never log API payloads."""
+
+
+def restricted_automatic_video(raw):
+    """Check the provider's own public incident feed, never follow item links."""
+    if len(raw) > 256 * 1024 or b"<!DOCTYPE" in raw.upper() or b"\0" in raw:
+        raise ValueError("invalid status document")
+    items = ElementTree.fromstring(raw).findall("./channel/item")
+    if not items:
+        raise ValueError("empty status document")
+    for item in items:
+        title = (item.findtext("title") or "").casefold()
+        if "youtube shorts" not in title:
+            continue
+        body = html.unescape(re.sub("<[^>]+>", " ", item.findtext("description") or ""))
+        body = " ".join(body.casefold().replace("’", "'").split())
+        if not body.startswith("status: "):
+            raise ValueError("unknown status document")
+        if re.match(r"status: (resolved|completed)\b", body):
+            continue
+        free = body.partition("free plan")[2].partition("paid plan")[0]
+        if "temporary limits on publishing" in title or (
+            "automatic publishing" in free and any(x in free for x in ("unavailable", "not available", "isn't available"))
+        ):
+            return True
+    return False
+
+
+def video_restriction_active(api):
+    # A separate unauthenticated GET. Do not forward request credentials,
+    # trust redirects, or expose text from the feed in a public summary.
+    for attempt in range(2):
+        try:
+            with requests.get("https://status.buffer.com/feed.rss", timeout=(4, 8),
+                              allow_redirects=False, stream=True) as response:
+                if response.status_code != 200:
+                    raise ValueError("unexpected status")
+                raw = bytearray()
+                for block in response.iter_content(8192):
+                    raw.extend(block)
+                    if len(raw) > 256 * 1024:
+                        raise ValueError("oversized status")
+                limited = restricted_automatic_video(bytes(raw))
+                break
+        except (requests.RequestException, ElementTree.ParseError, ValueError, LookupError):
+            if attempt:
+                raise DistributionError("automatic delivery status unavailable") from None
+            time.sleep(2)
+    if not limited:
+        return False
+    orgs = api.graphql(ORGANIZATIONS, {})["account"]["organizations"]
+    limits = [row["limits"]["scheduledPosts"] for row in orgs if row["id"] == api.org]
+    if len(limits) != 1 or type(limits[0]) is not int or limits[0] <= 0:
+        raise DistributionError("unable to verify queue allowance")
+    # The free tier has a ten-item queue per channel. Use the raw account
+    # allowance, never the smaller local scheduling target for paid plans.
+    return limits[0] == 10
 
 
 def public_status(message):
@@ -233,9 +291,16 @@ class Buffer:
             raise DistributionError("schedule too close, replan next run")
         result = self.graphql(CREATE, {"input": payload})["createPost"]
         if result["__typename"] == "InvalidInputError":
-            # Expose only the public archive slug and a fixed diagnostic.
+            # Only fixed labels can reach the log. Never echo provider text.
             message = str(result.get("message", "")).casefold()
             length = " (character limit)" if "character" in message and "280" in message else ""
+            if not length:
+                for hint, label in (("free plan", "plan"), ("notify me", "delivery mode"),
+                                    ("automatic publishing", "delivery mode"), ("limit", "quota"),
+                                    ("title", "title"), ("video", "attachment"), ("dueat", "time")):
+                    if hint in message:
+                        length = f" ({label})"
+                        break
             reference = f" for {public_reference}" if public_reference else ""
             raise DistributionError(f"createPost rejected: InvalidInputError{length}{reference}")
         if result["__typename"] != "PostActionSuccess":
@@ -480,7 +545,8 @@ def delivery_alerts(errors, *, ledger=None, apply=False, acknowledge=None):
     return bool(new and apply)
 
 
-def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, acknowledge=None):
+def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, acknowledge=None,
+               video_gate=None):
     allowed, posts = api.snapshot(now)
     eligible = [a for a in pool if not a.needs_review()]
     log(f"- Buffer research copy: {len(eligible)} eligible, {len(pool) - len(eligible)} held for review")
@@ -496,6 +562,10 @@ def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, ac
             due = slots(service, now, rows, stock=len(available))
             if service == "youtube":
                 log(f"- youtube minimum gap {CADENCE[service]} min, open slots in next 24h {len(due)}")
+                if due and video_gate and video_gate(api):
+                    log("- youtube deferred: provider restriction on automatic delivery. No upload or write. "
+                        "Will check again on the next reconciliation.")
+                    continue
             selected = choose(available, len(due), checks, verify, service=service)
             if due and not selected and not any(p["status"] in ACTIVE for p in rows):
                 raise DistributionError("no eligible published article")
@@ -557,7 +627,7 @@ def main(argv=None, *, key=None, raw=None):
         return 0 if correct_queue(api, now, candidates(now.date(), LOOKBACK), pins, apply=args.apply) else 1
     if not args.apply and not args.acknowledge:
         api.query = INSPECT_SNAPSHOT
-    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply,
+    return 0 if distribute(api, now, candidates(now.date(), LOOKBACK), apply=args.apply, video_gate=video_restriction_active,
                            ledger=args.alert_ledger, acknowledge=args.acknowledge) else 1
 
 

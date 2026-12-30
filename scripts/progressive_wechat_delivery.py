@@ -932,7 +932,10 @@ def publisher_owner():
     require(re.fullmatch(r'[1-9][0-9]*', owner['run_id']), 'progressive_publisher_identity_missing')
     job = os.environ.get('GITHUB_JOB', '')
     require(job, 'progressive_publisher_job_missing')
-    matches = [row for row in owner_jobs(owner) if row.get('name') == job or str(row.get('name', '')).endswith(' / ' + job)]
+    display = os.environ.get('PUBLISHER_JOB_DISPLAY_NAME', job)
+    require(display and display.strip() == display, 'progressive_publisher_job_missing')
+    matches = [row for row in owner_jobs(owner)
+               if row.get('name') == display or str(row.get('name', '')).endswith(' / ' + display)]
     require(len(matches) == 1 and matches[0].get('status') == 'in_progress', 'progressive_publisher_job_ambiguous')
     return {**owner, 'job_id': matches[0]['id'], 'job_name': matches[0]['name']}
 

@@ -1313,6 +1313,8 @@ jobs:
         id: upload_xhs_wechat
         continue-on-error: true
         env:
+          # The jobs API reports the display name, not the workflow job key.
+          PUBLISHER_JOB_DISPLAY_NAME: Upload source drafts
           GH_TOKEN: ${{ github.token }}
           WECHAT_MP_APPID: ${{ secrets.WECHAT_MP_APPID }}
           WECHAT_MP_APPSECRET: ${{ secrets.WECHAT_MP_APPSECRET }}

@@ -101,6 +101,8 @@ class ProgressiveWorkflowTests(unittest.TestCase):
                                (final, 'Upload generated notes as drafts'),
                                (recovery, 'Upload drafts and require exact article readback')):
             upload = next(step for step in job['steps'] if step.get('name') == step_name)
+            if job.get('name'):
+                self.assertEqual(upload['env']['PUBLISHER_JOB_DISPLAY_NAME'], job['name'])
             self.assertEqual(upload['env']['GH_TOKEN'], '${{ github.token }}')
         self.assertIn('process-shard', final['needs'])
         self.assertIn('source-outcome', final['needs'])

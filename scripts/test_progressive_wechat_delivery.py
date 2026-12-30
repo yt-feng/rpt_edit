@@ -405,6 +405,26 @@ class ProgressiveTests(unittest.TestCase):
         progressive.paced_submission(self.store, 'private', prefix, 'kc', 90, submit, now=lambda: clock[0], sleep=sleep)
         self.assertEqual(waits, [90, 70, 90, 80])
 
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "2345", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_JOB": "publish",
+                             "PUBLISHER_JOB_DISPLAY_NAME": "Upload source drafts"})
+    @patch.object(progressive, "github_json")
+    def test_named_owner_is_unique_in_this_attempt_even_when_a_job_key_differs(self, api):
+        row = {"id": 123, "run_id": 2345, "status": "in_progress", "name": "Upload source drafts"}
+        unrelated = dict(row, id=124, name="publish")
+        for name in ("Upload source drafts", "nested / Upload source drafts"):
+            api.return_value = {"total_count": 2, "jobs": [unrelated, dict(row, name=name)]}
+            self.assertEqual(progressive.publisher_owner(), {
+                "run_id": "2345", "run_attempt": 2, "job_id": 123, "job_name": name})
+            api.assert_called_with("actions/runs/2345/attempts/2/jobs?per_page=100&page=1")
+        for jobs in ([row, dict(row, id=124)], [dict(row, status="completed")],
+                     [dict(row, run_id=99)], [unrelated], [dict(row, name="Other Upload source drafts")]):
+            api.return_value = {"total_count": len(jobs), "jobs": jobs}
+            with self.assertRaises(progressive.ProgressiveError):
+                progressive.publisher_owner()
+        del os.environ["PUBLISHER_JOB_DISPLAY_NAME"]
+        api.return_value = {"total_count": 1, "jobs": [unrelated]}
+        self.assertEqual(progressive.publisher_owner()["job_id"], 124)
+
     def test_crashed_final_job_can_release_lease_while_daily_waits_for_recovery(self):
         owner = {'run_id': '2345', 'run_attempt': 1, 'job_id': 12, 'job_name': 'push-xhs-wechat-drafts'}
         run = {'id': 2345, 'run_attempt': 1, 'status': 'in_progress', 'head_repository': {'full_name': 'fixture/repo'}}
