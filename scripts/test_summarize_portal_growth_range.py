@@ -144,6 +144,47 @@ class IntakeResultsTests(unittest.TestCase):
         rows, = growth.intake_results(sessions, set(), self.first, self.last, dates, threshold)
         return rows, {(r['scope'], r['bucket']):r for r in rows['rows'] if r['channel']=='combined'}
 
+    def test_provider_subsets_follow_same_reports_and_preserve_original_totals(self):
+        sessions = [self.make('external-1', ready=self.rid), self.make('external-2'),
+                    self.make('tag1', self.other, day='2026-01-04', channel='', ready=self.other),
+                    self.make('tag2', self.other, day='2026-01-07', channel='', ready=self.rid),
+                    self.make('contradiction', channel='perplexity.ai'), self.make('paid', channel=''),
+                    self.make('search', channel='google.com'), self.make('other', channel='perplexity.ai'),
+                    self.make('later', 'c'*24, day='2026-01-07')]
+        for item in sessions[2:6]:
+            item.utm_source = 'ChatGPT.com'
+        sessions[5].utm_medium = 'cpc'
+        result, groups = self.get(sessions, {self.rid:self.first, self.other:self.first, 'c'*24:self.last})
+        self.assertEqual(groups['cohort','7']['sessions'], 7)
+        self.assertEqual(groups['landing','all']['sessions'], 8)
+        self.assertEqual({r['channel'] for r in result['rows']}, {'combined','ai_referral'})
+        subset = {r['evidence']:r for r in result['provider_rows']
+                  if r['scope']=='cohort' and r['bucket']=='7'}
+        self.assertEqual(set(subset), {'all','external','tagged'})
+        self.assertEqual({r['provider'] for r in result['provider_rows']}, {'chatgpt'})
+        week = subset['all']
+        self.assertEqual((week['sessions'],week['records_reached'],week['registered']), (4,2,3))
+        self.assertEqual((week['ready_same_record'],week['ready_then_registration']), (2,2))
+        self.assertEqual(week['first_two_days']['sessions'],2)
+        self.assertEqual(subset['external']['sessions'],2)
+        self.assertEqual(subset['tagged']['registered'],2)
+        self.assertNotIn('first_two_days', subset['tagged'])
+        self.assertNotIn('external-1', json.dumps(result))
+        self.assertNotIn(self.rid, json.dumps(result))
+
+    def test_provider_subsets_hide_small_sibling_and_exclude_top_within_provider(self):
+        sessions = [self.make(str(i), ready=self.rid) if i<4 else self.make(str(i),self.other)
+                    for i in range(6)]
+        sessions[-1].utm_source = 'chatgpt'
+        sessions[-1].referrer_host = ''
+        dates = {self.rid:self.first, self.other:self.first}
+        result, _ = self.get(sessions, dates, 2)
+        self.assertEqual({r['evidence'] for r in result['provider_rows']}, {'all'})
+        row, = [r for r in result['provider_rows'] if r['scope']=='cohort' and r['bucket']=='7']
+        self.assertEqual(row['excluding_largest']['sessions'],2)
+        self.assertEqual(row['excluding_largest']['registered'],0)
+        self.assertEqual(self.get(sessions, dates, 7)[0]['provider_rows'],[])
+
     def test_full_intake_includes_unvisited_records_and_clips_immature_dates(self):
         dates = {self.rid:self.first, self.other:self.first, 'c'*24:self.last}
         sessions = [self.make(str(k),ready=self.rid) for k in range(3)]
@@ -277,6 +318,9 @@ class IntakeResultsTests(unittest.TestCase):
         text = growth.markdown_summary(result)
         self.assertIn('1 / 2（50.0%）',text)
         self.assertIn('另有 1 份在第 3 至 7 天首次获得来访',text)
+        self.assertIn('| chatgpt | 外部来源 | 7 |',text)
+        self.assertIn('| chatgpt | 合计 | 7 |',text)
+        self.assertNotIn('hidden',text)
         self.assertNotIn(self.rid,json.dumps(result['complete_intake_week']))
         for group in result['complete_intake_week'][0]['rows']:
             group.pop('first_two_days',None)
