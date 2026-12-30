@@ -58,6 +58,7 @@ jobs:
             scripts/audit_portal_seo_live.py
             scripts/compare_hymt_translation.py
             scripts/portal_analytics_records.py
+            scripts/portal_entry_evidence.py
             scripts/portal_analytics_day_cache.py
             scripts/summarize_portal_growth_range.py
             scripts/summarize_portal_member_cohort.py

@@ -111,6 +111,52 @@ test("analytics auto page view honors manual mode without disabling normal pages
   assert.match(event.data.session_started_at, /^\d{4}-\d{2}-\d{2}T/u);
 });
 
+test("provider evidence is coarse and a subsequent navigation preserves the registration session", async () => {
+  const analytics = await readFile(path.join(root, "portal_suite/site_src/assets/analytics.js"), "utf8");
+  const { window, requests } = analyticsBrowser();
+  const run = async () => {
+    vm.runInNewContext(analytics, { window, URL, URLSearchParams, TextEncoder });
+    await settleAnalytics();
+    return JSON.parse(requests.at(-1).init.body);
+  };
+  window.location.pathname = "/cn/";
+  window.document.referrer = "https://" + "chatgpt.com/c/private-discussion?user=secret";
+  window.location.search = "?utm_source=chatgpt.com";
+  const entry = await run();
+  assert.equal(entry.data.target, "entry-v1/first/chatgpt/both");
+  assert.equal(new URL(entry.data.referrer).pathname, "/");
+  assert.ok(!JSON.stringify(entry).includes("private-discussion"));
+  window.location.pathname = "/reports/";
+  window.location.search = "";
+  window.document.referrer = "https://" + "claude.ai/chat/private";
+  const second = await run();
+  assert.equal(second.data.target, "entry-v1/return/claude/referrer");
+  assert.equal(second.session_id, entry.session_id);
+  assert.equal(second.data.utm_source, "chatgpt.com");
+  assert.equal(second.data.landing_path, "/cn/");
+  assert.equal(new URL(second.data.referrer).hostname, "chatgpt.com");
+  window.performance.getEntriesByType = () => [{ type: "reload" }];
+  assert.ok(!(await run()).data.target);
+});
+
+test("navigation evidence rejects lookalikes, paid clicks and conflicting tags", async () => {
+  const analytics = await readFile(path.join(root, "portal_suite/site_src/assets/analytics.js"), "utf8");
+  for (const [tag, host, marker] of [
+    ["chatgpt.com", "", "chatgpt/tag_only"], ["", "chat.openai.com", "chatgpt/referrer"],
+    ["chatgpt.com", "claude.ai", "conflict/conflict"], ["chatgpt.com", "portal.example.invalid", "chatgpt/tag_self"],
+    ["", "chatgpt.com.example.invalid", ""], ["private-chatgpt", "", ""],
+    ["chatgpt.com&utm_medium=cpc", "", ""], ["chatgpt.com&utm_medium=newsletter", "", ""],
+  ]) {
+    const { window, requests } = analyticsBrowser();
+    window.location.search = "?utm_source=" + tag;
+    window.document.referrer = host ? "https://" + host + "/" : "";
+    vm.runInNewContext(analytics, { window, URL, URLSearchParams, TextEncoder });
+    await settleAnalytics();
+    const { data } = JSON.parse(requests[1].init.body);
+    assert.equal(data.target || "", marker ? "entry-v1/first/" + marker : "");
+  }
+});
+
 test("worker enriches attribution, device and bot fields without storing a raw IP", async () => {
   const writes = new Map();
   const bucket = {

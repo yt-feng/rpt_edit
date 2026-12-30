@@ -27,6 +27,8 @@
   let pendingEvents = 0;
   let pendingBytes = 0;
   let queue = [];
+  let firstPageInSession = null;
+  let entryRecorded = false;
 
   function randomId(prefix) {
     if (root.crypto && typeof root.crypto.randomUUID === "function") return root.crypto.randomUUID();
@@ -75,10 +77,45 @@
     try {
       const url = new URL(String(value || ""), root.location.origin);
       if (!/^https?:$/.test(url.protocol)) return "";
+      if (aiLabel(url.hostname)) return url.origin + "/";
       return `${url.origin}${url.pathname}`.slice(0, 320);
     } catch (_error) {
       return "";
     }
+  }
+
+  const providers = {
+    chatgpt: ["chatgpt.com", "chat.openai.com"], perplexity: ["perplexity.ai"],
+    claude: ["claude.ai"], gemini: ["gemini.google.com"], copilot: ["copilot.microsoft.com"],
+    other_ai: ["deepseek.com", "doubao.com", "kimi.com", "kimi.moonshot.cn", "grok.com", "qwen.ai"],
+  };
+
+  function aiLabel(raw, tag = false) {
+    const value = String(raw || "").trim().toLowerCase().replace(/\.+$/, "");
+    if (tag && Object.prototype.hasOwnProperty.call(providers, value)) return value;
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value)) return "";
+    return Object.keys(providers).find((key) =>
+      providers[key].some((name) => value === name || value.endsWith("." + name))) || "";
+  }
+
+  // Capture an actual external navigation without splitting or overwriting the
+  // existing session. Page-view targets contain only fixed, coarse labels.
+  function navigationSignal() {
+    if (navigationType() !== "navigate") return "";
+    const campaign = campaignFromLocation();
+    if (/^(email|newsletter|paid|cpc|ppc|paid_social|display)$/i.test(campaign.utm_medium.trim())) return "";
+    const referrer = cleanReferrer(root.document && root.document.referrer);
+    const host = referrer ? new URL(referrer).hostname.toLowerCase().replace(/^www\./, "") : "";
+    const tag = campaign.utm_source.trim().toLowerCase();
+    const source = aiLabel(tag, true);
+    const origin = aiLabel(host);
+    const phase = firstPageInSession ? "first" : "return";
+    if (!source && (!origin || (tag && !/^(ai|ai_referral|ai-search)$/.test(tag)))) return "";
+    const self = host && new URL(root.location.origin).hostname.toLowerCase().replace(/^www\./, "") === host;
+    if (!firstPageInSession && self) return "";
+    const proof = !source ? "referrer" : source === origin ? "both" :
+      !host ? "tag_only" : self ? "tag_self" : "conflict";
+    return ["entry-v1", phase, proof === "conflict" ? "conflict" : source || origin, proof].join("/");
   }
 
   function campaignFromLocation() {
@@ -101,7 +138,9 @@
     } catch (_error) {
       existing = null;
     }
-    if (!existing || !existing.id || now - Number(existing.last_at || 0) > SESSION_IDLE_MS) {
+    const fresh = !existing || !existing.id || now - Number(existing.last_at || 0) > SESSION_IDLE_MS;
+    if (firstPageInSession === null) firstPageInSession = fresh;
+    if (fresh) {
       existing = {
         id: randomId("session"),
         started_at: new Date(now).toISOString(),
@@ -114,6 +153,7 @@
       };
     } else {
       existing.last_at = now;
+      if (existing.referrer) existing.referrer = cleanReferrer(existing.referrer);
     }
     storageSet(SESSION_KEY, JSON.stringify(existing));
     return existing;
@@ -273,6 +313,10 @@
       data: context,
     };
     try {
+      if (eventType === "page_view" && !entryRecorded && !context.target) {
+        const signal = navigationSignal();
+        if (signal) context.target = signal;
+      }
       const body = JSON.stringify(payload);
       const bytes = new TextEncoder().encode(body).byteLength;
       if (bytes > MAX_BODY_BYTES || pendingEvents >= MAX_PENDING_EVENTS
@@ -280,7 +324,10 @@
       // Capture identity now: a login/logout while config loads must not assign
       // earlier events to the next account or merge the two accounts' batches.
       const headers = authHeaders();
-      if (pageViewKey) sentPageViews.add(pageViewKey);
+      if (pageViewKey) {
+        sentPageViews.add(pageViewKey);
+        entryRecorded = true;
+      }
       pendingEvents += 1;
       pendingBytes += bytes;
       return await new Promise((resolve) => {

@@ -19,6 +19,7 @@ import sys
 from urllib.parse import urlsplit
 
 from portal_entry_evidence import article_entries, channel_proof, entry_summary, public_reports, report_key
+from portal_entry_evidence import AI_DOMAINS, PAID, SOCIAL_TAGS, ai_entry, entry_language
 from portal_growth_users_r2_bridge import client_from_env
 from portal_analytics_records import decode_analytics_records
 
@@ -36,9 +37,7 @@ PLACEMENTS = set(("index navigation home_hero research_intro research_limit repo
                   "research_tab home_research blog_article public_cache account membership access support "
                   "privacy refund deep_link post_download course_full feedback report_discussion english_commentary").split())
 DOMAINS = {
-    "chatgpt": ("chatgpt.com", "chat.openai.com"), "perplexity": ("perplexity.ai",),
-    "claude": ("claude.ai",), "gemini": ("gemini.google.com",),
-    "copilot": ("copilot.microsoft.com",), "other_ai": ("deepseek.com", "doubao.com", "kimi.com", "kimi.moonshot.cn", "grok.com", "qwen.ai"),
+    **AI_DOMAINS,
     "google": ("google.com",),
     "bing": ("bing.com",), "baidu": ("baidu.com",),
     "other_search": ("sogou.com", "so.com", "duckduckgo.com", "yahoo.com", "yandex.com", "yandex.ru"),
@@ -155,8 +154,13 @@ def source(event, site):
     host = (event.get("referrer_host") or "").lower().strip().rstrip(".")
     if medium in {"email", "newsletter"}:
         return "email"
-    if medium in {"cpc", "ppc", "paid", "paid_social", "display"}:
+    if medium in PAID:
         return "campaign"
+    if tag in SOCIAL_TAGS:
+        return "social"
+    label, _ = ai_entry(tag, host, {site})
+    if label:
+        return label if label in AI_DOMAINS else "unknown"
     if tag:
         if tag in {"email", "newsletter"}:
             return "email"
@@ -182,6 +186,8 @@ def source(event, site):
 def landing(path):
     if not path:
         return "unknown"
+    if entry_language(path) == "cn":
+        return "cn_catalog"
     if report_key(path):
         return "report"
     path = re.sub(r"^/[a-z]{2}(?:-[a-z]{2,4})?/", "/", path.lower().split("?")[0].split("#")[0])
@@ -210,6 +216,7 @@ def attribution(account, events, site):
     matches = set()
     evidence = {}
     blog_paths = set()
+    signals, languages = set(), set()
     for event in events:
         when = instant(event.get("ts"))
         if not when or not created <= when < created + SEARCH or when > account["grant"]:
@@ -238,6 +245,12 @@ def attribution(account, events, site):
         at = ("same_report" if key and current and key[0] == current[0] else
               "other_report" if current else landing(event.get("path")))
         evidence.setdefault((key, at, channel_proof(event, site)), event)
+        label, proof = ai_entry(event.get("utm_source"), event.get("referrer_host"), {site})
+        if label and (source(event, site) in AI_DOMAINS or label == "conflict" and source(event, site) == "unknown"):
+            signals.add(label + "/" + proof)
+        else:
+            signals.add("unconfirmed")
+        languages.add(entry_language(event.get("landing_path")))
         matches.add((sid, source(event, site), landing(event.get("landing_path")),
                      controlled("placement", PLACEMENTS), controlled("first_touch_source", SOURCES),
                      controlled("first_touch_landing", LANDINGS), touch,
@@ -252,6 +265,8 @@ def attribution(account, events, site):
     account["_blog_conflict"] = len(blog_paths) > 1
     account["_entry"] = next(iter(evidence.items())) if len(evidence) == 1 else None
     return dict(match="matched", registration_sources=channel, landing_pages=page,
+                entry_signals=next(iter(signals)) if len(signals) == 1 else "conflict",
+                registration_languages=next(iter(languages)) if len(languages) == 1 else "unknown",
                 registration_placements=placement, first_touch_sources=first_source,
                 first_touch_landings=first_page, hot_touches=hot, latest_touches=latest, code=code)
 
@@ -263,6 +278,7 @@ def counts(rows, key):
 def distribution(rows, public_ids):
     result = {"n": len(rows)}
     for key in ("match", "registration_sources", "landing_pages", "registration_placements",
+                "entry_signals", "registration_languages",
                 "first_touch_sources", "first_touch_landings", "hot_touches", "latest_touches"):
         result[key] = counts(rows, key)
     for key, field in (("first_touch_coverage", "first_touch_sources"), ("hot_touch_coverage", "hot_touches"), ("latest_touch_coverage", "latest_touches")):
