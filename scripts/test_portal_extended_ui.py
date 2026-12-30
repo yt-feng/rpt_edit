@@ -9,6 +9,7 @@ from portal_extended_ui import UI_VERSION, PUBLIC_ASSET_NAMES, page_parts, stand
 from portal_lazy_assets import fingerprint_reader_loaders
 from audit_portal_extended_live import check_page
 from portal_research_home import strip_research_home
+from portal_extended_ui import COLLECTION_HEADINGS
 
 URL = ORIGIN + '/blog/20260930-layout.html'
 
@@ -50,9 +51,17 @@ class SharedUITests(unittest.TestCase):
 
     def test_full_home_reuses_actual_source_search_and_source_data_routes(self):
         source = (Path(__file__).resolve().parent.parent/'portal_suite/site_src/index.html').read_text()
+        self.assertEqual(set(COLLECTION_HEADINGS), set(select_locales('all-supported')) - {"fr", "de", "it"})
         for locale in select_locales('all-supported'):
             home = standard_homepage(locale, [(URL, fixture(locale))], portal_home=source)
             text = home.decode()
+            if locale in COLLECTION_HEADINGS:
+                self.assertIn("<title>" + COLLECTION_HEADINGS[locale] + " | ", text)
+                self.assertIn('<h1 id="searchTitle">' + COLLECTION_HEADINGS[locale] + '</h1>', text)
+                self.assertIn('<meta property="og:title"', text)
+                self.assertIn('Layout &amp; markup &lt;test&gt;', text)
+            if locale == "zh-Hant":
+                self.assertIn('href="/cn/"', text)
             for field in ('searchInput', 'bankFilter', 'industryFilter', 'scopeFilter', 'availabilityFilter', 'pageSize', 'externalDateFilter', 'authorityInstitutionFilter'):
                 self.assertIn('id="'+field+'"', text)
             self.assertIn('data-page="index" data-extended-portal="full"', text)

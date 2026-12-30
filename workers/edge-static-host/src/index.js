@@ -97,6 +97,7 @@ function localePath(pathname) {
 }
 
 function canonicalPath(pathname) {
+  if (pathname === "/cn" || pathname === "/cn/index.html") return "/cn/";
   if (pathname === "/reports/latest" || pathname === "/reports/latest/index.html") return "/reports/latest/";
   if (pathname === "/reports/recent" || pathname === "/reports/recent/index.html") return "/reports/recent/";
   const localized = localePath(pathname);

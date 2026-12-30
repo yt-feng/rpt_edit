@@ -9,6 +9,7 @@ from portal_lazy_assets import fingerprint_newsfeed_loader, fingerprint_reader_l
 from portal_discovery_quality import (
     ISSUE_BINDING, ReportSourceIndex, editorial_topic_labels, original_report_names,
     repair_institution_prefix, research_entities, sentence_excerpt, title_quality_flags,
+    discovery_title, site_aliases,
 )
 from functools import lru_cache
 from collections import Counter
@@ -1440,17 +1441,18 @@ def blog_related_topic_hubs(
 
 
 def report_browser_title(item: dict[str, Any]) -> str:
-    title = item_display_title(item)
-    definition = institution_hub_for_item(item)
-    if not definition:
-        return f"{title} | {BLOG_PUBLIC_BRAND}"
-    # A known source prefix already provides provenance. Do not repeat it or
-    # cut company names, tickers, reporting periods and research identifiers.
-    from portal_discovery_quality import institution_prefix
-    prefix, _ = institution_prefix(title, INSTITUTION_HUBS)
-    if prefix:
-        return f"{title} | {BLOG_PUBLIC_BRAND}"
-    return f"{definition['name_zh']}研报：{title} | {BLOG_PUBLIC_BRAND}"
+    title = discovery_title(blog_title_core(item_display_title(item)), item_source_title(item),
+                            institution_hub_for_item(item), INSTITUTION_HUBS)
+    return f"{title} | {BLOG_PUBLIC_BRAND}"
+
+
+def reading_browser_title(article: dict[str, Any]) -> str:
+    title = blog_public_title(str(article.get("title") or ""))
+    report = article.get("_source_report")
+    if article.get("bbg_script") or article.get("_source_status") != "matched" or not isinstance(report, dict):
+        return title
+    return blog_public_title(discovery_title(blog_title_core(title), item_source_title(report),
+                                             institution_hub_for_item(report), INSTITUTION_HUBS, reading=True))
 
 
 def item_institution_schema(item: dict[str, Any], base_url: str = SITE_BASE_URL) -> dict[str, Any] | None:
@@ -1688,6 +1690,7 @@ def render_report_seo_page(
     search_rel = ' rel="nofollow"' if seen else ""
     description = item_meta_description(item)
     citable_summary = report_citable_summary(item)
+    browser_title = report_browser_title(item)
     date_iso = date_folder_to_iso(str(item.get("date_folder") or ""))
     published_date = item_published_date(item)
     lastmod = listing_lastmod(item, generated_date, source_articles)
@@ -1756,7 +1759,7 @@ def render_report_seo_page(
             {
                 "@type": "WebPage",
                 "@id": f"{canonical}#webpage",
-                "name": title,
+                "name": browser_title,
                 "description": description,
                 "url": canonical,
                 "dateModified": lastmod,
@@ -1826,7 +1829,7 @@ def render_report_seo_page(
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <title>{html_escape(report_browser_title(item))}</title>
+    <title>{html_escape(browser_title)}</title>
     <meta name="description" content="{html_escape(description)}">
     <meta name="keywords" content="{html_escape(report_keywords(item))}">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
@@ -1837,7 +1840,8 @@ def render_report_seo_page(
     <meta property="og:type" content="article">
     <meta property="og:locale" content="zh_CN">
     <meta property="og:site_name" content="{BLOG_PUBLIC_BRAND}">
-    <meta property="og:title" content="{html_escape(title)}">
+    <meta property="og:title" content="{html_escape(browser_title)}">
+    <meta name="twitter:title" content="{html_escape(browser_title)}">
     <meta property="og:description" content="{html_escape(description)}">
     <meta property="og:url" content="{html_escape(canonical)}">
     <meta property="og:image" content="{html_escape(url_join(base_url, 'assets/social-card.jpg'))}">
@@ -2028,7 +2032,7 @@ def render_reports_index(
         <nav aria-label="面包屑"><a href="../">首页</a> › <span aria-current="page">报告索引</span></nav>
         <h1>金融研报索引{page_suffix}</h1>
         <p class="subtle">{html_escape(description)}</p>
-        <p>{discovery_nav} · <a href="../about.html">了解索引方法</a></p>
+        <p>{discovery_nav} · <a href="/cn/">投行研报与中文解读</a> · <a href="../about.html">了解索引方法</a></p>
         <p class="subtle">已更新：{html_escape(generated_date)} · 共 {len(items)} 篇 · 第 {page_number}/{total_pages} 页</p>
         {pagination}
         <ul class="seo-report-index">
@@ -2606,6 +2610,9 @@ def render_report_topic_hub(items: list[dict[str, Any]], base_url: str, generate
 def render_about_page(base_url: str, generated_date: str) -> str:
     canonical = url_join(base_url, "about.html")
     home = url_join(base_url, "/")
+    aliases = site_aliases(base_url, BLOG_PUBLIC_BRAND)
+    naming = "、".join(html_escape(name) for name in aliases)
+    identity = f'<p>{naming} 是{BLOG_PUBLIC_BRAND}的常用名称。可以从<a href="/cn/">投行研报与中文解读</a>查找原始报告和对应分析。</p>' if aliases else ""
     description = (
         f"{BLOG_PUBLIC_BRAND}是面向全球中文用户的金融研报检索与元数据索引，"
         "提供中英文标题、研究机构、主题、收录日期、页数和可用状态。"
@@ -2617,6 +2624,7 @@ def render_about_page(base_url: str, generated_date: str) -> str:
         "url": home,
         "logo": url_join(base_url, "assets/app-mark.svg"),
         "description": description,
+        "alternateName": aliases,
     }
     json_ld = {
         "@context": "https://schema.org",
@@ -2627,6 +2635,7 @@ def render_about_page(base_url: str, generated_date: str) -> str:
                 "@id": f"{home}#website",
                 "name": BLOG_PUBLIC_BRAND,
                 "url": home,
+                "alternateName": aliases,
                 "inLanguage": "zh-Hans",
                 "publisher": {"@id": f"{home}#organization"},
             },
@@ -2678,6 +2687,7 @@ def render_about_page(base_url: str, generated_date: str) -> str:
         <nav aria-label="面包屑"><a href="./">首页</a> › <span aria-current="page">关于{BLOG_PUBLIC_BRAND}</span></nav>
         <h1>关于{BLOG_PUBLIC_BRAND}</h1>
         <p>{html_escape(description)}</p>
+        {identity}
         <p lang="en">KC桌面 is a Chinese-language discovery index for investment bank research, equity research, macro research, industry reports, company research, earnings, prospectuses and international think-tank publications.</p>
         <h2>索引内容</h2>
         <p>每条公开索引页展示报告中英文标题、机构、主题、收录日期、页数、可用状态和相关报告。索引根据最新目录重建，页面中的更新日期反映元数据最近变更时间。</p>
@@ -2887,6 +2897,7 @@ def render_llms_full(
     items = all_items[:LLMS_REPORT_LIMIT]
     lines = [
         f"# {BLOG_PUBLIC_BRAND} 公开报告索引",
+        f"- 投行研报与简体中文解读 {url_join(base_url, 'cn/')}",
         "",
         "以下是最近更新的中文金融研究报告元数据。报告下载权限与公开索引相互独立。",
         f"{BLOG_PUBLIC_BRAND}仅整理元数据和检索入口；底层报告的作者、出版方和使用条件以原始报告为准。",
@@ -3953,6 +3964,7 @@ def render_blog_index(
       <header class="blog-hero">
         <p class="blog-kicker">{BLOG_PUBLIC_BRAND} · DAILY RESEARCH</p>
         <h1>{'BBG Show 中英对照' if bbg_collection else '每日研究，集中阅读'}{page_suffix}</h1>
+        <p><a href="/cn/">对照阅读投行研报和中文解读</a></p>
         <p>{'按节目与片段整理已发布的双语脚本，中文和英文逐段对应，可回到节目来源核对。' if bbg_collection else '下载每日 Market Views，阅读专题研究，或逐段查看财经节目中英脚本。'}</p>
         <nav class="blog-module-nav" aria-label="Blog 内容模块"><a href="{'./#blogMarketViews' if page_number != 1 or bbg_collection else '#blogMarketViews'}">最新日报</a><a href="{'./#blogResearch' if bbg_collection else '#blogResearch'}">研究文章</a><a href="{'bbg-show.html' if bbg_collection else './#blogBbgShow'}"{' aria-current="page"' if bbg_collection else ''}>BBG Show 中英对照</a><a href="../research.html">AI 研究</a></nav>
       </header>
@@ -3981,6 +3993,7 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
     canonical = url_join(base_url, f'blog/{article["slug"]}.html')
     lastmod = blog_page_lastmod(article)
     title = blog_public_title(str(article.get("title") or ""))
+    browser_title = reading_browser_title(article)
     digest = blog_public_digest(str(article.get("digest") or ""))
     seo_description = blog_seo_description(digest)
     author = blog_public_author(str(article.get("author") or ""))
@@ -4102,7 +4115,7 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
             {
                 "@type": "WebPage",
                 "@id": f"{canonical}#webpage",
-                "name": title,
+                "name": browser_title,
                 "description": seo_description,
                 "url": canonical,
                 "dateModified": lastmod,
@@ -4127,7 +4140,7 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <title>{html_escape(title)}</title>
+    <title>{html_escape(browser_title)}</title>
     <meta name="description" content="{html_escape(seo_description, quote=True)}">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
     <link rel="canonical" href="{html_escape(canonical, quote=True)}">
@@ -4136,13 +4149,13 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
     <meta property="og:type" content="article">
     <meta property="og:locale" content="zh_CN">
     <meta property="og:site_name" content="{BLOG_PUBLIC_BRAND}">
-    <meta property="og:title" content="{html_escape(title, quote=True)}">
+    <meta property="og:title" content="{html_escape(browser_title, quote=True)}">
     <meta property="og:description" content="{html_escape(seo_description, quote=True)}">
     <meta property="og:url" content="{html_escape(canonical, quote=True)}">
     {og_image}
     <meta property="og:image:alt" content="{html_escape(title, quote=True)}">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="{html_escape(title, quote=True)}">
+    <meta name="twitter:title" content="{html_escape(browser_title, quote=True)}">
     <meta name="twitter:description" content="{html_escape(seo_description, quote=True)}">
     <meta name="twitter:image" content="{html_escape(image_url, quote=True)}">
     {blog_csp_meta()}
@@ -4360,7 +4373,7 @@ def render_home_discovery(items: list[dict[str, Any]], articles: list[dict[str, 
     return ('<section class="search-panel home-discovery" aria-labelledby="homeDiscoveryTitle">'
             '<h2 id="homeDiscoveryTitle">最新研报与中文解读</h2>'
             '<p>以下为最新收录内容；使用上方搜索可检索完整目录。</p>'
-            f'<p>{institution_links} · <a href="reports/topics.html">全部机构与主题</a></p>'
+            f'<p>{institution_links} · <a href="reports/topics.html">全部机构与主题</a> · <a href="/cn/">投行研报与中文解读</a></p>'
             '<div class="home-discovery-grid"><div><h3>最新收录报告</h3><ul class="seo-report-index">' + reports + '</ul>'
             '<a href="reports/">浏览全部报告</a></div><div><h3>最近中文解读</h3><ul class="seo-report-index">' + posts + '</ul>'
             '<a href="blog/">浏览全部解读</a></div></div></section>')
@@ -4406,6 +4419,91 @@ def build_blog(
     for article in bbg_articles:
         write_text(blog_dir / f'{article["slug"]}.html', render_blog_article(article, base_url))
     return sorted([*articles, *bbg_articles], key=lambda row: (row["date"], row["slug"]), reverse=True)
+
+
+def render_reading_library(items, articles, groups, topics, base_url: str, snapshot: str) -> str:
+    """A public reader's edition. Only canonical pairs from the visible catalog qualify."""
+    canonical = url_join(base_url, "cn/")
+    title = f"投行研报检索与中文解读 | {BLOG_PUBLIC_BRAND}"
+    description = "按机构、公司或股票代码查找投行研报。把中文解读与对应的英文原题、研究机构和报告索引放在一起，方便核对数据与出处。"
+    public = {str(row["id"]): row for row in items}
+    latest = sorted(items, key=lambda row: (discovery_order(row, snapshot), str(row["id"])), reverse=True)
+    used, cards, referenced = set(), [], []
+    for post in sorted(articles, key=lambda a: (blog_source_lastmod(a), str(a.get("slug"))), reverse=True):
+        key = str(post.get("source_report_id") or "")
+        if (post.get("bbg_script") or post.get("_source_status") != "matched" or
+                key not in public or key in used or not post.get("slug")):
+            continue
+        item = public[key]
+        used.add(key)
+        referenced.append(post)
+        report_url = "/" + report_seo_path(key)
+        article_url = "/blog/" + quote(str(post["slug"]), safe="") + ".html"
+        name = blog_title_core(blog_public_title(str(post.get("title") or "")))
+        source = item_source_title(item) or item_display_title(item)
+        date_label = html_escape(blog_source_lastmod(post))
+        cards.append(f'''<article>
+<div class="library-meta"><span>{html_escape(item_institution(item))}</span><time>{date_label}</time></div>
+<h3><a href="{article_url}">{html_escape(name)}</a></h3>
+<a class="library-original" href="{report_url}"><span>原研报</span> {html_escape(source)}</a>
+</article>''')
+        if len(cards) == 12:
+            break
+    choices = [item for item in latest if str(item["id"]) not in used][:18]
+    def links(rows, path):
+        return "".join(f'<a href="/{html_escape(path(definition))}">{html_escape(definition["name_zh"])}</a>'
+                       for definition, matches in rows if matches)
+    reports = "".join(
+        f'<li><a href="/{report_seo_path(str(row["id"]))}">{html_escape(blog_title_core(report_browser_title(row)))}</a></li>'
+        for row in choices)
+    collection = {
+        "@context": "https://schema.org", "@type": "CollectionPage", "@id": canonical + "#webpage",
+        "name": title, "description": description, "url": canonical, "inLanguage": "zh-Hans",
+        "isPartOf": {"@id": url_join(base_url, "/") + "#website"},
+        "publisher": {"@id": url_join(base_url, "/") + "#organization"},
+        "dateModified": hub_page_lastmod([public[key] for key in sorted(used)] + choices, referenced),
+    }
+    urls = [url_join(base_url, "blog/" + str(a["slug"]) + ".html") for a in referenced]
+    urls.extend(url_join(base_url, report_seo_path(str(row["id"]))) for row in choices)
+    if urls:
+        collection["mainEntity"] = {"@type": "ItemList", "numberOfItems": len(urls), "itemListElement": [
+            {"@type": "ListItem", "position": i, "url": url} for i, url in enumerate(urls, 1)]}
+    pairs = ('<section><div class="library-heading"><h2>对照读研报</h2><a href="/blog/">更多解读 →</a></div>'
+             '<p>日期为解读发布日期。点标题看中文解读，点原题核对报告信息。</p>'
+             '<div class="library-pairs">' + "".join(cards) + '</div></section>') if cards else ""
+    recent = ('<section><div class="library-heading"><h2>近期收录</h2><a href="/reports/">全部研报 →</a></div>'
+              '<ul class="library-reports">' + reports + '</ul></section>') if choices else ""
+    return f"""<!doctype html>
+<html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html_escape(title)}</title><meta name="description" content="{html_escape(description)}">
+<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
+<link rel="canonical" href="{html_escape(canonical)}"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website"><meta property="og:site_name" content="{html_escape(BLOG_PUBLIC_BRAND)}">
+<meta property="og:title" content="{html_escape(title)}"><meta property="og:url" content="{html_escape(canonical)}">
+<meta property="og:description" content="{html_escape(description)}">
+<meta property="og:image" content="{html_escape(url_join(base_url, 'assets/social-card.jpg'))}">
+<link rel="stylesheet" href="/assets/styles.css"><link rel="stylesheet" href="/assets/reading-library.css">
+<script type="application/ld+json">{render_json_ld(collection)}</script>
+<script defer src="/assets/analytics.js"></script>
+</head><body data-page="reading-library" data-source="catalog">
+<header class="topbar"><a class="brand compact" href="/"><img src="/assets/app-mark.svg" width="30" height="30" alt=""><span>{BLOG_PUBLIC_BRAND}</span></a>
+<nav aria-label="阅读语言"><a href="/zh-Hant/" lang="zh-Hant">繁體中文</a><a href="/?view=catalog">完整目录</a></nav></header>
+<main class="library">
+<section class="library-intro">
+<h1>投行研报检索与中文解读</h1>
+<form method="get" action="/" role="search"><label for="libraryQuery">搜机构、公司、行业或股票代码</label>
+<div><input id="libraryQuery" name="q" type="search" placeholder="例如 高盛、台积电、NVDA" maxlength="200" required>
+<button type="submit">搜索全部研报</button></div></form>
+<div class="library-links"><strong>按机构</strong>{links(groups[:10], institution_hub_path)}</div>
+<div class="library-links"><strong>按主题</strong>{links(topics[:8], topic_hub_path)}<a href="/reports/topics.html">全部主题 →</a></div>
+</section>
+{pairs}{recent}
+<section class="library-info"><h2>怎样找到解读所引用的原文？</h2>
+<p>点击“原研报”查看原题、研究机构和收录信息。打开报告详情后，可按当前账号权限阅读或下载可用的原文。中文解读中的编辑观点与原机构观点分开标注。</p>
+<a href="/about.html">索引与来源说明</a></section></main>
+<footer class="legal-footer"><a href="/">首页</a><a href="/reports/">报告索引</a><a href="/blog/">研究文章</a><a href="/privacy.html">隐私政策</a></footer>
+</body></html>"""
 
 
 def build_seo_outputs(
@@ -4470,6 +4568,8 @@ def build_seo_outputs(
                 write_text(output / path_for(definition) / name,
                            renderer(definition, group_items, blog_articles, base_url, generated_date, number))
     write_text(output / "about.html", render_about_page(base_url, generated_date))
+    write_text(output / "cn/index.html", render_reading_library(
+        report_items, blog_articles, institution_groups, topic_groups, base_url, generated_date))
 
     report_collection_lastmod = hub_page_lastmod(report_items)
     blog_lastmod = max(
@@ -4482,6 +4582,7 @@ def build_seo_outputs(
     privacy_lastmod = policy_page_lastmod(output, "privacy.html")
     page_rows = [
         sitemap_url(url_join(base_url, "/"), generated_date, "1.0"),
+        sitemap_url(url_join(base_url, "cn/"), max(report_collection_lastmod, blog_lastmod), "0.9"),
         *[sitemap_url(url_join(base_url, "blog/bbg-show.html" if number == 1 else f"blog/bbg-show-{number}.html"), blog_lastmod, "0.7") for number in range(1, bbg_index_pages + 1)],
         *[
             sitemap_url(
@@ -4650,6 +4751,7 @@ def build_seo_outputs(
             "",
             "## Primary URLs",
             f"- Home/Search: {url_join(base_url, '/')}",
+            f"- 投行研报与简体中文解读 {url_join(base_url, 'cn/')}",
             f"- Report index: {url_join(base_url, 'reports/')}",
             f"- Institution and topic navigation: {url_join(base_url, 'reports/topics.html')}",
             *[
@@ -4718,7 +4820,7 @@ def enhance_public_landing_pages(output: Path, base_url: str,
                 website = None
             if isinstance(website, dict) and website.get("@type") == "WebSite":
                 website["@id"] = f"{home_url}#website"
-                website.pop("alternateName", None)
+                website["alternateName"] = site_aliases(base_url, BLOG_PUBLIC_BRAND)
                 # The retired search box template has been fetched as a literal URL.
                 # Keep the WebSite identity and the actual search UI and deep links.
                 action = website.get("potentialAction")
@@ -4735,6 +4837,7 @@ def enhance_public_landing_pages(output: Path, base_url: str,
                             "@type": "Organization",
                             "@id": f"{home_url}#organization",
                             "name": BLOG_PUBLIC_BRAND,
+                            "alternateName": website["alternateName"],
                             "url": home_url,
                             "logo": url_join(base_url, "assets/app-mark.svg"),
                         },

@@ -2362,6 +2362,11 @@ def chinese_only_bbg_path(path: str) -> str:
     return f"/blog/{match.group(1)}" if match else ""
 
 
+def source_only_path(path: str) -> str:
+    """Preserve source-specific destinations with no translated equivalent."""
+    return "/cn/" if path in {"/cn/", "/cn", "/cn/index.html"} else chinese_only_bbg_path(path)
+
+
 def remove_chinese_only_bbg_module(source: str) -> str:
     # The controlled BBG module contains articles and divs, without nested sections.
     return re.sub(
@@ -2381,13 +2386,13 @@ def rewrite_public_url(value: str, locale: str, site_url: str) -> str:
         if parsed.scheme not in {"http", "https"} or not internal:
             return source
         path = parsed.path or "/"
-        bbg_path = chinese_only_bbg_path(path)
+        bbg_path = source_only_path(path)
         if bbg_path:
             return urlunsplit((site.scheme, site.netloc, bbg_path, parsed.query, parsed.fragment))
         if path.startswith(SHARED_ROOT_PREFIXES) or re.match(r"^/favicon(?:\.|$)", path, flags=re.I):
             return urlunsplit((site.scheme, site.netloc, path, parsed.query, parsed.fragment))
         return urlunsplit((site.scheme, site.netloc, locale_path(path, locale), parsed.query, parsed.fragment))
-    bbg_path = chinese_only_bbg_path(parsed.path)
+    bbg_path = source_only_path(parsed.path)
     if bbg_path:
         return urlunsplit((site.scheme, site.netloc, bbg_path, parsed.query, parsed.fragment))
     if not parsed.path.startswith("/"):
@@ -2499,7 +2504,7 @@ def json_ld_walk(
         for key, child in value.items():
             if key == "inLanguage" and locale and not is_report:
                 output[key] = locale
-            elif key == "alternateName" and is_report:
+            elif key == "alternateName" and (is_report or str(value.get("@id", "")).endswith(("/#website", "/#organization"))):
                 # Report describes the original third-party research artifact.
                 # Preserve its source-language title while the localized
                 # WebPage/name/headline fields describe the public site's translation.
@@ -2647,7 +2652,7 @@ class PortalHTMLProcessor(HTMLParser):
         if self.locale and tag == "a":
             href = urlsplit(attr_value(result, "href"))
             site = urlsplit(self.site_url)
-            if chinese_only_bbg_path(href.path) and (not href.netloc or href.netloc == site.netloc):
+            if source_only_path(href.path) and (not href.netloc or href.netloc == site.netloc):
                 # The locale runtime must preserve this intentional Chinese entry.
                 result = set_attr(result, "data-kc-chinese-entry", "")
         if self.locale and tag == "meta" and meta_key == "og:locale":
@@ -5543,7 +5548,7 @@ def _build_localized_release(
         relative = path.relative_to(root)
         if not relative.parts or relative.parts[0] in LOCALE_DIRS:
             continue
-        if chinese_only_bbg_path("/" + relative.as_posix()):
+        if source_only_path("/" + relative.as_posix()):
             continue
         if is_site_verification_html(relative):
             validate_site_verification_html(relative, path.read_bytes())
@@ -5863,7 +5868,7 @@ def _build_localized_release(
             llms_sources[name] = path.read_text(encoding="utf-8")
             llms_sources[name] = "\n".join(
                 line for line in llms_sources[name].split("\n")
-                if not any(chinese_only_bbg_path(urlsplit(url).path) for url in re.findall(r'https?://[^\s<>"\')]+', line))
+                if not any(source_only_path(urlsplit(url).path) for url in re.findall(r'https?://[^\s<>"\')]+', line))
             )
             if scoped_cohort:
                 llms_sources[name] = filter_locale_llms_source(

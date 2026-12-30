@@ -13,10 +13,22 @@ from html.parser import HTMLParser
 import re
 import unicodedata
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 
 def compact(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def site_aliases(origin: str, name: str) -> list[str]:
+    """Use only the site's public label and a readable spacing of the same name."""
+    hostname = (urlsplit(origin).hostname or "").removeprefix("www.").lower()
+    label, _, suffix = hostname.partition(".")
+    aliases = [re.sub(r"([a-zA-Z])(?=[\u3400-\u9fff])", r"\1 ", name)]
+    if (suffix and not suffix.endswith("invalid") and label not in {"portal", "localhost", "example"}
+            and re.fullmatch(r"[a-z][a-z0-9-]{1,34}", label)):
+        aliases.insert(0, label)
+    return list(dict.fromkeys(alias for alias in aliases if alias and alias != name))
 
 
 @lru_cache(maxsize=4)
@@ -284,6 +296,94 @@ COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
 TICKERS = {"micron": "MU", "nvidia": "NVDA", "tsmc": "TSM", "smic": "0981.HK",
            "microsoft": "MSFT", "amazon": "AMZN", "alphabet": "GOOGL", "amd": "AMD",
            "broadcom": "AVGO", "marvell": "MRVL", "tesla": "TSLA", "fedex-freight": "FDXF"}
+
+
+def search_subject(subject: str, original: str, *, issue: bool) -> str:
+    """Restore a source-backed name or listing code. Never manufacture a publication date."""
+    if issue:
+        stamp = re.search(r"\s*[-–—_]\s*((?:0[1-9]|[1-3]\d)\d{4})$", subject)
+        if stamp and re.search(r"[-–—_]\s*" + stamp[1] + r"$", original):
+            digits = stamp[1]
+            try:
+                date_value = date(2000 + int(digits[:2]), int(digits[2:4]), int(digits[4:]))
+            except ValueError:
+                pass
+            else:
+                subject = subject[:stamp.start()].rstrip() + "（" + date_value.isoformat() + "）"
+    if len(subject) > 56 or re.search(r"[（(](?:[A-Z0-9.]{1,12}|[A-Z0-9.]+:[A-Z0-9.]+)[）)]", subject):
+        return subject
+    matches = []
+    for key, labels in COMPANY_ALIASES.items():
+        chinese = next((label for label in labels if not label.isascii() and label in subject), "")
+        if not chinese:
+            continue
+        name = next((label for label in labels if label.isascii() and re.search(
+            r"(?<![A-Za-z0-9])"+re.escape(label)+r"(?![A-Za-z0-9])", original, re.I)), "")
+        if not name or any(label.lower() in subject.lower() for label in labels if label.isascii()):
+            continue
+        stock = TICKERS.get(key)
+        code = stock and re.search(r"(?<![A-Za-z0-9.])" + re.escape(stock) +
+                                   r"(?:\.(?:US|HK|TW|O|N))?(?![A-Za-z0-9.])", original)
+        value = code[0] if code else name
+        if len(value) <= 14 and value.casefold() not in subject.casefold():
+            matches.append((chinese, value))
+    if len(matches) == 1:
+        company, name = matches[0]
+        return subject.replace(company, f"{company}（{name}）", 1)
+    return subject
+
+
+_LISTING = re.compile(r"[(（]\s*([A-Z0-9]{1,8}\.(?:US|HK|TW|SZ|SS|SH|T|O|N)|[036]\d{5})\s*[)）]")
+
+
+def reading_subject(subject: str, source: str) -> str:
+    """Use only an explicitly paired, single-company title. Never guess from prose."""
+    codes = list(_LISTING.finditer(source))
+    if len(codes) != 1 or _LISTING.search(subject) or len(subject) > 47:
+        return subject
+    code = codes[0]
+    if code[1].casefold() in subject.casefold():
+        return subject
+    company = source[:code.start()].strip(" :：-–—")
+    company = re.sub(r"\s+(?:Inc\.?|Corp\.?|Co\.?,?\s+Ltd\.?|Limited|plc)$", "", company, flags=re.I)
+    if not re.fullmatch(r"[A-Z][A-Za-z0-9&.' ]{1,28}", company) or re.search(
+            r"\b(?:vs|and|outlook|sector|industry|research|preview|review|earnings|survey)\b", company, re.I):
+        return subject
+    if company.casefold() in subject.casefold():
+        return re.sub(re.escape(company), lambda m: m[0] + f"（{code[1]}）", subject, count=1, flags=re.I)
+    if len(company) + len(subject) + len(code[1]) > 58:
+        return subject
+    return f"{company}（{code[1]}）{subject}"
+
+
+def discovery_title(title: str, original: str, issuer: dict | None, definitions, *, reading=False) -> str:
+    """Distinguish an interpretation from the report, respecting visible attribution."""
+    prefix, end = institution_prefix(title, definitions)
+    if issuer and prefix and issuer["slug"] != prefix["slug"]:
+        return title
+    institution = issuer or prefix
+    subject = title[end:].lstrip(" :：·|｜_-–—") if prefix else title
+    source_issuer, source_end = institution_prefix(original, definitions)
+    if not institution and not source_issuer:
+        # Known bylines without a dedicated hub must appear on both records.
+        # A capitalized subject or country code alone cannot identify an issuer.
+        label = re.match(r"(BMO|Cantor Fitzgerald)\s*[-–—:：]\s*", original)
+        if label and (same := re.match(re.escape(label[1]) + r"\s*[-–—:：]\s*", title)):
+            institution = {"name_zh": label[1]}
+            source_end = label.end()
+            subject = title[same.end():]
+    if not subject or not institution:
+        return search_subject(title, original, issue=not reading)
+    if reading and not prefix and any(word in title[:16] for word in ("研报", "研究报告", "解读")):
+        return title
+    if prefix and subject.startswith(("研报", "研究报告", "解读")):
+        return title
+    subject = search_subject(subject, original, issue=not reading)
+    if reading and source_end and (not source_issuer or source_issuer["slug"] == institution["slug"]):
+        subject = reading_subject(subject, original[source_end:])
+    label = "研报解读" if reading else "研报"
+    return f"{institution['name_zh']}{label}：{subject}"
+
 FINE_TOPICS = {
     "memory": r"\b(?:memory|dram|nand|hbm)\b|存储器|存储芯片|内存",
     "hbm": r"\bhbm\b|高带宽存储", "dram": r"\bdram\b|动态随机存储",

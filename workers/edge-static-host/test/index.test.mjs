@@ -66,6 +66,7 @@ class MemoryR2 {
 function fixture() {
   const bucket = new MemoryR2();
   bucket.seed("index.html", "home", { contentType: "text/html; charset=utf-8", etag: '"home-v1"' });
+  bucket.seed("cn/index.html", "reading-library", { contentType: "text/html; charset=utf-8" });
   bucket.seed("ko/index.html", "ko-home", { contentType: "text/html; charset=utf-8", etag: '"ko-home-v1"' });
   bucket.seed("ja/index.html", "ja-home", { contentType: "text/html; charset=utf-8", etag: '"ja-home-v1"' });
   bucket.seed("ar/index.html", "ar-home", { contentType: "text/html; charset=utf-8", etag: '"ar-home-v1"' });
@@ -110,6 +111,19 @@ test("HTML keeps browser freshness while the canonical gateway bypasses CDN stor
   assert.equal(response.headers.get("etag"), '"home-v1"');
   assert.equal(response.headers.get("last-modified"), "Wed, 12 Aug 2026 04:05:06 GMT");
   assert.equal(response.headers.get("content-language"), "zh-Hans");
+});
+
+test("source library resolves once and keeps attribution on its canonical path", async () => {
+  const env = fixture();
+  for (const key of ["/cn", "/cn/index.html"]) {
+    const res = await worker.fetch(new Request("https://static.example.invalid" + key + "?utm_source=test"), env);
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get("location"), "https://static.example.invalid/cn/?utm_source=test");
+    const page = await worker.fetch(new Request(res.headers.get("location")), env);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("content-language"), "zh-Hans");
+    assert.equal(await page.text(), "reading-library");
+  }
 });
 
 test("legacy HTML paths and alias hosts redirect to one canonical URL", async () => {

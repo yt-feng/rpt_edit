@@ -32,6 +32,7 @@ The generated `_neutral_site/` directory is an ephemeral release artifact. Never
 | Content | Canonical URL | Build behavior |
 | --- | --- | --- |
 | Chinese homepage | `/` | Guests and ordinary accounts enter AI research. Full-access members retain the catalog. The canonical, crawlable discovery links, `/?q=` search and WebSite + Organization graph are shared. |
+| Simplified reading library | `/cn/` | A self-canonical list of paired public reports and interpretations, recent titles, active institutions and topics. Searches use the existing root query handler. Both alternate paths redirect here and preserve the query. |
 | Report collection | `/reports/` | First 200 records, self-canonical |
 | Report collection pages | `/reports/page-N.html` | 200 records per page, self-canonical, crawlable previous/next and numbered links |
 | Institution/topic directory | `/reports/topics.html` | Stable fragment targets plus links to populated standalone hubs |
@@ -65,7 +66,8 @@ The current structured-data graph is page-specific:
 
 | Page family | Structured data generated today |
 | --- | --- |
-| Home | `WebSite` + `Organization`, including the title-search `SearchAction` |
+| Home | `WebSite` + `Organization` with the same public names and stable identifiers as the About page. Omit the retired search action template. |
+| Reading library | `CollectionPage` with an ordered list of the visible entries. Its language switch is an ordinary link. |
 | Report collection and topic/institution hubs | `CollectionPage`/`ItemList` as applicable + `BreadcrumbList` |
 | Static report detail | `WebPage` + `Report` + `BreadcrumbList` |
 | Blog collection | `Blog` with visible-page `BlogPosting` entries |
@@ -112,6 +114,16 @@ catalog values and cache entries; the public renderer applies the same
 correction. Only contradictory leading source labels are changed, not mentions
 of another bank in the research topic. Unknown or non-prefixed sources are not
 guessed.
+
+The browser, sharing metadata and WebPage name distinguish a report from its
+matched interpretation. The original H1 and the source record remain stable.
+Use the institution registry, plus a company name or trading code only when
+supported by the source. A common six-digit issue suffix can be displayed in
+calendar form. A publication date still requires the original publication field.
+The reading library stays on the source site. It has its own canonical, a
+pages sitemap entry and links from the primary navigation collections.
+International collections describe the subject in the local language and
+include an approved title. Keep the existing earnings guides intact.
 
 Report browser titles retain companies, tickers and research periods. Display
 repairs for a known archived Blog article live in
