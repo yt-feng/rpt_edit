@@ -228,7 +228,8 @@ def eligible(rows, catalog, prior):
         return {}
     checked = site.prepare_blog_discovery(allowed, catalog["items"], withheld, retired)
     return {row["fingerprint"]: row["_source_report"]["id"] for row in checked
-            if row["_source_status"] == "matched" and row["_source_report"].get("available") is True}
+            if row["_source_status"] == "matched" and row["_source_report"].get("available") is True
+            and not row["_source_report"].get("pdf_archived")}
 
 
 def materialize(client, bucket, archive, catalog, prior, today, *, commit=False):
