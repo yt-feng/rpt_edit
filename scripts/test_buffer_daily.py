@@ -72,14 +72,56 @@ class DailyTests(TestCase):
             self.assertFalse(any(p["channelId"] == "three" for p in self.api.posts))
             self.assertNotIn("sensitive", str(self.log))
 
-    def test_every_profile_stops_after_one_opening_per_day_despite_repeated_triggers(self):
+    def test_daily_floor_leaves_room_for_additional_entries_without_duplicates(self):
+        pool = [item(i) for i in range(24)]
         for api in (self.api, self.other):
-            for n in range(4):
-                self.assertTrue(self.reconcile(api=api, now=NOW+timedelta(minutes=n)))
+            self.assertTrue(self.reconcile(api=api, pool=pool))
+            total = len(api.posts)
+            self.assertTrue(self.reconcile(api=api, pool=pool))
+            self.assertEqual(len(api.posts), total)
             days = [q.instant(p).date() for p in api.posts]
-            self.assertEqual(days.count(NOW.date()), 1)
-            self.assertEqual(len(set(days)), len(days))
+            self.assertGreater(days.count(NOW.date()), 1)
+            self.assertGreaterEqual(days.count((NOW+q.DAY).date()), 1)
+            self.assertEqual(len({(p["channelId"], p["text"]) for p in api.posts}), len(api.posts))
             self.assertTrue(all("utm_medium=social" in p["text"] for p in api.posts))
+
+    def test_live_windows_and_credits_do_not_reduce_the_reserve(self):
+        headers = {
+            "RateLimit": '"15m"; r=98; t=897, "24h"; r=598; t=86397, "30d"; r=304; t=696980',
+            "RateLimit-Policy": '"15m"; q=150; w=900, "24h"; q=600; w=86400, "30d"; q=3000; w=2592000',
+        }
+        self.assertEqual(q.free_budget(headers, 3), (98, 4))
+        self.assertEqual(q.free_budget({"X-RateLimit-Remaining": "2840"}, 3), (2840, 2540))
+        self.assertEqual(q.free_budget({"ratelimit": '"30d"; r=200; t=1'}, 2), (200, 0))
+        self.assertEqual(q.free_budget({"ratelimit": '"15m"; r=14; t=8'}, 3), (14, 0))
+        headers.update({"Buffer-RateLimit-Credits": "4990",
+                        "RateLimit": '"24h"; r=4990; t=2', "RateLimit-Policy": '"24h"; q=5590; w=86400'})
+        self.assertEqual(q.free_budget(headers, 3), (0, 0))
+
+    def test_high_supply_fills_queue_to_nine_and_keeps_an_opening(self):
+        pool = [item(i) for i in range(35)]
+        self.assertTrue(self.reconcile(pool=pool))
+        count = lambda cid: sum(p["channelId"] == cid for p in self.api.posts)
+        self.assertEqual(count("one"), 9)
+        self.assertEqual(count("two"), 5)
+        self.assertTrue(self.reconcile(pool=pool))
+        self.assertEqual(self.api.writes, 14)
+        old = next(p for p in self.api.posts if p["channelId"] == "one")
+        self.api.posts.append(dict(old, id="prior", schedulingType="manual"))
+        self.assertTrue(self.reconcile(pool=pool))
+        self.assertEqual(count("one"), 10)
+        self.assertEqual(self.api.writes, 14)
+
+    def test_daily_floor_cannot_borrow_from_the_reserve(self):
+        self.api.free_headroom = 2
+        self.assertFalse(self.reconcile())
+        self.assertFalse(self.api.posts)
+        self.api.free_headroom = 3
+        self.api.weekly["one"] = {"limit": 10, "scheduled": 4, "sent": 5}
+        with patch.object(self.api, "snapshot", wraps=self.api.snapshot) as check:
+            self.assertTrue(self.reconcile())
+            self.assertEqual(check.call_count, 2)
+        self.assertEqual({p["channelId"] for p in self.api.posts}, {"two"})
 
     def test_preserve_legacy_pending_entries_and_do_not_count_them_as_sent(self):
         for n in range(3):
@@ -88,7 +130,8 @@ class DailyTests(TestCase):
         old = [dict(p) for p in self.api.posts]
         self.assertTrue(self.reconcile())
         self.assertEqual(old, self.api.posts[:3])
-        self.assertEqual(daily.activity(self.api.posts, NOW.date(), NOW), (0, 0, 3))
+        self.assertEqual(daily.activity(old, NOW.date(), NOW), (0, 0, 3))
+        self.assertGreaterEqual(daily.activity(self.api.posts, NOW.date(), NOW)[2], 3)
 
     def test_actual_send_time_public_link_and_failed_delivery(self):
         self.api.posts = [dict(id="old", channelId="one", dueAt=q.stamp(NOW-q.DAY), status="sent",
@@ -107,7 +150,8 @@ class DailyTests(TestCase):
             self.reconcile()
         self.assertEqual(self.api.writes, 1)
         self.assertTrue(self.reconcile())
-        self.assertEqual(daily.activity(self.api.posts, NOW.date(), NOW), (0, 0, 1))
+        self.assertGreaterEqual(daily.activity(self.api.posts, NOW.date(), NOW)[2], 1)
+        self.assertEqual(len({(p["channelId"], p["text"]) for p in self.api.posts}), len(self.api.posts))
         self.other.allowed.clear()
         self.assertFalse(self.reconcile(api=self.other))
 
@@ -134,10 +178,12 @@ class DailyTests(TestCase):
                     if row["status"] == "scheduled" and q.instant(row) <= t:
                         row.update(status="sent", sentAt=row["dueAt"], externalLink="public")
                 self.assertTrue(self.reconcile(api, t, [item(100*h+i, t) for i in range(3)]))
-                self.assertLessEqual(sum(p["status"] == "scheduled" for p in api.posts), 2)
+                for channel in api.channels.values():
+                    self.assertLessEqual(sum(p["status"] == "scheduled" and p["channelId"] == channel
+                                             for p in api.posts), 9)
             days = [q.instant(p).date() for p in api.posts]
             for i in range(30):
-                self.assertEqual(days.count((start + i*q.DAY).date()), 1)
+                self.assertGreaterEqual(days.count((start + i*q.DAY).date()), 1)
 
     def test_readable_source_evidence_and_weighted_budget(self):
         a = item(2)

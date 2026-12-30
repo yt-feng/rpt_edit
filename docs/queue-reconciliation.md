@@ -1,11 +1,17 @@
 # Queue reconciliation
 
-Each independent calendar targets one confirmed opening per local day. The
-worker checks today before tomorrow and rotates the preferred destination.
-Occupied days, manual entries, existing drafts, approved locations and provider
-limits are respected. Existing queued entries are never removed to meet a
-lower target. A known unsupported mode moves on to another available route.
+Each independent calendar first protects one delivery per local day and
+then fills eligible openings using the established spacing and daily limits.
+Today takes precedence over tomorrow. The preferred destination rotates.
+The worker leaves ten percent of each queue and weekly allowance available
+when splitting is possible. It leaves one opening on a ten-item queue and
+preserves all existing entries including manual posts. A known unsupported
+mode moves on to another available route.
 An ambiguous write stops the attempt until the next fresh remote snapshot.
+
+The request budget is separate. Use the most restrictive observed window
+after subtracting purchased credits, reserving ten percent and allowing for a
+complete batch readback. If a budget cannot be established, defer new writes.
 
 Scheduled and sent are separate. Only a sent item with an external link
 counts as a linked receipt. Linked receipts do not establish visits.

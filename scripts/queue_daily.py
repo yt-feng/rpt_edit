@@ -1,4 +1,4 @@
-"""Reserve one useful entry per local day within an independently authorized calendar."""
+"""Protect daily coverage, then use the available cadence with ten percent headroom."""
 from datetime import timedelta
 import json
 import os
@@ -135,9 +135,14 @@ def activity(rows, day, now):
     return sent, links, reserved
 
 
-def opportunities(api, allowed, posts, routes, now, day):
+def quota(limit):
+    return max(1, limit * 9 // 10) if limit > 0 else 0
+
+
+def opportunities(api, allowed, posts, routes, now, day, pool, added):
     names = list(api.channels)
-    shift = (day.toordinal() + int(bool(routes))) % len(names)
+    shift = ((day or now.date()).toordinal() + int(bool(routes))) % len(names)
+    extra = []
     for service in names[shift:] + names[:shift]:
         if service not in allowed:
             continue
@@ -146,31 +151,42 @@ def opportunities(api, allowed, posts, routes, now, day):
         if any(p["status"] in queue.ACTIVE and (not p.get("dueAt") or queue.instant(p) <= now)
                for p in rows):
             continue
-        if any(p["status"] == "error" and queue.instant(p).astimezone(now.tzinfo).date() == day
-               for p in rows if p.get("dueAt") or p.get("sentAt")):
-            continue
+        errors = {queue.instant(p).astimezone(now.tzinfo).date() for p in rows if
+                  p["status"] == "error" and (p.get("dueAt") or p.get("sentAt"))}
+        capacity = quota(api.capacity)
+        free = capacity - sum(p["status"] in queue.ACTIVE for p in rows)
         weekly = api.weekly.get(channel)
-        if weekly and weekly["sent"] + weekly["scheduled"] >= weekly["limit"]:
+        if weekly:
+            weekly = dict(weekly, limit=quota(weekly["limit"]), scheduled=weekly["scheduled"] + added.get(service, 0))
+            free = min(free, weekly["limit"] - weekly["scheduled"] - weekly["sent"])
+        if free <= 0:
             continue
         if routes:
-            openings = calendar.calendar(now, rows, routes[service], api.capacity, weekly)
+            openings = calendar.calendar(now, rows, routes[service], capacity, weekly)
         else:
-            if sum(p["status"] in queue.ACTIVE for p in rows) >= api.capacity:
-                continue
-            openings = queue.slots(service, now, rows)
-        choices = [at for at in openings if at.date() == day]
+            stock = sum(not a.needs_review() and not queue.used(a, rows) for a in pool) if not day else None
+            openings = queue.slots(service, now, rows, stock=stock)
+        choices = [at for at in openings if (not day or at.date() == day) and at.date() not in errors]
+        if not day:
+            extra.extend((service, at) for at in choices[:free])
+            continue
         if not choices:
             continue
         preferred = next((at for at in choices if 8 <= at.hour < 21), None)
         if not routes and service != "youtube" and preferred is None and day > now.date():
             continue
         yield service, preferred or choices[0]
+    yield from sorted(extra, key=lambda item: item[1])
 
 
-def plan_item(api, pool, service, at, routes, config, rows, checks, verify):
+def plan_item(api, pool, service, at, routes, config, posts, checks, verify):
     route = routes.get(service)
+    rows = [p for p in posts if p["channelId"] == api.channels[service]]
     eligible = audience_order((a for a in pool if not queue.used(a, rows)), config,
                               (route or {}).get("focus", []), alternate=bool(routes))
+    # Rotate stories across destinations where possible. Never recycle one on
+    # the same destination within the lookback, even if its link was shortened.
+    eligible.sort(key=lambda a: (int(a.slug[:8]) * -1, queue.used(a, posts)))
     if not route:
         chosen = queue.choose(eligible, 1, checks, verify, service=service)
         if chosen:
@@ -211,8 +227,69 @@ def reconcile(api, now, pool, *, routes=None, apply=False, verify=is_public, vid
     queue.log(f"Coverage yesterday: sent {yesterday}, public receipts {links}")
     if not yesterday:
         queue.log("::warning::No confirmed delivery on the previous calendar day.")
-    # No provider write is retried after an ambiguous response. Do not use
-    # unconfirmed queue entries to declare a delivery.
+    posts = list(posts)
+    pool = list(pool)
+    added = {}
+    blocked = set()
+    created = {}
+    gate_checked = False
+    preview_spent = 0
+    readback = getattr(api, "snapshot_pages", 1) + 1
+
+    def can_spend(cost):
+        room = getattr(api, "free_headroom", None)
+        if room is None:
+            # Older responses expose only a single remaining allowance.
+            if api.remaining is None:
+                return False
+            room = max(0, api.remaining - min(3, len(names)) * 100)
+        return room >= cost + readback + preview_spent
+
+    def accept(service, at):
+        nonlocal gate_checked, preview_spent
+        if service in blocked:
+            return False
+        route_id = names.index(service) + 1
+        media = service == "youtube" or routes.get(service, {}).get("format") == "portrait"
+        cost = 1 + int(media)
+        if not can_spend(cost):
+            return False
+        if service == "youtube" and video_gate and not gate_checked:
+            gate_checked = True
+            try:
+                if video_gate(api):
+                    queue.log(f"Route {route_id}: automatic delivery restricted, no upload or write")
+                    blocked.add(service)
+                    return False
+            except queue.DistributionError:
+                queue.log(f"Route {route_id}: automatic delivery unconfirmed, choosing another route")
+                blocked.add(service)
+                return False
+            if not can_spend(cost):
+                return False
+        pick = plan_item(api, pool, service, at, routes, config, posts, checks, verify)
+        if not pick:
+            blocked.add(service)
+            return False
+        article, payload = pick
+        if apply:
+            if routes:
+                new = calendar.enqueue(api, article, payload, at, routes[service])
+            else:
+                new = api.create(service, article, at, copy=payload["text"])
+            if not new.get("id") or new["id"] in created or any(p.get("id") == new["id"] for p in posts):
+                raise queue.DistributionError("unconfirmed scheduling identity")
+            if new.get("text") and not queue.same_copy(payload["text"], new["text"]):
+                raise queue.DistributionError("unexpected scheduling copy")
+            created[new["id"]] = (service, at, article, payload["text"], media)
+        else:
+            preview_spent += cost
+        posts.append(dict(channelId=api.channels[service], status="scheduled", dueAt=queue.stamp(at),
+                          schedulingType="automatic", text=payload["text"]))
+        added[service] = added.get(service, 0) + 1
+        return True
+
+    covered = True
     for offset in (0, 1):
         day = now.date() + offset * queue.DAY
         sent, links, scheduled = activity(posts, day, now)
@@ -220,50 +297,36 @@ def reconcile(api, now, pool, *, routes=None, apply=False, verify=is_public, vid
         queue.log(f"Coverage {label}: sent {sent}, public receipts {links}, pending {scheduled}")
         if sent or scheduled:
             continue
-        selected = False
-        for service, at in opportunities(api, allowed, posts, routes, now, day):
-            route_id = names.index(service) + 1
-            if service == "youtube" and video_gate:
-                try:
-                    if video_gate(api):
-                        queue.log(f"Route {route_id}: automatic delivery restricted, no upload or write")
-                        continue
-                except queue.DistributionError:
-                    queue.log(f"Route {route_id}: cannot confirm automatic delivery, choosing another route")
-                    continue
-            pick = plan_item(api, pool, service, at, routes, config, posts, checks, verify)
-            if not pick:
-                continue
-            article, payload = pick
-            if not apply:
-                queue.log(f"Route {route_id}: preview one opening {label}, source verified")
-                posts.append(dict(channelId=api.channels[service], status="scheduled", dueAt=queue.stamp(at),
-                                  schedulingType="automatic", text=payload["text"]))
-            else:
-                if routes:
-                    new = calendar.enqueue(api, article, payload, at, routes[service])
-                else:
-                    new = api.create(service, article, at, copy=payload["text"])
-                allowed, posts = api.snapshot(now)
-                matched = [p for p in posts if p["id"] == new["id"]]
-                if len(matched) != 1:
-                    raise queue.DistributionError("missing scheduled record")
-                item = matched[0]
-                if (item["status"] not in {"scheduled", "sending", "sent"} or item["channelId"] != api.channels[service]
-                        or item.get("schedulingType") != "automatic" or not item.get("dueAt")
-                        or abs(queue.instant(dict(item, sentAt=None)) - at) > timedelta(minutes=1)
-                        or not queue.used(article, [item]) or not queue.same_copy(payload["text"], item.get("text"))):
-                    raise queue.DistributionError("calendar readback mismatch")
-                if (item["status"] == "scheduled" and
-                        (service == "youtube" or routes.get(service, {}).get("format") == "portrait")
-                        and not queue.video_attached(item)):
-                    raise queue.DistributionError("scheduled attachment missing")
-                queue.log(f"Route {route_id}: scheduled one opening {label}, copy and slot verified")
-            selected = True
-            break
-        if not selected:
+        choices = opportunities(api, allowed, posts, routes, now, day, pool, added)
+        if not any(accept(service, at) for service, at in choices):
             queue.log(f"Coverage {label}: no confirmed opening")
             if not offset:
-                return False
+                covered = False
+    # Start from the updated calendar. Existing coverage does not cap output.
+    for service, at in opportunities(api, allowed, posts, routes, now, None, pool, added):
+        if not can_spend(1):
+            break
+        accept(service, at)
+    # A write timeout or an ambiguous receipt stops the run, without a replay.
+    # A single full readback verifies the batch and preserves request headroom.
+    if created:
+        _, observed = api.snapshot(now)
+        for new_id, (service, at, article, text, media) in created.items():
+            matched = [p for p in observed if p.get("id") == new_id]
+            if len(matched) != 1:
+                raise queue.DistributionError("missing scheduled record")
+            item = matched[0]
+            if (item["status"] not in {"scheduled", "sending", "sent"} or item["channelId"] != api.channels[service]
+                    or item.get("schedulingType") != "automatic" or not item.get("dueAt")
+                    or abs(queue.instant(dict(item, sentAt=None)) - at) > timedelta(minutes=1)
+                    or not queue.used(article, [item]) or not queue.same_copy(text, item.get("text"))):
+                raise queue.DistributionError("calendar readback mismatch")
+            if item["status"] == "scheduled" and media and not queue.video_attached(item):
+                raise queue.DistributionError("scheduled attachment missing")
+    for i, name in enumerate(names, 1):
+        status = "verified additions" if apply else "preview openings"
+        queue.log(f"Route {i}: {status} {added.get(name, 0)}")
+    if not can_spend(1):
+        queue.log("Queue requests remaining near reserve or unavailable, additional entries deferred")
     queue.log(f"Requests remaining {api.remaining}, sources checked {len(checks)}")
-    return True
+    return covered or bool(sum(activity(posts, now.date(), now)))

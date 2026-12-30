@@ -169,6 +169,32 @@ def log(message):
             print(message, file=summary)
 
 
+def free_budget(headers, channel_count):
+    """Return remaining requests and usable requests above the free reserve."""
+    h = {k.lower(): str(v) for k, v in headers.items()}
+    windows = {"15m": 150, "24h": 600, "30d": min(3, max(1, channel_count)) * 1000}
+    credit = max(0, int(h.get("buffer-ratelimit-credits", "0")))
+    def parse(header, field):
+        result = {}
+        for label, value in re.findall(r'"(15m|24h|30d)"\s*;\s*' + field + r'\s*=\s*(\d+)\b', h.get(header, "")):
+            result[label] = min(int(value), result.get(label, int(value)))
+        return result
+    remaining = parse("ratelimit", "r")
+    limits = parse("ratelimit-policy", "q")
+    if not remaining and h.get("x-ratelimit-remaining", "").isdigit():
+        remaining["30d"] = int(h["x-ratelimit-remaining"])
+        if h.get("x-ratelimit-limit", "").isdigit():
+            limits["30d"] = int(h["x-ratelimit-limit"])
+    left, room = [], []
+    for name, value in remaining.items():
+        extra = 0 if name == "15m" else credit
+        cap = max(0, limits.get(name, windows[name] + extra) - extra)
+        free = min(cap, max(0, value - extra))
+        left.append(free)
+        room.append(max(0, free - (cap + 9) // 10))
+    return (min(left), min(room)) if left else (None, None)
+
+
 class Buffer:
     def __init__(self, key, config, *, services=None):
         self.channels = {s: config[s] for s in (CADENCE if services is None else services)}
@@ -177,6 +203,8 @@ class Buffer:
             raise DistributionError("incomplete channel configuration")
         self.headers = {"Authorization": "Bearer " + key}
         self.remaining = None
+        self.free_headroom = None
+        self.snapshot_pages = 1
         self.capacity = QUEUE_LIMIT
         self.weekly = {}
         self.query = SNAPSHOT
@@ -203,8 +231,12 @@ class Buffer:
                 if response.status_code < 500 or not read or attempt == 2:
                     if not 200 <= response.status_code < 300:
                         raise DistributionError(f"Buffer HTTP {response.status_code}")
-                    if "x-ratelimit-remaining" in response.headers:
-                        self.remaining = int(response.headers["x-ratelimit-remaining"])
+                    if not upload_headers:
+                        left, room = free_budget(response.headers, len(self.channels))
+                        if room is not None:
+                            self.remaining, self.free_headroom = left, room
+                        elif self.free_headroom is not None:
+                            self.free_headroom = max(0, self.free_headroom - 1)
                     return response.json()
             except (requests.RequestException, ValueError):
                 if not read or attempt == 2:
@@ -224,8 +256,9 @@ class Buffer:
         variables = {"org": self.org, "ids": list(self.channels.values()),
                      "since": stamp(now - (LOOKBACK + 1) * DAY), "after": None}
         history = {}
-        for _ in range(12):
+        for page_number in range(1, 13):
             page = self.graphql(self.query, variables)
+            self.snapshot_pages = page_number
             if any(page[group]["pageInfo"]["hasNextPage"] for group in ("queue", "approvals")):
                 raise DistributionError("incomplete Buffer queue")
             for edge in page["history"]["edges"]:
