@@ -3,6 +3,8 @@ const format = n => Number.isSafeInteger(n) ? n.toLocaleString("zh-CN") : "—";
 const dateRange = r => r.start + " 至 " + r.end;
 const number = field => r => format(r?.[field]);
 const conversion = r => r?.sessions > 0 ? (100 * r.registration_sessions / r.sessions).toFixed(1) + "%" : "—";
+const share = (n, total) => Number.isSafeInteger(n) && Number.isSafeInteger(total) && n >= 2 && total >= n
+  ? format(n) + " / " + format(total) + " · " + (100 * n / total).toFixed(2) + "%" : "—";
 
 export function renderDiscoveryReview(target, {review, formal}) {
   const doc = target.ownerDocument;
@@ -66,6 +68,10 @@ export function renderDiscoveryReview(target, {review, formal}) {
     card.append(element("h3","入口表现"), note(windows.map(dateRange).join(" → ")),
       table("入口表现", headers, sources.map(rows)),
       note("按会话计数。ChatGPT 等已含在全部 AI 引荐中，Bing 和 Google 已含在自然搜索中。Buffer 只含带渠道标记的来访。横线表示没有可单列的记录，不能当成零。"));
+    card.append(table("ChatGPT 占比", ["期间", "ChatGPT / 全部 AI 引荐", "ChatGPT 标签 / 全部 AI 标签"],
+      windows.map(w => [dateRange(w), share(w.sources.chatgpt?.sessions, w.sources.allAI?.sessions),
+        share(w.tagged?.chatgpt, w.tagged?.total)])),
+      note("按会话计。标签占比只看带 AI 标签的链接，通用标签和来源有冲突的链接只进分母。来源域名和标签一致时只计一次。"));
     const details = element("details");
     details.append(element("summary", "展开 ChatGPT 来源证据与落地页"),
       note("来源证据和页面类型分别统计，不能相加。标签可能随链接一起转发。表中申请为会员申请受理。"),
@@ -74,6 +80,15 @@ export function renderDiscoveryReview(target, {review, formal}) {
         ["chatgptTag","只有链接标签"],["chatgptSelf","标签和本站来源"],
         ["chatgptReport","研报原页"],["chatgptArticle","解读文章"],["chatgptHome","首页"],
         ["chatgptLibrary","简体专题"],["chatgptTraditional","繁体页面"]].map(rows)));
+    if (windows.some(w => w.navigation)) {
+      const phases = [["first", "会话首次进入"], ["return", "同次会话再次进入"]];
+      details.append(element("h3", "ChatGPT · 进入之后的行为"),
+        table("进入之后的行为", ["期间", "进入时点", "会话", "随后详情就绪", "随后注册", "随后下载"],
+          windows.flatMap(w => phases.map(([id, name]) => [dateRange(w), name,
+            ...["sessions", "later_detail_ready", "later_registration", "later_download"]
+              .map(k => number(k)(w.navigation?.[id]))]))),
+        note("只看有新标记的进入记录。每个时点分别按会话去重，只统计之后发生的动作。两行可以重合，再次进入不会覆盖最初来源。"));
+    }
     card.append(details);
     if (review.weeks?.length) {
       card.append(element("h3","ChatGPT · 新研报首周"),

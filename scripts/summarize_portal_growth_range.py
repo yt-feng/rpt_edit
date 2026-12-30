@@ -1520,7 +1520,7 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
 
 
 def navigation_signals(events):
-    """Once per session and signal. Count only outcomes strictly after a return click."""
+    """Deduplicate each entry phase even when a second jump carries different evidence."""
     by_signal = {}
     for e in events:
         if e.get("type") != "page_view" or not e.get("session_id"):
@@ -1530,21 +1530,24 @@ def navigation_signals(events):
             continue
         _, phase, provider, proof = marker
         if (phase not in {"first", "return"} or provider not in {*AI_DOMAINS, "conflict"}
-                or proof not in {"referrer", "tag_only", "tag_self", "both", "conflict"}):
+                or proof not in {"referrer", "tag_only", "tag_self", "both", "conflict"}
+                or (provider == "conflict") != (proof == "conflict")):
             continue
         stamp = parse_instant(e.get("client_ts"))
         if stamp:
-            name = "/".join(marker[1:])
-            by_signal[name] = min(stamp, by_signal.get(name, stamp))
-    for label, stamp in by_signal.items():
+            for key in (("navigation", "/".join(marker[1:])), ("navigation_phase", phase + "/" + provider)):
+                by_signal[key] = min(stamp, by_signal.get(key, stamp))
+    for (dimension, label), stamp in by_signal.items():
         after = [e for e in events if e.get("session_id") and
                  (ts := parse_instant(e.get("client_ts"))) and ts > stamp]
-        yield label, {"sessions": 1,
-                      "later_detail_ready": any(e.get("type") == "report_open" and
-                                                e.get("action") == "detail_load_ready" and
-                                                e.get("status") == "success" for e in after),
-                      "later_registration": any(is_registration_success(e) for e in after),
-                      "later_download": any(e.get("type") == "download_success" for e in after)}
+        yield dimension, label, {
+            "sessions": 1,
+            "later_detail_ready": any(e.get("type") == "report_open" and
+                                      e.get("action") == "detail_load_ready" and
+                                      e.get("status") == "success" for e in after),
+            "later_registration": any(is_registration_success(e) for e in after),
+            "later_download": any(e.get("type") == "download_success" for e in after),
+        }
 
 
 def discovery_outcomes(
@@ -1572,8 +1575,8 @@ def discovery_outcomes(
         events = [e for e in session.events if (day := event_date(e)) and first <= day <= last]
         if not events:
             continue
-        for label, outcomes in navigation_signals(events):
-            counts[period][("observed_entry", "navigation", label)].update(outcomes)
+        for dimension, label, outcomes in navigation_signals(events):
+            counts[period][("observed_entry", dimension, label)].update(outcomes)
         if not (discovery or localized or social):
             continue
         # Keep the session's original channel independent from a subsequent navigation.
@@ -1601,6 +1604,12 @@ def discovery_outcomes(
             if channel == "ai_referral":
                 groups.append((channel, "provider_signal", provider + "/" + proof))
                 groups.append((channel, "provider_signal_family", provider + "/" + proof + "/" + family))
+                # Count the denominator directly. Suppressed evidence rows cannot be added back.
+                # A generic or disputed AI tag is still a tagged link, but never a named tag.
+                if tag:
+                    groups.append((channel, "tagged_ai", "all"))
+                    if provider in AI_DOMAINS and proof in {"both", "tag_only", "tag_self"}:
+                        groups.append((channel, "tagged_ai", provider))
             if family in {"home", "public_report", "cn_catalog", "blog_article"}:
                 groups.append((channel, "family_day", family + "/" + session.date.isoformat()))
             if re.fullmatch(r"/reports/[0-9a-f]{24}\.html", path):
@@ -2315,19 +2324,21 @@ def markdown_summary(review: dict[str, Any]) -> str:
             "|---|---|---|---:|---:|---:|---:|---:|---:|",
         ])
         for row in period["rows"]:
-            if row["dimension"] in {"total", "family", "provider", "language", "provider_signal",
+            if row["dimension"] in {"total", "family", "provider", "language", "provider_signal", "tagged_ai",
                                     "provider_family", "provider_language"}:
                 lines.append(f"| {row['channel']} | {row['dimension']} | {row['label']} | {row['sessions']} | "
                              f"{row['detail_ready']} | {row['registration_start']} | {row['registration_submit']} | "
                              f"{row['registration_sessions']} | {row['download_with_registration']} |")
         lines.extend(["", "来源证据中 tag_only 仅有链接标签，tag_self 另有本站来源，referrer 仅有外部引荐，"
                       "both 两者一致，conflict 有冲突。标签可能被复制转发，不能单独证明平台推荐。",
-                      "", "下表按实际页面导航单列。return 表示已有会话内再次进入，保留最初渠道。只计其后发生的动作，"
+                      "tagged_ai 的 all 包含通用标签和来源冲突的链接，指定来源只计证据不冲突的具名标签。",
+                      "", "下表按实际页面导航单列。两段标签按提供方和进入时点去重，三段标签另分证据类型。"
+                      "return 表示已有会话内再次进入，保留最初渠道。只计其后发生的动作，"
                       "各行可能重叠，不能加总到获客会话。历史缺失期间不补推。",
                       "", "| 进入方式 | 会话 | 随后详情就绪 | 随后注册 | 随后下载 |",
                       "|---|---:|---:|---:|---:|"])
         for row in period["rows"]:
-            if row["dimension"] == "navigation":
+            if row["dimension"] in {"navigation", "navigation_phase"}:
                 lines.append(f"| {row['label']} | {row['sessions']} | {row['later_detail_ready']} | "
                              f"{row['later_registration']} | {row['later_download']} |")
         lines.extend([

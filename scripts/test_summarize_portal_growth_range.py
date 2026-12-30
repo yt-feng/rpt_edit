@@ -91,9 +91,47 @@ class EntrySignalTests(unittest.TestCase):
             "chatgpt/referrer": 2, "conflict/conflict": 2, "gemini/referrer": 2, "perplexity/tag_only": 2})
         self.assertEqual(values("ai_referral", "provider_family"), {"chatgpt/cn_catalog": 8})
         self.assertEqual(values("ai_referral", "provider_language")["chatgpt/cn"], 8)
+        self.assertEqual(values("ai_referral", "tagged_ai"), {"all": 10, "chatgpt": 6, "perplexity": 2})
         self.assertEqual(values("buffer_social", "provider"), {"twitter": 2, "substack": 2})
         self.assertNotIn("private-", json.dumps(period))
         self.assertIn("chatgpt/both", growth.markdown_summary(report))
+        growth.validate_aggregate_review(report)
+
+    def test_tagged_denominator_survives_suppression_without_naming_generic_or_disputed_tags(self):
+        day = "2026-01-01"
+        rows = []
+        for j, (source, referrer, medium) in enumerate([
+                ("chatgpt.com", "", ""), ("chatgpt", "chatgpt.com", ""), ("ai", "chatgpt.com", ""),
+                ("chatgpt", "claude.ai", ""), ("", "chatgpt.com", ""), ("chatgpt", "", "email"),
+                ("chatgpt", "", "cpc"), ("private-chatgpt", "chatgpt.com", "")]):
+            rows.append(event(str(j), day, str(j), str(j), utm_source=source, referrer_host=referrer, utm_medium=medium))
+        period, = growth.build_growth_review(rows, day, day)["discovery_outcomes"]
+        def counts(d):
+            return {r["label"]: r["sessions"] for r in period["rows"]
+                    if r["channel"] == "ai_referral" and r["dimension"] == d}
+        self.assertEqual(counts("total"), {"all":5})
+        self.assertEqual(counts("provider"), {"chatgpt":4})
+        self.assertEqual(counts("tagged_ai"), {"all":4, "chatgpt":2})
+        self.assertEqual(counts("provider_signal"), {"chatgpt/referrer":2})
+
+    def test_first_and_return_do_not_sum_overlapping_proof_types(self):
+        day = "2026-01-01"
+        rows = []
+        for i in range(2):
+            for j, (target, second) in enumerate([
+                    ("first/chatgpt/tag_only", 0), ("return/chatgpt/referrer", 2),
+                    ("return/chatgpt/both", 4), ("return/chatgpt/conflict", 1), ("", 3)]):
+                rows.append(event(f"{i}-{j}", day, str(i), str(i), event_type="page_view" if target else "account_auth",
+                                  target="entry-v1/"+target if target else "", action="" if target else "register",
+                                  status="success", referrer_host="bing.com", client_ts=f"{day}T09:00:0{second}+08:00"))
+        report = growth.build_growth_review(rows, day, day)
+        period, = report["discovery_outcomes"]
+        def signals(dim):
+            return {r["label"]:(r["sessions"],r["later_registration"])for r in period["rows"] if r["dimension"] == dim}
+        self.assertEqual(signals("navigation_phase"), {"first/chatgpt":(2,2), "return/chatgpt":(2,2)})
+        self.assertEqual(signals("navigation"), {"first/chatgpt/tag_only":(2,2), "return/chatgpt/referrer":(2,2),
+                                                 "return/chatgpt/both":(2,0)})
+        self.assertNotIn("chatgpt/conflict", growth.markdown_summary(report))
         growth.validate_aggregate_review(report)
 
     def test_return_click_keeps_primary_channel_and_requires_strict_order(self):
