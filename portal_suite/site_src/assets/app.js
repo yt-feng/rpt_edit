@@ -4830,7 +4830,7 @@
       status.textContent = "正在读取已完成的汇总…";
       try {
         const [view, response] = await Promise.all([
-          import("/assets/admin-discovery.js?v=overview-2"),
+          import("/assets/admin-discovery.js?v=overview-3"),
           fetch(`${workerUrl}/account-admin/discovery-review`, { cache: "no-store", headers: authHeaders() }),
         ]);
         if (!response.ok) throw new Error("Review unavailable");

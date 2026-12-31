@@ -150,6 +150,38 @@ test("the history page does not load the report on ordinary visits or display it
   assert.equal(requested,2);
 });
 
+test("edition and first-visit outcomes need matching denominators, valid unions and stable labels", () => {
+  const data = sample();
+  for (const p of data.discovery_outcomes) p.rows.push({...row, dimension:"provider_family",label:"chatgpt/public_report"});
+  const stage = {sessions:10, ready_same_record:5, ready_then_registration:2, registered:3,
+    new_application:2, registered_or_applied:4, requested_same_record:6, inline_click:2, no_observed_next:3,
+    ignored:"private-marker"};
+  data.report_decisions = data.discovery_outcomes.map(({start,end}) => ({
+    start,end,segments:{all:stage,first:{...stage,sessions:8}, mobile:{...stage,ready_same_record:8}, unknown:stage},
+    days:{"private-marker":stage}}));
+  const trial = {...stage,scope:"chatgpt",arm:"choice",rendered:10,choice_visible:8,original_visible:2,detail_click:7};
+  data.reader_choice = [trial,{...trial,arm:"current",choice_visible:0},{...trial,scope:"private-marker"}];
+  const view = () => projectDiscovery(data,before,after);
+  const result = view();
+  assert.deepEqual(Object.keys(result.periods[0].editions),["all","first"]);
+  assert.equal(result.trials.length,2);
+  assert.ok(!JSON.stringify(result).includes("private-marker"));
+  const values=[];
+  const doc={createElement:() => ({set textContent(text){values.push(text);}, setAttribute(){}, append(){}})};
+  renderDiscoveryReview({ownerDocument:doc,replaceChildren(){}},{review:result});
+  assert.ok(values.includes("ChatGPT 从原页到同一份研报") && values.includes("50.0% → 50.0%"));
+  assert.ok(values.includes("首次访问研报的入口对照") && values.includes("注册或新申请"));
+  data.report_decisions[0].start=after;
+  data.report_decisions[1].segments.all={...stage,sessions:11};
+  data.reader_choice.push(trial);
+  data.reader_choice[1].registered_or_applied=6;
+  const rejected=view();
+  assert.ok(rejected.periods.every(p=>!p.editions));
+  assert.ok(!rejected.trials);
+  data.reader_choice=[{...trial,rendered:1},{...trial,arm:"current",choice_visible:1}];
+  assert.ok(!view().trials);
+});
+
 test("render named totals and a visible distinction between zero and missing counts", () => {
   const values=[];
   const doc={createElement:() => ({set textContent(text){values.push(text);}, setAttribute(){}, append(){}})};

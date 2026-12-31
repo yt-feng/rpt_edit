@@ -90,6 +90,35 @@ export function renderDiscoveryReview(target, {review, formal}) {
         note("只看有新标记的进入记录。每个时点分别按会话去重，只统计之后发生的动作。两行可以重合，再次进入不会覆盖最初来源。"));
     }
     card.append(details);
+    const percent = (n, total) => total > 0 ? (100 * n / total).toFixed(1) + "%" : "—";
+    if (windows.some(w => w.editions)) {
+      const checks = element("details");
+      const segments = [["all","全部原页"],["outside_peak","去掉同一篇高峰研报"],["matched","两期都有人看的研报"],
+        ["first","首次来访"],["returning","再次来访"],["mobile","手机"],["desktop","电脑"]];
+      const body = segments.filter(([key]) => windows.some(w => w.editions?.[key])).map(([key,label]) => {
+        const column = fn => windows.map(w => w.editions?.[key] ? fn(w.editions[key]) : "—").join(" → ");
+        return [label, ...[number("sessions"), number("requested_same_record"), number("ready_same_record"),
+          r => percent(r.ready_same_record, r.sessions), number("ready_then_registration"),
+          r => percent(r.ready_then_registration, r.ready_same_record), number("inline_click"), number("no_observed_next")].map(column)];
+      });
+      checks.append(element("summary","ChatGPT 从原页到同一份研报"),
+        note(windows.map(dateRange).join(" → ")),
+        table("同份研报路径",["原页来访","会话","开始加载","详情就绪","到达率","就绪后注册","到达后注册率","点会员申请","未记录后续动作"], body),
+        note("只看简体研报原页与编号一致的详情。高峰研报按整个区间选取。首次与再次来访按浏览器记录区分，各行可能重合。未记录后续动作的读者也可能已找到所需信息。"));
+      card.append(checks);
+    }
+    if (review.trials?.length) {
+      const tests = element("details");
+      tests.append(element("summary", "首次访问研报的入口对照"),
+        note(windows[0].start + " 至 " + later.end + "。只看从自然搜索或 AI 直接进入原页的首次访客，按浏览器首次分组。ChatGPT 属于合计的一部分。"),
+        table("首次访问入口",["来源","版本","访客","顶部详情可见","原按钮可见","点击详情","同份详情就绪","到达率","就绪后注册","注册","新申请","注册或新申请"],
+          review.trials.map(r => [r.scope === "chatgpt" ? "ChatGPT" : "搜索与 AI",r.arm === "choice" ? "详情前置" : "原版",
+            format(r.sessions),r.arm === "choice" ? format(r.choice_visible) : "—",format(r.original_visible),format(r.detail_click),
+            format(r.ready_same_record),percent(r.ready_same_record,r.sessions),format(r.ready_then_registration),
+            format(r.registered),format(r.new_application),format(r.registered_or_applied)])),
+        note("约四分之三展示前置入口。可见指按钮至少一半进入视口。只看分组后同次来访，申请排除重复回执，末列去重。少量来访不宜判断效果，未列的组不能当成零。"));
+      card.append(tests);
+    }
     if (review.weeks?.length) {
       card.append(element("h3","ChatGPT · 新研报首周"),
         table("新研报首周", ["入库日期","完成观察的研报","有来访的研报","来访","同份详情就绪","就绪后注册"],

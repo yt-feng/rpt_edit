@@ -388,6 +388,79 @@ class IntakeResultsTests(unittest.TestCase):
         self.assertEqual(rest(5)['sessions'],2)
         self.assertEqual(rest(5)['ready_same_record'],2)
 
+    def test_choice_trial_tracks_real_visits_without_reclassifying_legacy_entries(self):
+        def setup(i, arm="choice", ready=None, channel="chatgpt.com", returning=False, day="2026-01-01"):
+            visitor = "00000000-0000-4000-8000-" + format(i, "012x")
+            row = self.make(str(i), day=day, ready=ready or self.rid, channel=channel)
+            for e in row.events:
+                e["visitor_id"] = visitor
+            for action in [arm + "_render", "original_visible", "original_visible", "original_click"]:
+                second = 1 if action.endswith("_render") else 2
+                row.events.append(event(action, day, str(i), visitor, event_type="journey_interaction",
+                    action=action, status="guest", path=row.landing_path, placement="report_choice",
+                    measurement_version="journey-v1", is_returning=returning,
+                    client_ts=f"{day}T09:00:0{second}+08:00"))
+            return row
+        rows = [setup(1), setup(1), setup(2,ready=self.other), setup(3,channel="www.google.com"),
+                setup(4,returning=True), setup(5,day="2026-01-08"), setup(6,channel="example.invalid"),
+                setup(7), setup(7,arm="current"), setup(12,"current"), setup(13,"current")]
+        rows[1].events.reverse()
+        rows[2].events += [dict(rows[2].events[1], visitor_id="another"),
+                           dict(rows[2].events[1], report_id=self.rid, session_id="unrelated")]
+        for i, action in enumerate(["submitted", "deduplicated"]):
+            e = rows[i+1].events[0]
+            rows[i+1].events.append(dict(e, type="membership_request", request_kind="membership",
+                placement="report_landing", measurement_version="membership-v1", action=action, status="success",
+                client_ts="2026-01-01T09:00:05+08:00"))
+        self.assertEqual(growth.reader_entry_results(rows,set(),self.first,self.last,2), [])
+        result = growth.reader_entry_results(rows,set(),self.first,self.last,2, choice=True)
+        self.assertNotIn(self.rid,json.dumps(result))
+        self.assertNotIn("00000000-",json.dumps(result))
+        table = {(r["scope"],r["arm"]):r for r in result}
+        self.assertEqual(len(table),4)
+        combined = table["discovery","choice"]
+        self.assertEqual((combined["rendered"],combined["detail_click"],combined["original_visible"]), (3,3,3))
+        self.assertEqual(combined["ready_same_record"],2)
+        chat = table["chatgpt","choice"]
+        self.assertEqual((chat["rendered"],chat["ready_then_registration"],chat["registered"]),(2,1,2))
+        self.assertEqual((chat["new_application"],chat["registered_or_applied"]),(0,2))
+        self.assertEqual(table["chatgpt","current"]["rendered"],2)
+        self.assertEqual(growth.reader_entry_results(rows,set(),self.first,self.last,4,choice=True),[])
+
+    def test_same_record_windows_control_for_mix_and_separate_requests_from_registration(self):
+        sessions = []
+        for i in range(24):
+            first = i < 12
+            rid = self.rid if i < 6 or i in (12,13) else self.other if i < 18 else "c"*24
+            row = self.make(str(i), rid, "2026-01-01" if first else "2026-01-08",
+                            ready=rid if i%2 else "d"*24, reverse=(i==1))
+            row.events[0].update(device_type="mobile",is_returning=False,first_seen_at=row.events[0]["client_ts"])
+            if i in (0,2):
+                row.events = [row.events[0],dict(row.events[0],type="membership_request", placement="report_landing",
+                    request_kind="membership",measurement_version="membership-v1",action="submitted" if i==0 else "deduplicated")]
+            sessions.append(row)
+        # The most visited record is shared. Another edition appears only after the change.
+        before,after = growth.report_decisions(sessions,set(),self.first,date(2026,1,14),{self.rid:self.first},2)
+        for group in (before,after):
+            self.assertNotIn(self.rid,json.dumps(group))
+            self.assertNotIn("hidden",json.dumps(group))
+            self.assertEqual(group["segments"]["all"]["sessions"],12)
+            self.assertEqual(group["segments"]["mobile"]["sessions"],12)
+            self.assertEqual(group["segments"]["first"]["sessions"],12)
+            self.assertEqual(group["segments"]["all"]["ready_same_record"],6)
+            self.assertEqual(group["segments"]["all"]["records"],2 if group is before else 3)
+            self.assertEqual(group["segments"]["matched"]["records"],2)
+            self.assertEqual(group["segments"]["matched"]["paired_rate"],0.5)
+        a=before["segments"]["all"]
+        self.assertEqual((a["ready_then_registration"],a["new_application"],a["registered_or_applied"]),(5,1,11))
+        self.assertEqual((a["new_application_only"],a["inline_accepted"]),(1,2))
+        self.assertEqual(before["segments"]["outside_peak"]["sessions"],6)
+        self.assertEqual(after["segments"]["outside_peak"]["sessions"],8)
+        self.assertEqual(after["segments"]["matched"]["sessions"],6)
+        self.assertNotIn("matched_outside_peak",after["segments"])
+        self.assertEqual(len(before["days"]),1)
+        self.assertEqual(growth.report_decisions(sessions,set(),self.first,self.last,{},25)[0]["segments"],{})
+
     def test_visitor_comparison_counts_first_mount_and_strictly_ordered_same_record(self):
         def trial(i, arm='shortcut', after=True, other=False):
             v = '00000000-0000-4000-8000-' + format(i, '012x')

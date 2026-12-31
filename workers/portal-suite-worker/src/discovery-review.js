@@ -85,6 +85,46 @@ function intake(group) {
     ready: r.ready_same_record, converted: r.ready_then_registration };
 }
 
+// The private history view never needs record keys, free text, individual paths or visitor data.
+function continuation(row, trial = false) {
+  const n = trial ? row?.rendered : row?.sessions;
+  const measures = ["ready_same_record", "ready_then_registration", "registered", "new_application",
+    "registered_or_applied", ...(trial ? ["choice_visible", "original_visible", "detail_click"]
+      : ["requested_same_record", "inline_click", "no_observed_next"])];
+  if (!count(n) || n < (trial ? 2 : 5) || !measures.every(k => count(row[k]) && row[k] <= n)
+    || row.ready_then_registration > Math.min(row.ready_same_record, row.registered)
+    || row.registered_or_applied < Math.max(row.new_application, row.registered)
+    || row.registered_or_applied > row.new_application + row.registered) return null;
+  return { sessions: n, ...Object.fromEntries(measures.map(k => [k, row[k]])) };
+}
+
+function addContinuations(result, data) {
+  const {periods} = result;
+  if (Array.isArray(data.report_decisions) && data.report_decisions.length === periods.length) {
+    periods.forEach((window, i) => {
+      const part = data.report_decisions[i], total = window.sources.chatgptReport?.sessions;
+      const all = continuation(part?.segments?.all);
+      // The general report family can include language-prefixed records.
+      if (!all || !count(total) || all.sessions > total || part.start !== window.start || part.end !== window.end) return;
+      window.editions = {all};
+      for (const group of ["outside_peak", "first", "returning", "mobile", "desktop", "matched"]) {
+        const subset = continuation(part.segments[group]);
+        if (subset && Object.keys(subset).every(k => subset[k] <= all[k])) window.editions[group] = subset;
+      }
+    });
+  }
+  if (!Array.isArray(data.reader_choice)) return;
+  const trials = [];
+  for (const scope of ["discovery", "chatgpt"]) {
+    for (const arm of ["current", "choice"]) {
+      const hits = data.reader_choice.filter(row => row?.scope === scope && row.arm === arm);
+      const counts = hits.length === 1 && continuation(hits[0], true);
+      if (counts && (arm === "choice" || counts.choice_visible === 0)) trials.push({scope, arm, ...counts});
+    }
+  }
+  if (trials.length) result.trials = trials;
+}
+
 export function projectDiscovery(data, from, to) {
   if (!aggregate(data, "portal-growth-review-v1", ["visitor_ids_included", "session_ids_included", "email_addresses_included"])
     || data.start_date !== from || data.end_date !== to || !Array.isArray(data.discovery_outcomes)
@@ -96,7 +136,9 @@ export function projectDiscovery(data, from, to) {
   const groups = data.complete_intake_week?.length ? data.complete_intake_week : data.intake_outcomes;
   const weeks = (Array.isArray(groups) ? groups.slice(0, 2) : []).map(intake)
     .filter(r => r && r.start >= from && r.end <= to);
-  return { periods, weeks };
+  const result = { periods, weeks };
+  addContinuations(result, data);
+  return result;
 }
 
 export function projectGrants(data, to) {
