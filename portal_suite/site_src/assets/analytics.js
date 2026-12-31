@@ -342,6 +342,12 @@
   function autoPageView() {
     const body = root.document && root.document.body;
     if (body && body.dataset && body.dataset.analyticsAuto === "manual") return;
+    // A full localized catalog boots initIndex as well. Share the app's view
+    // key and placement so either script can record the visit, even on its own.
+    if (body && body.dataset && body.dataset.page === "index" && body.dataset.extendedPortal === "full") {
+      track("page_view", { page: "home", placement: "home_hero" });
+      return;
+    }
     track("page_view", {
       page: body && body.dataset.page || "static",
       report_id: body && body.dataset.reportId || "",
