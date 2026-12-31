@@ -3,6 +3,7 @@ const CONTEXT = ["page", "referrer", "session_id", "session_started_at", "client
   "navigation_type", "device_type", "bot_hint"];
 const ACTIONS = {
   report_entry: ["standard_render", "shortcut_render", "standard_click", "shortcut_click"],
+  report_choice: ["current_render", "choice_render", "original_visible", "choice_visible", "original_click", "choice_click"],
   course_full: ["access_start", "access_result", "directory_start", "directory_result", "login_click", "verify_click", "request_submit", "request_result"],
   feedback: ["open", "form_start", "submit", "result"],
   report_discussion: ["load_result", "login_click", "form_start", "comment_submit", "comment_result", "delete_result"],

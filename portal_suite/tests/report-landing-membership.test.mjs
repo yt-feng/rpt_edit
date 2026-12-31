@@ -19,8 +19,18 @@ class Node {
   }
   append(...nodes) { nodes.forEach(node => { node.parentElement = this; this.children.push(node); }); }
   after(node) {
+    if (node.parentElement) node.remove();
     node.parentElement = this.parentElement;
     this.parentElement.children.splice(this.parentElement.children.indexOf(this) + 1, 0, node);
+  }
+  before(node) {
+    if (node.parentElement) node.remove();
+    node.parentElement = this.parentElement;
+    this.parentElement.children.splice(this.parentElement.children.indexOf(this), 0, node);
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this.append(...nodes);
   }
   setAttribute(key, value) { this[key] = value; }
   addEventListener(key, cb, options) { this.handlers[key] = { cb, once: options?.once }; }
@@ -42,6 +52,7 @@ class Node {
 }
 
 function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = "", browserLanguage = "en",
+  arrival, priorTrial = false, bodyId = id,
   account = null, access = false, http = 200, tab = new Map(), detail = "", visitor = "", persist = true } = {}) {
   let stored = account, observer, submitStatus = 202, duplicate = false;
   const events = [], calls = [];
@@ -50,11 +61,14 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
   heading.textContent = title;
   const document = new Node("document");
   document.documentElement = { lang };
+  document.body = { dataset: { reportId: bodyId, page: "seo-report" } };
+  summary.textContent = "示例研究报告，收录日期为2026-01-09，32页。";
   document.referrer = referrer;
   const original = new Node("a");
   original.href = detail;
   document.querySelector = key => key === "main article h1" ? heading
-    : detail && key === 'main article a.primary-link[data-detail-entry="1"]' ? original : null;
+    : detail && key === 'main article a.primary-link[data-detail-entry="1"]' && (!arrival || priorTrial) ? original
+    : detail && key === 'main article p > a.primary-link[href]' ? original : null;
   document.createElement = tag => new Node(tag);
   const window = new Node("window");
   const IntersectionObserver = class {
@@ -64,11 +78,13 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
   };
   Object.assign(window, { navigator: { language: browserLanguage }, IntersectionObserver, PortalSuiteAnalytics: { track: (type, payload) => events.push({ type, ...payload }) } });
   window.PortalSuiteAnalytics.visitorId = () => visitor;
+  if (arrival) window.PortalSuiteAnalytics.currentSession = () => arrival;
   const location = new URL(path, "https://example.test");
   vm.runInNewContext(reportLandingMembership, {
     document, window, location, URL, IntersectionObserver,
     sessionStorage: { getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value) },
-    localStorage: { getItem: key => key === "portal_visitor_id" ? (persist ? visitor : null) : JSON.stringify(stored) },
+    localStorage: { getItem: key => key === "portal_visitor_id" ? (persist ? visitor : null)
+      : key === "portal_analytics_first_seen" ? arrival?.first_seen_at : stored === null ? null : JSON.stringify(stored) },
     fetch: async (url, options) => {
       calls.push({ url, options });
       if (url === "/api/entitlement") return Response.json({ user: { id: "u1" }, effective_access: { active: access } }, { status: http });
@@ -88,6 +104,74 @@ function load({ lang = "zh-Hans", path = "/reports/" + id + ".html", referrer = 
 const detail = "../report.html?id=" + id + "&available=1&title=An+edition";
 const first = "00000000-0000-4000-8000-000000000004";
 const second = "00000000-0000-4000-8000-00000000000c";
+
+const arrival = { landing_path: "/reports/" + id + ".html", is_returning: false, first_seen_at: "2026-01-09T12:00:00Z" };
+const listing = { detail: detail + "&page_count=32&date_folder=260109&bank_name=示例研究", visitor: first, arrival };
+const openDetails = n => n.textContent === "查看研报详情与下载方式";
+
+test("a first visit can verify the edition, open the same record or directly apply", async () => {
+  for (const priorTrial of [false, true]) {
+    const h = load({ ...listing, priorTrial });
+    const section = h.body.children[1];
+    assert.equal(section.className, "membership-request-card");
+    assert.equal(h.body.children[2].tag, "summary");
+    const link = section.find(openDetails);
+    assert.equal(link.href, new URL(listing.detail, h.location.href).href);
+    assert.ok(section.find(n => n.textContent.includes("32 页") && n.textContent.includes("2026-01-09 收录")));
+    assert.ok(section.find(n => n.textContent.includes("无需登录") && n.textContent.includes("权限")));
+    assert.equal(h.calls.length, 0);
+    assert.equal((await link.fire("click", { metaKey: true })).prevented, undefined);
+    assert.equal((await h.original.fire("click")).prevented, undefined);
+    assert.deepEqual(h.events.map(e => e.action), ["choice_render", "choice_click", "original_click"]);
+    for (const data of h.events) {
+      const event = journeyAnalyticsPayload({ type: data.type, data: { ...data, report_id: id, email: "hidden" } });
+      assert.equal(event.data.placement, "report_choice");
+      assert.equal(event.data.action, data.action);
+      assert.ok(!JSON.stringify(event).includes(id) && !JSON.stringify(event).includes("hidden"));
+    }
+    const apply = section.find(n => n.href?.includes("request=membership"));
+    assert.equal((await apply.fire("click")).prevented, true);
+    assert.ok(h.byTag("form") && h.field("requester_email").focused);
+    assert.equal(h.field("website").style.width, "1px");
+    assert.equal(h.field("website").tabIndex, -1);
+    assert.equal(h.calls.length, 0);
+    h.setAccount({ token: "signed-in", user: { id: "u1" } });
+    await h.window.fire("storage", { key: "portal_auth_session" }); await flush();
+    assert.equal(h.body.find(openDetails), undefined);
+    assert.equal(h.original.handlers.click, undefined);
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test("concurrent comparison keeps the unaltered application and link, including on recent records", async () => {
+  for (const priorTrial of [false, true]) {
+    const h = load({ ...listing, priorTrial, visitor: second });
+    assert.equal(h.body.children[1].tag, "summary");
+    assert.equal(h.body.find(openDetails), undefined);
+    assert.ok(h.byTag("a").href.endsWith("request=membership"));
+    await h.original.fire("click");
+    assert.deepEqual(h.events.map(e => e.action), ["current_render", "original_click"]);
+  }
+});
+
+test("do not enroll returning visitors, internal navigation, accounts or unverified editions", async () => {
+  const account = { token: "signed-in", user: { id: "u1" } };
+  for (const options of [
+    { account }, { account, access: true }, { account, http: 503 }, { account: {} }, { persist: false },
+    { arrival: { ...arrival, is_returning: true } }, { arrival: { ...arrival, is_returning: undefined } },
+    { arrival: { ...arrival, landing_path: "/" } }, { referrer: load().location.href },
+    { path: arrival.landing_path + "?request=membership" }, { path: arrival.landing_path + "?member=1" },
+    { lang: "zh-Hant" }, { bodyId: "invalid" }, { detail: "" }, { detail: detail + "&pdf_archived=1" },
+    { detail: detail + "&available=0" }, { detail: detail + "&request=membership" },
+    { detail: detail.replace(id, "a".repeat(24)) }, { detail: detail.replace("available=1", "available=0") },
+    { detail: "https://other.invalid/report.html?id=" + id + "&available=1" },
+  ]) {
+    const h = load({ ...listing, ...options }); await flush();
+    assert.equal(h.body.find(openDetails), undefined);
+    assert.equal(h.original.handlers.click, undefined);
+    assert.ok(!h.events.some(e => e.placement === "report_choice"));
+  }
+});
 
 test("a new guest may use the identical native detail URL without displacing membership", async () => {
   const h = load({ detail, visitor: first });
