@@ -595,6 +595,9 @@ def distribute(api, now, pool, *, apply=False, verify=is_public, ledger=None, ac
             due = slots(service, now, rows, stock=len(available))
             if service == "youtube":
                 log(f"- youtube minimum gap {CADENCE[service]} min, open slots in next 24h {len(due)}")
+                if acknowledge and os.environ.get("QUEUE_MEDIA_READY", "true") != "true":
+                    log("- media tools unavailable for preview")
+                    continue
                 if due and video_gate and video_gate(api):
                     log("- youtube deferred: provider restriction on automatic delivery. No upload or write. "
                         "Will check again on the next reconciliation.")

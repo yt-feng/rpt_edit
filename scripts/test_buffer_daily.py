@@ -64,13 +64,37 @@ class DailyTests(TestCase):
                                video_gate=lambda _: True, config=PRIORITY)
 
     def test_known_video_limit_falls_through_without_render_and_preview_never_writes(self):
-        with patch("buffer_short.render_short", side_effect=AssertionError):
+        with patch.dict("sys.modules", buffer_short=None):
             self.assertTrue(self.reconcile(apply=False))
             self.assertFalse(self.api.posts)
             self.assertTrue(self.reconcile())
             self.assertTrue(self.api.posts)
             self.assertFalse(any(p["channelId"] == "three" for p in self.api.posts))
             self.assertNotIn("sensitive", str(self.log))
+
+    def test_missing_tools_keep_both_text_queues_and_prevent_any_media_work(self):
+        self.routes["clip"] = dict(self.routes["other"], id="six", format="portrait")
+        self.other.channels["clip"] = "six"
+        self.other.allowed.add("clip")
+        for api, routes, excluded in ((self.api, None, "three"), (self.other, self.routes, "six")):
+            def run(apply):
+                return daily.reconcile(api, NOW, self.pool, apply=apply, routes=routes,
+                                       verify=lambda _: True, video_gate=lambda _: self.fail("media gate called"),
+                                       config=PRIORITY)
+            pending = dict(channelId=excluded, id="kept", status="scheduled", sentAt=None,
+                           dueAt=q.stamp(NOW + q.DAY), schedulingType="automatic", text="existing")
+            api.posts.append(dict(pending))
+            with patch.dict(os.environ, QUEUE_MEDIA_READY="false"), patch.dict("sys.modules", buffer_short=None):
+                self.assertTrue(run(False))
+                self.assertEqual(api.posts, [pending])
+                self.assertTrue(run(True))
+                self.assertEqual({p["channelId"] for p in api.posts[1:]}, set(api.channels.values()) - {excluded})
+                self.assertTrue(any(q.instant(p).date() == NOW.date() for p in api.posts[1:]))
+                total = api.writes
+                self.assertTrue(run(True))
+                self.assertEqual(api.writes, total)
+                self.assertEqual(api.posts[0], pending)
+                self.assertEqual(api.allowed, set(api.channels))
 
     def test_daily_floor_leaves_room_for_additional_entries_without_duplicates(self):
         pool = [item(i) for i in range(24)]

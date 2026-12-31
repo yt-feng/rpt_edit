@@ -83,20 +83,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install processing tools
+      - name: Check text scheduling independently
+        env:
+          QUEUE_MEDIA_READY: 'false'
         run: |
-          # Both packages come from Ubuntu. Unrelated runner feeds can return 403.
-          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
-          if [[ ! -s "$ubuntu_sources" ]]; then ubuntu_sources=/etc/apt/sources.list; fi
-          apt_options=(-o Acquire::Retries=3 -o Dir::Etc::sourcelist="$ubuntu_sources" -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${apt_options[@]}" update -qq
-          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends ffmpeg fonts-noto-cjk
-          python -m pip install --disable-pip-version-check 'requests>=2.32,<3' 'Pillow>=11,<13' 'numpy>=1.26,<3' 'edge-tts>=7,<8'
-      - name: Run offline checks
+          python -m pip install --disable-pip-version-check 'requests>=2.32,<3'
+          python -B scripts/queue_runner.py check
+      - name: Prepare optional media tools
+        id: media
+        run: bash scripts/queue_media.sh
+      - name: Run complete offline checks before enabling media
+        if: steps.media.outputs.ready == 'true'
         run: python -B scripts/queue_runner.py check
       - name: Reconcile the calendar
         if: matrix.profile == 'auxiliary'
         env:
+          QUEUE_MEDIA_READY: ${{ steps.media.outputs.ready }}
           QUEUE_KEY: ${{ secrets.BUFFER_AUX_API_KEY }}
           QUEUE_SETTINGS: ${{ secrets.BUFFER_AUX_CONFIG }}
           QUEUE_AUDIENCE: ${{ secrets.QUEUE_AUDIENCE }}
@@ -113,6 +115,7 @@ jobs:
         if: matrix.profile == 'primary'
         id: refill
         env:
+          QUEUE_MEDIA_READY: ${{ steps.media.outputs.ready }}
           QUEUE_KEY: ${{ secrets.BUFFER_API_KEY }}
           QUEUE_SETTINGS: ${{ secrets.BUFFER_CHANNELS_JSON }}
           QUEUE_AUDIENCE: ${{ secrets.QUEUE_AUDIENCE }}
