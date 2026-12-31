@@ -69,29 +69,100 @@ export const reportLandingMembership = String.raw`(() => {
     return input;
   }
   let releaseDetailClick;
-  function detailOption(description) {
+  function firstArrival(analytics, summary) {
+    if (generation !== 1 || !summary || document.body?.dataset?.reportId !== id
+        || document.body.dataset.page !== "seo-report" || !/^[a-f0-9]{24}$/.test(id)
+        || location.hash || localStorage.getItem(sessionKey) !== null) return false;
+    const params = new URL(location.href).searchParams;
+    if (params.has("request") || params.has("member") || (document.referrer && new URL(document.referrer).origin === location.origin)) return false;
+    const visit = analytics.currentSession?.();
+    return visit?.is_returning === false && visit.landing_path === location.pathname
+      && Boolean(visit.first_seen_at) && visit.first_seen_at === localStorage.getItem("portal_analytics_first_seen");
+  }
+  // Use only facts already confirmed by both the published summary and the native detail link.
+  function editionText(params, summary) {
+    const parts = [];
+    const name = (params.get("bank_name") || "").trim();
+    if (name && name.length <= 20 && summary.includes(name)) parts.push(name);
+    const pages = params.get("page_count");
+    if (/^[1-9]\d{0,4}$/.test(pages) && new RegExp("(?:^|[^0-9])" + pages + "\\s*页").test(summary)) parts.push(pages + " 页");
+    const date = (params.get("date_folder") || "").replace(/^(\d{2})(\d{2})(\d{2})$/, "20$1-$2-$3");
+    if (/^20\d\d-\d\d-\d\d$/.test(date) && summary.includes("收录日期为" + date)) parts.push(date + " 收录");
+    return parts.join(" · ");
+  }
+  function firstChoice(link, url, visitor, summary, trigger, signal) {
+    // One in four retains the old order. Neither assignment changes the native destination.
+    const offer = parseInt(visitor.slice(-1), 16) < 12;
+    let option, observer;
+    if (offer) {
+      const actions = element("div");
+      Object.assign(actions.style, { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" });
+      option = element("a", "查看研报详情与下载方式");
+      option.href = url.href;
+      option.className = "primary-link";
+      Object.assign(option.style, { flex: "2 1 auto", textAlign: "center", padding: "0 10px", outlineOffset: "3px" });
+      option.addEventListener("click", () => signal("choice_click"));
+      const note = element("p", "详情无需登录，下载需相应权限。");
+      Object.assign(note.style, { fontSize: "0.9em", textWrap: "balance" });
+      const edition = editionText(url.searchParams, summary.textContent);
+      const facts = edition ? [element("strong", edition)] : [];
+      if (facts.length) Object.assign(facts[0].style, { fontSize: "0.9em", textWrap: "balance" });
+      actions.append(option, trigger);
+      trigger.className = "";
+      Object.assign(trigger.style, { display: "inline-flex", alignItems: "center", justifyContent: "center",
+        flex: "1 1 auto", minHeight: "44px", padding: "0 10px", border: "1px solid var(--line)",
+        borderRadius: "8px", color: "inherit", fontWeight: "600", textDecoration: "none" });
+      Object.assign(section.style, { gap: "8px", marginTop: "0", minWidth: "0", overflowWrap: "anywhere" });
+      section.replaceChildren(...facts, actions, note);
+      summary.before(section);
+    }
+    const clicked = () => signal("original_click");
+    link.addEventListener("click", clicked);
+    releaseDetailClick = () => { link.removeEventListener("click", clicked); observer?.disconnect(); };
+    signal(offer ? "choice_render" : "current_render");
+    if ("IntersectionObserver" in window) {
+      const seen = new Set();
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || seen.has(entry.target)) continue;
+          seen.add(entry.target);
+          signal(entry.target === link ? "original_visible" : "choice_visible");
+          observer.unobserve(entry.target);
+        }
+      }, { threshold: 0.5 });
+      observer.observe(link);
+      if (option) observer.observe(option);
+    }
+  }
+  function detailOption(description, summary, trigger) {
     if (language !== "zh" || location.pathname !== "/reports/" + id + ".html") return;
-    const link = document.querySelector('main article a.primary-link[data-detail-entry="1"]');
+    const prior = document.querySelector('main article a.primary-link[data-detail-entry="1"]');
+    const link = prior || document.querySelector("main article p > a.primary-link[href]");
     if (!link || !link.href) return;
     const url = new URL(link.href, location.href);
     if (url.origin !== location.origin || url.username || url.password || url.pathname !== "/report.html"
         || url.searchParams.getAll("id").length !== 1 || url.searchParams.get("id") !== id
-        || url.searchParams.has("request") || url.searchParams.get("available") !== "1"
-        || url.searchParams.get("pdf_archived") === "1") return;
+        || url.hash || url.searchParams.has("request") || url.searchParams.has("member")
+        || url.searchParams.getAll("available").length !== 1 || url.searchParams.get("available") !== "1"
+        || url.searchParams.getAll("pdf_archived").some(value => value !== "0")) return;
     const analytics = window.PortalSuiteAnalytics;
     const visitor = analytics?.visitorId?.();
     // Use the existing pseudonymous assignment. No new storage or URL tags.
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(visitor)
         || localStorage.getItem("portal_visitor_id") !== visitor
         || typeof analytics.track !== "function" || session() !== null) return;
-    const shortcut = parseInt(visitor.slice(-1), 16) < 8;
+    const initial = firstArrival(analytics, summary);
+    if (!initial && !prior) return;
+    const atMount = generation;
     const signal = action => {
-      if (session() !== null) return;
+      if (atMount !== generation || session() !== null) return;
       try {
-        analytics.track("journey_interaction", { measurement_version: "journey-v1", placement: "report_entry",
+        analytics.track("journey_interaction", { measurement_version: "journey-v1", placement: initial ? "report_choice" : "report_entry",
           action, status: "guest", page: "seo-report" });
       } catch (_) { /* Native navigation always remains available. */ }
     };
+    if (initial) return firstChoice(link, url, visitor, summary, trigger, signal);
+    const shortcut = parseInt(visitor.slice(-1), 16) < 8;
     const clicked = () => signal("standard_click");
     link.addEventListener("click", clicked);
     releaseDetailClick = () => link.removeEventListener("click", clicked);
@@ -126,7 +197,7 @@ export const reportLandingMembership = String.raw`(() => {
     const summary = heading.parentElement.querySelector("p.subtle:not(.report-contributor)");
     (header || summary || heading.nextElementSibling || heading).after(section);
     if (account === null) {
-      try { detailOption(description); } catch (_) { /* An optional link cannot disrupt the application. */ }
+      try { detailOption(description, summary, trigger); } catch (_) { /* An optional link cannot disrupt the application. */ }
     }
     const actor = account?.token ? "signed_in" : "guest";
     let seen = false;
@@ -152,6 +223,7 @@ export const reportLandingMembership = String.raw`(() => {
       if (!panel) {
         const content = element("div");
         content.id = "reportLandingMembership";
+        if (!description.isConnected) content.append(description);
         const form = element("form");
         const fields = element("div");
         fields.className = "membership-request-grid";
@@ -168,6 +240,8 @@ export const reportLandingMembership = String.raw`(() => {
         const trap = element("input");
         trap.type = "text"; trap.name = "website"; trap.tabIndex = -1; trap.autocomplete = "off";
         trap.className = "membership-request-trap"; trap.setAttribute("aria-hidden", "true");
+        // The generic field rule on older pages gives even clipped inputs the viewport width.
+        Object.assign(trap.style, { width: "1px", minWidth: "0", minHeight: "0", padding: "0", border: "0" });
         const submit = element("button", submitLabel);
         submit.type = "submit"; submit.className = "primary";
         const status = element("p");
