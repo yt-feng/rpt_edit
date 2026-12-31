@@ -1465,13 +1465,142 @@ def intake_results(sessions, site_hosts, start, end, first_days, min_count, *, c
     return result
 
 
-def reader_entry_results(sessions, site_hosts, start, end, min_count):
+def edition_steps(events, landing, record):
+    """Match one record inside an explicit session. A resubmission is not a new application."""
+    active = [e for e in events if e.get("session_id")]
+    decisions = discovery_decisions(active, landing)
+    detail = [e for e in active if e.get("type") == "report_open" and e.get("report_id") == record]
+    ready = [e for e in detail if e.get("action") == "detail_load_ready" and e.get("status") == "success"]
+    signup = [e for e in active if is_registration_success(e)]
+    def times(rows):
+        return [t for e in rows if (t := parse_instant(e.get("client_ts")))]
+    opened, registered = times(ready), times(signup)
+    applications = [e for e in active if e.get("type") == "membership_request"
+                    and e.get("measurement_version") == MEMBERSHIP_MEASUREMENT_VERSION
+                    and e.get("request_kind") == "membership"
+                    and e.get("action") == "submitted" and e.get("status") == "success"]
+    inline = any(e.get("placement") == "report_landing" and normalize_path(e.get("path")) == landing
+                 and e.get("report_id") in ("", None, record) for e in applications)
+    return dict(
+        sessions=1, requested_same_record=any(e.get("action") == "detail_load_start" for e in detail),
+        ready_same_record=bool(ready), ready_then_registration=bool(opened and registered and min(opened) < max(registered)),
+        registered=bool(signup), new_application=bool(applications), new_application_only=bool(applications and not signup),
+        inline_new=inline, registered_or_applied=bool(signup or applications),
+        inline_accepted=decisions["inline_accepted"], inline_seen=decisions["inline_cta_impression"],
+        inline_click=decisions["inline_cta_click"], inline_started=decisions["inline_form_start"],
+        other_detail_only=not ready and any(e.get("type") == "report_open" and e.get("action") == "detail_load_ready"
+                                           and e.get("status") == "success" and e.get("report_id") for e in active),
+        action_without_detail=not ready and (decisions["inline_cta_click"] or decisions["inline_form_start"]),
+        download_after_registration=decisions["registration_before_download"])
+
+
+def report_decisions(sessions, site_hosts, start, end, first_days, min_count):
+    """Compare the same editions, excluding the same overall peak in both windows.
+
+    Match weights are the smaller of the two visit counts for each common
+    record. No record key, date of first visit or individual trail leaves here.
+    """
+    days = (end - start).days + 1
+    span = days // 2 if days % 14 == 0 else days
+    periods = [(start + timedelta(days=i), start + timedelta(days=i + span - 1)) for i in range(0, days, span)]
+    rows = [[] for _ in periods]
+    totals = Counter()
+    for session in sessions:
+        match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", session.landing_path)
+        if not match or not start <= session.date <= end:
+            continue
+        channel = channel_for_session(session, site_hosts)
+        if channel not in ("organic_search", "ai_referral"):
+            continue
+        index = (session.date - start).days // span
+        since, through = periods[index]
+        events = [e for e in session.events if (day := event_date(e)) and since <= day <= through]
+        if not events:
+            continue
+        rid = match[1]
+        steps = edition_steps(events, session.landing_path, rid)
+        provider, proof = ai_entry(session.utm_source.strip().lower(), normalize_host(session.referrer_host), site_hosts)
+        named = channel == "ai_referral" and provider == "chatgpt"
+        labels = ["search" if channel == "organic_search" else "other_ai"]
+        if named:
+            totals[rid] += 1
+            landing = [e for e in events if e.get("type") == "page_view"
+                       and normalize_path(e.get("path")) == session.landing_path]
+            flags = {e.get("is_returning") for e in landing if isinstance(e.get("is_returning"),bool)
+                     and parse_instant(e.get("first_seen_at"))}
+            audience = "first" if flags == {False} else "returning" if flags == {True} else "unknown_visit"
+            device = controlled_journey_value(events[0].get("device_type"), {"mobile","tablet","desktop"})
+            admitted = (first_days or {}).get(rid)
+            age = (session.date - admitted).days if admitted else -1
+            labels = ["all", audience, device, "evidenced" if proof in {"both","referrer"} else "tagged_only",
+                      "unknown_age" if age < 0 else "first_week" if age < 7 else "older"]
+            if audience == "first" and device in {"desktop","mobile"}:
+                labels.append("first_" + device)
+            steps["no_observed_next"] = not observed_report_followup(events, session.landing_path)
+        rows[index].append((session.date.isoformat(), rid, steps, labels, named))
+    ranking = totals.most_common(2)
+    peak = ranking[0][0] if ranking and (len(ranking) == 1 or ranking[0][1] > ranking[1][1]) else None
+    threshold = max(5, min_count)
+    output, by_record = [], []
+    for (since, through), window in zip(periods, rows):
+        groups, records = defaultdict(Counter), defaultdict(set)
+        per_id = defaultdict(Counter)
+        for day, rid, measures, labels, named in window:
+            if named:
+                per_id[rid].update(measures)
+                labels.append("day/" + day)
+                if peak and rid != peak:
+                    labels.extend(["outside_peak", "rest/" + day])
+                    if "first" in labels:
+                        labels.append("first_outside_peak")
+            for label in labels:
+                groups[label].update(measures)
+                records[label].add(rid)
+        def visible(kind):
+            return {k[len(kind):]: dict(records=len(records[k]), **v) for k,v in sorted(groups.items())
+                    if v["sessions"] >= threshold and (k.startswith(kind) if kind else "/" not in k)}
+        output.append(dict(start=since.isoformat(), end=through.isoformat(), segments=visible(""),
+                           days=visible("day/"), days_outside_peak=visible("rest/")))
+        by_record.append(per_id)
+    if len(output) == 2:
+        common = set(by_record[0]) & set(by_record[1])
+        for label in ("matched", "matched_outside_peak"):
+            if label == "matched_outside_peak" and not peak:
+                continue
+            keys = common if label == "matched" else common - {peak}
+            weights = {key:min(side[key]["sessions"] for side in by_record) for key in sorted(keys)}
+            denominator = sum(weights.values())
+            if denominator < threshold or len(keys) < 2:
+                continue
+            for side, table in zip(by_record, output):
+                pooled = Counter()
+                for key in keys:
+                    pooled.update(side[key])
+                expected = sum(n * side[k]["ready_same_record"] / side[k]["sessions"] for k,n in weights.items())
+                table["segments"][label] = dict(pooled, records=len(keys), paired_weight=denominator,
+                                                 paired_rate=safe_rate(expected,denominator))
+    return output
+
+
+def observed_report_followup(events, landing):
+    """Observed follow-up only. Passive impressions and dwell are not inferred actions."""
+    return any((e.get("type") == "page_view" and normalize_path(e.get("path")) not in ("", landing))
+               or e.get("type") in {"account_auth", "search", "download_attempt", "download_success", "report_open"}
+               or (e.get("type") == "membership_request" and e.get("action") in
+                   {"form_open","cta_click","form_start","form_submit","submitted","deduplicated"})
+               or (e.get("type") == "journey_interaction" and str(e.get("action", "")).endswith("_click"))
+               for e in events)
+
+
+def reader_entry_results(sessions, site_hosts, start, end, min_count, *, choice=False):
     """First eligible organic landing per pseudonymous visitor within the range.
 
     Count both placements at render, not only successful clicks. Identity
     and report keys are used in memory only. Never join account records.
     """
     first, mixed = {}, set()
+    placement = "report_choice" if choice else "report_entry"
+    arms = ("current", "choice") if choice else ("standard", "shortcut")
     for session in sessions:
         match = re.fullmatch(r"/reports/([a-f0-9]{24})\.html", session.landing_path)
         if (not match or not start <= session.date <= end
@@ -1479,8 +1608,9 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
             continue
         for event in session.events:
             if (event.get("type") != "journey_interaction" or event.get("measurement_version") != "journey-v1"
-                    or event.get("placement") != "report_entry" or event.get("status") != "guest"
-                    or event.get("action") not in ("standard_render", "shortcut_render")
+                    or event.get("placement") != placement or event.get("status") != "guest"
+                    or (choice and event.get("is_returning") is not False)
+                    or event.get("action") not in (arms[0] + "_render", arms[1] + "_render")
                     or not event.get("session_id") or normalize_path(event.get("path")) != session.landing_path
                     or not (day := event_date(event)) or not start <= day <= end):
                 continue
@@ -1488,7 +1618,7 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
             stamp = parse_instant(event.get("client_ts"))
             if not stamp or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", visitor):
                 continue
-            arm = "shortcut" if int(visitor[-1], 16) < 8 else "standard"
+            arm = arms[1] if int(visitor[-1],16) < (12 if choice else 8) else arms[0]
             if event["action"] != arm + "_render":
                 mixed.add(visitor)
             elif visitor not in first or stamp < first[visitor][0]:
@@ -1502,9 +1632,20 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
                  and (day := event_date(e)) and start <= day <= end
                  and (when := parse_instant(e.get("client_ts"))) and stamp < when]
         clicks = {e.get("action") for e in later if e.get("type") == "journey_interaction"
-                  and e.get("placement") == "report_entry" and e.get("status") == "guest"
+                  and e.get("placement") == placement and e.get("status") == "guest"
                   and e.get("measurement_version") == "journey-v1"
                   and normalize_path(e.get("path")) == session.landing_path}
+        if choice:
+            observations = edition_steps(later, session.landing_path, rid)
+            observations.pop("sessions")
+            observations.update(rendered=1, detail_click="original_click" in clicks or (arm=="choice" and "choice_click" in clicks),
+                                original_visible="original_visible" in clicks,
+                                choice_visible=arm=="choice" and "choice_visible" in clicks)
+            totals["discovery",arm].update(observations)
+            source, _ = ai_entry(session.utm_source.strip().lower(),normalize_host(session.referrer_host),site_hosts)
+            if source == "chatgpt" and channel_for_session(session,site_hosts) == "ai_referral":
+                totals["chatgpt",arm].update(observations)
+            continue
         ready = [parse_instant(e.get("client_ts")) for e in later if e.get("type") == "report_open"
                  and e.get("action") == "detail_load_ready" and e.get("status") == "success" and e.get("report_id") == rid]
         registration = [parse_instant(e.get("client_ts")) for e in later if is_registration_success(e)]
@@ -1515,7 +1656,10 @@ def reader_entry_results(sessions, site_hosts, start, end, min_count):
             ready_then_registration=bool(ready and registration and min(ready) < max(registration)),
             registered=bool(registration), inline_accepted=actions["inline_accepted"],
             registration_or_membership=actions["registration_or_membership"]))
-    return [dict(arm=arm, **totals[arm]) for arm in ("standard", "shortcut")
+    if choice:
+        return [dict(scope=scope,arm=arm,**totals[scope,arm]) for scope in ("discovery","chatgpt")
+                for arm in arms if totals[scope,arm]["rendered"] >= max(2,min_count)]
+    return [dict(arm=arm, **totals[arm]) for arm in arms
             if totals[arm]["rendered"] >= max(2, min_count)]
 
 
@@ -2155,6 +2299,8 @@ def build_growth_review(
         "complete_intake_week": intake_results(session_rows, site_hosts, start, end, first_days,
                                                min_count, closed_week=True),
         "reader_entry": reader_entry_results(session_rows, site_hosts, start, end, min_count),
+        "reader_choice": reader_entry_results(session_rows, site_hosts, start, end, min_count, choice=True),
+        "report_decisions": report_decisions(session_rows, site_hosts, start, end, first_days, min_count),
         "onsite_search_demand": public_search_demand(session_rows, min_count),
         "journey_diagnostics": public_journey_diagnostics(rows, start, end),
         "post_download_diagnostics": public_post_download_diagnostics(rows, start, end),
@@ -2238,6 +2384,32 @@ def markdown_summary(review: dict[str, Any]) -> str:
             f"| {row['channel']} | {row['sessions']} | {row['engaged_sessions']} | {observed(row.get('intentional_engaged_sessions'))} | "
             f"{row['report_open_sessions']} | {row['download_success_sessions']} |"
         )
+    for period in review.get("report_decisions", []):
+        if "all" not in period["segments"]:
+            continue
+        lines.extend(["", f"## ChatGPT 引荐到同一份研报 · {period['start']} 至 {period['end']}", "",
+                      "高峰篇按完整区间选取。共同研报的校正到达率用两期较少的来访量给每份研报加权。"
+                      "首次到访按浏览器记录判断。各行重叠，不相加。", "",
+                      "| 入口 | 份数 | 来访 | 开始加载 | 同份就绪 | 校正到达率 | 就绪后注册 | 点击会员申请 | 注册 | 新申请 | 注册或新申请 |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
+        for scope,label in (("all","全部"),("outside_peak","移除高峰篇"),("matched","共同研报"),
+                            ("matched_outside_peak","共同研报移除高峰篇"),("first","首次"),("returning","回访"),
+                            ("mobile","手机"),("desktop","电脑"),("first_week","入库首周"),("older","入库超过一周")):
+            if r := period["segments"].get(scope):
+                adjusted = f"{r['paired_rate']:.1%}" if "paired_rate" in r else "—"
+                lines.append(f"| {label} | {r['records']} | {r['sessions']} | {r['requested_same_record']} | "
+                             f"{r['ready_same_record']} | {adjusted} | {r['ready_then_registration']} | {r['inline_click']} | "
+                             f"{r['registered']} | {r['new_application']} | {r['registered_or_applied']} |")
+    if review.get("reader_choice"):
+        lines.extend(["", "## 首次访问研报的入口对照", "",
+                      "只看分组后的同次浏览器会话。ChatGPT 已含在搜索与 AI 中。新申请排除重复回执，不能代替会员开通。", "",
+                      "| 来源 | 版本 | 访客 | 点击详情 | 同份就绪 | 就绪后注册 | 注册 | 新申请 | 注册或新申请 |",
+                      "|---|---|---:|---:|---:|---:|---:|---:|---:|"])
+        for r in review["reader_choice"]:
+            label = "ChatGPT" if r["scope"] == "chatgpt" else "搜索与 AI"
+            arm = "原版" if r["arm"] == "current" else "详情前置"
+            lines.append(f"| {label} | {arm} | {r['rendered']} | {r['detail_click']} | {r['ready_same_record']} | "
+                         f"{r['ready_then_registration']} | {r['registered']} | {r['new_application']} | {r['registered_or_applied']} |")
     if review.get("reader_entry"):
         lines.extend(["", "## 新入库报告的访客入口对照", "",
                       "只含搜索和 AI 直接落地后看到入口的未登录访客，每个匿名浏览器在本期只取首次合格会话。"
