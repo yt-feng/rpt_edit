@@ -29,7 +29,7 @@ import shutil
 import tempfile
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 
@@ -1649,20 +1649,12 @@ def report_keywords(item: dict[str, Any]) -> str:
     return ", ".join(keywords[:18])
 
 
-def render_report_seo_page(
-    item: dict[str, Any],
-    base_url: str,
-    generated_date: str,
-    related_items: list[dict[str, Any]] | None = None,
-    source_articles: list[dict[str, Any]] | None = None,
-) -> str:
+def report_detail_path(item: dict[str, Any]) -> str:
+    """Use precisely the public preview already attached to the canonical record."""
     report_id = str(item.get("id") or "")
-    title = item_display_title(item)
-    source_title = item_source_title(item)
-    canonical = url_join(base_url, report_seo_path(report_id))
     detail_params: dict[str, str] = {"id": report_id}
     preview_values = {
-        "title": str(item.get("title") or source_title or title)[:300],
+        "title": str(item.get("title") or item_source_title(item) or item_display_title(item))[:300],
         "title_zh": str(item.get("title_zh") or "")[:300],
         "filename": str(item.get("filename") or "")[:300],
         "date_folder": str(item.get("date_folder") or "")[:32],
@@ -1676,7 +1668,21 @@ def render_report_seo_page(
     for key in ("available", "pdf_archived"):
         if key in item and item.get(key) is not None:
             detail_params[key] = "1" if bool(item.get(key)) else "0"
-    detail_href = f"../report.html?{urlencode(detail_params)}"
+    return f"report.html?{urlencode(detail_params)}"
+
+
+def render_report_seo_page(
+    item: dict[str, Any],
+    base_url: str,
+    generated_date: str,
+    related_items: list[dict[str, Any]] | None = None,
+    source_articles: list[dict[str, Any]] | None = None,
+) -> str:
+    report_id = str(item.get("id") or "")
+    title = item_display_title(item)
+    source_title = item_source_title(item)
+    canonical = url_join(base_url, report_seo_path(report_id))
+    detail_href = "../" + report_detail_path(item)
     access_href = f"../report.html?{urlencode({'id': report_id, 'request': 'access'})}"
     membership_href = f"../report.html?{urlencode({'id': report_id, 'request': 'membership'})}"
     search_href = f"../?{urlencode({'q': title[:200]})}"
@@ -1911,6 +1917,7 @@ def render_reports_index(
     page_number: int = 1,
     page_size: int = REPORT_INDEX_PAGE_SIZE,
     known_institution_groups: list[tuple[dict[str, Any], list[dict[str, Any]]]] | None = None,
+    comparison_year: int | None = None,
 ) -> str:
     items = [item for item in catalog.get("items", []) if item.get("id")]
     sorted_items = sorted(
@@ -1951,6 +1958,8 @@ def render_reports_index(
         for definition, _group_items in discovery_groups[:6]
     ]
     discovery_links.append('<a href="topics.html">按机构与研究主题浏览</a>')
+    if page_number == 1 and comparison_year:
+        discovery_links.append(f'<a href="/cn/#editions">{comparison_year} 年研报原题对照</a>')
     discovery_nav = " · ".join(discovery_links)
     collection_json_ld = {
         "@type": "CollectionPage",
@@ -4424,12 +4433,122 @@ def build_blog(
     return sorted([*articles, *bbg_articles], key=lambda row: (row["date"], row["slug"]), reverse=True)
 
 
-def render_reading_library(items, articles, groups, topics, base_url: str, snapshot: str) -> str:
+class Edition(NamedTuple):
+    names_year: bool
+    indexed: str
+    rid: str
+    words: list[str]
+    original: str
+    item: dict[str, Any]
+
+
+class EditionGroup(NamedTuple):
+    institution: str
+    subject: str
+    editions: list[Edition]
+
+
+def comparable_editions(items, snapshot) -> tuple[int | None, list[EditionGroup]]:
+    """Select a few real series from the public projection, without inventing a publication date or forecast."""
+    stamp = valid_page_date(snapshot)
+    if not stamp:
+        return None, []
+    today = date.fromisoformat(stamp)
+    horizon = today.year + int(today.month >= 10)
+    named_year = re.compile(rf"(?<!\d){horizon}(?!\d)")
+    cutoff = (today - timedelta(days=90)).isoformat()
+    copies = Counter(str(r.get("id")) for r in items)
+    catalog = {}
+    for row in items:
+        rid = str(row.get("id") or "")
+        indexed = date_folder_to_iso(str(row.get("date_folder") or ""))
+        pages = row.get("page_count")
+        if not (cutoff <= indexed <= stamp and valid_page_date(indexed)
+                and row.get("available") is True and not row.get("pdf_archived")
+                and type(pages) is int and 0 < pages < 100000 and copies[rid] == 1
+                and re.fullmatch(r"[a-f0-9]{24}", rid) and row.get("title") and not member_only_report(row)):
+            continue
+        name, code = (str(row.get(k) or "").strip() for k in ("bank_name", "bank_code"))
+        if not name or not code or len(name) > 24 or len(code) > 24:
+            continue
+        zh = unicodedata.normalize("NFKC", str(row.get("title_zh") or ""))
+        original = item_source_title(row)
+        # A translated heading alone cannot establish that two editions belong together.
+        zh_part = re.fullmatch(re.escape(name) + r"[\s:—–-]+([\u3400-\u9fff]{3,11})(?:20\d\d|[-:—–,;?/]).+", zh)
+        en_part = re.fullmatch(re.escape(code) + r"[\s:—–-]+(.+)", original, re.I)
+        if not zh_part or not en_part:
+            continue
+        subject = (code.casefold(), name, zh_part[1])
+        words = re.findall(r"[a-z]+", en_part[1].casefold())[:5]
+        record = Edition(bool(named_year.search(en_part[1])), indexed, rid, words, original, row)
+        catalog.setdefault(subject, []).append(record)
+    groups = []
+    for (_, name, subject), entries in catalog.items():
+        if len(entries) < 3:
+            continue
+        common = []
+        for parts in zip(*(r.words for r in entries)):
+            if len(set(parts)) != 1:
+                break
+            common.append(parts[0])
+        if len(" ".join(common)) < 6:
+            continue
+        chosen, seen = [], set()
+        for row in sorted(entries, key=lambda r: (r.names_year, r.indexed, r.rid), reverse=True):
+            key = normalize_search_text(row.original)
+            if key in seen:
+                continue
+            seen.add(key)
+            chosen.append(row)
+            if len(chosen) == 3:
+                break
+        explicit = [r for r in chosen if r.names_year]
+        if len(chosen) != 3 or not explicit or len({r.item["page_count"] for r in chosen}) < 2:
+            continue
+        if len(explicit) < 2 and not re.search(r"\boutlook\b", explicit[0].original, re.I):
+            continue
+        groups.append(EditionGroup(name, subject, chosen))
+    groups.sort(key=lambda g: (g.editions[0].indexed, sum(r.names_year for r in g.editions),
+                               g.institution, g.subject, g.editions[0].rid), reverse=True)
+    return horizon, groups[:4]
+
+
+def render_edition_choices(year, groups):
+    if not groups:
+        return "", ""
+    shortcuts, blocks = [], []
+    for name, subject, editions in groups:
+        identity = str(editions[0].item["bank_code"]).casefold() + "/" + name + "/" + subject
+        target = "edition-" + hashlib.sha256(identity.encode()).hexdigest()[:16]
+        label = html_escape(name + " · " + subject)
+        shortcuts.append(f'<a href="#{target}">{label}</a>')
+        links = []
+        for annual, indexed, rid, _, original, row in editions:
+            detail = html_escape(report_detail_path(row), quote=True)
+            tag = f'<span>含 {year}</span>' if annual else ""
+            links.append(f'''<li>
+<div class="edition-meta"><strong>{row["page_count"]} 页</strong>{tag}<time datetime="{indexed}">{indexed} 收录</time></div>
+<a class="edition-source" lang="en" href="/{report_seo_path(rid)}">{html_escape(original)}</a>
+<a class="edition-detail" href="/{detail}" rel="nofollow" aria-label="查看 {html_escape(original, quote=True)} 的详情与下载方式">详情与下载方式 →</a>
+</li>''')
+        blocks.append(f'<article id="{target}"><h3>{label}</h3><ol>{"".join(links)}</ol></article>')
+    nav = f'<nav class="library-links" aria-label="同题研报"><a href="#editions"><strong>{year} 原题对照</strong></a>{"".join(shortcuts)}</nav>'
+    choices = f'''<section id="editions" aria-labelledby="editionsTitle">
+<h2 id="editionsTitle">如何找到 {year} 年的投行研报原文？</h2>
+<p>同一机构的同题研报，先核对英文原题、卷次和页数。每组把原题含 {year} 的篇目排在前面，日期为本站收录日。点原题查看来源，下载需相应权限。</p>
+<div class="edition-groups">{"".join(blocks)}</div></section>'''
+    return nav, choices
+
+
+def render_reading_library(items, articles, groups, topics, base_url: str, snapshot: str, *, comparisons=None) -> str:
     """A public reader's edition. Only canonical pairs from the visible catalog qualify."""
     canonical = url_join(base_url, "cn/")
     title = f"投行研报检索与中文解读 | {BLOG_PUBLIC_BRAND}"
     description = "按机构、公司或股票代码查找投行研报。把中文解读与对应的英文原题、研究机构和报告索引放在一起，方便核对数据与出处。"
     public = {str(row["id"]): row for row in items}
+    year, editions = comparisons if comparisons is not None else comparable_editions(items, snapshot)
+    edition_nav, comparison = render_edition_choices(year, editions)
+    compared = [entry.item for group in editions for entry in group.editions]
     latest = sorted(items, key=lambda row: (discovery_order(row, snapshot), str(row["id"])), reverse=True)
     used, cards, referenced = set(), [], []
     for post in sorted(articles, key=lambda a: (blog_source_lastmod(a), str(a.get("slug"))), reverse=True):
@@ -4464,10 +4583,12 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
         "name": title, "description": description, "url": canonical, "inLanguage": "zh-Hans",
         "isPartOf": {"@id": url_join(base_url, "/") + "#website"},
         "publisher": {"@id": url_join(base_url, "/") + "#organization"},
-        "dateModified": hub_page_lastmod([public[key] for key in sorted(used)] + choices, referenced),
+        "dateModified": hub_page_lastmod([public[key] for key in sorted(used)] + choices + compared, referenced),
     }
     urls = [url_join(base_url, "blog/" + str(a["slug"]) + ".html") for a in referenced]
     urls.extend(url_join(base_url, report_seo_path(str(row["id"]))) for row in choices)
+    urls.extend(url_join(base_url, report_seo_path(str(row["id"]))) for row in compared)
+    urls = list(dict.fromkeys(urls))
     if urls:
         collection["mainEntity"] = {"@type": "ItemList", "numberOfItems": len(urls), "itemListElement": [
             {"@type": "ListItem", "position": i, "url": url} for i, url in enumerate(urls, 1)]}
@@ -4500,8 +4621,9 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
 <button type="submit">搜索全部研报</button></div></form>
 <div class="library-links"><strong>按机构</strong>{links(groups[:10], institution_hub_path)}</div>
 <div class="library-links"><strong>按主题</strong>{links(topics[:8], topic_hub_path)}<a href="/reports/topics.html">全部主题 →</a></div>
+{edition_nav}
 </section>
-{pairs}{recent}
+{pairs}{recent}{comparison}
 <section class="library-info"><h2>怎样找到解读所引用的原文？</h2>
 <p>点击“原研报”查看原题、研究机构和收录信息。打开报告详情后，可按当前账号权限阅读或下载可用的原文。中文解读中的编辑观点与原机构观点分开标注。</p>
 <a href="/about.html">索引与来源说明</a></section></main>
@@ -4547,6 +4669,7 @@ def build_seo_outputs(
             render_report_seo_page(item, base_url, generated_date, related_reports.get(report_id, []), articles_by_report.get(report_id, [])),
         )
     report_index_pages = page_count(len(report_items), REPORT_INDEX_PAGE_SIZE)
+    comparisons = comparable_editions(report_items, generated_date)
     for page_number in range(1, report_index_pages + 1):
         output_name = "index.html" if page_number == 1 else f"page-{page_number}.html"
         write_text(
@@ -4558,6 +4681,7 @@ def build_seo_outputs(
                 page_number,
                 REPORT_INDEX_PAGE_SIZE,
                 institution_groups,
+                comparison_year=comparisons[0] if comparisons[1] else None,
             ),
         )
     write_text(reports_dir / "topics.html", render_report_topic_hub(report_items, base_url, generated_date))
@@ -4572,7 +4696,7 @@ def build_seo_outputs(
                            renderer(definition, group_items, blog_articles, base_url, generated_date, number))
     write_text(output / "about.html", render_about_page(base_url, generated_date))
     write_text(output / "cn/index.html", render_reading_library(
-        report_items, blog_articles, institution_groups, topic_groups, base_url, generated_date))
+        report_items, blog_articles, institution_groups, topic_groups, base_url, generated_date, comparisons=comparisons))
 
     report_collection_lastmod = hub_page_lastmod(report_items)
     blog_lastmod = max(
