@@ -93,6 +93,55 @@ class PublicEntryTests(unittest.TestCase):
                              builder.render_reading_library([], builder.prepare_blog_discovery(posts, [item]),
                                                             [], [], BASE, '2026-09-23'))
 
+    def test_compare_recent_editions_by_both_subject_and_original_issuer(self):
+        def edition(n, original, **extra):
+            item = report(str(n)*24, bank_name="美银", title="BofA-"+original,
+                          title_zh="美银-存储设备："+str(n), page_count=n*10,
+                          date_folder=f"26120{n}",first_seen_at_bjt=f"2026-12-0{n} 15:00:00 +0800")
+            item.update(extra)
+            return item
+        a = edition(1, "Storage Equipment 2027 Outlook & Assumptions")
+        b = edition(2, "Storage Equipment Orders")
+        c = edition(3, "Storage Equipment2027 Volume 2", title_zh="美银-存储设备2027年第二卷")
+        entries = [a,b,c]
+        def render(rows):
+            return builder.render_reading_library(rows, [], [], [], BASE, "2026-12-25")
+        body = render(entries)
+        self.assertEqual(body,render([c,b,a]))
+        self.assertIn('href="#editions"',body)
+        block = body.split('<section id="editions"',1)[1].split('</section>')[0]
+        self.assertIn("美银 · 存储设备",block)
+        self.assertIn("2027",block)
+        self.assertIn("2026-12-03 收录",block)
+        self.assertIn("30 页",block)
+        self.assertIn("Outlook &amp; Assumptions",block)
+        self.assertLess(block.index(c["id"]),block.index(a["id"]))
+        self.assertLess(block.index(a["id"]),block.index(b["id"]))
+        self.assertEqual(nodes(body)["CollectionPage"]["mainEntity"]["numberOfItems"],3)
+        for item in entries:
+            source = builder.render_report_seo_page(item, BASE, "2026-12-25")
+            dest = re.search(r'href="\.\./(report\.html\?id=[^"]+available=1[^"]*)"',source)[1]
+            self.assertIn('href="/'+dest+'"',block)
+            self.assertIn('/reports/'+item["id"]+'.html',block)
+        self.assertNotIn("request=membership",block)
+        for edit in [
+                dict(available=False), dict(pdf_archived=True), dict(page_count=0), dict(page_count=True),
+                dict(date_folder="261299"), dict(date_folder="261231"), dict(date_folder="260305"),
+                dict(title="BofA-Weather and harvesting"), dict(bank_name="另一个机构"),
+                dict(title_zh="美银-其他主题：其他"), dict(title=a["title"]), dict(id=a["id"]),
+                dict(title="Unverified-Storage Equipment"), dict(title="")]:
+            self.assertNotIn('id="editions"',render([a,c,dict(b,**edit)]),edit)
+        self.assertNotIn('id="editions"',render([dict(i,title=i["title"].replace("2027","20270")) for i in entries]))
+        self.assertNotIn('href="#editions"',render([]))
+        # The same dated publications should still be identifiable at New Year.
+        january = builder.render_reading_library(entries, [], [], [], BASE, "2027-01-01")
+        target = re.search(r'<article id="(edition-[0-9a-f]+)">', block)[1]
+        self.assertIn('href="#'+target+'"', january)
+        self.assertIn('id="'+target+'"', january)
+        self.assertNotIn('id="editions"',builder.render_reading_library(
+            entries, [], [], [], BASE, "2027-03-31"))
+        self.assertEqual(builder.comparable_editions(entries, ""), (None, []))
+
     def test_only_single_ticker_company_titles_supply_a_missing_subject(self):
         src = "BMO-Example Energy Inc. (EXM.US) Quarterly results"
         label = quality.discovery_title("BMO：产量与订单变化", src, None, builder.INSTITUTION_HUBS, reading=True)
