@@ -34,14 +34,6 @@
   letter-spacing: -0.075em;
 }
 
-.charts-hero > div > p:last-child {
-  max-width: 720px;
-  margin: 26px 0 0;
-  color: rgba(239, 255, 251, 0.78);
-  font-size: 1.02rem;
-  line-height: 1.8;
-}
-
 .charts-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -136,6 +128,11 @@
   margin: 0;
   color: #10252c;
   font-size: 1.65rem;
+}
+
+#chartResultStatus:empty,
+#chartResultCount:empty {
+  display: none;
 }
 
 .charts-results-heading p,
