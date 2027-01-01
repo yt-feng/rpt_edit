@@ -11,6 +11,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from private_release_evidence import DIAGNOSTICS
+
 # This existing CI entrypoint also replays admission and failed-review cleanup.
 from test_neutral_edge_release_admission import (
     FailedReviewCancellationTests, FailedReviewCleanupTests, ReleaseAdmissionTests,
@@ -83,10 +85,11 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         self.assertIn('retention = validate_retention(', validation)
         self.assertIn('set(retention["detail_prefixes"][locale])', validation)
         self.assertIn('if index_policy != retention["index_policy"]:', validation)
-        for name in ('Preserve translation diagnostics even on failure', 'Build public validation artifact'):
-            for filename in ('locale-retention.json', 'locale-retention-active-manifest.json',
-                             'chinese-locale-source.json'):
-                self.assertIn(filename, step(name))
+        for filename in ('locale-retention.json', 'locale-retention-active-manifest.json',
+                         'chinese-locale-source.json'):
+            self.assertIn(filename, DIAGNOSTICS)
+            self.assertNotIn(filename, step('Preserve translation diagnostics even on failure'))
+            self.assertIn(filename, step('Build public validation artifact'))
         plan = step('Validate multilingual shadow sample plan before upload')
         self.assertIn('manifest_files(load_locale_manifest(', plan)
         self.assertLess(self.workflow.index('Validate multilingual shadow sample plan before upload'),
@@ -814,8 +817,10 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         diagnostics_step = self.workflow[diagnostics:validate_release]
         self.assertIn("if: always() && steps.operation.outputs.multilingual_enabled == 'true'", diagnostics_step)
         self.assertIn("uses: ./.github/actions/resilient-diagnostic-artifact", diagnostics_step)
-        self.assertIn("locale-preflight-diagnostics.json", diagnostics_step)
-        self.assertIn("locale-full-diagnostics*.json", diagnostics_step)
+        for filename in ("locale-preflight-diagnostics.json", "locale-full-diagnostics*.json"):
+            self.assertIn(filename, DIAGNOSTICS)
+            self.assertNotIn(filename, diagnostics_step)
+        self.assertIn("private_release_evidence.py pack diagnostics", self.workflow[save_checkpoint:diagnostics])
         self.assertIn('index_args=(--index-start-date "$PORTAL_MULTILINGUAL_INDEX_START_DATE")', locale)
         self.assertIn('if [ -n "$PORTAL_MULTILINGUAL_INDEX_ALLOWLIST_PATH" ]; then', locale)
         self.assertIn('PurePosixPath(value)', locale)
@@ -903,7 +908,9 @@ class NeutralEdgeCutoverWorkflowTests(unittest.TestCase):
         diagnostics = step("Preserve translation diagnostics even on failure")
         self.assertIn("if: always()", diagnostics)
         for filename in ("locale-full-diagnostics*.json", "chinese-parity.json", "chinese-performance.json"):
-            self.assertIn(filename, diagnostics)
+            self.assertIn(filename, DIAGNOSTICS)
+            self.assertNotIn(filename, diagnostics)
+        self.assertIn("diagnostic-receipt/evidence-receipt.json", diagnostics)
         self.assertLess(self.workflow.index("Verify the protected source after building variants"),
                         self.workflow.index("Preserve translation diagnostics even on failure"))
         for script in ("test_check_deepseek_balance.py", "test_run_portal_locale_backfill.py", "test_portal_locale_residual_repair.py"):

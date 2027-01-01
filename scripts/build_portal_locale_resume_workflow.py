@@ -254,9 +254,9 @@ jobs:
              'Verify isolated multilingual shadow worker', 'Publish multilingual review identity',
              'Publish extended locale review identity',
              'Publish metadata-only English exact-version review identity',
-             'Build public validation artifact', 'Upload release validation artifact')
+             'Build public validation artifact', 'Store private release evidence', 'Upload release validation artifact')
     for name in names:
-        if name == 'Upload release validation artifact':
+        if name == 'Store private release evidence':
             result += '''      - name: Preserve uploaded candidate provenance
         run: |
           install -m 0600 "$RUNNER_TEMP/locale-resume-identity.json" _release_validation/candidate/locale-resume-identity.json
