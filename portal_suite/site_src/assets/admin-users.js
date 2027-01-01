@@ -281,7 +281,50 @@ export function renderAdminUserTable(targets, accountAdminUsersByEmail, helpers)
   targets.refreshPasswordPicker?.(allRows);
 }
 
+const adminTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai", hourCycle: "h23", year: "numeric", month: "2-digit",
+  day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+
+function adminBeijingTime(value, seconds = false) {
+  let instant = value;
+  if (typeof instant !== "number") {
+    const raw = String(value || "").trim();
+    if (/^\d{4}-\d\d-\d\d$/.test(raw)) return raw;
+    if (!/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(raw)) return "";
+    // Older UTC records lack the suffix. Never interpret them in device time.
+    instant = Date.parse(raw.replace(" ", "T") + (/(?:Z|[+-]\d\d:?\d\d)$/i.test(raw) ? "" : "Z"));
+  }
+  if (!Number.isFinite(instant)) return "";
+  const parts = Object.fromEntries(adminTime.formatToParts(instant).map(({ type, value }) => [type, value]));
+  return parts.year + "-" + parts.month + "-" + parts.day + " " + parts.hour + ":" + parts.minute
+    + (seconds ? ":" + parts.second : "");
+}
+
+function bindAdminClock(clock, signal) {
+  if (!clock || !signal || signal.aborted) return;
+  const doc = clock.ownerDocument;
+  let timer;
+  function tick() {
+    clearTimeout(timer);
+    if (doc.hidden || signal.aborted) return;
+    const now = Date.now();
+    const stamp = adminBeijingTime(now, true);
+    clock.textContent = "北京时间 " + stamp;
+    clock.dateTime = stamp.replace(" ", "T") + "+08:00";
+    clock.hidden = false;
+    timer = setTimeout(tick, 1000 - now % 1000);
+  }
+  doc.addEventListener("visibilitychange", tick);
+  signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    doc.removeEventListener("visibilitychange", tick);
+  }, { once: true });
+  tick();
+}
+
 export function bindAdminUserDirectory(targets, { refresh, exportUsers, render }) {
+  bindAdminClock(targets.clock, targets.usersAbort?.signal);
   const { userEditor, newsfeedEditor, researchEditor, userSearch, usersStatus, content } = targets;
   function changePage(page, scrollToTop) {
     targets.editorRequest = (targets.editorRequest || 0) + 1;
@@ -420,10 +463,10 @@ export function adminUserViewModel(user, { PUBLIC_BRAND, publicBrandText, accoun
       account: adminUserEntitlementLabel(user),
       access: adminUserAccessLabel(user, accountRightUsageText),
       expiry: adminUserAccessExpiry(user),
-      registered: String(user && user.created_at || "").slice(0, 10),
-      last_login: String(user && user.last_login_at || "").replace("T", " ").slice(0, 16),
+      registered: adminBeijingTime(user?.created_at),
+      last_login: adminBeijingTime(user?.last_login_at),
       access_source: adminUserAccessSource(user),
-      access_updated: String(user && (user.effective_access || user.access) && (user.effective_access || user.access).updated_at || "").replace("T", " ").slice(0, 19),
+      access_updated: adminBeijingTime((user?.effective_access || user?.access)?.updated_at, true),
       disabled,
     };
   }

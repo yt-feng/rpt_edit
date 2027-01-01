@@ -200,6 +200,53 @@ function candidatePaths(relative) {
   return [...new Set(values)];
 }
 
+// Reserve the complete private path before static lookup, including localized,
+// extensionless, conditional and release-check requests. Never reuse an
+// object's public validators or a previously authorized response.
+async function privateDocument(request, env, prefix, releaseCheck) {
+  const headers = {
+    "cache-control": "private, no-store",
+    "cloudflare-cdn-cache-control": "no-store",
+    "vary": "Authorization, Sec-Fetch-Mode, Accept",
+    "content-type": "text/html; charset=utf-8",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "x-robots-tag": "noindex, nofollow, noarchive",
+    "referrer-policy": "no-referrer",
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+  };
+  const absent = (body = null) => new Response(body, { status: 404, headers });
+  const url = new URL(request.url);
+  if (releaseCheck || !["/activity", "/activity.html"].includes(url.pathname)) return absent();
+  const authorization = request.headers.get("authorization");
+  if (!authorization) {
+    // Browser navigation cannot attach a bearer token. Only send an empty
+    // entry point to retry with the current session. No protected HTML here.
+    const mode = request.headers.get("sec-fetch-mode");
+    const navigation = mode === "navigate" || (!mode && /\btext\/html\b/i.test(request.headers.get("accept") || ""));
+    if (request.method === "GET" && navigation && !request.headers.has("range")) {
+      return absent('<!doctype html><meta charset="utf-8"><body><script src="/assets/private-entry.js"></script>');
+    }
+    return absent();
+  }
+  if (!/^Bearer \S+$/i.test(authorization) || typeof env.API?.fetch !== "function") return absent();
+  try {
+    const auth = await env.API.fetch(new Request(new URL("/api/auth", url), {
+      headers: { authorization }, redirect: "error",
+    }));
+    if (auth.status !== 200 || auth.redirected) return absent();
+    const { user } = await auth.json();
+    if (!user?.id || user.disabled !== false || user.role !== "super" || user.is_super !== true) return absent();
+    const key = prefix + "activity.html";
+    const head = request.method === "HEAD";
+    const object = head ? await env.STATIC_BUCKET.head(key) : await env.STATIC_BUCKET.get(key);
+    if (!object) return absent();
+    return new Response(head ? null : object.body, { headers: { ...headers, "x-private-view": "verified" } });
+  } catch {
+    return absent();
+  }
+}
+
 function fallbackContentType(path) {
   const extension = (path.match(/\.([a-z0-9]+)$/i) || [])[1] || "";
   const types = {
@@ -983,6 +1030,9 @@ const productionWorker = {
       });
     }
 
+    if (/(?:^|\/)activity(?:\.html)?(?:\/|$)/i.test(relative)) {
+      return privateDocument(request, env, prefix, releaseCheck);
+    }
     const local = localePath("/" + relative).pathname;
     if (/^\/reports\/institutions\/(?:jefferies|jef|杰富瑞|傑富瑞|富瑞)(?:\/|$)/iu.test(local)
         || /^\/data\/i18n\/cache-v1\.json\.gz$/i.test(local)) {
