@@ -3044,7 +3044,8 @@
             ${showUsers ? `<nav class="account-admin-views" aria-label="后台导航">
               <button id="accountAdminUsersView" type="button" aria-pressed="true" aria-controls="accountAdminUsersSection">用户管理</button>
               <button id="accountAdminOverviewView" type="button" aria-pressed="false" aria-controls="accountAdminOverview">运营总览</button>
-            </nav>` : ""}
+            </nav>
+            <time id="accountAdminClock" title="UTC+8" aria-live="off" hidden></time>` : ""}
           </header>
           <div class="account-admin-content">
           <div id="accountAdminOverview"${showUsers ? " hidden" : ""}>
@@ -6148,13 +6149,13 @@
           { header: "账号", key: "account", width: 14 },
           { header: "实际下载权限", key: "access", width: 28 },
           { header: "到期", key: "expiry", width: 14 },
-          { header: "注册", key: "registered", width: 14 },
-          { header: "最近登录", key: "last_login", width: 20 },
+          { header: "注册（北京时间）", key: "registered", width: 22 },
+          { header: "最近登录（北京时间）", key: "last_login", width: 22 },
           { header: "权限来源", key: "access_source", width: 20 },
           { header: "授权来源站点", key: "entitlement_source_site", width: 16 },
           { header: "授权来源类型", key: "entitlement_grant_source", width: 18 },
           { header: "授权代号", key: "entitlement_plan_code", width: 14 },
-          { header: "权限最后更新", key: "access_updated", width: 22 },
+          { header: "权限最后更新（北京时间）", key: "access_updated", width: 28 },
         ],
         rows,
       });
@@ -6372,6 +6373,7 @@
       usersStatus,
       refreshUsers,
       passwordTools: document.getElementById("accountAdminPasswordTools"),
+      clock: document.getElementById("accountAdminClock"),
       userToolbar: document.getElementById("accountAdminUserToolbar"),
       userPagination: document.getElementById("accountAdminUserPagination"),
       userPageLabel: document.getElementById("accountAdminUserPageLabel"),

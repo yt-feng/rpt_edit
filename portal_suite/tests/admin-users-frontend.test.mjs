@@ -25,6 +25,67 @@ function runtime(extra = {}) {
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const user = (i) => ({ id: `user-${i}`, email: `user${i}@example.invalid`, username: `User ${i}` });
 
+test('user rows, mobile details and spreadsheet share Beijing timestamps', () => {
+  const ctx = runtime();
+  const sample = { ...user(1), created_at: '2024-12-31T20:15:35.905Z',
+    last_login_at: '2025-01-01T04:26:12.123456+00:00', access: { updated_at: '2024-12-31T16:00:00Z' } };
+  const helpers = { PUBLIC_BRAND: 'Demo', publicBrandText: String, escapeHtml: String, accountRightUsageText: String };
+  const view = ctx.adminUserViewModel(sample, helpers);
+  assert.equal(view.registered, '2025-01-01 04:15');
+  assert.equal(view.last_login, '2025-01-01 12:26');
+  assert.equal(view.access_updated, '2025-01-01 00:00:00');
+  const row = ctx.adminUserRow(sample, helpers);
+  assert.equal(row.split(view.registered).length, 3);
+  assert.equal(row.split(view.last_login).length, 3);
+  assert.equal(ctx.adminUserViewModel({ ...sample, created_at: '2025-01-01T04:15:35+08:00' }, helpers).registered, view.registered);
+  assert.equal(ctx.adminUserViewModel({ ...sample, created_at: '2024-12-31 20:15:35' }, helpers).registered, view.registered);
+  assert.equal(ctx.adminUserViewModel({ ...sample, last_login_at: '2024-12-31T20:26:12-08:00' }, helpers).last_login, view.last_login);
+  assert.equal(ctx.adminUserViewModel({ ...sample, created_at: '2024-02-29' }, helpers).registered, '2024-02-29');
+  for (const value of ['', null, undefined, 'bad-date']) {
+    assert.equal(ctx.adminUserViewModel({ ...sample, last_login_at: value }, helpers).last_login, '');
+  }
+  assert.match(app, /注册（北京时间）".*key: "registered"/u);
+  assert.match(app, /最近登录（北京时间）".*key: "last_login"/u);
+  assert.match(app, /权限最后更新（北京时间）".*key: "access_updated"/u);
+});
+
+test('directory clock rolls over at Beijing midnight and stops on hide and close', () => {
+  const doc = new EventTarget();
+  const controller = new AbortController();
+  const clock = { ownerDocument: doc, hidden: true };
+  const timers = new Map();
+  let next = 0, now = Date.parse('2024-12-31T15:59:59.700Z');
+  const ctx = runtime({ Date: class extends Date { static now() { return now; } } });
+  ctx.setTimeout = (fn, delay) => { timers.set(++next, { fn, delay }); return next; };
+  ctx.clearTimeout = (id) => timers.delete(id);
+  ctx.bindAdminClock(clock, controller.signal);
+  assert.equal(clock.textContent, '北京时间 2024-12-31 23:59:59');
+  assert.equal(clock.hidden, false);
+  assert.equal(timers.size, 1);
+  const tick = timers.get(next);
+  timers.delete(next);
+  assert.equal(tick.delay, 300);
+  now += tick.delay;
+  tick.fn();
+  assert.equal(clock.textContent, '北京时间 2025-01-01 00:00:00');
+  assert.equal(Date.parse(clock.dateTime), now);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(timers.size, 0);
+  now += 65500;
+  doc.hidden = false;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(clock.textContent, '北京时间 2025-01-01 00:01:05');
+  assert.equal(timers.size, 1);
+  controller.abort();
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(timers.size, 0);
+  ctx.bindAdminClock(clock, controller.signal);
+  assert.equal(timers.size, 0);
+  assert.match(app, /id="accountAdminClock"/u);
+  assert.match(source, /bindAdminClock\(targets\.clock, targets\.usersAbort\?\.signal\)/u);
+});
+
 test('complete user collection reads all 624 users across seven bounded pages', async () => {
   const calls = [];
   const ctx = runtime({ async fetch(url, options) {

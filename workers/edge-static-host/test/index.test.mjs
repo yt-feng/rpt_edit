@@ -100,6 +100,81 @@ async function request(pathname, init = {}) {
   return worker.fetch(new Request(`https://static.example.invalid${pathname}`, init), fixture());
 }
 
+function privateRequest(env, path, headers = {}, method = "GET") {
+  return worker.fetch(new Request("https://static.example.invalid" + path, { headers, method }), env);
+}
+
+function assertPrivate(response, status) {
+  assert.equal(response.status, status);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
+  assert.equal(response.headers.get("cloudflare-cdn-cache-control"), "no-store");
+  assert.match(response.headers.get("x-robots-tag"), /noindex/);
+  assert.match(response.headers.get("vary"), /Authorization/i);
+  for (const name of ["etag", "last-modified", "content-range", "access-control-allow-origin"]) {
+    assert.equal(response.headers.get(name), null);
+  }
+}
+
+test("private documents never resolve a static object for visitors or release checks", async () => {
+  const env = fixture();
+  let reads = 0;
+  env.STATIC_BUCKET.get = env.STATIC_BUCKET.head = () => { reads++; return null; };
+  for (const path of ["/activity.html", "/activity", "/activity/", "/activity/index.html",
+    "/%61ctivity%2Ehtml", "/en/activity.html", "/ja%2Factivity", "/activity.html?preview=1",
+    "/.well-known/edge-release/" + RELEASE + "/activity.html", "/fr/activity.html/"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await privateRequest(env, path, { Range: "bytes=0-50", "If-None-Match": "*" }, method);
+      assertPrivate(response, 404);
+      assert.equal(await response.text(), "");
+    }
+  }
+  const navigation = await privateRequest(env, "/activity.html", { "Sec-Fetch-Mode": "navigate" });
+  assertPrivate(navigation, 404);
+  const body = await navigation.text();
+  assert.match(body, /src="\/assets\/private-entry\.js/);
+  assert.doesNotMatch(body, /activity|admin|analytics|<table|<th|<form|<h1|<title/i);
+  assert.equal(reads, 0);
+});
+
+test("only a verified, enabled super account may read a private document", async () => {
+  const env = fixture();
+  env.STATIC_BUCKET.seed("activity.html", "private table");
+  const head = { Authorization: "Bearer sample", Cookie: "ignored", Range: "bytes=0-2", "If-None-Match": "*" };
+  const user = { id: "1", role: "super", is_super: true, disabled: false };
+  let checks = 0, reads = 0;
+  const read = env.STATIC_BUCKET.get.bind(env.STATIC_BUCKET);
+  env.STATIC_BUCKET.get = (...args) => { reads++; return read(...args); };
+  for (const api of [null, () => { throw new Error("offline"); }, () => new Response("{}", { status: 401 }),
+    () => new Response("not json"), () => Response.json({ user }, { status: 403 }),
+    ...[{ role: "user", is_super: false }, { role: "operator" }, { disabled: true }, { disabled: null },
+      { id: "" }, { is_super: false }].map((patch) => () => Response.json({ user: { ...user, ...patch } }))]) {
+    env.API = { fetch: api };
+    const response = await privateRequest(env, "/activity.html", head);
+    assertPrivate(response, 404);
+    assert.equal(await response.text(), "");
+  }
+  assert.equal(reads, 0);
+  env.API = { async fetch(req) {
+    checks++;
+    assert.equal(req.url, "https://static.example.invalid/api/auth");
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.get("Authorization"), head.Authorization);
+    for (const name of ["cookie", "range", "if-none-match"]) assert.equal(req.headers.has(name), false);
+    return Response.json({ user, token: "discarded" });
+  } };
+  const accepted = await privateRequest(env, "/activity.html?source=ignored", head);
+  assertPrivate(accepted, 200);
+  assert.equal(accepted.headers.get("x-private-view"), "verified");
+  assert.equal(await accepted.text(), "private table");
+  const metadata = await privateRequest(env, "/activity", head, "HEAD");
+  assertPrivate(metadata, 200);
+  assert.equal(await metadata.text(), "");
+  assertPrivate(await privateRequest(env, "/activity.html"), 404);
+  assertPrivate(await privateRequest(env, "/.well-known/edge-release/" + RELEASE + "/activity.html", head), 404);
+  assert.equal(checks, 2);
+  assert.equal(reads, 1);
+});
+
 test("HTML keeps browser freshness while the canonical gateway bypasses CDN storage", async () => {
   const response = await request("/");
   assert.equal(response.status, 200);

@@ -7530,6 +7530,14 @@ body.chart-lightbox-open {
   background: var(--panel);
 }
 
+#accountAdminClock {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .account-admin-views {
   display: flex;
   gap: 4px;
@@ -7866,6 +7874,11 @@ body.chart-lightbox-open {
 
   .account-admin-top h3 {
     font-size: 17px;
+  }
+
+  #accountAdminClock {
+    margin-inline-start: 0;
+    font-size: 12px;
   }
 
   .account-admin-views button {
