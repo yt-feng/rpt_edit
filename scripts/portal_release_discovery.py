@@ -27,6 +27,12 @@ EDITION = "/sitemap-extended-" + SCRIPT + ".xml"
 BATCH = 64
 RETRY = (1800, 7200, 21600)
 KEEP = 63 * 86400
+COLLECTIONS = "_discovery/release-coverage/collections-v1.json"
+PAGES = "/sitemap-pages.xml"
+GROUP = re.compile(r"/reports/institutions/[a-z0-9][a-z0-9-]{0,62}/")
+LIBRARY = "/cn/"
+EDITION_HOME = "/" + SCRIPT + "/"
+CHANGE_WINDOW = 36 * 3600
 
 
 def token(value):
@@ -155,14 +161,13 @@ def detail_link(url, link, rid):
             and resolved.path == "/report.html" and query.get("id") == [rid] and "request" not in query)
 
 
-def check(site, path):
-    family = kind(path)
+def public_page(site, path, parser=Page):
     response = site.get(path)
     headers = {k.lower(): v for k, v in response.headers.items()}
     if (response.status_code != 200 or not headers.get("content-type", "").lower().startswith("text/html")
             or len(response.content) > 2 * 1024 * 1024):
         return None
-    page = Page()
+    page = parser()
     page.feed(response.content.decode("utf-8"))
     page.close()
     url = site.origin + path
@@ -171,6 +176,15 @@ def check(site, path):
             or re.search(r"\b(noindex|none)\b", directives, re.I)
             or re.search(r'\brel\s*=\s*"?canonical\b', headers.get("link", ""), re.I)):
         return None
+    return page
+
+
+def check(site, path):
+    family = kind(path)
+    page = public_page(site, path)
+    if not page:
+        return None
+    url = site.origin + path
     body = page.bodies[0]
     if family == "reports":
         rid = REPORT.fullmatch(path)[1]
@@ -194,14 +208,14 @@ def check(site, path):
     return None
 
 
-def save(storage, state, etag):
+def save(storage, state, etag, location=DELIVERY):
     data = json.dumps(state, separators=(",", ":"), sort_keys=True).encode()
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("Ledger capacity reached")
     condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
-    storage.client.put_object(Bucket=storage.bucket, Key=DELIVERY, Body=data, ContentType="application/json",
+    storage.client.put_object(Bucket=storage.bucket, Key=location, Body=data, ContentType="application/json",
                               CacheControl="private, no-store", **condition)
-    readback, tag = storage.document(DELIVERY)
+    readback, tag = storage.document(location)
     if readback != state or not tag:
         raise ValueError("Unconfirmed ledger")
     return tag
@@ -305,10 +319,160 @@ def refresh(storage, site, key, now, budget=200):
     return "acknowledged"
 
 
+class CollectionPage(Page):
+    """Only named links in the main content can demonstrate a new listing."""
+
+    def __init__(self):
+        super().__init__()
+        self.main = False
+        self.link = None
+        self.references = set()
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if tag == "main":
+            self.main = True
+        if tag == "a" and self.main:
+            attr = dict(attrs)
+            self.link = None if "hidden" in attr or attr.get("aria-hidden") == "true" else attr.get("href")
+
+    def handle_data(self, value):
+        super().handle_data(value)
+        if self.main and self.link and value.strip():
+            self.references.add(self.link)
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag in ("a", "main"):
+            self.link = None
+        if tag == "main":
+            self.main = False
+
+
+def collection_links(site, path):
+    page = public_page(site, path, CollectionPage)
+    if not page:
+        raise ValueError("Collection not visible")
+    body = page.bodies[0]
+    name = body.get("data-page", "")
+    if not ((path == LIBRARY and name == "reading-library" and body.get("data-source") == "catalog")
+            or (path == EDITION_HOME and name == "index" and body.get("data-extended-portal") == "full")
+            or (GROUP.fullmatch(path) and name.endswith("-research") and page.article)):
+        raise ValueError("Unexpected collection template")
+    return {urljoin(site.origin + path, link) for link in page.references}
+
+
+def collection_changes(site, eligible, known, deadline):
+    if PAGES not in set(locations(site, "/sitemap.xml", True)):
+        raise ValueError("Missing collection index")
+    paths = sorted(p for p in locations(site, PAGES) if p in (LIBRARY, EDITION_HOME) or GROUP.fullmatch(p))
+    if not 0 < len(paths) <= 24:
+        raise ValueError("Unexpected collection scope")
+    batch, partial = {}, False
+    for path in paths:
+        if time.monotonic() >= deadline:
+            partial = True
+            break
+        try:
+            links = collection_links(site, path)
+        except Exception:
+            partial = True
+            continue
+        # A template update, changed sort order or a timestamp alone never qualifies.
+        additions = {token(path + "\n" + link): eligible[link] for link in links.intersection(eligible)}
+        if additions.keys() - known.keys():
+            batch[path] = additions
+    return batch, partial
+
+
+def refresh_collections(storage, site, key, now, deadline):
+    """Independently checkpoint changed first pages. Never replay earlier publications."""
+    catalog = storage.read(DELIVERY) or {}
+    current = catalog.get("release")
+    host = token(site.origin)
+    if not current or catalog.get("host") != host or catalog.get("version") != 1:
+        raise ValueError("Missing verified release")
+    state, etag = storage.document(COLLECTIONS)
+    if state is None:
+        if release(site) != current:
+            raise ValueError("Release moved during initial observation")
+        save(storage, dict(version=1, host=host, start=now, known={}), None, COLLECTIONS)
+        return "baseline"
+    if not etag or state.get("version") != 1 or state.get("host") != host:
+        raise ValueError("Unexpected collection ledger")
+    eligible = {}
+    for path, row in catalog["recent"].items():
+        if (row["seen"] > state["start"] and 0 <= now - row["seen"] < CHANGE_WINDOW
+                and (row["stage"] == "accepted" and row.get("http") in (200, 202)
+                     or row["stage"] == "covered" and row.get("via") == "list")
+                and kind(path) == row["family"]):
+            eligible[site.origin + path] = row["seen"]
+    target = token(current + "\n" + "\n".join(sorted(eligible)))
+    if not eligible or state.get("done") == target:
+        return "unchanged"
+    if "sent" in state and now < state["sent"] + 600:
+        return "deferred"
+    if state.get("target") != target:
+        state.update(target=target, retry={})
+    retry = state["retry"]
+    if retry.get("stage") == "held" or now < retry.get("due", 0):
+        return "deferred"
+    if release(site) != current:
+        raise ValueError("Release moved")
+    known = {k: seen for k, seen in state["known"].items() if seen > now - CHANGE_WINDOW}
+    batch, partial = collection_changes(site, eligible, known, deadline)
+    if time.monotonic() >= deadline and not batch:
+        return "deferred"
+    proof = proof_key(site, key) if batch else None
+    if release(site) != current:
+        raise ValueError("Release moved during collection verification")
+    state.update(known=known, checked=now)
+    if batch:
+        # Persist the links before the POST, including on an ambiguous response.
+        state.update(known={**known, **{k: v for group in batch.values() for k, v in group.items()}},
+                     sent=now, stage="sending", count=len(batch), http=None)
+        etag = save(storage, state, etag, COLLECTIONS)
+        try:
+            result = send_verified_urls(site, proof, [site.origin + path for path in batch])
+        except Exception:
+            state.update(stage="unknown")
+            save(storage, state, etag, COLLECTIONS)
+            raise
+        state["http"] = result.status_code
+        if result.status_code in (200, 202):
+            state.update(stage="accepted")
+        else:
+            state.update(stage="rejected", known=known)
+            partial = True
+    if partial:
+        defer(retry, now)
+    else:
+        state.update(done=target, retry={})
+    save(storage, state, etag, COLLECTIONS)
+    return "deferred" if partial else ("acknowledged" if batch else "observed")
+
+
+class CollectionSite(PublicSite):
+    def get(self, path):
+        return self.site.get(self.origin + path, timeout=(2, 4), allow_redirects=False)
+
+
 if __name__ == "__main__":
+    started = time.monotonic()
     try:
-        refresh(Storage(), PublicSite(os.environ["PORTAL_SITE_URL"]), os.getenv("INDEXNOW_KEY", ""), int(time.time()))
+        storage = Storage()
+        origin, key = os.environ["PORTAL_SITE_URL"], os.getenv("INDEXNOW_KEY", "")
+        refresh(storage, PublicSite(origin), key, int(time.time()))
         print("Publication check complete")
     except Exception:
         print("Publication check deferred", file=sys.stderr)
         sys.exit(1)
+    # Directory hints are optional. Keep the primary delivery outcome intact.
+    try:
+        if time.monotonic() < started + 200:
+            outcome = refresh_collections(storage, CollectionSite(origin), key, int(time.time()), started + 220)
+            print("Collection pass", outcome)
+        else:
+            print("Collection pass deferred")
+    except Exception:
+        print("Collection pass deferred", file=sys.stderr)
