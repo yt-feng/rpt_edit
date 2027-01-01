@@ -15,7 +15,7 @@ from threading import local
 
 from build_portal_suite_site import (
     date_folder_to_iso, institution_hub_for_item, item_display_title, item_industry,
-    item_institution, item_published_date, topic_hub_for_label,
+    item_institution, item_published_date, recent_index_copies, topic_hub_for_label,
 )
 from portal_discovery_quality import research_entities
 from portal_recent_guides import (
@@ -205,6 +205,9 @@ def generate(catalog, today, floor, live, prior=frozenset()):
         for offset in (0, LIMIT):
             batch = pool[offset:offset + LIMIT]
             main.extend(row for row, ok in zip(batch, workers.map(live, (row["id"] for row in batch))) if ok)
+            # Keep a text index if the original fails its live public check.
+            copies = recent_index_copies([public[row["id"]] for row in main], last_day)
+            main = [row for row in main if row["id"] not in copies]
             if len(main) >= LIMIT:
                 break
         main = main[:LIMIT]

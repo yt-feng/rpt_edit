@@ -1264,6 +1264,39 @@ def discovery_order(item: dict[str, Any], snapshot: str, fallback: str = "") -> 
     return max(item_lastmod(item, fallback), stamp[:10]), stamp
 
 
+def recent_index_copies(rows, snapshot: str) -> set[str]:
+    """Only for new, public recommendations. Leave the searchable catalog intact."""
+    recent = [row for row in rows if first_listing(row, snapshot)]
+    indexes = [r for r in recent if r.get("available") is False and r.get("pdf_archived") is True]
+    if not indexes:
+        return set()
+    issues = ReportSourceIndex(recent, INSTITUTION_HUBS)
+    hide = set()
+    for row in indexes:
+        original = issues.available_counterpart(row, lambda record: not member_only_report(record))
+        if not original:
+            continue
+        # Do not collapse a discrepancy between an explicit publication date
+        # and the dated source name. Never use the later intake as a new date.
+        day = date_folder_to_iso(str(row["title"])[-6:])
+        if not day or any(x.get("published_at") and item_published_date(x) != day for x in (row, original)):
+            continue
+        hide.add(row["id"])
+    return hide
+
+
+def featured_reports(rows, snapshot: str, limit: int, used=frozenset()):
+    """Preserve order and fill freed places from the same eligible list."""
+    copies = recent_index_copies(rows[:2 * limit + len(used)], snapshot)
+    selected = []
+    for row in rows:
+        if row["id"] not in copies and row["id"] not in used:
+            selected.append(row)
+            if len(selected) == limit:
+                break
+    return selected
+
+
 def blog_source_lastmod(article: dict[str, Any]) -> str:
     return (
         valid_page_date(str(article.get("last_date") or ""))
@@ -2928,7 +2961,8 @@ def render_report_feed(catalog: dict[str, Any], base_url: str, generated_date: s
         key=lambda item: (discovery_order(item, generated_date, generated_date),
                           sort_date_value(str(item.get("date_folder") or ""))),
         reverse=True,
-    )[:RSS_ITEM_LIMIT]
+    )
+    items = featured_reports(items, generated_date, RSS_ITEM_LIMIT)
     rows = []
     for item in items:
         canonical = url_join(base_url, report_seo_path(str(item.get("id"))))
@@ -4493,7 +4527,8 @@ def render_home_discovery(items: list[dict[str, Any]], articles: list[dict[str, 
                           snapshot: str = "") -> str:
     if not items and not articles:
         return ""
-    latest = sorted(items, key=lambda row: (discovery_order(row, snapshot), str(row.get("id") or "")), reverse=True)[:24]
+    latest = sorted(items, key=lambda row: (discovery_order(row, snapshot), str(row.get("id") or "")), reverse=True)
+    latest = featured_reports(latest, snapshot, 24)
     recent = sorted((article for article in articles if not article.get("bbg_script")),
                     key=lambda row: (str(row.get("date") or ""), str(row.get("slug") or "")), reverse=True)[:6]
     reports = ''.join(f'<li><a href="{html_escape(url_join(base_url, report_seo_path(str(item["id"]))), quote=True)}">'
@@ -4690,7 +4725,7 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
 </article>''')
         if len(cards) == 12:
             break
-    choices = [item for item in latest if str(item["id"]) not in used][:18]
+    choices = featured_reports(latest, snapshot, 18, used)
     def links(rows, path):
         return "".join(f'<a href="/{html_escape(path(definition))}">{html_escape(definition["name_zh"])}</a>'
                        for definition, matches in rows if matches)
