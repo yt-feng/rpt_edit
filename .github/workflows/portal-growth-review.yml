@@ -14,6 +14,11 @@ on:
         description: Optional Beijing end date (YYYY-MM-DD); provide with start_date
         required: false
         type: string
+      entry_preview:
+        description: Private interval only. Supply local YYYY-MM-DDTHH:MM:SS in start_date and exclusive end_date
+        required: false
+        default: false
+        type: boolean
       keyword_opportunities_only:
         description: Build the private keyword report without running cohort analysis or unrelated audits
         required: false
@@ -38,7 +43,11 @@ concurrency:
 
 jobs:
   review:
-    if: github.event_name == 'schedule' || github.actor == github.repository_owner
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.actor == github.repository_owner &&
+      (!inputs.entry_preview || (github.ref == 'refs/heads/main' && !inputs.keyword_opportunities_only &&
+      !inputs.archive_context_only && !inputs.recipient_certificate)))
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -59,6 +68,10 @@ jobs:
             scripts/compare_hymt_translation.py
             scripts/portal_analytics_records.py
             scripts/portal_entry_evidence.py
+            scripts/portal_entry_window.py
+            scripts/test_portal_entry_window.py
+            scripts/portal_formal_members.py
+            scripts/summarize_membership_request_snapshots.py
             scripts/portal_analytics_day_cache.py
             scripts/summarize_portal_growth_range.py
             scripts/summarize_portal_member_cohort.py
@@ -104,6 +117,7 @@ jobs:
           python -B scripts/test_portal_analytics_records.py
           python -B scripts/test_archive_portal_growth_review.py
           python -B scripts/test_summarize_portal_growth_range.py
+          python -B scripts/test_portal_entry_window.py
           python -B scripts/test_summarize_portal_member_cohort.py
 
       - name: Materialize canonical account role configuration
@@ -129,8 +143,24 @@ jobs:
           mkdir -p private-input
           node scripts/export_portal_growth_users.mjs --output private-input/current-users.json >/dev/null
 
+      - name: Verify the private entry window
+        if: inputs.entry_preview
+        env:
+          PORTAL_ANALYTICS_DAY_CACHE: "1"
+          PORTAL_ANALYTICS_DAY_WORKERS: "2"
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+        run: python -B scripts/portal_entry_window.py
+
       - name: Read private search aggregates
-        if: ${{ !inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (!inputs.archive_context_only) }}
         env:
           PORTAL_SITE_URL: ${{ secrets.PORTAL_SITE_URL }}
           PORTAL_GSC_SERVICE_ACCOUNT_JSON: ${{ secrets.PORTAL_GSC_SERVICE_ACCOUNT_JSON }}
@@ -148,6 +178,7 @@ jobs:
           python -B scripts/collect_portal_search_console.py --r2-cache --output private-input/gsc-keyword-signals.json >/dev/null
 
       - name: Build the aggregate activity review
+        if: ${{ !inputs.entry_preview }}
         env:
           PORTAL_ANALYTICS_DAY_CACHE: "1"
           PORTAL_ANALYTICS_DAY_WORKERS: "3"
@@ -225,7 +256,7 @@ jobs:
             --markdown-output private-summary/growth-review.md
 
       - name: Archive confirmed keyword opportunities
-        if: ${{ !inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (!inputs.archive_context_only) }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -234,7 +265,7 @@ jobs:
         run: python scripts/portal_keyword_opportunities.py --publish private-summary/keyword-opportunities.json --catalog private-input/catalog.json >/dev/null
 
       - name: Read research and chart index coverage
-        if: ${{ !inputs.archive_context_only && !inputs.keyword_opportunities_only }}
+        if: ${{ !inputs.entry_preview && (!inputs.archive_context_only && !inputs.keyword_opportunities_only) }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -246,7 +277,7 @@ jobs:
             --output private-summary/research-coverage.json >/dev/null
 
       - name: Verify aggregate-only output
-        if: ${{ !inputs.keyword_opportunities_only || inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (!inputs.keyword_opportunities_only || inputs.archive_context_only) }}
         run: |
           python - <<'PY'
           import json
@@ -277,7 +308,7 @@ jobs:
           PY
 
       - name: Archive aggregate results privately
-        if: ${{ !inputs.archive_context_only && !inputs.keyword_opportunities_only }}
+        if: ${{ !inputs.entry_preview && (!inputs.archive_context_only && !inputs.keyword_opportunities_only) }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -294,7 +325,7 @@ jobs:
           echo 'Private review checks completed.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Encrypt keyword report for the requesting owner
-        if: ${{ inputs.recipient_certificate && !inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (inputs.recipient_certificate && !inputs.archive_context_only) }}
         env:
           RECIPIENT: ${{ inputs.recipient_certificate }}
         run: |
@@ -303,7 +334,7 @@ jobs:
             -out "$RUNNER_TEMP/keyword-opportunities.cms" "$RUNNER_TEMP/keyword-recipient.pem"
 
       - name: Upload encrypted keyword report
-        if: ${{ inputs.recipient_certificate && !inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (inputs.recipient_certificate && !inputs.archive_context_only) }}
         uses: actions/upload-artifact@v4
         with:
           name: keyword-opportunities-encrypted-${{ github.run_id }}
@@ -320,7 +351,7 @@ jobs:
           PY
 
       - name: Encrypt requested archive context
-        if: ${{ inputs.recipient_certificate && inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (inputs.recipient_certificate && inputs.archive_context_only) }}
         env:
           RECIPIENT: ${{ inputs.recipient_certificate }}
         run: |
@@ -331,7 +362,7 @@ jobs:
             openssl cms -encrypt -binary -aes256 -outform DER -out "$RUNNER_TEMP/context.cms" "$RUNNER_TEMP/context-recipient.pem"
 
       - name: Upload requested encrypted context
-        if: ${{ inputs.recipient_certificate && inputs.archive_context_only }}
+        if: ${{ !inputs.entry_preview && (inputs.recipient_certificate && inputs.archive_context_only) }}
         uses: actions/upload-artifact@v4
         with:
           name: encrypted-context-${{ github.run_id }}
