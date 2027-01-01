@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "id": "29cfcaf0eaa098cfb0557d1da2e09fc0bcd20a012da5f3c1dc210dfc47d73b65",
+  "slug": "bbg-20270101-29cfcaf0eaa098cf",
+  "date": "2027-01-01",
+  "title": "AI芯片供应偏紧或延续至2027年",
+  "speaker": "Bloomberg",
+  "category": "top-videos",
+  "source_url": "https://www.bloomberg.com/news/videos/2026-12-31/why-ai-chip-supply-constraints-may-persist-through-2027-video",
+  "start": 0.0,
+  "end": 86.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 8.0,
+      "en": "I do kind of want to start off with this idea that we've been talking about all year, with this idea of scarcity in the chip space. People getting their hands whether it's on",
+      "zh": "我想先聊聊我们全年都在讨论的话题，芯片领域的稀缺性。人们争相获取"
+    },
+    {
+      "start": 8.0,
+      "end": 12.0,
+      "en": "the GPUs that Nvidia makes or the memory chips and everything in between.",
+      "zh": "无论是英伟达的GPU，还是存储芯片，以及介于两者之间的各种产品。"
+    },
+    {
+      "start": 12.0,
+      "end": 24.0,
+      "en": "Are we any closer for that scarcity become maybe a little bit more normalized, whether that's with an increase in capacity and supply or the flip side a decrease in demand?",
+      "zh": "这种稀缺性是否更接近正常化？无论是通过产能和供应增加，还是需求下降？"
+    },
+    {
+      "start": 24.0,
+      "end": 32.0,
+      "en": "Well, probably not in 2027 remain because the demand in in 27 continues to accelerate",
+      "zh": "可能到2027年仍不会，因为2027年的需求继续加速"
+    },
+    {
+      "start": 32.0,
+      "end": 44.0,
+      "en": "and the capacity constraints are real, not just as you point out in the processors themselves, whether they're GPUs or AI accelerators or CPUs, but also in memory and advanced packaging.",
+      "zh": "而产能限制是真实存在的，不仅如你所说在处理器本身，无论是GPU、AI加速器还是CPU，还包括存储和先进封装。"
+    },
+    {
+      "start": 44.0,
+      "end": 48.0,
+      "en": "So we're still going to see demand for our outstrip supply.",
+      "zh": "所以我们仍将看到需求超过供应。"
+    },
+    {
+      "start": 48.0,
+      "end": 56.0,
+      "en": "So it just points to a lot of the economics around building out the data center infrastructure,",
+      "zh": "这指向了建设数据中心基础设施的许多经济考量，"
+    },
+    {
+      "start": 56.0,
+      "end": 64.0,
+      "en": "locking up capacity, ensuring that you have a liable power available to you and that you have long term contracts,",
+      "zh": "锁定产能，确保有可靠的电力供应，并拥有长期合同，"
+    },
+    {
+      "start": 64.0,
+      "end": 70.0,
+      "en": "which you know you hear many of the memory suppliers don't need to tear ones talking about how they have long term agreements.",
+      "zh": "你会听到许多存储供应商，尤其是一线厂商，都在谈论他们如何签订了长期协议。"
+    },
+    {
+      "start": 70.0,
+      "end": 74.0,
+      "en": "They're completely sold out through 27 as well as the foundries with their advanced packaging.",
+      "zh": "他们的产能到2027年也完全售罄，晶圆厂的先进封装也是如此。"
+    },
+    {
+      "start": 74.0,
+      "end": 82.0,
+      "en": "So I'm not sure we're going to see a lot of let up in terms of that demand supply imbalance that has existed",
+      "zh": "所以我不确定供需失衡是否会明显缓解，这种失衡已经持续"
+    },
+    {
+      "start": 82.0,
+      "end": 86.0,
+      "en": "throughout the last couple of years. We'll see that in 27 as well.",
+      "zh": "了过去几年。2027年我们也会看到这种情况。"
+    }
+  ]
+}
