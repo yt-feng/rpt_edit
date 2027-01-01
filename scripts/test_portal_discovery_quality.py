@@ -48,6 +48,121 @@ def nodes(html):
     return {node['@type']: node for node in schema.get('@graph', [schema])}
 
 
+class CoverReferenceTests(unittest.TestCase):
+    def setUp(self):
+        self.record = report('a' * 24, first_seen_at_bjt='2027-01-02 01:23:45 +0800',
+                             date_folder='270102', bank_code='AB',
+                             title='AB-North Tools (NT.US): Unit shipments and product mix-270102',
+                             title_zh='北方工具（NT.US）出货量与产品组合-270102')
+        self.head = 'North Tools (NT.US): Unit shipments and product mix'
+        self.body = 'Team\n' + self.head.replace(' Unit', '\nUnit') + '\n1 January 2027 | 9:28AM HKT\n'
+
+    def test_match_wrapped_titles_and_dated_cover_only(self):
+        result = quality.cover_reference(self.record, self.body + 'Contact\nPrivate text\n')
+        self.assertEqual(result, {'cover_title': self.head, 'published_at': '2027-01-01'})
+        for raw in ['1 January 2027', 'January 1, 2027', 'Jan 1', '3 January 2027 | 8:01AM HKT',
+                    '31 February 2026 | 8:01AM HKT', 'December 1, 2026 55:00 PM GMT']:
+            self.assertEqual(quality.cover_reference(self.record, self.head + '\n' + raw),
+                             {'cover_title': self.head})
+        self.assertNotIn('published_at', quality.cover_reference(self.record, self.body + '2 January 2027 | 9:29AM HKT'))
+        self.assertNotIn('published_at', quality.cover_reference(dict(self.record, published_at='2026-12-31'), self.body))
+        for text in ['', 'Untitled', 'Client copy\n', self.body.replace('North', 'South'),
+                     self.body.replace('NT.US', 'XX.US'), self.body.replace('shipments', 'prices')]:
+            self.assertEqual(quality.cover_reference(self.record, text), {})
+
+    def test_exact_or_single_ticker_and_numbered_editions_only(self):
+        text = 'Regional Equity Research\n1 January 2027\nResearch team\nNorth Tools\nUnit shipments and product mix'
+        self.assertEqual(quality.cover_reference(self.record, text),
+                         {'cover_title': 'North Tools Unit shipments and product mix', 'published_at': '2027-01-01'})
+        issue = dict(self.record, title='AB-Industry2027 Tool Almanac Volume 2 Logistics, Orders, Machinery-270102')
+        volume = '2027 Tool Almanac\nVolume 2: Logistics, Orders & Machinery'
+        self.assertEqual(quality.cover_reference(issue, volume + '\nResearch staff\nJanuary 1, 2027 10:00 PM GMT'),
+                         {'cover_title': volume.replace('\n', ' '), 'published_at': '2027-01-01'})
+        for other in [volume.replace('Volume 2', 'Volume 3'), volume.replace('2027', '2026'),
+                      volume.replace('Logistics, Orders', 'Private subscriber'),
+                      volume.replace('Orders', 'orders@example.invalid')]:
+            self.assertEqual(quality.cover_reference(issue, other), {})
+
+    def test_new_page_gives_the_source_once_without_changing_access(self):
+        row = dict(self.record, cover_title=self.head, published_at='2027-01-01')
+        page = builder.render_report_seo_page(row, BASE, '2027-01-02')
+        schema = nodes(page)['Report']
+        self.assertEqual(schema['alternateName'], self.head)
+        self.assertEqual(schema['datePublished'], '2027-01-01')
+        self.assertIn(self.head, schema['abstract'])
+        self.assertIn('2027-01-01 发布', schema['abstract'])
+        self.assertIn('收录日期为2027-01-02', schema['abstract'])
+        self.assertIn('12页', schema['abstract'])
+        self.assertIn(schema['abstract'], page.split('<main')[1])
+        self.assertEqual(page.split('<main')[1].count(self.head), 1)
+        self.assertNotIn('核心信息（可引用）', page)
+        self.assertIn('2027-01-01', nodes(page)['WebPage']['name'])
+        self.assertNotIn('2027-01-02', nodes(page)['WebPage']['name'])
+        self.assertIn('data-detail-entry="1"', page)
+        self.assertIn('report.html?id=' + row['id'], page)
+        self.assertFalse(schema['isAccessibleForFree'])
+        public = builder.public_catalog_item(dict(row, private_first_page='unpublished', r2_key='private'))
+        self.assertEqual(public['cover_title'], self.head)
+        self.assertNotIn('unpublished', str(public))
+        self.assertNotIn('cover_title', builder.public_catalog_item(dict(row, cover_title='private unrelated text')))
+        for value in ['2027-01-01 23:59:59 +0800', '', '2027-02-30 01:02:03 +0800']:
+            old = dict(self.record, first_seen_at_bjt=value)
+            self.assertEqual(quality.cover_reference(old, self.body), {})
+            legacy = builder.render_report_seo_page(old, BASE, '2027-02-28')
+            self.assertIn('核心信息（可引用）', legacy)
+            self.assertNotIn('datePublished', nodes(legacy)['Report'])
+
+    def test_date_and_filename_never_stand_in_for_an_unverified_publication(self):
+        page = builder.render_report_seo_page(self.record, BASE, '2027-01-02')
+        schema = nodes(page)
+        self.assertNotIn('datePublished', schema['Report'])
+        self.assertIn('收录日期为2027-01-02', schema['Report']['abstract'])
+        self.assertNotIn('发布', schema['Report']['abstract'])
+        self.assertNotIn('2027-01-02', schema['WebPage']['name'])
+        self.assertIn('文件名', page)
+        self.assertNotIn('核心信息（可引用）', page)
+        private = dict(self.record, available=False, pdf_archived=True)
+        legacy = builder.render_report_seo_page(private, BASE, '2027-01-02')
+        self.assertNotIn('data-detail-entry="1"', legacy)
+        self.assertNotIn('PDF可用', legacy)
+
+    def test_single_page_title_normalizes_only_source_supported_terms(self):
+        item = dict(self.record, title='AB-Chip maker: Advanced Packaging demand-270102',
+                    title_zh='芯片企业高级包装需求-270102')
+        self.assertIn('先进封装', builder.report_browser_title(item))
+        self.assertNotIn('高级包装', builder.item_display_title(item))
+        self.assertIn('高级包装', builder.item_display_title(dict(item, title='Luxury goods: Advanced packaging-270102')))
+        self.assertIn('高级包装', builder.item_display_title(dict(item, first_seen_at_bjt='2026-12-31 13:00:00 +0800')))
+        self.assertIn('收录日期为2026-12-28', builder.report_citable_summary(dict(item, date_folder='261228')))
+
+    def test_future_reading_uses_a_dated_sentence_and_the_same_primary_source(self):
+        title = '北方工具出货量同比提高12%'
+        sentence = '2026年三季度，北方工具在亚洲的出货量同比提高12%。'
+        item = dict(self.record, cover_title=self.head, published_at='2027-01-01')
+        story = article(slug='20270102-' + 'b'*16, title=title, date='2027-01-02',
+                        digest=title + '，关注新产品。', content='<p>' + sentence + '更多分析见下文。</p>',
+                        source_binding=quality.ISSUE_BINDING, _source_status='matched',
+                        source_report_id=item['id'], _source_report=item)
+        page = builder.render_blog_article(story, BASE)
+        data = nodes(page)['BlogPosting']
+        self.assertEqual(data['citation']['name'], self.head)
+        self.assertEqual(data['citation']['datePublished'], '2027-01-01')
+        self.assertIn(sentence, data['description'])
+        self.assertIn(sentence, builder.render_report_article_links([story], BASE))
+        self.assertIn(story['content'], page)
+        self.assertEqual(builder.reading_excerpt(story), sentence)
+        for changes in (dict(date='2027-01-01'), dict(source_binding=''), dict(_source_status='ambiguous'),
+                        dict(source_report_id='c'*24), dict(bbg_script=True),
+                        dict(content='<p>编辑评论</p><p>'+sentence+'</p>'),
+                        dict(content='<p>2026年三季度，其他企业在欧洲的出货量同比提高18%。</p>'),
+                        dict(content='<p>2026年三季度，其他企业在欧洲的销售额同比增长12%。</p>'),
+                        dict(content='<p>北方工具在亚洲的出货量同比提高12%。</p>'),
+                        dict(content='<p>'+sentence[:-1]+'</p>'),
+                        dict(content='<p hidden>'+sentence+'</p>'),
+                        dict(content='<script>'+sentence+'</script>')):
+            self.assertEqual(builder.reading_excerpt(dict(story, **changes)), story['digest'])
+
+
 class PublicEntryTests(unittest.TestCase):
     def test_browser_titles_preserve_the_source_and_distinguish_interpretations(self):
         item = report(title_zh='美银-美光存储器研究-260922')

@@ -20,6 +20,7 @@ except ModuleNotFoundError:  # pragma: no cover - depends on local environment
 # The deletion guard has no Dropbox or text-generation dependency. Stub those
 # heavy sibling modules so the regression test stays self-contained.
 build_catalog_stub = types.ModuleType("build_bank_report_catalog")
+build_catalog_stub.source_root = lambda: ""
 build_catalog_stub.DATE_FOLDER_RE = re.compile(r"^\d{6,8}$")
 build_catalog_stub.DROPBOX_REQUEST_MAX_ATTEMPTS = 5
 build_catalog_stub.TRANSIENT_DROPBOX_ERRORS = (ConnectionError, TimeoutError)
@@ -75,6 +76,26 @@ class FakeR2SyncClient:
 class CatalogStorageGuardTests(unittest.TestCase):
     REPORT_A = "0123456789abcdef01234567"
     REPORT_B = "abcdef0123456789abcdef01"
+
+    def test_cover_is_optional_and_only_read_from_the_first_page_of_a_new_file(self):
+        page = mock.Mock(mediabox=mock.Mock(width=600, height=800))
+        page.get.return_value = 0
+        page.extract_text.return_value = "Tool supply and orders\n1 January 2027 | 9:02AM HKT\n"
+        doc = mock.Mock(pages=[page, mock.Mock()])
+        item = dict(id=self.REPORT_A, title="AB-Tool supply and orders-270102", bank_code="AB",
+                    first_seen_at_bjt="2027-01-02 12:00:02 +0800")
+        with mock.patch.object(catalog, "PdfReader", return_value=doc):
+            legacy = catalog.inspect_pdf_metadata(Path("example.pdf"), dict(item, first_seen_at_bjt="2026-12-31 12:00:02 +0800"))
+            page.extract_text.assert_not_called()
+            self.assertEqual(legacy["page_count"], 2)
+            self.assertNotIn("published_at", legacy)
+            result = catalog.inspect_pdf_metadata(Path("example.pdf"), item)
+            self.assertEqual(result, {**legacy, "cover_title": "Tool supply and orders", "published_at": "2027-01-01"})
+            page.extract_text.assert_called_once_with()
+            page.extract_text.side_effect = ValueError("unreadable")
+            self.assertEqual(catalog.inspect_pdf_metadata(Path("example.pdf"), item), legacy)
+            doc.pages[1].extract_text.assert_not_called()
+            self.assertNotIn("published_at", item)
 
     def test_publisher_retirement_excluded_before_sync_storage_cleanup_and_deletion(self):
         from portal_suite_catalog import exclude_retired_from_sync

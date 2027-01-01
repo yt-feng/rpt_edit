@@ -41,6 +41,7 @@ from build_bank_report_catalog import (
     sanitize_report_name,
 )
 from finalize_outputs import sanitize_text
+from portal_discovery_quality import cover_reference, new_source_record
 from portal_r2_prefix import DEFAULT_R2_PREFIX, validated_catalog_r2_prefix
 from r2_transport import install_r2_retry_handler
 
@@ -296,7 +297,7 @@ def existing_r2_object_size(client: Any, bucket: str, key: str) -> int | None:
     return size
 
 
-def inspect_pdf_metadata(local_path: Path) -> dict[str, Any]:
+def inspect_pdf_metadata(local_path: Path, item: dict[str, Any] | None = None) -> dict[str, Any]:
     if PdfReader is None:
         return {}
     try:
@@ -313,13 +314,21 @@ def inspect_pdf_metadata(local_path: Path) -> dict[str, Any]:
             if rotation in {90, 270}:
                 width, height = height, width
         orientation = "landscape" if width > height and height > 0 else ("portrait" if height >= width and width > 0 else "")
-        return {
+        metadata = {
             "page_count": page_count,
             "first_page_width": round(width, 2) if width else 0,
             "first_page_height": round(height, 2) if height else 0,
             "first_page_orientation": orientation,
             "first_page_landscape": orientation == "landscape",
         }
+        if first_page is not None and item and new_source_record(item):
+            try:
+                metadata.update(cover_reference(item, first_page.extract_text()))
+            except Exception:
+                # Missing text, unsupported encodings and scans must not
+                # interrupt a mirror or discard the independently read page count.
+                pass
+        return metadata
     except Exception as exc:
         log(f"Could not inspect PDF metadata for {local_path.name}: {exc}")
         return {}
@@ -708,7 +717,7 @@ def sync_current_reports_to_r2(
                     local_path = tmp_root / f"{report_id}.pdf"
                     log(f"Inspecting missing PDF metadata: {report_id}")
                     download_dropbox_file(token, dropbox_path, local_path)
-                    metadata = inspect_pdf_metadata(local_path)
+                    metadata = inspect_pdf_metadata(local_path, item)
                     if metadata:
                         item.update(metadata)
                         inspected += 1
@@ -728,7 +737,7 @@ def sync_current_reports_to_r2(
                     if not item_has_pdf_metadata(item):
                         local_path = tmp_root / f"{report_id}.pdf"
                         download_dropbox_file(token, dropbox_path, local_path)
-                        metadata = inspect_pdf_metadata(local_path)
+                        metadata = inspect_pdf_metadata(local_path, item)
                         if metadata:
                             item.update(metadata)
                             inspected += 1
@@ -736,7 +745,7 @@ def sync_current_reports_to_r2(
             local_path = tmp_root / f"{report_id}.pdf"
             log(f"Mirroring to R2: {report_id} -> {key}")
             download_dropbox_file(token, dropbox_path, local_path)
-            item.update(inspect_pdf_metadata(local_path))
+            item.update(inspect_pdf_metadata(local_path, item))
             upload_pdf_to_r2(client, bucket, key, local_path)
             item["r2_key"] = key
             item["r2_synced"] = True
