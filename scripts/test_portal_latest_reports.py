@@ -1,7 +1,7 @@
 """Offline fixtures for public chronology, discovery links and snapshot isolation."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
@@ -31,6 +31,21 @@ def index(*rows, live=lambda _: True, blocked=()):
 
 
 class Chronology(unittest.TestCase):
+    def test_verified_original_precedes_a_later_index_copy_without_dropping_a_unique_index(self):
+        issue = make(1, title="BofA-Micron (MU.US) DRAM outlook", seen="2026-12-31", suffix="261231",
+                     bank_code="BofA", available=True, pdf_archived=False)
+        issue["filename"] = issue["title"] + ".pdf"
+        archive = dict(issue, id="2"*24, first_seen_at_bjt="2027-01-02 09:00:00 +0800",
+                       available=False, pdf_archived=True)
+        for key in ("title", "filename"):
+            archive[key] = archive[key].replace("BofA-", "BofA Securities-")
+        for valid, expected in [(True, issue), (False, archive)]:
+            rows = latest.generate({"items": [archive, issue]}, date(2027, 1, 2), set(),
+                                   lambda rid: valid or rid != issue["id"])
+            self.assertEqual([r["id"] for r in rows], [expected["id"]])
+            self.assertEqual(rows[0]["catalog_date"], expected["first_seen_at_bjt"][:10])
+            self.assertNotIn("filename", rows[0])
+
     def test_authoritative_date_then_title_ignores_mtime(self):
         older = make(1, suffix="260315", server_modified="2026-03-21", last_seen_at_bjt="2026-03-20")
         explicit = make(2, suffix="260314", published_at="2026-03-20T10:00:00+08:00")

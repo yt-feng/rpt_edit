@@ -711,6 +711,56 @@ class IntakeBindingTests(unittest.TestCase):
             self.assertEqual(archived['source_binding'], quality.ISSUE_BINDING)
 
 
+class RecentEntryTests(unittest.TestCase):
+    day = "2027-01-02"
+
+    def setUp(self):
+        self.doc = report("a"*24, title="BofA-Micron (MU.US) DRAM growth +10%-261231",
+                          first_seen_at_bjt="2026-12-31 08:10:00 +0800", date_folder="261231")
+        self.doc["filename"] = self.doc["title"] + ".pdf"
+        self.text = dict(self.doc, id="b"*24, available=False, pdf_archived=True, page_count=None,
+                         title_zh="", first_seen_at_bjt=self.day+" 07:00:00 +0800")
+        for key in ("title", "filename"):
+            self.text[key] = self.doc[key].replace("BofA-", "BofA Securities-")
+
+    def test_one_original_in_new_lists_without_rewriting_the_archive(self):
+        items = [self.text, self.doc]
+        original = deepcopy(items)
+        pages = [builder.render_home_discovery(items, [], BASE, self.day),
+                 builder.render_reading_library(items, [], [], [], BASE, self.day, comparisons=("2027", [])),
+                 builder.render_report_feed({"items": items}, BASE, self.day)]
+        for page in pages:
+            self.assertIn("/reports/"+self.doc["id"]+".html", page)
+            self.assertNotIn("/reports/"+self.text["id"]+".html", page)
+        self.assertEqual(items, original)
+        self.assertIn("/reports/"+self.text["id"]+".html",
+                      builder.render_report_seo_page(self.text, BASE, self.day))
+        row = ET.fromstring(pages[-1]).find("channel/item")
+        self.assertEqual(row.findtext("guid"), row.findtext("link"))
+        self.assertIn("31 Dec 2026", row.findtext("pubDate"))
+
+    def test_only_one_exact_and_available_counterpart_can_replace_a_listing(self):
+        for patch in [dict(available=False), dict(pdf_archived=True), dict(bank_code="JEF"),
+                      dict(bank_code="GS"), dict(first_seen_at_bjt=""), dict(first_seen_at_bjt="2027-01-03 07:00:00 +0800"),
+                      dict(filename="another.pdf"), dict(published_at="2026-12-30")]:
+            with self.subTest(keys=list(patch)):
+                self.assertEqual(builder.recent_index_copies([self.text, dict(self.doc, **patch)], self.day), set())
+        for term, replacement in [("+10%", "-10%"), ("+10%", "+11%"), ("261231", "261230"), ("MU.US", "MU.TW")]:
+            changed = dict(self.doc)
+            for key in ("title","filename"):
+                changed[key] = changed[key].replace(term, replacement)
+            self.assertEqual(builder.recent_index_copies([self.text, changed], self.day), set())
+        for rows in [[self.text], [self.text, self.doc, dict(self.doc, id="c"*24)],
+                     [self.doc, dict(self.text, first_seen_at_bjt="2026-12-28 13:00:00 +0800")]]:
+            self.assertEqual(builder.recent_index_copies(rows, self.day), set())
+
+    def test_follow_up_items_fill_newly_available_space(self):
+        other = report("d"*24, title="Another issue", filename="Another issue.pdf")
+        self.assertEqual(builder.featured_reports([self.text, self.doc, other], self.day, 2), [self.doc, other])
+        self.assertEqual(builder.featured_reports([self.text, self.doc, other], self.day, 2, {self.doc["id"]}), [other])
+        self.assertEqual(builder.featured_reports([self.text, other], self.day, 2), [self.text, other])
+
+
 class DisplayQualityTests(unittest.TestCase):
     def test_market_term_in_display_title_keeps_catalog_and_links_stable(self):
         row = report(id='c' * 24, title='Chinese National Team and A-share ETF flows',

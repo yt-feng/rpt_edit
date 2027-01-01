@@ -419,6 +419,28 @@ class ReportSourceIndex:
                 return None
         return active[0] if len(active) == 1 and len(issuers) == 1 and "" not in issuers else None
 
+    def available_counterpart(self, row, permitted):
+        """A second listing may yield its spot only to the same, dated original."""
+        if row.get("available") is not False or row.get("pdf_archived") is not True:
+            return None
+        title = str(row.get("title") or "")
+        ids = self._same_issue(title)
+        if len(ids) < 2 or row.get("id") not in ids or ids & self.duplicate_ids:
+            return None
+        original = self._available_issue(title, ids, permitted)
+        if not original:
+            return None
+        # Unlike article matching, preserve every sign and punctuation mark
+        # after the verified publisher label. A percentage can change meaning.
+        def exact_body(name):
+            parts = re.split(r"[-–—:：_]", compact(name), maxsplit=1)
+            return re.sub(r"(?i)\.pdf$", "", parts[-1]).strip()
+
+        body = exact_body(title)
+        if any(exact_body(self.by_id[rid][k]) != body for rid in ids for k in ("title", "filename")):
+            return None
+        return original
+
     def resolve(self, article: dict[str, Any], *, permitted=None) -> tuple[str, dict[str, Any] | None]:
         names = original_report_names(article)
         explicit_id = str(article.get("source_report_id") or "")
