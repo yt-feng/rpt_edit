@@ -450,6 +450,7 @@ jobs:
           python3 -B scripts/test_r2_transport.py
           python3 -B scripts/test_validate_portal_locale_checkpoint.py
           python3 -B scripts/test_neutral_refresh_resilience_workflow.py
+          python3 -B scripts/test_private_release_evidence.py
           python3 -B scripts/test_portal_locale_text_store.py
           python3 -B scripts/test_run_with_resource_monitor.py
           python3 -B scripts/test_recover_neutral_runner_loss.py
@@ -1458,21 +1459,22 @@ jobs:
                                 "The next run reuses completed translations.\n")
           PY
 
+      - name: Store private translation diagnostics
+        if: always() && steps.operation.outputs.multilingual_enabled == 'true'
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py pack diagnostics "$RUNNER_TEMP" --receipt "$RUNNER_TEMP/diagnostic-receipt"
+
       - name: Preserve translation diagnostics even on failure
         if: always() && steps.operation.outputs.multilingual_enabled == 'true'
         uses: ./.github/actions/resilient-diagnostic-artifact
         with:
           name: neutral-translation-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/title-translation-diagnostics.json
-            ${{ runner.temp }}/locale-preflight-diagnostics.json
-            ${{ runner.temp }}/locale-full-diagnostics*.json
-            ${{ runner.temp }}/chinese-parity.json
-            ${{ runner.temp }}/chinese-performance.json
-            ${{ runner.temp }}/chinese-source-performance.json
-            ${{ runner.temp }}/locale-retention.json
-            ${{ runner.temp }}/locale-retention-active-manifest.json
-            ${{ runner.temp }}/chinese-locale-source.json
+          path: ${{ runner.temp }}/diagnostic-receipt/evidence-receipt.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -2483,12 +2485,21 @@ jobs:
           jq '{schema_version,required_count,required_sha256,sources}' "$RUNNER_TEMP/catalog-inheritance.json" \
             > _release_validation/candidate/catalog-inheritance.json
 
+      - name: Store private release evidence
+        if: steps.release_delta.outputs.changed == 'true' && (steps.operation.outputs.multilingual_enabled != 'true' || steps.locale_build.outputs.ready == 'true')
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py pack validation _release_validation --receipt "$RUNNER_TEMP/validation-receipt"
+
       - name: Upload release validation artifact
         if: steps.release_delta.outputs.changed == 'true' && (steps.operation.outputs.multilingual_enabled != 'true' || steps.locale_build.outputs.ready == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
-          path: _release_validation
+          path: ${{ runner.temp }}/validation-receipt
           if-no-files-found: error
           retention-days: 7
 
@@ -2526,13 +2537,17 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import hashlib
+
+          def fingerprint(value):
+              return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
           preview = json.loads(
               Path("_release_validation/candidate/shadow-preview.json").read_text(encoding="utf-8")
           )
           expected = {
-              "worker_name": os.environ["EXPECTED_WORKER_NAME"],
-              "preview_url": os.environ["EXPECTED_PREVIEW_URL"],
+              "worker_name": fingerprint(os.environ["EXPECTED_WORKER_NAME"]),
+              "preview_url": fingerprint(os.environ["EXPECTED_PREVIEW_URL"]),
               "release_id": os.environ["EXPECTED_RELEASE"],
               "tree_sha256": os.environ["EXPECTED_TREE"],
           }
@@ -2675,6 +2690,13 @@ jobs:
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: _release_validation
+      - name: Verify private release evidence
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py restore validation _release_validation
       - name: Validate and record exact daily handoff for automatic deployment
         env:
           GH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
@@ -2738,6 +2760,10 @@ jobs:
           import os
           from pathlib import Path
           import re
+          import hashlib
+
+          def fingerprint(value):
+              return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
           identity = json.loads(Path("_release_validation/candidate/extended-locale-review-identity.json").read_text(encoding="utf-8"))
           actual = {
@@ -2757,11 +2783,11 @@ jobs:
                   "source_generation": actual["source_generation"],
                   "pages_per_locale": int(actual["pages_per_locale"]),
               }.items()
-          ) or identity.get("locales") != actual["locales"].split(","):
+          ) or identity.get("locales") != fingerprint(actual["locales"].split(",")):
               raise SystemExit("Extended review artifact does not match prepare outputs")
           artifact_ids = identity.get("candidate_ids")
           expected_ids = dict(item.split("=", 1) for item in actual["candidate_ids"].split(","))
-          if artifact_ids != expected_ids:
+          if artifact_ids != fingerprint(expected_ids):
               raise SystemExit("Extended candidate id identity does not match prepare outputs")
           if re.fullmatch(r"[0-9a-f]{40}", actual["commit_sha"]) is None:
               raise SystemExit("Extended candidate commit SHA is invalid")
@@ -2817,6 +2843,13 @@ jobs:
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: _release_validation
+      - name: Verify private release evidence
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py restore validation _release_validation
       - name: Validate and record exact content for automatic deployment
         env:
           GH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
@@ -2856,6 +2889,13 @@ jobs:
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: _release_validation
+      - name: Verify private release evidence
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py restore validation _release_validation
       - name: Approve exact same-run English tree and private ledger
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -3179,6 +3219,15 @@ jobs:
         with:
           name: neutral-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: _release_validation
+      - name: Install private evidence reader
+        run: python3 -m pip install --disable-pip-version-check -c requirements-neutral-release-constraints.txt "boto3>=1.34,<2"
+      - name: Verify private release evidence
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python3 -B scripts/private_release_evidence.py restore validation _release_validation
 
       - name: Prove live release is unchanged before cutover
         timeout-minutes: 10

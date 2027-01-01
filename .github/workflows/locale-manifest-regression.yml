@@ -103,6 +103,27 @@ jobs:
           run-id: ${{ inputs.manifest_run_id }}
           name: neutral-release-validation-${{ inputs.manifest_run_id }}-${{ inputs.manifest_run_attempt }}
           path: ${{ runner.temp }}/locale-regression-full
+      - name: Install private evidence reader
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.diagnostic_run_id != '' || inputs.manifest_run_id != '')
+        run: python3 -m pip install --disable-pip-version-check -c requirements-neutral-release-constraints.txt "boto3>=1.34,<2"
+      - name: Verify archived release evidence
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.diagnostic_run_id != '' || inputs.manifest_run_id != '')
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          DIAGNOSTIC_RUN_ID: ${{ inputs.diagnostic_run_id }}
+          DIAGNOSTIC_RUN_ATTEMPT: ${{ inputs.diagnostic_run_attempt }}
+          MANIFEST_RUN_ID: ${{ inputs.manifest_run_id }}
+          MANIFEST_RUN_ATTEMPT: ${{ inputs.manifest_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MANIFEST_RUN_ID" ]; then
+            python3 -B scripts/private_release_evidence.py regression validation "$RUNNER_TEMP/locale-regression-full" --run "$MANIFEST_RUN_ID" --attempt "$MANIFEST_RUN_ATTEMPT"
+          else
+            python3 -B scripts/private_release_evidence.py regression diagnostics "$RUNNER_TEMP/locale-regression-diagnostics" --run "$DIAGNOSTIC_RUN_ID" --attempt "$DIAGNOSTIC_RUN_ATTEMPT"
+          fi
       - name: Test bounded manifests and existing acceptance contracts
         env:
           LOCALE_MANIFEST_DIAGNOSTICS: ${{ inputs.diagnostic_run_id && format('{0}/locale-regression-diagnostics/locale-full-diagnostics.json', runner.temp) || '' }}
