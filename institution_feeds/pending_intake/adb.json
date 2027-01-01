@@ -1,48 +1,8 @@
 {
   "schema": 1,
   "institution": "adb",
-  "retry_at": "2027-01-01T00:00:00+08:00",
+  "retry_at": "2027-01-02T00:00:00+08:00",
   "items": {
-    "1201366": {
-      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
-      "published": "2026-12-22",
-      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
-      "observed_at": "2026-12-23T01:56:24.142042+00:00",
-      "since_days": 7,
-      "run_id": "51222780279"
-    },
-    "1201151": {
-      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
-      "published": "2026-12-21",
-      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
-      "observed_at": "2026-12-22T03:00:42.111998+00:00",
-      "since_days": 7,
-      "run_id": "50958678653"
-    },
-    "1202221": {
-      "source_url": "https://www.adb.org/publications/critical-uncertainties-png-transport-sector",
-      "published": "2026-12-29",
-      "title": "Critical Uncertainties for Papua New Guinea’s Transport Sector",
-      "observed_at": "2026-12-30T02:24:38.174281+00:00",
-      "since_days": 7,
-      "run_id": "52662046886"
-    },
-    "1202146": {
-      "source_url": "https://www.adb.org/publications/transport-demand-trends-papua-new-guinea",
-      "published": "2026-12-29",
-      "title": "Transport Demand and Trends in Papua New Guinea",
-      "observed_at": "2026-12-30T02:24:38.174281+00:00",
-      "since_days": 7,
-      "run_id": "52662046886"
-    },
-    "1202161": {
-      "source_url": "https://www.adb.org/publications/labor-working-conditions-good-practice-note",
-      "published": "2026-12-29",
-      "title": "Labor and Working Conditions: Good Practice Note",
-      "observed_at": "2026-12-30T02:24:38.174281+00:00",
-      "since_days": 7,
-      "run_id": "52662046886"
-    },
     "1202196": {
       "source_url": "https://www.adb.org/publications/trade-policy-green-transition-lao-pdr",
       "published": "2026-12-29",
@@ -90,6 +50,46 @@
       "observed_at": "2026-12-23T01:56:24.142042+00:00",
       "since_days": 7,
       "run_id": "51222780279"
+    },
+    "1201366": {
+      "source_url": "https://www.adb.org/publications/valuation-ecosystem-services-project-economic-analysis",
+      "published": "2026-12-22",
+      "title": "Valuation of Ecosystem Services in Project Economic Analysis",
+      "observed_at": "2026-12-23T01:56:24.142042+00:00",
+      "since_days": 7,
+      "run_id": "51222780279"
+    },
+    "1201151": {
+      "source_url": "https://www.adb.org/publications/productive-assets-economic-inclusion-mongolia",
+      "published": "2026-12-21",
+      "title": "Productive Assets and Economic Inclusion: Experimental Evidence from the Graduation Approach in Urban Mongolia",
+      "observed_at": "2026-12-22T03:00:42.111998+00:00",
+      "since_days": 7,
+      "run_id": "50958678653"
+    },
+    "1202221": {
+      "source_url": "https://www.adb.org/publications/critical-uncertainties-png-transport-sector",
+      "published": "2026-12-29",
+      "title": "Critical Uncertainties for Papua New Guinea’s Transport Sector",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
+      "since_days": 7,
+      "run_id": "52662046886"
+    },
+    "1202146": {
+      "source_url": "https://www.adb.org/publications/transport-demand-trends-papua-new-guinea",
+      "published": "2026-12-29",
+      "title": "Transport Demand and Trends in Papua New Guinea",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
+      "since_days": 7,
+      "run_id": "52662046886"
+    },
+    "1202161": {
+      "source_url": "https://www.adb.org/publications/labor-working-conditions-good-practice-note",
+      "published": "2026-12-29",
+      "title": "Labor and Working Conditions: Good Practice Note",
+      "observed_at": "2026-12-30T02:24:38.174281+00:00",
+      "since_days": 7,
+      "run_id": "52662046886"
     }
   }
 }
