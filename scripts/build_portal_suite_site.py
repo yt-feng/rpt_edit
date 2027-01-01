@@ -3998,6 +3998,18 @@ def render_blog_index(
 """
 
 
+def source_first_reading(article: dict[str, Any]) -> bool:
+    """Restrict this layout to new, uniquely matched readings. Reprints retain their first date."""
+    report = article.get("_source_report")
+    return bool(
+        not article.get("bbg_script") and article.get("source_binding") == ISSUE_BINDING
+        and article.get("_source_status") == "matched" and isinstance(report, dict)
+        and valid_page_date(str(article.get("date") or "")) >= "2027-01-01"
+        and re.fullmatch(r"[a-f0-9]{24}", str(report.get("id") or ""))
+        and article.get("source_report_id") == report["id"]
+    )
+
+
 def render_blog_article(article: dict[str, Any], base_url: str) -> str:
     canonical = url_join(base_url, f'blog/{article["slug"]}.html')
     lastmod = blog_page_lastmod(article)
@@ -4082,6 +4094,24 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
         "keywords": blog_public_keywords(article),
     }
     source_card, source_schema = render_blog_source_card(article, base_url)
+    byline = f"作者：{html_escape(author)} · 来源：{blog_origin_details(article)}"
+    actions = """<a class="btn" href="../research.html">开始 AI 研究</a>
+          <button type="button" class="account-button" data-auth-open="register" data-auth-placement="blog_article" data-guest-only>免费注册</button>"""
+    if source_first_reading(article):
+        # Keep the provenance card's one-to-one link separate from the account actions.
+        byline = f"中文解读 · {html_escape(author)}"
+        if len(article.get("origins") or []) > 1:
+            byline += " · " + blog_origin_details(article)
+        lead = f"""<div class="blog-reading-links">
+          {source_card}
+          <aside class="blog-next-step" aria-label="继续研究">{actions}</aside>
+        </div>"""
+    else:
+        lead = f"""<aside class="blog-next-step" aria-label="继续研究">
+          <div><strong>把阅读变成自己的研究</strong><p>用自然语言比较多份研报，查看可核对的文字与图表来源。</p></div>
+          {actions}
+        </aside>
+        {source_card}"""
     if source_schema:
         article_schema["citation"] = source_schema
         article_schema["isBasedOn"] = {"@id": source_schema["@id"]}
@@ -4200,14 +4230,9 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
           </div>
           <h1>{html_escape(title)}</h1>
           {f'<p class="blog-digest">{html_escape(digest)}</p>' if digest else ''}
-          <p class="blog-byline">作者：{html_escape(author)} · 来源：{blog_origin_details(article)}</p>
+          <p class="blog-byline">{byline}</p>
         </header>
-        <aside class="blog-next-step" aria-label="继续研究">
-          <div><strong>把阅读变成自己的研究</strong><p>用自然语言比较多份研报，查看可核对的文字与图表来源。</p></div>
-          <a class="btn" href="../research.html">开始 AI 研究</a>
-          <button type="button" class="account-button" data-auth-open="register" data-auth-placement="blog_article" data-guest-only>免费注册</button>
-        </aside>
-        {source_card}
+        {lead}
         {related_discovery}
         <div class="blog-article-content">
           {article_content}
@@ -4345,6 +4370,21 @@ def render_blog_source_card(article: dict[str, Any], base_url: str) -> tuple[str
         schema["publisher"] = publisher
     if published:
         schema["datePublished"] = published
+    if source_first_reading(article):
+        details = [item_institution(report)]
+        pages = report.get("page_count")
+        if type(pages) is int and pages > 0:
+            details.append(f"{pages} 页")
+        if published:
+            details.append(f"{published} 发布")
+        elif valid_page_date(date_value):
+            details.append(f"{date_value} 收录")
+        return (
+            f'<aside class="blog-source-card"{binding} aria-label="本篇依据的报告">'
+            f'<h2>原研报</h2><span>{html_escape(" · ".join(details))}</span>'
+            f'<p><a href="{html_escape(canonical, quote=True)}">{html_escape(original)}</a></p></aside>',
+            schema,
+        )
     card = (
         f'<aside class="blog-source-card"{binding} aria-label="本篇依据的报告"><h2>本篇依据的报告</h2>'
         f'<p><a href="{html_escape(canonical, quote=True)}">{html_escape(original)}</a></p>'
