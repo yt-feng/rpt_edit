@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <title>Charts | KC桌面金融研报图表库</title>
-    <meta name="description" content="KC桌面 Charts 汇集金融研报中的有效图表、数据表、数据地图与流程图，支持按公司、指标、期间和关键词检索。">
+    <meta name="description" content="按公司、指标、期间和地区检索金融研报中的图表、数据表、数据地图与流程图，查看来源报告。">
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
     <link rel="canonical" href="https://portal.example.invalid/charts">
     <link rel="stylesheet" href="assets/styles.css?v=site-20260901a">
@@ -32,11 +32,10 @@
         <div>
           <p class="charts-kicker">VISUAL RESEARCH LIBRARY</p>
           <h1 id="chartsTitle">Charts</h1>
-          <p>从每日研报中提取并经视觉模型复核的有效图表。作者页、免责声明、封面、目录和纯文字误切块不会进入这里。</p>
         </div>
         <dl class="charts-stats" aria-label="图表库统计">
           <div>
-            <dt>有效图表</dt>
+            <dt>图表总数</dt>
             <dd id="chartItemCount">—</dd>
           </div>
           <div>
@@ -74,13 +73,13 @@
         <div class="charts-results-heading">
           <div>
             <h2>研报图表</h2>
-            <p id="chartResultStatus">正在读取图表索引…</p>
+            <p id="chartResultStatus">正在加载图表…</p>
           </div>
           <span id="chartResultCount"></span>
         </div>
         <div id="chartGallery" class="charts-grid"></div>
         <div id="chartEmpty" class="charts-empty" hidden>
-          <strong>没有匹配的有效图表</strong>
+          <strong>没有找到匹配的图表</strong>
           <span>试试公司名、指标、年份、地区或更短的关键词。</span>
         </div>
         <button id="chartLoadMore" class="charts-load-more" type="button" hidden>加载更多</button>

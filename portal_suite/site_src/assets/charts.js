@@ -435,7 +435,7 @@
     image.referrerPolicy = "no-referrer";
     image.addEventListener("error", () => article.classList.add("is-image-error"), { once: true });
     media.append(image);
-    appendTextElement(media, "span", "charts-image-fallback", "图表预览暂不可用，识别结果仍可检索。");
+    appendTextElement(media, "span", "charts-image-fallback", "图表预览暂不可用");
     appendTextElement(media, "span", "charts-type", displayType(row));
     appendTextElement(media, "span", "chart-zoom-hint", "放大");
     media.addEventListener("click", () => openChartLightbox(row, media));
@@ -479,9 +479,9 @@
     elements.empty.hidden = state.filtered.length > 0;
     elements.more.hidden = state.visible >= state.filtered.length;
     elements.resultCount.textContent = state.filtered.length ? state.filtered.length.toLocaleString(CONTENT_INTL_LOCALE) + " 条" : "";
-    elements.resultStatus.textContent = state.filtered.length
-      ? "当前显示 " + visibleRows.length.toLocaleString(CONTENT_INTL_LOCALE) + " 条经视觉模型复核的有效图表。"
-      : "未找到匹配结果。";
+    elements.resultStatus.textContent = visibleRows.length < state.filtered.length
+      ? "当前显示 " + visibleRows.length.toLocaleString(CONTENT_INTL_LOCALE) + " 条"
+      : "";
     elements.results.setAttribute("aria-busy", "false");
   }
 
@@ -553,8 +553,7 @@
     ]);
     state.workerBase = normalizeWorkerBase(config.worker_base_url);
     if (!payload) {
-      elements.resultStatus.textContent = "图表索引暂时无法读取，请稍后刷新。";
-      elements.empty.hidden = false;
+      elements.resultStatus.textContent = "图表加载失败，请稍后刷新。";
       elements.results.setAttribute("aria-busy", "false");
       await openLinkedChart();
       return;

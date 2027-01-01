@@ -5043,7 +5043,7 @@ def enhance_public_landing_pages(output: Path, base_url: str,
         charts = charts_path.read_text(encoding="utf-8")
         canonical = url_join(base_url, "charts")
         description = (
-            f"{BLOG_PUBLIC_BRAND} Charts 汇集金融研报中的有效图表、数据表、数据地图与流程图，"
+            f"{BLOG_PUBLIC_BRAND} Charts 汇集金融研报中的图表、数据表、数据地图与流程图，"
             "支持按公司、指标、期间、地区和关键词检索。"
         )
         charts = charts.replace('<html lang="zh-CN">', '<html lang="zh-Hans">', 1)

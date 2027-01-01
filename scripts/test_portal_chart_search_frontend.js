@@ -38,6 +38,33 @@ assert.match(chartsHtml, /data-page="charts"/);
 assert.match(chartsHtml, /canonical" href="https:\/\/portal\.example\.invalid\/charts"/);
 assert.match(chartsHtml, /id="chartGallery"/);
 assert.match(chartsHtml, /id="chartQuery"/);
+const header = chartsHtml.match(/<section class="charts-hero"[\s\S]*?<\/section>/u)[0];
+assert.match(header, /id="chartsTitle">Charts<\/h1>\s*<\/div>/u);
+assert.equal((header.match(/<p\b/gu) || []).length, 1);
+assert.match(header, /<dt>图表总数<\/dt>/u);
+assert.doesNotMatch(chartsHtml, /视觉模型|误切块|作者页|有效图表|识别结果/u);
+assert.doesNotMatch(chartsApp, /视觉模型|误切块|有效图表|识别结果/u);
+assert.match(chartsHtml, /id="chartEmpty"[\s\S]*?没有找到匹配的图表/u);
+
+function checkResults(total, limit, count, status) {
+  const elements = {
+    gallery: { replaceChildren() {} }, empty: {}, more: {},
+    resultStatus: {}, resultCount: {}, results: { setAttribute() {} },
+  };
+  const state = { filtered: Array(total).fill({}), visible: limit };
+  const document = { createDocumentFragment: () => ({ append() {} }) };
+  const render = Function("state", "elements", "document", "createCard", "CONTENT_INTL_LOCALE",
+    "return " + extractFunction(chartsApp, "render"))(state, elements, document, () => ({}), "zh-CN");
+  render();
+  assert.equal(elements.resultCount.textContent, count);
+  assert.equal(elements.resultStatus.textContent, status);
+  assert.equal(elements.empty.hidden, total > 0);
+  assert.equal(elements.more.hidden, total <= limit);
+}
+checkResults(0, 24, "", "");
+checkResults(7, 24, "7 条", "");
+checkResults(32, 24, "32 条", "当前显示 24 条");
+checkResults(32, 48, "32 条", "");
 assert.match(chartsHtml, /assets\/charts\.js/);
 assert.match(chartsHtml, /assets\/charts\.css/);
 assert.doesNotMatch(chartsHtml, /assets\/app\.js/);
@@ -176,16 +203,17 @@ assert.equal(legacyRows[0].reportTitle, "AI source report");
 console.log("portal chart-search frontend contract: ok");
 
 const linkedImageId = Function("URL", "IMAGE_ID_RE", `${extractFunction(chartsApp, "linkedImageId")}; return linkedImageId;`)(URL, /^[0-9a-f]{64}$/);
-assert.equal(linkedImageId(`https://kcdesk.com/charts.html?image=${"a".repeat(64)}`), "a".repeat(64));
-assert.equal(linkedImageId("https://kcdesk.com/charts.html?image=../../private"), "");
-assert.equal(linkedImageId("https://kcdesk.com/charts.html?image=https://evil.example"), "");
+const chartQueryUrl = "https://portal.example.invalid/charts.html?image=";
+assert.equal(linkedImageId(chartQueryUrl + "a".repeat(64)), "a".repeat(64));
+assert.equal(linkedImageId(chartQueryUrl + "../../private"), "");
+assert.equal(linkedImageId(chartQueryUrl + "https://outside.invalid"), "");
 
 async function testExactChartLink() {
   const imageId = "a".repeat(64), state = { rows: [], filtered: [], workerBase: "/api" };
   const calls = [], opened = [];
   const elements = { resultStatus: { textContent: "" } };
   const openLinked = Function("state", "linkedImageId", "window", "loadJson", "clean", "publicText", "publicList", "render", "elements", "openChartLightbox", `return async ${extractFunction(chartsApp, "openLinkedChart")};`)(
-    state, linkedImageId, { location: { href: `https://kcdesk.com/charts.html?image=${imageId}` } },
+    state, linkedImageId, { location: { href: chartQueryUrl + imageId } },
     async (url) => { calls.push(url); return { items: [{ image_id: imageId, title: "Actual indexed chart", report_title: "Unlinked report", analysis_version: "chart-search-v2", quality_score: 95 }] }; },
     (value) => String(value || ""), (value) => String(value || ""), (value) => Array.isArray(value) ? value : [],
     () => {}, elements, (row) => opened.push(row),
