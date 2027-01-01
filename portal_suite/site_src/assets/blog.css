@@ -571,3 +571,64 @@
 
 .blog-source-card { margin: 24px 0; padding: 20px; border: 1px solid currentColor; border-radius: 12px; overflow-wrap: anywhere; }
 .blog-source-card h2 { margin-top: 0; font-size: 1.1rem; }
+
+.blog-reading-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  padding: 20px clamp(20px, 6vw, 64px);
+  border-bottom: 1px solid var(--line);
+}
+
+.blog-reading-links > aside {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.blog-reading-links .blog-source-card {
+  flex: 1 1 27rem;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.blog-reading-links h2 {
+  display: inline;
+  margin: 0 10px 0 0;
+  font-size: 14px;
+}
+
+.blog-reading-links .blog-source-card span {
+  color: var(--muted);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.blog-reading-links .blog-source-card p {
+  margin: 5px 0 0;
+}
+
+.blog-reading-links .blog-source-card a {
+  color: var(--accent-strong);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.blog-reading-links .blog-next-step {
+  gap: 12px;
+  font-size: 14px;
+}
+
+.blog-reading-links .btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font-weight: 650;
+  color: var(--accent-strong);
+}
+
+.blog-reading-links .account-button { min-height: 40px; }
+.blog-reading-links a:hover { text-decoration: underline; }
+.blog-reading-links :focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }

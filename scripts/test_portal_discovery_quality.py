@@ -364,6 +364,53 @@ class IntakeBindingTests(unittest.TestCase):
         self.assertEqual(builder.source_intake_summary(records), {
             'policy': quality.ISSUE_BINDING, 'total': 2, 'links': {'matched': 1, 'unmatched': 1}})
 
+    def test_first_publication_shows_one_verified_source_before_existing_actions(self):
+        fresh = self.fresh(date='2027-01-01', last_date='2027-01-01', slug='20270101-' + 'b' * 16)
+        source = report('a' * 24, page_count=37)
+        current = builder.prepare_blog_discovery([fresh], [source])[0]
+        page = builder.render_blog_article(current, BASE)
+        display = page.split('<article class="blog-article">', 1)[1].split('blog-article-content', 1)[0]
+        self.assertLess(display.index('blog-source-card'), display.index('blog-next-step'))
+        self.assertNotIn('把阅读变成自己的研究', display)
+        self.assertNotIn('上方摘要和下文', display)
+        self.assertIn('中文解读', display)
+        self.assertIn('37 页', display)
+        self.assertIn('2026-09-22 收录', display)
+        self.assertEqual(display.count('data-auth-open="register" data-auth-placement="blog_article" data-guest-only'), 1)
+        self.assertEqual(display.count('href="../research.html"'), 1)
+        schema = nodes(page)['BlogPosting']
+        citation = schema['citation']
+        self.assertEqual(schema['isBasedOn']['@id'], citation['@id'])
+        self.assertNotIn('datePublished', citation)
+        card, = re.findall(r'<aside class="blog-source-card" data-issue-binding="1"[^>]*>(.*?)</aside>', display, re.S)
+        self.assertEqual(re.findall(r'<a href="([^"]+)"', card), [citation['url']])
+        self.assertIn(builder.html_escape(citation['name']), card)
+        self.assertNotIn('href="../research.html"', card)
+        self.assertNotIn('data-auth-open', card)
+        dated = builder.prepare_blog_discovery([fresh], [dict(source, published_at="2026-09-21", page_count=None)])[0]
+        card, citation = builder.render_blog_source_card(dated, BASE)
+        self.assertIn('2026-09-21 发布', card)
+        self.assertEqual(citation['datePublished'], '2026-09-21')
+        self.assertNotIn('收录', card)
+        self.assertNotIn('None', card)
+        self.assertNotIn('页', card)
+
+    def test_source_first_layout_preserves_archives_and_unverified_readings(self):
+        fresh = self.fresh(date='2027-01-01', last_date='2027-01-01', slug='20270101-' + 'b' * 16)
+        row = builder.prepare_blog_discovery([fresh], [report('a'*24)])[0]
+        for other in (dict(row, date='2026-12-31', last_date='2027-01-02'), dict(row, source_binding=''),
+                      dict(row, date='unknown'), dict(row, source_report_id='b'*24),
+                      dict(row, _source_status='ambiguous'), dict(row, _source_status='unmatched'),
+                      dict(row, bbg_script=True)):
+            body = builder.render_blog_article(other, BASE)
+            self.assertNotIn('blog-reading-links', body)
+            self.assertIn('把阅读变成自己的研究', body)
+        absent = builder.prepare_blog_discovery([fresh], [])[0]
+        page = builder.render_blog_article(absent, BASE)
+        self.assertNotIn('citation', nodes(page)['BlogPosting'])
+        self.assertIn('来源核对', page)
+        self.assertNotIn('blog-reading-links', page)
+
     def test_guest_option_is_prospective_and_preserves_the_exact_target(self):
         def render(**kw):
             return builder.render_report_seo_page(report("a" * 24, **kw), BASE, '2027-01-04')
