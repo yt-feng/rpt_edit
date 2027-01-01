@@ -6,7 +6,7 @@ All institution definitions are supplied by the caller's existing entity registr
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from html import unescape
 from html.parser import HTMLParser
@@ -146,6 +146,167 @@ def document_name_key(value: str) -> str:
 
 
 ISSUE_BINDING = "dated-issue-v1"
+
+# A reprint, metadata refresh or another translation of an existing page must
+# not turn the archive into a new intake.
+SOURCE_DETAILS_FROM = "2027-01-02"
+
+
+def new_source_record(item: dict) -> bool:
+    stamp = str(item.get("first_seen_at_bjt") or "")
+    if stamp < SOURCE_DETAILS_FROM or not re.fullmatch(r"[a-f0-9]{24}", str(item.get("id") or "")):
+        return False
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S +0800").strftime("%Y-%m-%d %H:%M:%S +0800") == stamp
+    except ValueError:
+        return False
+
+
+def _cover_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+def _catalog_titles(item: dict) -> set[str]:
+    raw = compact(item.get("title"))[:350]
+    raw = re.sub(r"[-–—_]\d{6}$", "", raw)
+    issuer = compact(item.get("bank_code"))
+    if issuer:
+        raw = re.sub("^" + re.escape(issuer) + r"\s*[-–—:]\s*", "", raw, flags=re.I)
+    keys = {_cover_key(raw)}
+    if len(_LISTING.findall(raw)) == 1:
+        keys.add(_cover_key(_LISTING.sub("", raw)))
+    return {key for key in keys if len(key) >= 12}
+
+
+def _safe_heading(value: str) -> bool:
+    return (12 <= len(value) <= 220 and bool(re.fullmatch(r"""[A-Za-z0-9][A-Za-z0-9 ',."“”’&:/%$+()?!;–—-]+""", value))
+            and not re.search(r"(?i)https?:|www\.|\.com\b|confidential|disclosure|prepared for|analyst|subscriber|copyright|\d{8}", value))
+
+
+def _volume_matches(title: str, source: str) -> bool:
+    # A numbered series can have an abbreviated filename. Require the same
+    # series, volume and distinctive subtitle terms.
+    match = re.fullmatch(r"(20\d\d (?:[A-Za-z-]+ ){2,6}Volume \d{1,3}): (.+)", title, re.I)
+    if not match or _cover_key(match[1]) not in _cover_key(source):
+        return False
+    if re.findall(r"\d+", title) != re.findall(r"\d+", re.sub(r"-\d{6}$", "", source)):
+        return False
+    words = {word for word in re.findall("[a-z]{4,}", match[2].lower()) if word not in {"from", "with", "into", "this"}}
+    shared = words.intersection(re.findall("[a-z]{4,}", source.lower()))
+    return len(shared) >= 2 and words - shared <= {"cloud"}
+
+
+def public_cover_title(item: dict) -> str:
+    title = compact(item.get("cover_title"))
+    if not title or not new_source_record(item) or not _safe_heading(title):
+        return ""
+    return title if (_cover_key(title) in _catalog_titles(item)
+                     or _volume_matches(title, compact(item.get("title")))) else ""
+
+
+_MONTH = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+_DATE = rf"(?:\d{{1,2}} {_MONTH} 20\d\d|{_MONTH} \d{{1,2}}, 20\d\d)"
+_STAMP = re.compile(rf"({_DATE})(?: \|)? (?:0?[1-9]|1[0-2]):[0-5]\d ?(?:AM|PM) (?:GMT|UTC|HKT|ET|EST|EDT|BST|JST|SGT)", re.I)
+
+
+def _cover_date(lines: list[str], listed: str) -> str:
+    dates: set[str] = set()
+    for index, line in enumerate(lines):
+        stamped = _STAMP.fullmatch(line)
+        if stamped:
+            value = stamped[1]
+        elif re.fullmatch(_DATE, line, re.I) and (
+            (0 < index < 5 and lines[index - 1].endswith("Equity Research")) or
+            (index + 1 < len(lines) and lines[index + 1] in {"Equity", "Equity Research"})
+        ):
+            value = line
+        else:
+            continue
+        try:
+            dates.add(datetime.strptime(value, "%B %d, %Y" if "," in value else "%d %B %Y").date().isoformat())
+        except ValueError:
+            return ""
+    return next(iter(dates)) if len(dates) == 1 and max(dates) <= listed else ""
+
+
+def cover_reference(item: dict, text: str) -> dict[str, str]:
+    """Accept only a matching heading and, independently, an issue dateline.
+
+    Do not use PDF properties, names of files, figures or arbitrary body dates
+    as a publication date. No page text, author or other metadata is retained.
+    """
+    if not new_source_record(item) or not text:
+        return {}
+    lines = [compact(line) for line in text[:12000].splitlines() if line.strip()][:150]
+    keys = _catalog_titles(item)
+    matches: set[str] = set()
+    for start, line in enumerate(lines):
+        if not any(key.startswith(_cover_key(line)) for key in keys) or not _cover_key(line):
+            continue
+        for end in range(start + 1, min(len(lines), start + 5) + 1):
+            value = " ".join(lines[start:end])
+            if _cover_key(value) in keys and _safe_heading(value):
+                matches.add(value)
+                break
+    if not matches and len(lines) >= 2:
+        volume = " ".join(lines[:2])
+        if _safe_heading(volume) and _volume_matches(volume, compact(item.get("title"))):
+            matches.add(volume)
+    if len(matches) != 1:
+        return {}
+    found = {"cover_title": matches.pop()}
+    issued = _cover_date(lines, item["first_seen_at_bjt"][:10])
+    if issued and not item.get("published_at"):
+        found["published_at"] = issued
+    return found
+
+
+_MEASURE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?\s*(?:[%％]|[万亿兆千百]+|美元|港元|元|倍|基点|个百分点|万吨|GW|MW|台|辆|片)")
+_PERIOD = re.compile(r"20\d\d(?:年|[Qq][1-4])|(?:1[0-2]|0?[1-9])月|第?[一二三四1-4]季度")
+
+
+def dated_reading_sentence(content: str, title: str, digest: str) -> str:
+    """Reuse one complete public lead sentence that puts a headline figure in context."""
+    def measures(text: str) -> set[str]:
+        return {re.sub(r"\s", "", m[0]).replace("％", "%") for m in _MEASURE.finditer(text)}
+
+    anchors = measures(title + " " + digest)
+    if not anchors:
+        return ""
+    # A shared percentage alone can point to a peer or a prior quarter.
+    subject = re.split(r"[：:]", title, maxsplit=1)[-1][:20]
+    names = {word.lower() for word in re.findall("[A-Za-z][A-Za-z0-9]{2,}", subject)}
+    names.update(re.findall(r"(?=([\u4e00-\u9fff]{3}))", subject))
+    start = content[:4800]
+    if re.search(r"<[^>]*\b(?:hidden|aria-hidden)\b|(?:display\s*:\s*none|visibility\s*:\s*hidden)", start, re.I):
+        return ""
+    blocks = TextBlocks()
+    blocks.feed(start)
+    blocks.close()
+    lead = "".join(blocks.parts).splitlines()
+    checked = 0
+    for raw in lead:
+        line = compact(raw)
+        if re.search(r"(?:编辑评论|KC评论|原文链接|Original report|免责声明|参考资料)", line, re.I):
+            break
+        if not line or line == title or len(line) < 15:
+            continue
+        checked += 1
+        if checked > 3:
+            break
+        match = re.match(r"[^。！？!?]{15,113}。", line)
+        if not match:
+            continue
+        sentence = match[0]
+        if (sentence.rstrip("。") == title.rstrip("。") or not _PERIOD.search(sentence)
+                or not any(name in sentence.lower() for name in names)
+                or not measures(sentence).intersection(anchors)
+                or re.search(r"@|https?:|www\.|\b\d{8,}\b|(?:提示词|编者按|作者注)", sentence, re.I)
+                or re.match(r"(?:这|那|其|我们|它|他们|该|同一|其中|因此|此外|由此|相比|不过|而|但|然而|图表?|表格?)", sentence)
+                or any(sentence.count(left) != sentence.count(right) for left, right in ("“”", "（）", "《》", "()"))):
+            continue
+        return sentence
+    return ""
 
 
 def _title_key(value: str) -> str:

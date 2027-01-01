@@ -9,7 +9,7 @@ from portal_lazy_assets import fingerprint_newsfeed_loader, fingerprint_reader_l
 from portal_discovery_quality import (
     ISSUE_BINDING, ReportSourceIndex, editorial_topic_labels, original_report_names,
     repair_institution_prefix, research_entities, sentence_excerpt, title_quality_flags,
-    discovery_title, site_aliases,
+    discovery_title, site_aliases, public_cover_title, new_source_record, SOURCE_DETAILS_FROM, dated_reading_sentence,
 )
 from functools import lru_cache
 from collections import Counter
@@ -37,6 +37,7 @@ PUBLIC_ITEM_KEYS = [
     "id",
     "title",
     "title_zh",
+    "cover_title",
     "filename",
     "date_folder",
     "date_folders",
@@ -156,6 +157,12 @@ def public_brand_text(value: Any, fallback: str = "") -> str:
 
 def public_catalog_item(item: dict[str, Any]) -> dict[str, Any]:
     result = {key: item.get(key) for key in PUBLIC_ITEM_KEYS if key in item}
+    if "cover_title" in result:
+        heading = public_source_text(public_cover_title(item))
+        if heading:
+            result["cover_title"] = heading
+        else:
+            result.pop("cover_title")
     for key in PUBLIC_CATALOG_TEXT_KEYS:
         if key in result:
             result[key] = public_source_text(result[key])
@@ -1294,7 +1301,7 @@ def report_seo_path(report_id: str) -> str:
     return f"reports/{quote(str(report_id), safe='')}.html"
 
 
-def item_display_title(item: dict[str, Any]) -> str:
+def catalog_display_title(item: dict[str, Any]) -> str:
     original = str(item.get("title") or item.get("filename") or "")
     title = compact_space(str(item.get("title_zh") or original or "研究报告"))
     return repair_institution_prefix(original, title, INSTITUTION_HUBS)
@@ -1440,9 +1447,40 @@ def blog_related_topic_hubs(
     return [definition for label in labels if (definition := topic_hub_for_label(label))]
 
 
+def market_title(item: dict[str, Any], title: str) -> str:
+    # This term names a group of investors in equity research. Preserve the
+    # underlying catalog value used by existing saved searches and filenames.
+    if "国足" in title:
+        source = item_source_title(item)
+        if (re.search(r"\b(?:Chinese|China(?:['’]s)?)\s+national team\b", source, re.I)
+                and re.search(r"\b(?:equity markets?|A[- ]shares?|ETFs?)\b", source, re.I)
+                and not re.search(r"\b(?:sport\w*|football|soccer|FIFA|World Cup|sponsors?\w*)\b", source, re.I)):
+            title = title.replace("国足", "国家队")
+    return title
+
+
+def item_display_title(item: dict[str, Any]) -> str:
+    title = market_title(item, catalog_display_title(item))
+    if not new_source_record(item):
+        return title
+    original = item_source_title(item)
+    if not item.get("title_zh") and (cover := public_cover_title(item)):
+        return cover
+    # A filename suffix may be a processing day instead of an issue date.
+    stamp = re.search(r"[-–—_]\s*(\d{6})$", original)
+    if stamp and valid_page_date(date_folder_to_iso(stamp[1])):
+        title = re.sub(r"\s*[-–—_]\s*" + stamp[1] + r"$", "", title).strip() or title
+    if (re.search(r"\badvanced packaging\b", original, re.I)
+            and re.search(r"\b(?:chip|semiconductor|TCB|CoWoS|wafer|HBM|ASMPT|TSMC)\b", original, re.I)):
+        title = re.sub(r"(?:高级|先进)包装", "先进封装", title)
+    return title
+
+
 def report_browser_title(item: dict[str, Any]) -> str:
     title = discovery_title(blog_title_core(item_display_title(item)), item_source_title(item),
                             institution_hub_for_item(item), INSTITUTION_HUBS)
+    if new_source_record(item) and (issued := item_published_date(item)) and issued not in title:
+        title += f"（{issued}）"
     return f"{title} | {BLOG_PUBLIC_BRAND}"
 
 
@@ -1508,8 +1546,19 @@ def item_availability_label(item: dict[str, Any]) -> str:
     return "文字索引可检索，PDF状态以报告详情页实时核验为准"
 
 
+def item_listing_date(item: dict[str, Any]) -> str:
+    if new_source_record(item):
+        # The detail URL and the guest summary both use the catalog's folder
+        # date. First site intake is a separate metric for arrival ordering.
+        return valid_page_date(date_folder_to_iso(str(item.get("date_folder") or ""))) or item["first_seen_at_bjt"][:10]
+    return date_folder_to_iso(str(item.get("date_folder") or ""))
+
+
 def item_meta_description(item: dict[str, Any]) -> str:
     title = item_display_title(item)
+    if new_source_record(item):
+        summary = report_citable_summary(item)
+        return summary if public_cover_title(item) else f"{title} · {summary}"
     institution = item_institution(item)
     industry = item_industry(item)
     report_date = date_folder_to_iso(str(item.get("date_folder") or "")) or str(item.get("date_folder") or "")
@@ -1531,6 +1580,15 @@ def item_summary(item: dict[str, Any]) -> str:
 
 def report_citable_summary(item: dict[str, Any]) -> str:
     """Return a compact, source-bounded summary suitable for search snippets."""
+    if new_source_record(item):
+        heading = public_cover_title(item)
+        facts = [item_institution(item) + (f"《{heading}》" if heading else "")]
+        if issued := item_published_date(item):
+            facts.append(f"{issued} 发布")
+        facts.append(item_page_label(item))
+        facts.append(f"目录收录日期为{item_listing_date(item)}")
+        facts.append(item_availability_label(item))
+        return " · ".join(facts)
     report_date = date_folder_to_iso(str(item.get("date_folder") or "")) or "日期待核验"
     return compact_space(
         f"索引于{report_date}收录了{item_institution(item)}的《{item_display_title(item)}》，"
@@ -1622,7 +1680,7 @@ def report_keywords(item: dict[str, Any]) -> str:
         item_industry(item),
         str(item.get("bank_code") or ""),
         str(item.get("bank_name") or ""),
-        str(item.get("title_zh") or ""),
+        market_title(item, str(item.get("title_zh") or "")),
         str(item.get("title") or ""),
         "金融研报",
         "金融研報",
@@ -1679,25 +1737,36 @@ def render_report_seo_page(
     source_articles: list[dict[str, Any]] | None = None,
 ) -> str:
     report_id = str(item.get("id") or "")
+    seen = first_listing(item, generated_date)
+    if not seen and new_source_record(item):
+        # A future timestamp in a restored snapshot cannot enroll this render.
+        item = {**item, "first_seen_at_bjt": ""}
     title = item_display_title(item)
-    source_title = item_source_title(item)
+    cover = public_cover_title(item)
+    source_title = cover or item_source_title(item)
     canonical = url_join(base_url, report_seo_path(report_id))
     detail_href = "../" + report_detail_path(item)
     access_href = f"../report.html?{urlencode({'id': report_id, 'request': 'access'})}"
     membership_href = f"../report.html?{urlencode({'id': report_id, 'request': 'membership'})}"
-    search_href = f"../?{urlencode({'q': title[:200]})}"
+    search_href = f"../?{urlencode({'q': catalog_display_title(item)[:200]})}"
     text_only = not (bool(item.get("available")) and not bool(item.get("pdf_archived")))
     # Enroll only prospective first intakes with a working detail route.
     # Source modification dates and re-render time cannot enroll older pages.
     entry_flag = ""
-    seen = first_listing(item, generated_date)
     if seen and not text_only and item.get("available") is True and not member_only_report(item):
         entry_flag = ' data-detail-entry="1"'
     search_rel = ' rel="nofollow"' if seen else ""
     description = item_meta_description(item)
     citable_summary = report_citable_summary(item)
+    summary_line = description
+    extra_summary = f"""
+        <h2>核心信息（可引用）</h2>
+        <p>{html_escape(citable_summary)}</p>"""
+    if new_source_record(item):
+        summary_line = citable_summary
+        extra_summary = ""
     browser_title = report_browser_title(item)
-    date_iso = date_folder_to_iso(str(item.get("date_folder") or ""))
+    date_iso = item_listing_date(item)
     published_date = item_published_date(item)
     lastmod = listing_lastmod(item, generated_date, source_articles)
     institution = item_institution(item)
@@ -1791,9 +1860,10 @@ def render_report_seo_page(
             },
         ],
     }
-    if source_title and source_title != title:
+    if not cover and source_title and source_title != title:
+        source_label = "原文件名" if new_source_record(item) else "英文标题"
         source_block = f"""
-          <h2>英文标题</h2>
+          <h2>{source_label}</h2>
           <p>{html_escape(source_title)}</p>"""
     else:
         source_block = ""
@@ -1876,10 +1946,8 @@ def render_report_seo_page(
       <article class="legal-panel">
         <nav aria-label="面包屑"><a href="../">首页</a> › <a href="./">报告索引</a> › <span aria-current="page">报告详情</span></nav>
         <h1>{html_escape(title)}</h1>
-        <p class="subtle">{html_escape(description)}</p>
-        <noscript><p>启用 JavaScript 后可<a href="{html_escape(membership_href, quote=True)}" rel="nofollow">填写会员申请表</a>。</p></noscript>
-        <h2>核心信息（可引用）</h2>
-        <p>{html_escape(citable_summary)}</p>
+        <p class="subtle">{html_escape(summary_line)}</p>
+        <noscript><p>启用 JavaScript 后可<a href="{html_escape(membership_href, quote=True)}" rel="nofollow">填写会员申请表</a>。</p></noscript>{extra_summary}
         {render_report_article_links(source_articles or [], base_url)}
         <h2>报告信息</h2>
         <p>机构：<a href="{html_escape(institution_href)}">{html_escape(institution)}</a></p>
@@ -1938,7 +2006,7 @@ def render_reports_index(
     rows = []
     for item in page_items:
         href = f"{quote(str(item.get('id')), safe='')}.html"
-        date_iso = date_folder_to_iso(str(item.get("date_folder") or ""))
+        date_iso = item_listing_date(item)
         rows.append(
             "<li>"
             f"<a href=\"{html_escape(href)}\">{html_escape(item_display_title(item))}</a>"
@@ -4010,12 +4078,20 @@ def source_first_reading(article: dict[str, Any]) -> bool:
     )
 
 
+def reading_excerpt(article: dict[str, Any]) -> str:
+    digest = blog_public_digest(str(article.get("digest") or ""))
+    if not source_first_reading(article) or article["date"] < SOURCE_DETAILS_FROM:
+        return digest
+    lead = dated_reading_sentence(str(article.get("content") or ""), str(article.get("title") or ""), digest)
+    return blog_public_digest(lead) if lead else digest
+
+
 def render_blog_article(article: dict[str, Any], base_url: str) -> str:
     canonical = url_join(base_url, f'blog/{article["slug"]}.html')
     lastmod = blog_page_lastmod(article)
     title = blog_public_title(str(article.get("title") or ""))
     browser_title = reading_browser_title(article)
-    digest = blog_public_digest(str(article.get("digest") or ""))
+    digest = reading_excerpt(article)
     seo_description = blog_seo_description(digest)
     author = blog_public_author(str(article.get("author") or ""))
     collection_name = "BBG Show 中英对照" if article.get("bbg_script") else "Blog"
@@ -4036,7 +4112,9 @@ def render_blog_article(article: dict[str, Any], base_url: str) -> str:
         article_content = article_content.replace("编辑评论", "KC评论")
         article_content = re.sub(r"。\s*[，,]", "。", article_content)
         article_content = re.sub(r"[，,；;：:]\s*。", "。", article_content)
-    discovery_fields = (blog_title_core(title), digest, blog_html_text(article_content))
+    # A more precise preview must not reorder the original topic and issuer links.
+    discovery_fields = (blog_title_core(title), blog_public_digest(str(article.get("digest") or "")),
+                        blog_html_text(article_content))
     related_institutions = blog_related_institution_hubs(*discovery_fields)
     related_topics = blog_related_topic_hubs(*discovery_fields)
     discovery_sections: list[str] = []
@@ -4361,9 +4439,11 @@ def render_blog_source_card(article: dict[str, Any], base_url: str) -> tuple[str
         return "", None
     canonical = url_join(base_url, report_seo_path(str(report["id"])))
     original = item_source_title(report) or item_display_title(report)
+    if source_first_reading(article) and str(article.get("date") or "") >= SOURCE_DETAILS_FROM:
+        original = public_cover_title(report) or original
     published = item_published_date(report)
     date_label = "原报告发布日期" if published else "目录收录日期"
-    date_value = published or date_folder_to_iso(str(report.get("date_folder") or "")) or "待核验"
+    date_value = published or item_listing_date(report) or "待核验"
     schema = {"@type": "Report", "@id": canonical + "#report", "name": original, "url": canonical}
     publisher = item_institution_schema(report, base_url)
     if publisher:
@@ -4401,7 +4481,7 @@ def render_report_article_links(articles: list[dict[str, Any]], base_url: str) -
     rows = []
     for article in articles[:6]:
         canonical = url_join(base_url, f"blog/{article['slug']}.html")
-        digest = blog_public_digest(str(article.get("digest") or ""))
+        digest = reading_excerpt(article)
         rows.append(f'<li><a href="{html_escape(canonical, quote=True)}">{html_escape(blog_public_title(str(article.get("title") or "")))}</a>'
                     + (f'<p>{html_escape(digest)}</p>' if digest else "") + '</li>')
     return ('<section class="report-interpretations"><h2>这份报告的中文解读</h2>'
