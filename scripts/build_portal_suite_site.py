@@ -1447,8 +1447,20 @@ def blog_related_topic_hubs(
     return [definition for label in labels if (definition := topic_hub_for_label(label))]
 
 
+def market_title(item: dict[str, Any], title: str) -> str:
+    # This term names a group of investors in equity research. Preserve the
+    # underlying catalog value used by existing saved searches and filenames.
+    if "国足" in title:
+        source = item_source_title(item)
+        if (re.search(r"\b(?:Chinese|China(?:['’]s)?)\s+national team\b", source, re.I)
+                and re.search(r"\b(?:equity markets?|A[- ]shares?|ETFs?)\b", source, re.I)
+                and not re.search(r"\b(?:sport\w*|football|soccer|FIFA|World Cup|sponsors?\w*)\b", source, re.I)):
+            title = title.replace("国足", "国家队")
+    return title
+
+
 def item_display_title(item: dict[str, Any]) -> str:
-    title = catalog_display_title(item)
+    title = market_title(item, catalog_display_title(item))
     if not new_source_record(item):
         return title
     original = item_source_title(item)
@@ -1668,7 +1680,7 @@ def report_keywords(item: dict[str, Any]) -> str:
         item_industry(item),
         str(item.get("bank_code") or ""),
         str(item.get("bank_name") or ""),
-        str(item.get("title_zh") or ""),
+        market_title(item, str(item.get("title_zh") or "")),
         str(item.get("title") or ""),
         "金融研报",
         "金融研報",

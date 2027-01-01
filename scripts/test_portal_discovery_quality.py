@@ -712,6 +712,25 @@ class IntakeBindingTests(unittest.TestCase):
 
 
 class DisplayQualityTests(unittest.TestCase):
+    def test_market_term_in_display_title_keeps_catalog_and_links_stable(self):
+        row = report(id='c' * 24, title='Chinese National Team and A-share ETF flows',
+                     title_zh='中国国足与ETF资金流', first_seen_at_bjt='2026-09-23 08:00:00 +0800')
+        before = deepcopy(row)
+        self.assertEqual(builder.item_display_title(row), '中国国家队与ETF资金流')
+        self.assertEqual(builder.item_display_title(dict(row, title='China’s national team and equity market flows')),
+                         '中国国家队与ETF资金流')
+        self.assertEqual(builder.catalog_display_title(row), row['title_zh'])
+        page = builder.render_report_seo_page(row, BASE, '2027-01-02')
+        self.assertIn('中国国家队', nodes(page)['Report']['headline'])
+        self.assertIn('中国国家队', nodes(page)['WebPage']['name'])
+        self.assertNotIn('国足', page)
+        self.assertIn('report.html?id=' + row['id'], page)
+        self.assertEqual(row, before)
+        for name in ('Chinese National Team sponsorships', 'National team and ETFs',
+                     'Chinese national team: soccer sponsorship and equity markets',
+                     'Chinese national team in the equity market for sportswear'):
+            self.assertEqual(builder.item_display_title(dict(row, title=name)), row['title_zh'])
+
     def test_sentence_excerpt_keeps_decimals_and_never_manufactures_a_period(self):
         value = 'Earnings were 4.10 dollars. The next sentence is much too long for this budget.'
         self.assertEqual(quality.sentence_excerpt(value, 30), 'Earnings were 4.10 dollars.')
