@@ -107,6 +107,7 @@ function privateRequest(env, path, headers = {}, method = "GET") {
 function assertPrivate(response, status) {
   assert.equal(response.status, status);
   assert.match(response.headers.get("cache-control"), /private, no-store/);
+  assert.match(response.headers.get("cache-control"), /\bno-transform\b/);
   assert.equal(response.headers.get("cloudflare-cdn-cache-control"), "no-store");
   assert.match(response.headers.get("x-robots-tag"), /noindex/);
   assert.match(response.headers.get("vary"), /Authorization/i);
@@ -158,6 +159,7 @@ test("only a verified, enabled super account may read a private document", async
     checks++;
     assert.equal(req.url, "https://static.example.invalid/api/auth");
     assert.equal(req.method, "GET");
+    assert.equal(req.redirect, "manual");
     assert.equal(req.headers.get("Authorization"), head.Authorization);
     for (const name of ["cookie", "range", "if-none-match"]) assert.equal(req.headers.has(name), false);
     return Response.json({ user, token: "discarded" });
@@ -173,6 +175,24 @@ test("only a verified, enabled super account may read a private document", async
   assertPrivate(await privateRequest(env, "/.well-known/edge-release/" + RELEASE + "/activity.html", head), 404);
   assert.equal(checks, 2);
   assert.equal(reads, 1);
+});
+
+test("a redirect never grants access or forwards the session to a second URL", async () => {
+  const env = fixture();
+  let checked = 0;
+  let reads = 0;
+  env.STATIC_BUCKET.get = env.STATIC_BUCKET.head = () => { reads++; return null; };
+  env.API = { async fetch(req) {
+    assert.equal(req.redirect, "manual");
+    checked++;
+    return Response.redirect("https://other.example.invalid/", 302);
+  } };
+  const denied = await privateRequest(env, "/activity.html", { Authorization: "Bearer fixture" });
+  assertPrivate(denied, 404);
+  assert.equal(await denied.text(), "");
+  assert.equal(denied.headers.get("location"), null);
+  assert.equal(checked, 1);
+  assert.equal(reads, 0);
 });
 
 test("HTML keeps browser freshness while the canonical gateway bypasses CDN storage", async () => {
