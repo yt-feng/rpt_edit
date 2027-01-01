@@ -205,7 +205,7 @@ function candidatePaths(relative) {
 // object's public validators or a previously authorized response.
 async function privateDocument(request, env, prefix, releaseCheck) {
   const headers = {
-    "cache-control": "private, no-store",
+    "cache-control": "private, no-store, no-transform",
     "cloudflare-cdn-cache-control": "no-store",
     "vary": "Authorization, Sec-Fetch-Mode, Accept",
     "content-type": "text/html; charset=utf-8",
@@ -232,7 +232,8 @@ async function privateDocument(request, env, prefix, releaseCheck) {
   if (!/^Bearer \S+$/i.test(authorization) || typeof env.API?.fetch !== "function") return absent();
   try {
     const auth = await env.API.fetch(new Request(new URL("/api/auth", url), {
-      headers: { authorization }, redirect: "error",
+      // Workers support manual redirects. Reject any non-200 response below.
+      headers: { authorization }, redirect: "manual",
     }));
     if (auth.status !== 200 || auth.redirected) return absent();
     const { user } = await auth.json();
