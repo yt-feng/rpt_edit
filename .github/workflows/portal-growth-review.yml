@@ -15,7 +15,8 @@ on:
         required: false
         type: string
       entry_preview:
-        description: Private interval only. Supply local YYYY-MM-DDTHH:MM:SS in start_date and exclusive end_date
+        # In preview mode, both date fields use YYYY-MM-DDTHH:MM:SS.
+        description: Compare a private interval using Beijing time to the second and an exclusive end
         required: false
         default: false
         type: boolean
