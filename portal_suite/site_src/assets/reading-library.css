@@ -9,7 +9,7 @@ body[data-page="reading-library"] a:hover { text-decoration: underline; text-und
 .library :is(h1,h2,h3,p) { margin: 0; }
 .library h1 { font-size: clamp(24px, 4vw, 35px); line-height: 1.3; font-weight: 760; }
 .library h2 { font-size: 21px; }
-.library :is(nav,p), .library-info, .library-links, .library label { font-size: 14px; color: #495c70; }
+.library nav, .library-links, .library label { font-size: 14px; color: #495c70; }
 .library a, body[data-page="reading-library"] .topbar nav a, body[data-page="reading-library"] .legal-footer a { color: #135975; }
 body[data-page="reading-library"] .topbar nav a { display: inline-flex; align-items: center; min-height: 40px; }
 @media (prefers-color-scheme: dark) {
@@ -37,8 +37,6 @@ body[data-page="reading-library"] .topbar nav a { display: inline-flex; align-it
 .library-original span { font-weight: 650; margin-inline-end: 6px; }
 .library-reports { margin: 0; padding: 0; list-style: none; }
 .library-reports li { padding: 11px 0; border-bottom: 1px solid #dbe2ea; overflow-wrap: anywhere; }
-.library-info h2 { font-size: 16px; color: #152638; margin-bottom: 6px; }
-.library-info p { margin-bottom: 6px; }
 .library :is(#editions, .edition-groups article) { scroll-margin-top: 88px; }
 .edition-groups { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .edition-groups article { padding: 18px 20px 6px; background: #fff; border: 1px solid #dbe2ea; border-radius: 8px; overflow-wrap: anywhere; }

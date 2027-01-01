@@ -4534,8 +4534,7 @@ def render_edition_choices(year, groups):
         blocks.append(f'<article id="{target}"><h3>{label}</h3><ol>{"".join(links)}</ol></article>')
     nav = f'<nav class="library-links" aria-label="同题研报"><a href="#editions"><strong>{year} 原题对照</strong></a>{"".join(shortcuts)}</nav>'
     choices = f'''<section id="editions" aria-labelledby="editionsTitle">
-<h2 id="editionsTitle">如何找到 {year} 年的投行研报原文？</h2>
-<p>同一机构的同题研报，先核对英文原题、卷次和页数。每组把原题含 {year} 的篇目排在前面，日期为本站收录日。点原题查看来源，下载需相应权限。</p>
+<h2 id="editionsTitle">{year} 年投行研报原题对照</h2>
 <div class="edition-groups">{"".join(blocks)}</div></section>'''
     return nav, choices
 
@@ -4565,7 +4564,7 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
         source = item_source_title(item) or item_display_title(item)
         date_label = html_escape(blog_source_lastmod(post))
         cards.append(f'''<article>
-<div class="library-meta"><span>{html_escape(item_institution(item))}</span><time>{date_label}</time></div>
+<div class="library-meta"><span>{html_escape(item_institution(item))}</span><time datetime="{date_label}">{date_label} 解读</time></div>
 <h3><a href="{article_url}">{html_escape(name)}</a></h3>
 <a class="library-original" href="{report_url}"><span>原研报</span> {html_escape(source)}</a>
 </article>''')
@@ -4593,7 +4592,6 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
         collection["mainEntity"] = {"@type": "ItemList", "numberOfItems": len(urls), "itemListElement": [
             {"@type": "ListItem", "position": i, "url": url} for i, url in enumerate(urls, 1)]}
     pairs = ('<section><div class="library-heading"><h2>对照读研报</h2><a href="/blog/">更多解读 →</a></div>'
-             '<p>日期为解读发布日期。点标题看中文解读，点原题核对报告信息。</p>'
              '<div class="library-pairs">' + "".join(cards) + '</div></section>') if cards else ""
     recent = ('<section><div class="library-heading"><h2>近期收录</h2><a href="/reports/">全部研报 →</a></div>'
               '<ul class="library-reports">' + reports + '</ul></section>') if choices else ""
@@ -4624,10 +4622,8 @@ def render_reading_library(items, articles, groups, topics, base_url: str, snaps
 {edition_nav}
 </section>
 {pairs}{recent}{comparison}
-<section class="library-info"><h2>怎样找到解读所引用的原文？</h2>
-<p>点击“原研报”查看原题、研究机构和收录信息。打开报告详情后，可按当前账号权限阅读或下载可用的原文。中文解读中的编辑观点与原机构观点分开标注。</p>
-<a href="/about.html">索引与来源说明</a></section></main>
-<footer class="legal-footer"><a href="/">首页</a><a href="/reports/">报告索引</a><a href="/blog/">研究文章</a><a href="/privacy.html">隐私政策</a></footer>
+</main>
+<footer class="legal-footer"><a href="/">首页</a><a href="/reports/">报告索引</a><a href="/blog/">研究文章</a><a href="/about.html">索引与来源说明</a><a href="/privacy.html">隐私政策</a></footer>
 </body></html>"""
 
 

@@ -85,6 +85,13 @@ class PublicEntryTests(unittest.TestCase):
             self.assertIn('/reports/report-a.html', body)
             self.assertIn(f'/blog/{article()["slug"]}.html', body)
             self.assertIn(item['title'], body)
+            self.assertIn('<a class="library-original"', body)
+            self.assertIn('<span>原研报</span>', body)
+            self.assertIn('href="/about.html"', body.split('<footer', 1)[1])
+            self.assertNotIn('library-info', body)
+            self.assertNotIn('点击“原研报”', body)
+            self.assertNotIn('点标题看', body)
+            self.assertNotIn('？</h2>', body)
             self.assertNotIn("Do not pair", body)
             self.assertEqual(nodes(body)['CollectionPage']['mainEntity']['numberOfItems'], 1)
             for path in ('llms.txt', 'llms-full.txt', 'sitemap-pages.xml', 'about.html', 'reports/index.html'):
@@ -110,6 +117,8 @@ class PublicEntryTests(unittest.TestCase):
         self.assertEqual(body,render([c,b,a]))
         self.assertIn('href="#editions"',body)
         block = body.split('<section id="editions"',1)[1].split('</section>')[0]
+        self.assertIn('2027 年投行研报原题对照</h2>', block)
+        self.assertNotIn('<p>', block)
         self.assertIn("美银 · 存储设备",block)
         self.assertIn("2027",block)
         self.assertIn("2026-12-03 收录",block)
