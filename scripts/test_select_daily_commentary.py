@@ -39,7 +39,7 @@ def entry(letter, name="UBS private outlook.pdf"):
             "path_display": "/private/" + name}
 
 
-def search_fixture(valid_index=None, days=14, elapsed_per_download=1, pages=20):
+def search_fixture(valid_index=None, days=14, elapsed_per_download=1, pages=20, samples=None):
     """Provide 20 private candidates per day, plus duplicate paths and folder aliases."""
     today = date(2026, 12, 26)
     folders = []
@@ -60,10 +60,10 @@ def search_fixture(valid_index=None, days=14, elapsed_per_download=1, pages=20):
     def fetch(_token, row):
         index = int(row["content_hash"][:4], 16)
         attempts.append(index)
-        return good if index == valid_index else bad
+        return (samples or {}).get(index, good if index == valid_index else bad)
 
     with (
-        patch.dict("os.environ", COMMENTARY_TIEBREAKER=""),
+        patch.dict("os.environ", COMMENTARY_TIEBREAKER="", COMMENTARY_PUBLIC_ORIGIN=""),
         patch.object(selector, "dropbox_access_token", return_value="fixture"),
         patch.object(selector, "list_folder", side_effect=lambda _, path, **kw: listings[path]) as listing,
         patch.object(selector, "download", side_effect=fetch),
@@ -166,11 +166,83 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(info["excluded_pages"], [9, 10, 11, 12])
         self.assertGreaterEqual(info["body_chars"], 8000)
 
+    def test_rejected_page_cannot_claim_text_from_an_accepted_page(self):
+        with fitz.open(stream=document(), filetype="pdf") as pdf:
+            page = pdf[0]
+            blocks = [b[4] for b in page.get_text("blocks")]
+            intro = blocks[-1].split(". ")[0] + "."
+            seen = set()
+            self.assertEqual(selector.prose(page, [intro] * 5, seen), [])
+            self.assertFalse(seen)
+            with patch.object(fitz.Page, "search_for", return_value=[]):
+                self.assertEqual(selector.prose(page, blocks, seen), [])
+            self.assertFalse(seen)
+            self.assertEqual(len(selector.prose(page, blocks, seen)), 10)
+            self.assertEqual(selector.prose(page, blocks, seen), [])
+
+    def test_later_anchor_can_qualify_a_readable_page(self):
+        with fitz.open(stream=document(), filetype="pdf") as pdf:
+            page = pdf[0]
+            blocks = [b[4] for b in page.get_text("blocks")]
+            with patch.object(fitz.Page, "search_for", side_effect=[[]] * 5 + [[1]]):
+                self.assertEqual(len(selector.prose(page, blocks, set())), 10)
+
+    def test_reserve_requires_enough_unique_searchable_prose_and_preserves_exclusions(self):
+        for count, repetitions in [(4, 14), (7, 10), (8, 8)]:
+            raw = document(body=count, repetitions=repetitions)
+            self.assertIsNone(selector.inspect_pdf(raw))
+            info = selector.inspect_pdf(raw, allow_reserve=True)
+            self.assertTrue(info["reserve"])
+            self.assertEqual(info["verified_pages"], count)
+            self.assertEqual(info["excluded_pages"], list(range(count + 1, 13)))
+        for config in (dict(body=3, repetitions=19), dict(body=4, repetitions=13)):
+            with self.subTest(**config):
+                self.assertIsNone(selector.inspect_pdf(document(**config), allow_reserve=True))
+
+    def test_short_anchors_and_a_single_sentence_per_page_cannot_certify_a_reserve(self):
+        raw = document(body=7)
+        stats = Counter()
+
+        def find(page, phrase, **_):
+            if len(phrase.split()) == 7 or "product 0 " in phrase:
+                return [1]
+            return []
+
+        with patch.object(fitz.Page, "search_for", find):
+            self.assertIsNone(selector.inspect_pdf(raw, stats, allow_reserve=True))
+        self.assertEqual(stats, {"insufficient_matches": 1})
+
+    def test_reserve_waits_for_preferred_documents_even_in_later_passes(self):
+        samples = {0: document(body=7)}
+        selected, stats, attempts, _ = search_fixture(valid_index=6, pages=31, samples=samples)
+        self.assertEqual(stats["reserves"], 1)
+        self.assertIn(6, attempts)
+        self.assertEqual(selected[0]["pages"], 31)
+        self.assertFalse(selected[0].get("reserve"))
+
+    def test_best_reserve_survives_exhaustion_and_all_budgets_without_redownload(self):
+        first, better = document(body=4, repetitions=14), document(body=7)
+        selected, stats, attempts, _ = search_fixture(samples={0: first, 20: better, 6: first})
+        self.assertEqual((len(attempts), len(set(attempts))), (selector.MAX_TRIES,) * 2)
+        self.assertEqual((stats["reserves"], stats["attempt_limit"]), (3, 1))
+        self.assertEqual(selected[1], better)
+        self.assertTrue(selected[0]["reserve"])
+        selected, stats, attempts, _ = search_fixture(
+            samples={0: first}, elapsed_per_download=selector.SEARCH_SECONDS)
+        self.assertEqual((attempts, stats["time_limit"]), ([0], 1))
+        self.assertEqual(selected[1], first)
+        with patch.object(selector, "MAX_SEARCH_BYTES", 1_200_000):
+            selected, stats, attempts, _ = search_fixture(samples={0: first})
+        self.assertEqual((attempts, stats["size_limit"]), ([0], 1))
+        self.assertEqual(selected[1], first)
+
     def test_page_length_text_quality_and_publisher(self):
-        for config in (dict(count=11), dict(count=37), dict(body=7), dict(repeated=True),
+        for config in (dict(count=11), dict(count=37), dict(repeated=True),
                        dict(repetitions=5), dict(encrypted=True), dict(label="Jefferies")):
             with self.subTest(**config):
-                self.assertIsNone(selector.inspect_pdf(document(**config)))
+                raw = document(**config)
+                self.assertIsNone(selector.inspect_pdf(raw))
+                self.assertIsNone(selector.inspect_pdf(raw, allow_reserve=True))
 
     def test_history_retired_and_unknown_issuers_are_ignored(self):
         entries = [entry("a"), entry("b"), entry("c", "JEF outlook.pdf"),
