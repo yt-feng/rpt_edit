@@ -53,6 +53,10 @@ MAX_TRIES = 72
 MAX_MATCHED_TRIES = 144
 MAX_SEARCH_BYTES = 384 * 1024 * 1024
 SEARCH_SECONDS = 17 * 60  # Leave headroom in the 20-minute Actions step.
+PREFERRED_PAGES = 8
+PREFERRED_CHARS = 8000
+RESERVE_PAGES = 4
+RESERVE_CHARS = 6000
 
 
 def previous_hashes(path: Path | None) -> set[str]:
@@ -86,32 +90,51 @@ def download(token: str, entry: dict) -> bytes:
     return raw
 
 
-def prose(page, blocks: list[str], seen: set[str]) -> int:
-    """Count complete, distinct English prose, with a searchable anchor on every page."""
-    sentences = []
+def prose(page, blocks: list[str], seen: set[str]) -> list[str]:
+    """Commit duplicate suppression only after the page itself qualifies."""
+    unique = {}
     for block in blocks:
         text = " ".join(block.split())
         if LEGAL.search(text) or LEGAL_HEADING.search(text):
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", text):
-            if not sentence.endswith((".", "!", "?")) or sentence in seen:
+            key = sentence.casefold()
+            if not sentence.endswith((".", "!", "?")) or key in seen or key in unique:
                 continue
             words = WORD.findall(sentence)
             if (len(words) < 10 or len(ENGLISH.findall(sentence)) < 2
                     or sum(map(len, words)) < len(sentence) * .55):
                 continue
-            sentences.append(sentence)
-            seen.add(sentence)
+            unique[key] = sentence
+    sentences = list(unique.values())
     text = " ".join(sentences)
     count = len("".join(text.split()))
     if len(sentences) < 2 or count < 350 or not page_readability(text)["accepted"]:
-        return 0
-    if not any(page.search_for(" ".join(line.split()[2:9])) for line in sentences[:5]):
-        return 0
-    return count
+        return []
+    index = page.get_textpage(flags=fitz.TEXTFLAGS_SEARCH)
+    if not any(page.search_for(" ".join(line.split()[2:9]), textpage=index) for line in sentences):
+        return []
+    seen.update(unique)
+    return sentences
 
 
-def inspect_pdf(raw: bytes, stats: dict | None = None) -> dict | None:
+def verified_pages(doc, body: dict[int, list[str]]) -> int:
+    """Require two distinct full-sentence matches on each supporting page."""
+    total = 0
+    for number, sentences in body.items():
+        page = doc[number - 1]
+        index = page.get_textpage(flags=fitz.TEXTFLAGS_SEARCH)
+        matches = 0
+        for sentence in sentences:
+            if page.search_for(sentence, textpage=index):
+                matches += 1
+                if matches == 2:
+                    total += 1
+                    break
+    return total
+
+
+def inspect_pdf(raw: bytes, stats: dict | None = None, *, allow_reserve=False) -> dict | None:
     def reject(reason):
         if stats is not None:
             stats[reason] = stats.get(reason, 0) + 1
@@ -124,23 +147,37 @@ def inspect_pdf(raw: bytes, stats: dict | None = None) -> dict | None:
             return reject("length")
         seen = set()
         excluded = []
-        chars = 0
+        body = {}
         for number, page in enumerate(doc, 1):
             blocks = [b[4].strip() for b in page.get_text("blocks") if b[6] == 0]
             text = "\n".join(blocks)
             if jefferies_wechat_match(text):
                 return reject("excluded")
             legal = LEGAL_HEADING.search(text) or len(LEGAL.findall(text)) >= 2
-            count = 0 if legal else prose(page, blocks, seen)
-            if not count:
+            sentences = [] if legal else prose(page, blocks, seen)
+            if sentences:
+                body[number] = sentences
+            else:
                 excluded.append(number)
-            chars += count
-        good = len(doc) - len(excluded)
-        if good < 8:
-            return reject("thin_pages")
-        if chars < 8000:
-            return reject("thin_text")
-        return dict(pages=len(doc), body_pages=good, body_chars=chars, excluded_pages=excluded)
+        chars = sum(len("".join(s.split())) for lines in body.values() for s in lines)
+        good = len(body)
+        info = dict(pages=len(doc), body_pages=good, body_chars=chars, excluded_pages=excluded)
+        if good >= PREFERRED_PAGES and chars >= PREFERRED_CHARS:
+            return info
+        if not allow_reserve or good < RESERVE_PAGES or chars < RESERVE_CHARS:
+            return reject("thin_pages" if good < PREFERRED_PAGES else "thin_text")
+        verified = verified_pages(doc, body)
+        if verified < RESERVE_PAGES:
+            return reject("insufficient_matches")
+        if stats is not None:
+            stats["reserves"] = stats.get("reserves", 0) + 1
+        return dict(info, reserve=True, verified_pages=verified)
+
+
+def reserve_rank(info):
+    """Rank by the less complete of the two targets, then support and recency."""
+    coverage = min(info["body_pages"] / PREFERRED_PAGES, info["body_chars"] / PREFERRED_CHARS)
+    return coverage, info["verified_pages"], info["source_date"], info["body_chars"]
 
 
 def candidates(entries: list[dict], used: set[str], retired: set[str]):
@@ -266,12 +303,13 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
     hints = catalog_page_hints()
     token = dropbox_access_token()
     transfer = 0
+    reserve = None
     for source_date, ordered, revisit in candidate_batches(day, token, used, retired, stats, deadline, hints):
         fallback = None
         for _, digest, entry, institution, matched in ordered:
             if stats["checked"] >= MAX_MATCHED_TRIES or (not hints and stats["checked"] >= MAX_TRIES):
                 stats["attempt_limit"] = 1
-                return fallback
+                return fallback or reserve
             if stats["checked"] >= MAX_TRIES and not matched:
                 stats["attempt_limit"] = 1
                 continue
@@ -280,7 +318,7 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 continue
             if time.monotonic() >= deadline:
                 stats["time_limit"] = 1
-                return fallback
+                return fallback or reserve
             stats["checked"] += 1
             transfer += entry["size"]
             if matched:
@@ -289,7 +327,7 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 stats["revisited"] = stats.get("revisited", 0) + 1
             try:
                 raw = download(token, entry)
-                info = inspect_pdf(raw, stats)
+                info = inspect_pdf(raw, stats, allow_reserve=True)
             except Exception:
                 stats["unreadable"] += 1
                 continue
@@ -297,19 +335,26 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 continue
             info.update(content_hash=digest, source_date=source_date.isoformat(),
                         title=entry["name"][:-4], institution=institution)
+            # Keep at most one reserve in memory across dates and passes.
+            # Even a longer preferred document must win before any reserve.
+            if info.get("reserve"):
+                if reserve is None or reserve_rank(info) > reserve_rank(reserve[0]):
+                    reserve = info, raw
+                continue
             if info["pages"] <= 28:
                 return info, raw
             if fallback is None:
                 fallback = info, raw
         if fallback:
             return fallback
-    return None
+    return reserve
 
 
 def diagnostics(stats):
     # Only numeric counters with known names may enter public runner logs.
     keys = ("checked", "unreadable", "days", "revisited", "format", "length",
-            "excluded", "thin_pages", "thin_text", "time_limit", "attempt_limit", "matched", "size_limit")
+            "excluded", "thin_pages", "thin_text", "insufficient_matches", "reserves",
+            "time_limit", "attempt_limit", "matched", "size_limit")
     return " ".join(f"{key}={stats[key]}" for key in keys)
 
 
@@ -346,8 +391,9 @@ def main(argv=None) -> int:
             return 0
         print(f"Selection failed ({stage}). {diagnostics(stats)}", file=sys.stderr)
         return 1
+    tier = f"reserve=1 verified_pages={info['verified_pages']}" if info.get("reserve") else "reserve=0"
     print(f"Selected 1 PDF. {diagnostics(stats)} pages={info['pages']} "
-          f"body_pages={info['body_pages']} body_chars={info['body_chars']}")
+          f"body_pages={info['body_pages']} body_chars={info['body_chars']} {tier}")
     return 0
 
 
