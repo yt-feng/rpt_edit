@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.DAILY_COMMENTARY_RENDERER }}
-          ref: bf60ad97b4bd2c4bd259beb973dfc7108848deda
+          ref: 3ba51c25e63f429d59b2eca943416e7ecf9ff9a3
           token: ${{ secrets.GH_DISPATCH_TOKEN }}
           path: renderer
           persist-credentials: false

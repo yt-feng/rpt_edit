@@ -57,6 +57,7 @@ PREFERRED_PAGES = 8
 PREFERRED_CHARS = 8000
 RESERVE_PAGES = 4
 RESERVE_CHARS = 6000
+MAX_ALTERNATES = 4
 
 
 def previous_hashes(path: Path | None) -> set[str]:
@@ -297,19 +298,27 @@ def candidate_batches(day, token, used, retired, stats, deadline, hints=None):
         yield source_date, rows, True
 
 
-def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
+def select(day: date, used: set[str], stats: dict, *, alternates=None) -> tuple[dict, bytes] | None:
     deadline = time.monotonic() + SEARCH_SECONDS
     retired = retirement_floor()
     hints = catalog_page_hints()
     token = dropbox_access_token()
     transfer = 0
-    reserve = None
+    pool = []
+
+    def finish(preferred=None):
+        if preferred is None and pool:
+            preferred = pool.pop(0)
+        if alternates is not None:
+            alternates[:] = pool[:MAX_ALTERNATES]
+        return preferred
+
     for source_date, ordered, revisit in candidate_batches(day, token, used, retired, stats, deadline, hints):
         fallback = None
         for _, digest, entry, institution, matched in ordered:
             if stats["checked"] >= MAX_MATCHED_TRIES or (not hints and stats["checked"] >= MAX_TRIES):
                 stats["attempt_limit"] = 1
-                return fallback or reserve
+                return finish(fallback)
             if stats["checked"] >= MAX_TRIES and not matched:
                 stats["attempt_limit"] = 1
                 continue
@@ -318,7 +327,7 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 continue
             if time.monotonic() >= deadline:
                 stats["time_limit"] = 1
-                return fallback or reserve
+                return finish(fallback)
             stats["checked"] += 1
             transfer += entry["size"]
             if matched:
@@ -335,19 +344,26 @@ def select(day: date, used: set[str], stats: dict) -> tuple[dict, bytes] | None:
                 continue
             info.update(content_hash=digest, source_date=source_date.isoformat(),
                         title=entry["name"][:-4], institution=institution)
-            # Keep at most one reserve in memory across dates and passes.
-            # Even a longer preferred document must win before any reserve.
+            # Keep only the strongest distinct candidates from the same search.
             if info.get("reserve"):
-                if reserve is None or reserve_rank(info) > reserve_rank(reserve[0]):
-                    reserve = info, raw
+                pool.append((info, raw))
+                pool.sort(key=lambda item: reserve_rank(item[0]), reverse=True)
+                del pool[MAX_ALTERNATES + 1:]
                 continue
             if info["pages"] <= 28:
-                return info, raw
+                return finish((info, raw))
             if fallback is None:
                 fallback = info, raw
         if fallback:
-            return fallback
-    return reserve
+            return finish(fallback)
+    return finish()
+
+
+def stage_input(folder: Path, info: dict, raw: bytes) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "report.pdf").write_bytes(raw)
+    (folder / "selected.json").write_text(
+        json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def diagnostics(stats):
@@ -376,16 +392,17 @@ def main(argv=None) -> int:
             stage = "history"
             used = previous_hashes(args.history)
             stage = "source"
-            selected = select(args.day, used, stats)
+            alternates = []
+            selected = select(args.day, used, stats, alternates=alternates)
             stage = "eligibility"
             if selected is None:
                 raise ValueError("No eligible source")
             info, raw = selected
             stage = "output"
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            (args.output_dir / "report.pdf").write_bytes(raw)
-            (args.output_dir / "selected.json").write_text(
-                json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            # Local to this runner. Only the declared slots can be consumed.
+            for index, (other, payload) in enumerate(alternates, 1):
+                stage_input(args.output_dir / "alternates" / str(index), other, payload)
+            stage_input(args.output_dir, dict(info, alternate_count=len(alternates)), raw)
     except (Exception, SystemExit) as exc:
         if isinstance(exc, SystemExit) and exc.code == 0:
             return 0
@@ -393,7 +410,8 @@ def main(argv=None) -> int:
         return 1
     tier = f"reserve=1 verified_pages={info['verified_pages']}" if info.get("reserve") else "reserve=0"
     print(f"Selected 1 PDF. {diagnostics(stats)} pages={info['pages']} "
-          f"body_pages={info['body_pages']} body_chars={info['body_chars']} {tier}")
+          f"body_pages={info['body_pages']} body_chars={info['body_chars']} {tier} "
+          f"alternates={len(alternates)}")
     return 0
 
 

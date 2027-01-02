@@ -236,6 +236,48 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((attempts, stats["size_limit"]), ([0], 1))
         self.assertEqual(selected[1], first)
 
+    @patch.object(selector, "dropbox_access_token", return_value="fixture")
+    @patch.object(selector, "list_folder")
+    @patch.object(selector, "download")
+    @patch.dict("os.environ", COMMENTARY_TIEBREAKER="", COMMENTARY_PUBLIC_ORIGIN="")
+    def test_staged_inputs_are_bounded_ranked_unique_and_never_logged(self, download, listing, token):
+        rows = {k: document(body=n, repetitions=r) for k, n, r in [
+            ("a", 4, 14), ("b", 5, 12), ("c", 6, 10),
+            ("d", 7, 9), ("e", 7, 10), ("f", 8, 9),
+        ]}
+        folder = {".tag": "folder", "name": "261213", "path_lower": "/private/261213"}
+        listing.side_effect = [[folder], [entry(k) for k in "abcdefaf"]]
+        download.side_effect = lambda _, row: rows[row["content_hash"][0]]
+        with TemporaryDirectory() as td:
+            output = Path(td) / "private"
+            logs = io.StringIO()
+            with redirect_stdout(logs), redirect_stderr(logs):
+                code = selector.main(["--day", "2026-12-13", "--output-dir", str(output)])
+            self.assertEqual(code, 0, logs.getvalue())
+            self.assertEqual(download.call_count, 6)
+            self.assertEqual(len(list(output.rglob("*.pdf"))), 5)
+            self.assertIn("alternates=4", logs.getvalue())
+            self.assertNotIn("private", logs.getvalue())
+            for i, letter in enumerate("fedcb"):
+                slot = output if not i else output / "alternates" / str(i)
+                info = json.loads((slot / "selected.json").read_text())
+                self.assertEqual(info.get("alternate_count", 0), 0 if i else 4)
+                self.assertEqual(info["content_hash"], letter * 64)
+                self.assertNotIn(info["content_hash"], logs.getvalue())
+                self.assertEqual((slot / "report.pdf").read_bytes(), rows[letter])
+
+    def test_preferred_input_does_not_discard_earlier_verified_options(self):
+        alternates = []
+        available = [(0, k * 64, entry(k), "fixture", False) for k in "ab"]
+        with patch.object(selector, "dropbox_access_token", return_value="fixture"), \
+                patch.object(selector, "catalog_page_hints", return_value={}), \
+                patch.object(selector, "candidate_batches", return_value=[
+                    (date(2026, 12, 13), available, False)]), \
+                patch.object(selector, "download", side_effect=[document(body=7), document()]):
+            primary = selector.select(date(2026, 12, 13), set(), Counter(), alternates=alternates)
+        self.assertEqual(primary[0]["content_hash"], "b" * 64)
+        self.assertEqual([row[0]["content_hash"] for row in alternates], ["a" * 64])
+
     def test_page_length_text_quality_and_publisher(self):
         for config in (dict(count=11), dict(count=37), dict(repeated=True),
                        dict(repetitions=5), dict(encrypted=True), dict(label="Jefferies")):
